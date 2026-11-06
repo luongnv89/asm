@@ -759,6 +759,7 @@ Multiple `asm` binaries on `PATH` can shadow a fresh upgrade.
 | `asm install <source>` | Install from GitHub or registry |
 | `asm publish [path]` | Publish to ASM Registry |
 | `asm uninstall <skill-name>` | Remove a skill. A skill entry that is a link is unlinked. A real folder reached through a linked folder (`.claude/skills -> ../skills`, a dotfiles `~/.claude -> ~/dot/claude`) is never deleted, even one asm installed there: asm names where it really lives, removes nothing and exits 1, and you delete it yourself; `asm uninstall <skill-name>` then forgets its lock entry. `asm audit -y` and `asm link -f` follow the same rule, and so does every command that would replace such a folder: `asm install` (a reinstall, with or without `-f`) refuses it, names where it really lives, copies nothing and exits 1, and refuses an `--all` batch as a whole; `asm update` (one skill, all of them, or `--rollback`), `asm bundle install --force` and `asm import` (`--force`, or "use imported") report that skill as failed, go on with the others and exit 1 (`asm import --json` reports it in `failed` and exits 0, as for any failed import). A fresh name installs into a linked folder as before |
+| `asm uninstall <library-entry-name> --library` | Remove one library original |
 | `asm init <name>` | Scaffold a new skill |
 | `asm link <path> [<path2> ...]` | Symlink skills for live dev |
 | `asm audit` | Detect duplicate skills |
@@ -901,6 +902,38 @@ no Markdown and notifies no `@` handle. For a GitHub source it names the
 repository's `issues/new` page on stderr; copy the body there yourself. All
 three subcommands accept `--json` and `--machine`, and work for skills that are
 not installed.
+
+### Removing a library skill
+
+`asm install --library` places one provider-independent original under
+`<config>/library/skills/<entry>`; `asm uninstall <library-entry-name> --library`
+removes exactly that original, then its `library-lock.json` entry. It is the
+symmetric counterpart of the library install and has no `asm library remove`
+alias.
+
+The name resolves by the library directory key (exact), with a fallback to an
+exact, unique frontmatter name — never fuzzy, partial, or substring matching. It
+does not touch provider installs, same-name independent provider copies, or the
+local source directory of a `local:` entry. `asm deactivate <skill> -p <tool> -s
+<scope>` is a different operation: it removes one activation symlink and keeps
+the library original. `-y` skips only the confirmation prompt; the reference
+check and the side-effect notice still run. `--json` returns the warnings and
+the checked scope. `--tool`/`-p`, `--scope`/`-s`, `--all`, `--force`, and
+`--machine` are rejected with `--library` (use `--json`). In non-interactive
+mode, deletion requires `-y`.
+
+> **Warning:** asm keeps no project or activation registry. The check covers
+> only the global skill folders of every configured provider (including disabled
+> providers) and the current project's skill folders. Other projects are NOT
+> checked. Deleting a library original can break activation links in other
+> projects, which will then be unable to load the skill. A clean check is NOT
+> proof that the skill is unused everywhere. There is no cascade delete, no
+> force override, no whole-disk scan, and no activation/project registry in this
+> change.
+
+```bash
+asm uninstall brainstorming --library --yes
+```
 
 ### Global options
 
