@@ -1,4 +1,7 @@
 import { describe, test, expect, beforeEach, afterEach } from "vitest";
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   formatSkillTable,
   formatSkillDetail,
@@ -255,6 +258,168 @@ describe("formatSkillInspect", () => {
     const detail = await formatSkillDetail(skill);
     expect(inspect).toBe(detail);
   });
+
+  test("library-only skill uses inspect layout with no installations", async () => {
+    const libraryPath = "/opt/asm/library/test-skill";
+    const output = await formatSkillInspect([
+      makeSkill({
+        provider: "library",
+        providerLabel: "Library",
+        location: "library",
+        path: libraryPath,
+        realPath: libraryPath,
+        tags: ["docs", "local"],
+        allowedTools: ["Read"],
+        warnings: [{ category: "missing-version", message: "No version" }],
+      }),
+    ]);
+
+    expect(output).toContain("  test-skill\n  ------------");
+    expect(output).toContain("  Tags: docs, local");
+    expect(output).toContain("  Installed in: \n");
+    expect(output).toContain("  Installations (0)");
+    expect(output).toContain("  Eval Score:");
+    expect(output).toContain("  Description:\n    A test skill");
+    expect(output).toContain("  Allowed Tools:\n    Read");
+    expect(output).toContain("  Warnings (1)");
+    expect(output).toContain("[missing-version] No version");
+    expect(output).not.toMatch(/^\s*(Tool|Scope|Location):/m);
+    expect(output).not.toContain("Library (global");
+    expect(output).toMatch(
+      /\n {2}Library\n {4}Path: \/opt\/asm\/library\/test-skill\n$/,
+    );
+  });
+
+  test("counts files from the resolved library directory", async () => {
+    const resolvedDir = await mkdtemp(join(tmpdir(), "asm-inspect-count-"));
+    try {
+      await writeFile(join(resolvedDir, "SKILL.md"), "# Library skill\n");
+      const output = await formatSkillInspect([
+        makeSkill({
+          provider: "library",
+          fileCount: undefined,
+          path: join(resolvedDir, "former-alias"),
+          realPath: await realpath(resolvedDir),
+        }),
+      ]);
+      expect(output).toContain("File Count: 1");
+    } finally {
+      await rm(resolvedDir, { recursive: true, force: true });
+    }
+  });
+
+  test("installed skill with an unactivated library twin keeps installed metadata", async () => {
+    const installed = makeSkill({ tags: ["installed"], version: "2.0.0" });
+    const libraryPath = "/opt/asm/library/test-skill";
+    const output = await formatSkillInspect([
+      installed,
+      makeSkill({
+        provider: "library",
+        providerLabel: "Library",
+        location: "library",
+        path: libraryPath,
+        realPath: libraryPath,
+        tags: ["library-tag"],
+      }),
+    ]);
+
+    expect(output).toContain("  Version: 2.0.0");
+    expect(output).toContain("  Tags: installed");
+    expect(output).not.toContain("library-tag");
+    expect(output).toContain("  Installed in: [Claude Code]\n");
+    expect(output).toContain("  Installations (1)");
+    expect(output).toContain("Claude Code (global, directory)");
+    expect(output).toContain(`Path: ${installed.path}`);
+    expect(output).not.toContain("Library (global");
+    expect(output).toMatch(
+      /\n {2}Library\n {4}Path: \/opt\/asm\/library\/test-skill\n$/,
+    );
+  });
+
+  test.each([1, 2])(
+    "activated library skill counts only its %i provider installations",
+    async (count) => {
+      const libraryPath = "/opt/asm/library/test-skill";
+      const installations = [
+        makeSkill({
+          isSymlink: true,
+          symlinkTarget: libraryPath,
+          realPath: libraryPath,
+        }),
+        makeSkill({
+          provider: "codex",
+          providerLabel: "Codex",
+          path: "/home/user/.codex/skills/test-skill",
+          isSymlink: true,
+          symlinkTarget: libraryPath,
+          realPath: libraryPath,
+        }),
+      ].slice(0, count);
+      const output = await formatSkillInspect([
+        ...installations,
+        makeSkill({
+          provider: "library",
+          providerLabel: "Library",
+          location: "library",
+          path: libraryPath,
+          realPath: libraryPath,
+        }),
+      ]);
+
+      expect(output).toContain(`  Installations (${count})`);
+      expect(output).toContain(
+        `  Installed in: [Claude Code]${count === 2 ? " [Codex]" : ""}\n`,
+      );
+      expect(output).toContain("Claude Code (global, symlink)");
+      expect(output.match(/Target:/g)).toHaveLength(count);
+      expect(output).not.toContain("Library (global");
+      expect(output).toMatch(
+        /\n {2}Library\n {4}Path: \/opt\/asm\/library\/test-skill\n$/,
+      );
+    },
+  );
+
+  test.each([1, 2])(
+    "library context does not duplicate warnings reported by %i installation(s)",
+    async (count) => {
+      const libraryPath = "/opt/asm/library/test-skill";
+      const sharedWarning = {
+        category: "missing-description",
+        message: "No description",
+      };
+      const installations = [
+        makeSkill({
+          isSymlink: true,
+          symlinkTarget: libraryPath,
+          realPath: libraryPath,
+          warnings: [sharedWarning],
+        }),
+        makeSkill({
+          provider: "codex",
+          providerLabel: "Codex",
+          path: "/home/user/.codex/skills/test-skill",
+          isSymlink: true,
+          symlinkTarget: libraryPath,
+          realPath: libraryPath,
+          warnings: [sharedWarning],
+        }),
+      ].slice(0, count);
+      const output = await formatSkillInspect([
+        ...installations,
+        makeSkill({
+          provider: "library",
+          providerLabel: "Library",
+          location: "library",
+          path: libraryPath,
+          realPath: libraryPath,
+          warnings: [sharedWarning],
+        }),
+      ]);
+
+      expect(output).toContain(`  Warnings (${count})`);
+      expect(output.match(/\[missing-description\]/g)).toHaveLength(count);
+    },
+  );
 
   test("empty array returns no skills message", async () => {
     const output = await formatSkillInspect([]);

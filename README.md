@@ -535,6 +535,22 @@ asm inspect ./drafts/my-skill   # a skill folder that is not installed
 
 `asm inspect` takes its argument as a path when it contains `/` (`./x`, `../x`, `/abs/x`, `skills/x`) or is `.` or `..`. A name that starts with `.` (`.x`) is a path only when `./.x` is a folder (or a link to one) whose `SKILL.md` is a readable regular file inside it (a `SKILL.md` that is a link counts only when its final target is inside the folder; one that is a folder, a FIFO, unreadable or dangling does not count); otherwise it is looked up as the installed skill `.x`, as before, and only if no skill `.x` is installed but something exists at `./.x` does the path error show. Anything else is an installed skill name, even when a folder of that name exists in the current directory (write `./name` for the folder). The folder must hold a `SKILL.md`. It shows the same fields as an installed skill, read from the folder; the installation fields (tool, scope, location) show `not installed`, and in `--json` they are empty (`provider`, `providerLabel`, `location`) or `null` (`scope`). The folder is read under the [symlink rule](docs/security/symlink-rule.md): a path that is not a folder is `SKILL_PATH_NOT_DIR` with `--machine`, a `SKILL.md` that links outside it is refused unread (`SKILL_MD_OUTSIDE_LINK`), a `SKILL.md` that exists but cannot be read as a regular file (unreadable, a folder, a FIFO or socket) is `SKILL_MD_UNREADABLE`, a link inside it that leaves the folder adds nothing to the File Count, and a folder that is itself a link is followed and its real path shown as `Resolved:`. A hard-linked `SKILL.md` can't be told apart from a regular file, so it is read even when the same file is also linked from outside the folder.
 
+Inspect matches the exact skill directory name. Without `--scope`, it falls
+back to library-only skills when no provider installation matches. Text output
+includes a Library section with the library path whenever a library copy exists,
+including activated skills. Library-only skills show an empty `Installed in:`
+and `Installations (0)`; JSON keeps the existing installed-skill output, or
+returns the library skill when no installation matches.
+
+A path argument never falls back to the library (the path is read from disk as
+given), and an explicit `-s global`, `-s project`, or `-s both` searches provider
+installations only, never reading the library lock — so it also works when that
+lock is unreadable or corrupt:
+
+```bash
+asm inspect my-skill -s both
+```
+
 ### Test install flow
 
 ```bash

@@ -766,7 +766,25 @@
             {
               "code": "<skill-name>"
             },
-            " argument is the directory name."
+            " argument is the exact directory name. Without ",
+            {
+              "code": "--scope"
+            },
+            ", inspect falls back to library-only skills when no provider installation matches."
+          ]
+        },
+        {
+          "type": "p",
+          "content": [
+            "Text output includes a Library section with the library path whenever a library copy exists, including activated skills. Library-only skills show an empty ",
+            {
+              "code": "Installed in:"
+            },
+            " and ",
+            {
+              "code": "Installations (0)"
+            },
+            ". JSON keeps the existing installed-skill output, or returns the library skill when no installation matches."
           ]
         },
         {
@@ -776,7 +794,7 @@
             {
               "flag": "-s, --scope <s>",
               "desc": [
-                "Filter: ",
+                "Search provider installations only: ",
                 {
                   "code": "global"
                 },
@@ -787,12 +805,13 @@
                 ", or ",
                 {
                   "code": "both"
-                }
+                },
+                ". Omits the Library section."
               ]
             },
             {
               "flag": "--json",
-              "desc": "Output as JSON object"
+              "desc": "Output as JSON (one object, or an array for multiple matches)"
             }
           ]
         },
