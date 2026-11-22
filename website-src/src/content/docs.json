@@ -117,7 +117,11 @@
             },
             {
               "cmd": "asm tag add|remove",
-              "desc": "Edit local tags for an installed skill (does not rewrite SKILL.md)"
+              "desc": "Edit local tags for an installed or library skill (does not rewrite SKILL.md)"
+            },
+            {
+              "cmd": "asm tag list",
+              "desc": "Show the tag vocabulary split into activated, library-only, and missing"
             },
             {
               "cmd": "asm inspect <skill-name>",
@@ -592,13 +596,13 @@
             {
               "code": "asm tag"
             },
-            " — Edit local tags"
+            " — Edit local tags, or list the tag inventory"
           ]
         },
         {
           "type": "p",
           "content": [
-            "Add or remove tags on installed skills without rewriting ",
+            "Add or remove tags on installed or library skills without rewriting ",
             {
               "code": "SKILL.md"
             },
@@ -610,7 +614,72 @@
             {
               "code": "Removed tags from <skill>: <removed> — now: <remaining>"
             },
-            ", so the result reads as what changed."
+            ", so the result reads as what changed. With no ",
+            {
+              "code": "--scope"
+            },
+            "/",
+            {
+              "code": "--tool"
+            },
+            " filter, skills that live only in the local library are matched too, so a tag can be applied before the skill is activated."
+          ]
+        },
+        {
+          "type": "p",
+          "content": [
+            {
+              "code": "tag list"
+            },
+            " counts tagged skill directories (deduplicated by canonical path) and splits them into ",
+            {
+              "code": "ACTIVATED"
+            },
+            " (visible to ",
+            {
+              "code": "asm list"
+            },
+            ", disabled included), ",
+            {
+              "code": "LIBRARY_ONLY"
+            },
+            " (in the library, not activated), and ",
+            {
+              "code": "MISSING"
+            },
+            " (",
+            {
+              "code": "skill-tags.json"
+            },
+            " records whose skill directory no longer exists). ",
+            {
+              "code": "ALL"
+            },
+            " is ",
+            {
+              "code": "ACTIVATED + LIBRARY_ONLY"
+            },
+            "; missing records are reported separately and never folded into ",
+            {
+              "code": "ALL"
+            },
+            ". Passing ",
+            {
+              "code": "--activated"
+            },
+            " — or any ",
+            {
+              "code": "-s"
+            },
+            "/",
+            {
+              "code": "-p"
+            },
+            " filter — narrows the report to ",
+            {
+              "code": "ACTIVATED"
+            },
+            "."
           ]
         },
         {
@@ -639,8 +708,25 @@
               "desc": "Limit matches to one tool/provider"
             },
             {
+              "flag": "--activated",
+              "desc": [
+                {
+                  "code": "tag list"
+                },
+                ": count activated skills only (implied by ",
+                {
+                  "code": "-s"
+                },
+                "/",
+                {
+                  "code": "-p"
+                },
+                ")"
+              ]
+            },
+            {
               "flag": "--json",
-              "desc": "Output updated skills as JSON"
+              "desc": "Output updated skills, or the tag inventory, as JSON"
             },
             {
               "flag": "--machine",
@@ -650,7 +736,7 @@
         },
         {
           "type": "code",
-          "text": "asm tag add code-review testing cli\nasm tag add code-review testing,automation\nasm tag remove code-review automation\nasm list --tag cli --tag testing"
+          "text": "asm tag add code-review testing cli\nasm tag add code-review testing,automation\nasm tag remove code-review automation\nasm list --tag cli --tag testing\nasm tag list                  # tag vocabulary by class\nasm tag list --activated      # only skills asm list can see\nasm tag list --json           # same payload as --machine"
         },
         {
           "type": "h3",
@@ -1089,7 +1175,7 @@
             },
             {
               "cmd": "asm library list",
-              "desc": "List skills installed in the local library"
+              "desc": "List skills installed in the local library (--tag filters by effective tags)"
             },
             {
               "cmd": "asm library update <skill>",
@@ -1163,6 +1249,10 @@
               "desc": "(activate) Replace an existing target"
             },
             {
+              "flag": "--tag <tag[,tag]>",
+              "desc": "(list) Require every tag; repeatable, comma-separated. AND over effective tags (frontmatter + local overlay)"
+            },
+            {
               "flag": "--json",
               "desc": "Output as JSON object"
             }
@@ -1170,7 +1260,7 @@
         },
         {
           "type": "code",
-          "text": "asm install github:user/my-skill --library -y\nasm library list\nasm activate brainstorming -p claude -s global\nasm deactivate brainstorming -p claude -s global\nasm library update --all --json"
+          "text": "asm install github:user/my-skill --library -y\nasm library list\nasm library list --tag docs\nasm activate brainstorming -p claude -s global\nasm deactivate brainstorming -p claude -s global\nasm library update --all --json"
         }
       ]
     },
