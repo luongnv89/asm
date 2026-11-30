@@ -26,7 +26,9 @@ version differs from `package.json`'s, naming both (#883).
 `npm publish --ignore-scripts=false` runs `prepublishOnly` (the build) as well.
 
 `npm pack` does not read `publishConfig`; run the same check with
-`npm pack --ignore-scripts=false`, as CI's build job does.
+`npm pack --ignore-scripts=false`, as CI's build job does. Publish from the
+repo directory, never from a tarball: `npm publish <file>.tgz` runs no
+scripts, so a tarball made by a plain `npm pack` ships unverified.
 
 ### 3. Install globally
 
