@@ -27,6 +27,91 @@ function issue(n) {
 
 const ENTRIES = [
   {
+    version: "2.26.0",
+    date: "2026-11-30",
+    sections: [
+      {
+        tag: "added",
+        items: [
+          <>
+            <code>asm audit security</code> now flags the MCP servers and hooks
+            a skill ships, and more hidden ways to run code: indirect{" "}
+            <code>eval</code>, code passed to timers as a string,{" "}
+            <code>curl … | sh</code>, and invisible Unicode that reorders text.
+            More skills get a warning, and <code>asm update</code> and{" "}
+            <code>asm publish</code> hold the riskiest ones.
+          </>,
+          <>
+            <code>asm inspect ./folder</code> reads a skill folder that is not
+            installed, and <code>asm outdated</code> shows skill versions and no
+            longer reports a skill as outdated when only other parts of its
+            repository changed.
+          </>,
+          <>
+            <code>asm doctor</code> warns when git is older than 2.28, and{" "}
+            <code>asm index ingest</code> gains <code>--exclude</code>.
+          </>,
+          <>
+            Two new catalog sources: 32 marketing skills from
+            boringmarketer/boring-marketing-skills, and the <code>ui-sdk</code>{" "}
+            skill from vercel-labs/ui.
+          </>,
+        ],
+      },
+      {
+        tag: "changed",
+        items: [
+          <>
+            v2.25.0 was never published to npm, so on npm this is the first
+            update since 2.24.0 and also brings everything in 2.25.0 below. It
+            also includes {pr(752)}, which the npm 2.24.0 package missed because
+            it was packed from an old build; {pr(916)} now stops a package being
+            packed or published from a build of another version.
+          </>,
+          <>The skill catalog now lists 7,298 skills from 88 repositories.</>,
+          <>
+            <code>asm update</code> now exits with an error when a skill&apos;s
+            source cannot be reached, in every output mode, including{" "}
+            <code>--json</code> and <code>--machine</code>, and keeps a skill
+            whose <code>SKILL.md</code> is gone upstream instead of replacing
+            it.
+          </>,
+          <>
+            Skill scores no longer drop when a script linter such as{" "}
+            <code>shellcheck</code> is not installed: that check is skipped.
+          </>,
+        ],
+      },
+      {
+        tag: "fixed",
+        items: [
+          <>
+            A repository asm downloads can no longer run its own git hooks or
+            programs on your machine: asm turns off git hooks in every clone,
+            whatever your <code>core.hooksPath</code>, and starts git, gh, npm
+            and linters only from absolute <code>PATH</code> entries.
+          </>,
+          <>
+            A skill whose <code>SKILL.md</code> links to a file outside its
+            folder is refused at install and never read, and{" "}
+            <code>asm eval</code> no longer reads files a skill links to outside
+            its folder.
+          </>,
+          <>
+            Hidden control characters and text-reordering Unicode in skill names
+            and descriptions are shown as <code>?</code> instead of changing
+            what your terminal displays.
+          </>,
+          <>
+            Disabling a skill in one project no longer affects the same skill in
+            another project, internal links inside a skill keep working after
+            install and update, and every predefined bundle installs again.
+          </>,
+        ],
+      },
+    ],
+  },
+  {
     version: "2.25.0",
     date: "2026-11-06",
     sections: [

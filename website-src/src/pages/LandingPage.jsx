@@ -171,50 +171,50 @@ function FeaturedSkills({ skills }) {
   );
 }
 
-/* ─── What's New (v2.25.0) ─────────────────────────────────────────── */
+/* ─── What's New (v2.26.0) ─────────────────────────────────────────── */
 
 function WhatsNew() {
   const highlights = [
     {
       tag: "New",
-      head: "Audit a skill folder before you install",
-      body: "Point asm audit security at a local skill, or a folder of skills, to check each one in place. Nothing is installed or run.",
+      head: "Audit flags MCP servers and hooks",
+      body: "asm audit security lists the MCP servers and hooks a skill ships, and flags unpinned downloads, passed credentials, curl | sh and indirect eval.",
     },
     {
       tag: "New",
-      head: "Quality gates for CI",
-      body: "asm eval ./skills --min-score 86 --min-category 8 marks each skill PASS or FAIL and exits with an error when any skill falls short.",
+      head: "Inspect a folder, see versions",
+      body: "asm inspect ./folder reads a skill that is not installed, and asm outdated shows skill versions and ignores changes outside the skill's folder.",
     },
     {
       tag: "Growing",
-      head: "7,200+ skills from 86 repos",
-      body: "The catalog now lists 7,267 skills, with the latest updates from every indexed source.",
+      head: "7,298 skills from 88 repos",
+      body: "Two new sources: 32 marketing skills from boring-marketing-skills, and ui-sdk from vercel-labs/ui.",
     },
     {
       tag: "Fixed",
-      head: "Scans stay inside the skill folder",
-      body: "Security scans no longer follow a link out of a skill's folder, so a skill can no longer use one to make them read files such as ~/.env. A skill with such a link gets a warning: asm update needs --yes (implied by --machine) and asm publish needs --force.",
+      head: "Cloned repos can't run their code",
+      body: "asm turns off git hooks in every repository it clones and starts git, npm and linters only from absolute PATH entries. A skill whose SKILL.md links outside its folder is refused at install.",
     },
   ];
   return (
     <Reveal
       as="section"
       className="flex flex-col gap-8"
-      aria-label="What's new in v2.25.0"
+      aria-label="What's new in v2.26.0"
     >
       <header className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
         <div className="flex flex-col gap-3 max-w-[680px]">
           <span className="lp-kicker">
             <span className="dot" aria-hidden="true" />
-            what&apos;s new · v2.25.0
+            what&apos;s new · v2.26.0
           </span>
           <h2 className="lp-section-title">
-            Audit before you install. Quality gates for CI.
+            Audit MCP servers and hooks. Safer clones.
           </h2>
           <p className="lp-lede">
-            v2.25.0 audits a local skill folder before you install it, adds pass
-            or fail quality gates to asm eval, keeps every security scan inside
-            the skill folder, and grows the catalog to 7,267 skills.
+            v2.26.0 flags the MCP servers and hooks a skill ships, stops cloned
+            repositories running their own code, refuses skills that link
+            outside their folder, and grows the catalog to 7,298 skills.
           </p>
         </div>
         <Link
