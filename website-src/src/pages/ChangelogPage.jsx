@@ -86,11 +86,13 @@ const ENTRIES = [
         tag: "fixed",
         items: [
           <>
-            asm turns off git hooks in the repositories it clones, whatever your{" "}
-            <code>core.hooksPath</code> (on git 2.54.x a hook from your own
-            config with a relative command can still run there; git 2.55+ closes
-            it), and, on every platform but Windows, starts git, gh, npm and
-            linters only from absolute <code>PATH</code> entries.
+            Hooks a cloned repository ships no longer run, whatever your{" "}
+            <code>core.hooksPath</code>, and, on every platform but Windows, asm
+            starts git, gh, npm and linters only from absolute <code>PATH</code>{" "}
+            entries. A hook defined in your own git config can still run in a
+            clone in two cases: on git 2.54.x, or on any git version when it is
+            named after a git event (see{" "}
+            <code>docs/security/symlink-rule.md</code>).
           </>,
           <>
             A skill whose <code>SKILL.md</code> links to a file outside its
