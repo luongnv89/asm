@@ -2,7 +2,7 @@
   "repoUrl": "https://github.com/luongnv89/asm.git",
   "owner": "luongnv89",
   "repo": "asm",
-  "updatedAt": "2026-11-16T20:01:06.383Z",
+  "updatedAt": "2026-11-30T09:54:25.298Z",
   "skillCount": 8,
   "skills": [
     {
@@ -86,7 +86,7 @@
             "max": 10
           }
         ],
-        "evaluatedAt": "2026-11-16T20:00:47.829Z",
+        "evaluatedAt": "2026-11-30T09:54:20.972Z",
         "evaluatedVersion": "1.5.1"
       },
       "evalSummaries": {
@@ -159,7 +159,7 @@
               "max": 10
             }
           ],
-          "evaluatedAt": "2026-11-16T20:00:47.893Z",
+          "evaluatedAt": "2026-11-30T09:54:20.990Z",
           "evaluatedVersion": "1.5.1"
         },
         "skill-best-practice": {
@@ -177,7 +177,7 @@
               "max": 15
             }
           ],
-          "evaluatedAt": "2026-11-16T20:00:47.893Z",
+          "evaluatedAt": "2026-11-30T09:54:20.990Z",
           "evaluatedVersion": "1.5.1"
         }
       }
@@ -263,7 +263,7 @@
             "max": 10
           }
         ],
-        "evaluatedAt": "2026-11-16T20:00:48.235Z",
+        "evaluatedAt": "2026-11-30T09:54:21.101Z",
         "evaluatedVersion": "1.4.2"
       },
       "evalSummaries": {
@@ -336,7 +336,7 @@
               "max": 10
             }
           ],
-          "evaluatedAt": "2026-11-16T20:00:48.263Z",
+          "evaluatedAt": "2026-11-30T09:54:21.102Z",
           "evaluatedVersion": "1.4.2"
         },
         "skill-best-practice": {
@@ -354,7 +354,7 @@
               "max": 15
             }
           ],
-          "evaluatedAt": "2026-11-16T20:00:48.263Z",
+          "evaluatedAt": "2026-11-30T09:54:21.102Z",
           "evaluatedVersion": "1.4.2"
         }
       }
@@ -440,7 +440,7 @@
             "max": 10
           }
         ],
-        "evaluatedAt": "2026-11-16T20:00:48.380Z",
+        "evaluatedAt": "2026-11-30T09:54:21.741Z",
         "evaluatedVersion": "1.0.2"
       },
       "evalSummaries": {
@@ -513,7 +513,7 @@
               "max": 10
             }
           ],
-          "evaluatedAt": "2026-11-16T20:00:48.397Z",
+          "evaluatedAt": "2026-11-30T09:54:21.741Z",
           "evaluatedVersion": "1.0.2"
         },
         "skill-best-practice": {
@@ -531,7 +531,7 @@
               "max": 15
             }
           ],
-          "evaluatedAt": "2026-11-16T20:00:48.397Z",
+          "evaluatedAt": "2026-11-30T09:54:21.741Z",
           "evaluatedVersion": "1.0.2"
         }
       }
@@ -617,7 +617,7 @@
             "max": 10
           }
         ],
-        "evaluatedAt": "2026-11-16T20:00:57.874Z",
+        "evaluatedAt": "2026-11-30T09:54:24.221Z",
         "evaluatedVersion": "2.2.2"
       },
       "evalSummaries": {
@@ -690,7 +690,7 @@
               "max": 10
             }
           ],
-          "evaluatedAt": "2026-11-16T20:00:57.878Z",
+          "evaluatedAt": "2026-11-30T09:54:24.221Z",
           "evaluatedVersion": "2.2.2"
         },
         "skill-best-practice": {
@@ -708,7 +708,7 @@
               "max": 15
             }
           ],
-          "evaluatedAt": "2026-11-16T20:00:57.878Z",
+          "evaluatedAt": "2026-11-30T09:54:24.222Z",
           "evaluatedVersion": "2.2.2"
         }
       }
@@ -716,7 +716,7 @@
     {
       "name": "skill-index-updater",
       "description": "Add GitHub skill repos to the ASM index: clone, audit, eval, regenerate index, rebuild catalog, open PR. Use when given GitHub URLs to onboard. Don't use for refreshing indexed repos (refresh-index), improving skills (skill-creator), or install.",
-      "version": "2.4.1",
+      "version": "2.4.2",
       "license": "MIT",
       "creator": "luongnv89",
       "compatibility": "Claude Code",
@@ -737,7 +737,7 @@
       "installUrl": "github:luongnv89/asm:skills/skill-index-updater",
       "relPath": "skills/skill-index-updater",
       "verified": true,
-      "tokenCount": 6055,
+      "tokenCount": 6122,
       "evalSummary": {
         "overallScore": 98,
         "grade": "A",
@@ -803,8 +803,8 @@
             "max": 10
           }
         ],
-        "evaluatedAt": "2026-11-16T20:00:48.231Z",
-        "evaluatedVersion": "2.4.1"
+        "evaluatedAt": "2026-11-30T09:54:21.285Z",
+        "evaluatedVersion": "2.4.2"
       },
       "evalSummaries": {
         "quality": {
@@ -876,8 +876,8 @@
               "max": 10
             }
           ],
-          "evaluatedAt": "2026-11-16T20:00:48.238Z",
-          "evaluatedVersion": "2.4.1"
+          "evaluatedAt": "2026-11-30T09:54:21.305Z",
+          "evaluatedVersion": "2.4.2"
         },
         "skill-best-practice": {
           "providerId": "skill-best-practice",
@@ -894,8 +894,8 @@
               "max": 15
             }
           ],
-          "evaluatedAt": "2026-11-16T20:00:48.238Z",
-          "evaluatedVersion": "2.4.1"
+          "evaluatedAt": "2026-11-30T09:54:21.314Z",
+          "evaluatedVersion": "2.4.2"
         }
       }
     },
@@ -980,7 +980,7 @@
             "max": 10
           }
         ],
-        "evaluatedAt": "2026-11-16T20:00:47.911Z",
+        "evaluatedAt": "2026-11-30T09:54:20.986Z",
         "evaluatedVersion": "1.4.1"
       },
       "evalSummaries": {
@@ -1053,7 +1053,7 @@
               "max": 10
             }
           ],
-          "evaluatedAt": "2026-11-16T20:00:47.921Z",
+          "evaluatedAt": "2026-11-30T09:54:20.995Z",
           "evaluatedVersion": "1.4.1"
         },
         "skill-best-practice": {
@@ -1071,7 +1071,7 @@
               "max": 16
             }
           ],
-          "evaluatedAt": "2026-11-16T20:00:47.922Z",
+          "evaluatedAt": "2026-11-30T09:54:20.996Z",
           "evaluatedVersion": "1.4.1"
         }
       }
@@ -1157,7 +1157,7 @@
             "max": 10
           }
         ],
-        "evaluatedAt": "2026-11-16T20:00:50.841Z",
+        "evaluatedAt": "2026-11-30T09:54:22.975Z",
         "evaluatedVersion": "1.1.1"
       },
       "evalSummaries": {
@@ -1230,7 +1230,7 @@
               "max": 10
             }
           ],
-          "evaluatedAt": "2026-11-16T20:00:50.843Z",
+          "evaluatedAt": "2026-11-30T09:54:22.976Z",
           "evaluatedVersion": "1.1.1"
         },
         "skill-best-practice": {
@@ -1248,7 +1248,7 @@
               "max": 16
             }
           ],
-          "evaluatedAt": "2026-11-16T20:00:50.847Z",
+          "evaluatedAt": "2026-11-30T09:54:22.976Z",
           "evaluatedVersion": "1.1.1"
         }
       }
@@ -1334,7 +1334,7 @@
             "max": 10
           }
         ],
-        "evaluatedAt": "2026-11-16T20:00:47.645Z",
+        "evaluatedAt": "2026-11-30T09:54:20.851Z",
         "evaluatedVersion": "1.2.1"
       },
       "evalSummaries": {
@@ -1407,7 +1407,7 @@
               "max": 10
             }
           ],
-          "evaluatedAt": "2026-11-16T20:00:47.678Z",
+          "evaluatedAt": "2026-11-30T09:54:20.858Z",
           "evaluatedVersion": "1.2.1"
         },
         "skill-best-practice": {
@@ -1425,7 +1425,7 @@
               "max": 16
             }
           ],
-          "evaluatedAt": "2026-11-16T20:00:47.698Z",
+          "evaluatedAt": "2026-11-30T09:54:20.860Z",
           "evaluatedVersion": "1.2.1"
         }
       }
@@ -1437,7 +1437,7 @@
       "name": "luongnv89-asm-data-ai",
       "description": "Data, analytics, AI, model, prompt, agent, and automation skills. Derived from luongnv89/asm.",
       "author": "ASM (luongnv89/asm)",
-      "createdAt": "2026-11-16T20:01:06.383Z",
+      "createdAt": "2026-11-30T09:54:25.298Z",
       "tags": [
         "repo-derived",
         "inferred",
@@ -1479,7 +1479,7 @@
       "name": "luongnv89-asm-engineering",
       "description": "Coding, debugging, testing, architecture, review, and software engineering skills. Derived from luongnv89/asm.",
       "author": "ASM (luongnv89/asm)",
-      "createdAt": "2026-11-16T20:01:06.383Z",
+      "createdAt": "2026-11-30T09:54:25.298Z",
       "tags": [
         "repo-derived",
         "inferred",
@@ -1500,7 +1500,7 @@
           "name": "skill-index-updater",
           "installUrl": "github:luongnv89/asm:skills/skill-index-updater",
           "description": "Add GitHub skill repos to the ASM index: clone, audit, eval, regenerate index, rebuild catalog, open PR. Use when given GitHub URLs to onboard. Don't use for refreshing indexed repos (refresh-index), improving skills (skill-creator), or install.",
-          "version": "2.4.1"
+          "version": "2.4.2"
         },
         {
           "name": "skill-shortener",
@@ -1521,7 +1521,7 @@
       "name": "luongnv89-asm-research",
       "description": "Research, academic, literature-review, citation, paper, and analysis skills. Derived from luongnv89/asm.",
       "author": "ASM (luongnv89/asm)",
-      "createdAt": "2026-11-16T20:01:06.383Z",
+      "createdAt": "2026-11-30T09:54:25.298Z",
       "tags": [
         "repo-derived",
         "inferred",
@@ -1557,7 +1557,7 @@
       "name": "luongnv89-asm-writing",
       "description": "Writing, editing, documentation, publishing, and content-production skills. Derived from luongnv89/asm.",
       "author": "ASM (luongnv89/asm)",
-      "createdAt": "2026-11-16T20:01:06.383Z",
+      "createdAt": "2026-11-30T09:54:25.298Z",
       "tags": [
         "repo-derived",
         "inferred",
