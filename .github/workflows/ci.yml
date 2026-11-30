@@ -138,7 +138,9 @@ jobs:
         run: node --check dist/agent-skill-manager.js
 
       - name: Create npm tarball
-        run: npm pack
+        # --ignore-scripts=false: the repo .npmrc sets ignore-scripts=true,
+        # which would skip the prepack guard that fails on a stale dist/ (#883).
+        run: npm pack --ignore-scripts=false
 
       - name: Upload dist artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

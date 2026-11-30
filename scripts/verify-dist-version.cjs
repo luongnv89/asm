@@ -1,0 +1,131 @@
+/**
+ * prepack guard (#883): refuse to pack or publish a dist/ whose built CLI
+ * reports a version other than package.json's.
+ *
+ * agent-skill-manager 2.24.0 shipped a dist/ built before the version bump, so
+ * `asm --version` printed v2.23.0. npm runs `prepack` for both `npm pack` and
+ * `npm publish` (after `prepublishOnly`'s build), before any tarball is
+ * written, so a stale dist/ now stops the pack with both versions named.
+ *
+ * The check runs the built CLI's own `--version` (no network, HOME and
+ * ASM_CONFIG_DIR pointed at a throwaway dir) rather than grepping the minified
+ * bundle, so it verifies exactly what users will see.
+ */
+const { dirname, join, resolve } = require("node:path");
+const { existsSync, mkdtempSync, readFileSync, rmSync } = require("node:fs");
+const { tmpdir } = require("node:os");
+const { spawnSync } = require("node:child_process");
+
+const ENTRY = "dist/agent-skill-manager.js";
+const CLI_TIMEOUT_MS = 30_000;
+
+/** Parse `asm v<version> (<commit>)` from the CLI's `--version` output. */
+function parseVersionOutput(stdout) {
+  const m = /^asm v(\S+) \(([^)\s]*)\)\s*$/m.exec(stdout);
+  return m ? { version: m[1], commit: m[2] } : null;
+}
+
+/** Run the built CLI's `--version` in a sandbox; return its parsed output. */
+function readBuiltVersion(root) {
+  const entry = join(root, ENTRY);
+  if (!existsSync(entry)) {
+    return { error: `${ENTRY} is missing` };
+  }
+  const sandbox = mkdtempSync(join(tmpdir(), "asm-prepack-"));
+  try {
+    const res = spawnSync(process.execPath, [entry, "--version"], {
+      cwd: sandbox,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: CLI_TIMEOUT_MS,
+      env: {
+        ...process.env,
+        HOME: sandbox,
+        USERPROFILE: sandbox,
+        ASM_CONFIG_DIR: join(sandbox, "config"),
+      },
+    });
+    if (res.error || res.status !== 0) {
+      const why = res.error
+        ? res.error.message
+        : `exit ${res.status}${res.signal ? `, ${res.signal}` : ""}`;
+      const detail = (res.stderr || "").trim().split("\n")[0];
+      return {
+        error: `\`node ${ENTRY} --version\` failed (${why})${detail ? `: ${detail}` : ""}`,
+      };
+    }
+    const parsed = parseVersionOutput(res.stdout || "");
+    if (!parsed) {
+      const first = (res.stdout || "").trim().split("\n")[0];
+      return {
+        error: `\`node ${ENTRY} --version\` printed no "asm v<version> (<commit>)" line (got: ${JSON.stringify(first)})`,
+      };
+    }
+    return parsed;
+  } finally {
+    rmSync(sandbox, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Compare the built CLI's version with package.json's. Returns
+ * `{ ok, expected, actual?, commit?, message }`.
+ */
+function verifyDistVersion(root) {
+  const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+  const expected = pkg.version;
+  const built = readBuiltVersion(root);
+  if (built.error) {
+    return {
+      ok: false,
+      expected,
+      message: `prepack: cannot verify dist/ against package.json ${expected}: ${built.error}. Run "npm run build", then pack or publish again.`,
+    };
+  }
+  if (built.version !== expected) {
+    return {
+      ok: false,
+      expected,
+      actual: built.version,
+      commit: built.commit,
+      message: `prepack: stale dist/ — the built CLI reports v${built.version} (${built.commit}) but package.json is ${expected}. Run "npm run build", then pack or publish again.`,
+    };
+  }
+  return {
+    ok: true,
+    expected,
+    actual: built.version,
+    commit: built.commit,
+    message: `prepack: dist/ reports v${built.version} (${built.commit}), matching package.json`,
+  };
+}
+
+/**
+ * The package root: npm sets npm_package_json for lifecycle scripts; a direct
+ * `node scripts/verify-dist-version.cjs` falls back to this file's repo root.
+ */
+function packageRoot(env = process.env) {
+  return env.npm_package_json
+    ? dirname(env.npm_package_json)
+    : resolve(__dirname, "..");
+}
+
+/** CLI entry. Writes to stderr only, so `npm pack --json` stdout stays JSON. */
+function main(root = packageRoot()) {
+  const result = verifyDistVersion(root);
+  process.stderr.write(result.message + "\n");
+  return result.ok ? 0 : 1;
+}
+
+module.exports = {
+  ENTRY,
+  parseVersionOutput,
+  readBuiltVersion,
+  verifyDistVersion,
+  packageRoot,
+  main,
+};
+
+if (require.main === module) {
+  process.exit(main());
+}

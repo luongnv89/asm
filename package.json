@@ -28,7 +28,11 @@
     "lint": "eslint src/",
     "lint:site": "eslint --config website-src/eslint.config.js 'website-src/src/**/*.{js,jsx}'",
     "prepublishOnly": "npm run build",
+    "prepack": "node scripts/verify-dist-version.cjs",
     "postinstall": "node scripts/postinstall.cjs"
+  },
+  "publishConfig": {
+    "ignore-scripts": false
   },
   "files": [
     "dist/",

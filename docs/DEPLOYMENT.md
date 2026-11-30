@@ -6,19 +6,27 @@ agent-skill-manager is distributed as a global CLI package.
 
 ### 1. Bump the version
 
-Update the version in both files:
-
-- `package.json` → `"version"`
-- `src/utils/version.ts` → `VERSION_STRING` constant
+Update `"version"` in `package.json`. `npm run build` injects it (and the git
+short SHA) into `dist/`, which `asm --version` prints.
 
 ### 2. Build and publish
 
 ```bash
+npm run build
 npm publish
 ```
 
-`prepublishOnly` runs `npm run build` automatically, so the published tarball
-always ships a fresh `dist/`.
+Run the build yourself: the repo `.npmrc` sets `ignore-scripts=true` (a
+supply-chain control for dependency installs), so a plain `npm publish` skips
+the `prepublishOnly` build. `package.json` `publishConfig` sets
+`ignore-scripts: false` for the pack step of `npm publish` only, so `prepack`
+still runs `scripts/verify-dist-version.cjs`: it runs the built CLI's
+`--version` and fails the publish, before any tarball is written, when that
+version differs from `package.json`'s, naming both (#883).
+`npm publish --ignore-scripts=false` runs `prepublishOnly` (the build) as well.
+
+`npm pack` does not read `publishConfig`; run the same check with
+`npm pack --ignore-scripts=false`, as CI's build job does.
 
 ### 3. Install globally
 

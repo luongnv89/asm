@@ -6,13 +6,19 @@ import { absolutePathEnv } from "./spawn";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
-let _version: string = (process.env.__ASM_VERSION__ as string) || "0.0.0";
-try {
-  const raw = readFileSync(resolve(__dirname, "../../package.json"), "utf-8");
-  const pkg = JSON.parse(raw);
-  _version = pkg.version;
-} catch {
-  // Bundled mode — use build-time injected version
+// A build injects its own version (scripts/build.ts). Only source runs read
+// package.json: from dist/, "../../package.json" leaves the package, so a
+// bundled CLI could report a foreign package's version (#883).
+const injectedVersion = process.env.__ASM_VERSION__;
+let _version: string = injectedVersion || "0.0.0";
+if (!injectedVersion) {
+  try {
+    const raw = readFileSync(resolve(__dirname, "../../package.json"), "utf-8");
+    const pkg = JSON.parse(raw);
+    _version = pkg.version;
+  } catch {
+    // No package.json two levels up — keep the fallback
+  }
 }
 
 let _commit: string | undefined;
