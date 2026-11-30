@@ -16,7 +16,9 @@
  *   with `FAKE_ASM_VERSION_OUT`, `export` with the file `FAKE_REMOTE_EXPORT`
  *   (or "Unknown option: --digest" when `FAKE_ASM_OLD` is set), and
  *   `install` with success, recording the files of a local source folder,
- *   or with `FAKE_ASM_INSTALL_STDERR` and exit 1 when that is set.
+ *   or with `FAKE_ASM_INSTALL_STDERR` and exit 1 when that is set, or (as
+ *   the real asm does when the one skill fails) with a failure line on
+ *   stderr, `[]` on stdout and exit 0 when `FAKE_ASM_INSTALL_EMPTY` is set.
  *   `remoteAsm: { script }` writes a custom `asm` instead.
  */
 
@@ -67,6 +69,11 @@ case "$1" in
     if [ -n "$FAKE_ASM_INSTALL_STDERR" ]; then
       printf '%s\\n' "$FAKE_ASM_INSTALL_STDERR" >&2
       exit 1
+    fi
+    if [ -n "$FAKE_ASM_INSTALL_EMPTY" ]; then
+      printf '  ✗ %s: copy failed\\n' "$8" >&2
+      printf '[]\\n'
+      exit 0
     fi
     printf '{"success":true,"name":"x","path":"/remote/x"}\\n'
     exit 0 ;;

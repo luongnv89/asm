@@ -11,7 +11,10 @@
  *   writes no SSH file and handles no credential.
  * - The host is checked by {@link validateHost} and passed after `--`.
  * - Every word of a remote command line goes through `shellQuote`
- *   (`utils/shell-quote.ts`); file contents go on stdin as a tar stream.
+ *   (`utils/shell-quote.ts`), so the login shell (sh, bash, zsh, fish or
+ *   csh) only ever sees plain single-quoted words; anything that needs shell
+ *   syntax runs as a fixed `sh -c` script, values passed as its arguments.
+ *   File contents go on stdin as a tar stream.
  * - Remote output is data: JSON is validated before use and every string
  *   is stripped of control bytes when printed (callers, #833/#881).
  */
@@ -503,9 +506,13 @@ export class SshRemote {
 
   /** A fresh private temp folder on the remote (`mktemp -d`, mode 0700). */
   async makeTempDir(): Promise<string> {
-    // A fixed line: no value from asm or the user is in it.
+    // A fixed POSIX sh script: no value from asm or the user is in it.
     const res = await this.exec(
-      'umask 077 && mktemp -d "${TMPDIR:-/tmp}/asm-sync.XXXXXXXX"',
+      shellCommand([
+        "sh",
+        "-c",
+        'umask 077 && mktemp -d "${TMPDIR:-/tmp}/asm-sync.XXXXXXXX"',
+      ]),
       20,
     );
     const dir = res.stdout.trim().split("\n").pop() ?? "";
@@ -524,8 +531,15 @@ export class SshRemote {
 
   /** Unpack `archive` into the new folder `dir` on the remote. */
   async upload(dir: string, archive: Uint8Array): Promise<void> {
+    // `dir` is the script's $1, never part of the script text.
     const res = await this.exec(
-      `${shellCommand(["mkdir", "--", dir])} && ${shellCommand(["tar", "-xf", "-", "-C", dir])}`,
+      shellCommand([
+        "sh",
+        "-c",
+        'mkdir -- "$1" && tar -xf - -C "$1"',
+        "sh",
+        dir,
+      ]),
       120,
       archive,
     );
@@ -549,7 +563,10 @@ export class SshRemote {
   /**
    * `asm install <source> -p <provider> -s global --name <dirName> -y --json`
    * on the remote, so its security audit runs and its lockfile records the
-   * source. Resolves to null on success, else the failure reason.
+   * source. Resolves to null on success, else the failure reason. Success
+   * needs exit 0 and a report of an installed skill: a non-empty array, or
+   * an object whose `success` is not false. asm exits 0 with `[]` when the
+   * one skill failed, so an empty array (or no JSON) is a failure.
    */
   async install(
     source: string,
@@ -576,18 +593,24 @@ export class SshRemote {
     try {
       parsed = JSON.parse(res.stdout);
     } catch {
-      // Not JSON: decide on the exit code alone.
+      // Not JSON: no report of an installed skill.
     }
     const reported =
       parsed && typeof parsed === "object" && !Array.isArray(parsed)
         ? (parsed as { success?: unknown; error?: unknown })
         : null;
-    if (res.exitCode === 0 && reported?.success !== false) return null;
+    const installed = Array.isArray(parsed)
+      ? parsed.length > 0
+      : reported !== null && reported.success !== false;
+    if (res.exitCode === 0 && installed) return null;
     if (reported && typeof reported.error === "string" && reported.error) {
       return reported.error;
     }
     return (
-      tailText(res.stderr, 1) || `remote asm install exited ${res.exitCode}`
+      tailText(res.stderr, 1).trim() ||
+      (res.exitCode !== 0
+        ? `remote asm install exited ${res.exitCode}`
+        : "remote asm install reported no installed skill")
     );
   }
 }
@@ -659,6 +682,9 @@ export async function pushSkills(
       // A skill already on the remote is replaced: the user picked it.
       const force = entry.remote !== null;
       try {
+        // Refuse a name the remote shell cannot take (a backslash, a control
+        // character) before anything runs for this skill.
+        shellCommand([skill.provider, skill.dirName]);
         let target: string;
         if (plan.method === "github") {
           target = plan.source;

@@ -457,6 +457,16 @@ describe.skipIf(!onPosix)("asm sync: selection without a terminal", () => {
     expect(r.stdout).toContain("0 installed, 0 skipped, 2 failed on devbox");
     expect(await readdir(dbl.remoteTmp)).toEqual([]);
   });
+
+  test("a remote install that exits 0 with [] (the skill failed) is a failure", async () => {
+    await writeSkill("alpha", {});
+    const r = await run(["devbox", "--all", "-y"], {
+      FAKE_ASM_INSTALL_EMPTY: "1",
+    });
+    expect(r.exitCode).toBe(1);
+    expect(r.stderr).toMatch(/✗ alpha\s+failed: ✗ alpha: copy failed/);
+    expect(r.stdout).toContain("0 installed, 0 skipped, 1 failed on devbox");
+  });
 });
 
 describe.skipIf(!onPosix)(
@@ -510,6 +520,34 @@ describe.skipIf(!onPosix)(
       expect(bad.reason).toContain("control characters");
       const good = out.results.find((x: { name: string }) => x.name === "good");
       expect(good.status).toBe("installed");
+      expect(await pwned()).toEqual([]);
+    });
+
+    test("a folder name with a backslash is refused for that skill, nothing runs for it", async () => {
+      // fish would read \' inside single quotes as an escaped quote.
+      const badDir = "bad\\';touch PWNED-bs;#";
+      await writeSkill(badDir, { name: "bad-bs" });
+      await writeSkill("good", {});
+      const r = await run(["devbox", "--all", "-y", "--json"]);
+      expect(r.exitCode).toBe(1);
+      const out = JSON.parse(r.stdout);
+      const bad = out.results.find(
+        (x: { name: string }) => x.name === "bad-bs",
+      );
+      expect(bad.status).toBe("failed");
+      expect(bad.reason).toMatch(/refusing .*backslash/);
+      const good = out.results.find((x: { name: string }) => x.name === "good");
+      expect(good.status).toBe("installed");
+      const installs = (await dbl.asmCalls()).filter(
+        (c) => c.argv[0] === "install",
+      );
+      expect(installs.map((c) => c.argv[c.argv.indexOf("--name") + 1])).toEqual(
+        ["good"],
+      );
+      // mktemp, one upload, one install, rm: nothing was sent for bad-bs.
+      const remoteCmds = (await dbl.sshCalls()).map((c) => c.at(-1)!);
+      expect(remoteCmds.filter((c) => c.includes("tar -xf"))).toHaveLength(1);
+      expect(remoteCmds.some((c) => c.includes("\\"))).toBe(false);
       expect(await pwned()).toEqual([]);
     });
 

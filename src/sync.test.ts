@@ -365,6 +365,21 @@ describe("SshRemote", () => {
       "last line",
     );
     expect(await run({ exitCode: 9 })).toBe("remote asm install exited 9");
+    // asm exits 0 with [] when the one skill failed: not an install.
+    expect(
+      await run({
+        exitCode: 0,
+        stdout: "[]\n",
+        stderr: "  ✗ a: copy failed\n",
+      }),
+    ).toBe("✗ a: copy failed");
+    expect(await run({ exitCode: 0, stdout: "[]" })).toBe(
+      "remote asm install reported no installed skill",
+    );
+    expect(await run({ exitCode: 0, stdout: "Installed!" })).toBe(
+      "remote asm install reported no installed skill",
+    );
+    expect(await run({ exitCode: 0, stdout: '[{"name":"a"}]' })).toBeNull();
   });
 });
 
@@ -398,7 +413,7 @@ describe("pushSkills", () => {
       run: async (argv) => {
         const cmd = argv.at(-1)!;
         seen.push(cmd);
-        if (cmd.startsWith("umask")) {
+        if (cmd.includes("mktemp")) {
           return { exitCode: 0, stdout: "/tmp/asm-sync.T3st\n", stderr: "" };
         }
         if (cmd.includes("'install'") && ++installs === 2) {
@@ -426,6 +441,14 @@ describe("pushSkills", () => {
     expect(out.results[2].reason).toContain("Could not connect");
     expect(out.tempDirRemoved).toBe(true);
     expect(seen.at(-1)).toBe("'rm' '-rf' '--' '/tmp/asm-sync.T3st'");
+    // Shell syntax runs as a fixed sh script; the login shell sees only
+    // single-quoted words, and the folder is the script's $1.
+    expect(seen[0]).toBe(
+      `'sh' '-c' 'umask 077 && mktemp -d "\${TMPDIR:-/tmp}/asm-sync.XXXXXXXX"'`,
+    );
+    expect(seen[1]).toBe(
+      `'sh' '-c' 'mkdir -- "$1" && tar -xf - -C "$1"' 'sh' '/tmp/asm-sync.T3st/1'`,
+    );
     // The skill already on the remote was installed with --force.
     expect(seen.filter((c) => c.includes("'install'"))[1]).toContain(
       "'--force'",
@@ -435,7 +458,7 @@ describe("pushSkills", () => {
   it("fails copies but still installs GitHub skills when no temp folder can be made", async () => {
     const remote = new SshRemote("devbox", {
       run: async (argv) =>
-        argv.at(-1)!.startsWith("umask")
+        argv.at(-1)!.includes("mktemp")
           ? { exitCode: 1, stdout: "", stderr: "mktemp: no space" }
           : { exitCode: 0, stdout: "{}", stderr: "" },
     });

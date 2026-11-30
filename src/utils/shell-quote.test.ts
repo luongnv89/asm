@@ -24,7 +24,6 @@ const HOSTILE_WORDS = [
   "~",
   "$HOME",
   "${IFS}",
-  "\\",
   "!",
   "#comment",
   "",
@@ -45,8 +44,15 @@ describe("shellQuote", () => {
     ["ESC", "a\x1b[31mb"],
     ["DEL", "a\x7fb"],
     ["TAB", "a\tb"],
+    // fish reads \' and \\ as escapes inside single quotes.
+    ["backslash", "\\"],
+    ["backslash before a quote", "a\\';touch x;#"],
   ])("refuses a word with a %s", (_label, word) => {
     expect(() => shellQuote(word)).toThrow(UnsafeShellWordError);
+  });
+
+  it("refuses a backslash anywhere in a command line", () => {
+    expect(() => shellCommand(["asm", "--name", "a\\b"])).toThrow(/backslash/);
   });
 });
 
