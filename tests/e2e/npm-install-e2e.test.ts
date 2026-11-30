@@ -202,10 +202,16 @@ describe("npm install: package structure", () => {
 // ─── Command tests via installed binary ─────────────────────────────────────
 
 describe("npm install: asm --version", () => {
-  test("prints version and exits 0", async () => {
+  test("prints the package.json version and commit, exits 0 (#883)", async () => {
     const { stdout, exitCode } = await runAsm("--version");
     expect(exitCode).toBe(0);
-    expect(stdout).toMatch(/^asm v\d+\.\d+\.\d+/);
+    const { version } = JSON.parse(
+      await readFile(join(ROOT, "package.json"), "utf-8"),
+    );
+    const escaped = version.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    expect(stdout).toMatch(
+      new RegExp(`^asm v${escaped} \\(([0-9a-f]{7,}|unknown)\\)$`, "m"),
+    );
   });
 });
 
