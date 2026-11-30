@@ -212,7 +212,8 @@ describe("npm pack runs the guard as prepack", () => {
     writePackage("2.24.0", cliPrinting("asm v2.24.0 (10d9bac)"));
     const res = npmPack("--json", RUN_SCRIPTS);
     expect(res.status).toBe(0);
-    expect(res.stderr).toContain("matching package.json");
+    // No stderr assertion: npm 9 defaults foreground-scripts to false and
+    // hides a passing prepack's output. The stale cases prove the guard runs.
     const [entry] = JSON.parse(res.stdout) as Array<{ filename: string }>;
     expect(tarballs()).toEqual([entry.filename]);
   });
