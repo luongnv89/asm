@@ -137,6 +137,7 @@ Node.js 22+ required. git 2.20+ required; git 2.28+ for folder-level `asm outdat
 | Install a bundle              | `asm bundle install frontend-dev --yes`          |
 | Tag an installed skill        | `asm tag add code-review testing`                |
 | Filter inventory by tags      | `asm list --tag cli,testing`                     |
+| Push skills over SSH          | `asm sync devbox`                                |
 
 Full command reference, flags, and examples: [CLI Commands](#cli-commands). Catalog UI and bundles: [luongnv.com/asm](https://luongnv.com/asm/) (use **Tags** / `TagFilter`, AND match, `?tag=`).
 
@@ -349,6 +350,63 @@ Age is a caller-selected recovery policy, not proof that an agent failed. Pick
 a cutoff older than the longest expected live run and inspect `--dry-run`
 output first. ASM returns a neutral canonical path and does not promise that a
 foreign provider will rescan its skill catalog in the middle of a session.
+
+### Sync skills to another machine
+
+`asm sync <host>` compares this machine's global skills with another machine
+you reach over SSH, then installs the ones you pick there.
+
+```
+$ asm sync devbox
+Comparing this machine with devbox (asm v2.27.0 here, v2.27.0 on devbox)
+
+  Only here (3)
+    + code-review  2.10.0
+    + comment-audit  1.0.0
+    + verify-setup  1.0.0
+  Newer here (1)
+    ↑ seo-ai-optimizer  1.10.2  (devbox: 1.10.0)
+  Newer on devbox (1)
+    ↓ skill-creator  2.2.2  (devbox: 2.2.3)
+  Only on devbox (2)
+      docker-patterns  1.0.0
+      my-notes  0.1.0
+  Same (41)
+
+Select skills to install on devbox  (space toggles, a toggles all, enter confirms)
+> [*] code-review  2.10.0  only here
+  [*] comment-audit  1.0.0  only here
+  [*] seo-ai-optimizer  1.10.2  newer here (devbox: 1.10.0)
+  [ ] skill-creator  2.2.2  older than devbox's 2.2.3
+  [*] verify-setup  1.0.0  only here
+```
+
+- **Your SSH setup, nothing else.** `<host>` is anything `ssh` accepts: an
+  alias from `~/.ssh/config` (with its `User`, `Port`, `IdentityFile`,
+  `ProxyJump`), a host name, or `user@host`. asm runs the system `ssh`
+  non-interactively (`BatchMode=yes`, a connect timeout); it never asks for,
+  stores or generates a password or key and never writes to `~/.ssh`. If SSH
+  would need a prompt (unknown host key, password), the command stops and
+  tells you to run `ssh <host>` once first.
+- **Compare first.** Every global skill lands in one group: only here, newer
+  here, newer on the remote, only on the remote, or the same (by content
+  digest; "newer" compares versions, then the latest edit). `--dry-run`
+  changes nothing on either machine; `--json` prints the comparison and
+  results for scripts (shape in `asm sync --help`).
+- **Pick.** In a terminal a checklist ticks "only here" and "newer here".
+  Without one, use `--skills a,b` or `--all` (the same default picks) and
+  `-y`.
+- **Installed by the remote asm.** A skill installed here from GitHub is
+  installed there from the same source and ref; any other skill is copied
+  over SSH into a temp folder on the remote (removed afterwards) and installed
+  from it. Either way the remote's security audit runs and its lockfile
+  records the source. Results are reported per skill: installed, skipped or
+  failed with the reason.
+
+asm must already be installed on the remote (`npm install -g
+agent-skill-manager`) and recent enough to support `asm export --digest`;
+otherwise `asm sync` says so and prints the command. Push only, one host,
+global scope.
 
 ## FAQ
 
@@ -692,8 +750,9 @@ Multiple `asm` binaries on `PATH` can shadow a fresh upgrade.
 | `asm library list` | List local library skills |
 | `asm library update <skill>` | Update one local library skill |
 | `asm library update --all` | Update all local library skills |
-| `asm export` | Export inventory as JSON |
+| `asm export` | Export inventory as JSON; `--digest` adds each skill's content digest and last edit time |
 | `asm import <file>` | Import skills from exported manifest |
+| `asm sync <host>` | Compare global skills with another machine over SSH and install the ones you pick there through its asm (`--dry-run`, `--skills`, `--all`, `-y`, `--json`) |
 | `asm outdated` | Show outdated skills, with `metadata.version` for GitHub sources; a commit outside the skill's folder does not count, a skill whose SKILL.md is gone upstream is `removed-upstream`, and one whose latest SKILL.md sets `metadata.deprecated: true` shows `deprecated → <replacement>` beside its status. The table output exits 1 when any skill is outdated, removed upstream, or could not be checked (`error`, e.g. an unreachable source) |
 | `asm update [name...]` | Update outdated skills; keeps the installed copy when the incoming folder has no SKILL.md (or is reached through a symlink) and reports it as failed. A skill whose source cannot be checked (e.g. unreachable) is reported as failed with the error. Any failed skill makes every output mode (table, `--json`, `--machine`) exit 1 |
 | `asm update <name> --rollback` | Reinstall the commit the last update replaced (see [Roll back and canary updates](#roll-back-and-canary-updates)) |
