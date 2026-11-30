@@ -25,8 +25,23 @@ function parseVersionOutput(stdout) {
   return m ? { version: m[1], commit: m[2] } : null;
 }
 
+/**
+ * The stderr line that explains a crash. Node prints the throw site and its
+ * source line before the error, so take the first line that starts with an
+ * error name (`TypeError: …`, `error: …`), else the last non-empty line. The
+ * match is anchored: the echoed source line (`throw new Error(…)`, or a whole
+ * minified bundle line) often contains "Error" mid-line.
+ */
+function crashDetail(stderr) {
+  const lines = (stderr || "")
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean);
+  return lines.find((l) => /^\w*error\b/i.test(l)) || lines.at(-1) || "";
+}
+
 /** Run the built CLI's `--version` in a sandbox; return its parsed output. */
-function readBuiltVersion(root) {
+function readBuiltVersion(root, { timeoutMs = CLI_TIMEOUT_MS } = {}) {
   const entry = join(root, ENTRY);
   if (!existsSync(entry)) {
     return { error: `${ENTRY} is missing` };
@@ -37,7 +52,7 @@ function readBuiltVersion(root) {
       cwd: sandbox,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
-      timeout: CLI_TIMEOUT_MS,
+      timeout: timeoutMs,
       env: {
         ...process.env,
         HOME: sandbox,
@@ -49,7 +64,7 @@ function readBuiltVersion(root) {
       const why = res.error
         ? res.error.message
         : `exit ${res.status}${res.signal ? `, ${res.signal}` : ""}`;
-      const detail = (res.stderr || "").trim().split("\n")[0];
+      const detail = crashDetail(res.stderr);
       return {
         error: `\`node ${ENTRY} --version\` failed (${why})${detail ? `: ${detail}` : ""}`,
       };
@@ -69,12 +84,13 @@ function readBuiltVersion(root) {
 
 /**
  * Compare the built CLI's version with package.json's. Returns
- * `{ ok, expected, actual?, commit?, message }`.
+ * `{ ok, expected, actual?, commit?, message }`. `opts.timeoutMs` bounds the
+ * CLI run (default CLI_TIMEOUT_MS).
  */
-function verifyDistVersion(root) {
+function verifyDistVersion(root, opts) {
   const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
   const expected = pkg.version;
-  const built = readBuiltVersion(root);
+  const built = readBuiltVersion(root, opts);
   if (built.error) {
     return {
       ok: false,
@@ -119,6 +135,8 @@ function main(root = packageRoot()) {
 
 module.exports = {
   ENTRY,
+  CLI_TIMEOUT_MS,
+  crashDetail,
   parseVersionOutput,
   readBuiltVersion,
   verifyDistVersion,

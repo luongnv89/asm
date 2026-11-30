@@ -27,7 +27,8 @@ type Result = {
 const guard = createRequire(import.meta.url)(SCRIPT) as {
   ENTRY: string;
   parseVersionOutput: (s: string) => { version: string; commit: string } | null;
-  verifyDistVersion: (root: string) => Result;
+  verifyDistVersion: (root: string, opts?: { timeoutMs?: number }) => Result;
+  crashDetail: (stderr: string) => string;
   packageRoot: (env: Record<string, string | undefined>) => string;
 };
 
@@ -58,8 +59,8 @@ function tarballs() {
 }
 
 /**
- * `npm pack` in the fixture. The fixture copies the repo's `.npmrc`
- * `ignore-scripts=true`, and inherited npm_* vars (an `npx vitest` parent sets
+ * `npm pack` in the fixture. The fixture writes its own one-line `.npmrc`,
+ * `ignore-scripts=true` (the repo's setting), and inherited npm_* vars (an `npx vitest` parent sets
  * npm_config_ignore_scripts) are dropped so only the fixture's config applies.
  */
 function npmPack(...args: string[]) {
@@ -145,6 +146,36 @@ describe("verifyDistVersion", () => {
     expect(r.message).toContain("boom: broken chunk");
   });
 
+  test("a crashing CLI reports its error line, not Node's throw site", () => {
+    // Node prints `<file>:1`, the source line (which here contains "Error"
+    // mid-line, as a minified bundle line would), a caret, then the error.
+    writePackage(
+      "2.24.0",
+      `function f() { throw new TypeError("kaboom: bad chunk"); }\nf();\n`,
+    );
+    const r = guard.verifyDistVersion(root);
+    expect(r.ok).toBe(false);
+    expect(r.message).toContain("exit 1");
+    expect(r.message).toContain(": TypeError: kaboom: bad chunk");
+    expect(r.message).not.toContain("agent-skill-manager.js:1");
+    expect(r.message).not.toContain("throw new");
+  });
+
+  test("a crash with no error-named line reports the last stderr line", () => {
+    expect(guard.crashDetail("first\n  second  \n\n")).toBe("second");
+    expect(guard.crashDetail("")).toBe("");
+  });
+
+  test("a CLI that hangs past the timeout fails with the spawn error", () => {
+    writePackage("2.24.0", `setTimeout(() => {}, 60_000);\n`);
+    const started = Date.now();
+    const r = guard.verifyDistVersion(root, { timeoutMs: 300 });
+    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(r.ok).toBe(false);
+    expect(r.message).toContain("ETIMEDOUT");
+    expect(r.message).toContain("npm run build");
+  });
+
   test("fails when the built CLI prints no version line", () => {
     writePackage("2.24.0", cliPrinting("hello"));
     const r = guard.verifyDistVersion(root);
@@ -152,11 +183,12 @@ describe("verifyDistVersion", () => {
     expect(r.message).toContain('got: "hello"');
   });
 
-  test("runs the CLI with HOME and ASM_CONFIG_DIR outside the real home", () => {
+  test("runs the CLI with HOME, USERPROFILE and ASM_CONFIG_DIR in a throwaway dir", () => {
     writePackage(
       "2.24.0",
       `console.log("asm v2.24.0 (" + require("path").basename(process.env.HOME).slice(0, 12) + ")");\n` +
-        `if (!process.env.ASM_CONFIG_DIR.startsWith(process.env.HOME)) process.exit(9);\n`,
+        `if (!process.env.ASM_CONFIG_DIR.startsWith(process.env.HOME)) process.exit(9);\n` +
+        `if (process.env.USERPROFILE !== process.env.HOME) process.exit(8);\n`,
     );
     const r = guard.verifyDistVersion(root);
     expect(r.ok).toBe(true);
@@ -218,7 +250,7 @@ describe("npm pack runs the guard as prepack", () => {
     expect(tarballs()).toEqual([entry.filename]);
   });
 
-  test("the repo .npmrc's ignore-scripts=true skips prepack without the flag", () => {
+  test("the fixture's own .npmrc with ignore-scripts=true skips prepack without the flag", () => {
     // Why CI and docs/DEPLOYMENT.md pass --ignore-scripts=false: without it
     // npm skips prepack (and prepublishOnly), so a stale dist/ packs silently.
     writePackage("2.24.0", cliPrinting("asm v2.23.0 (6cb9272)"));

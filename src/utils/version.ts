@@ -8,7 +8,9 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 
 // A build injects its own version (scripts/build.ts). Only source runs read
 // package.json: from dist/, "../../package.json" leaves the package, so a
-// bundled CLI could report a foreign package's version (#883).
+// bundled CLI could report a foreign package's version (#883). A source run
+// also honours an ambient __ASM_VERSION__ env var; that is harmless, since
+// bundled builds inline it as a literal via `define` and ignore the env.
 const injectedVersion = process.env.__ASM_VERSION__;
 let _version: string = injectedVersion || "0.0.0";
 if (!injectedVersion) {
