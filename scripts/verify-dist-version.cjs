@@ -27,17 +27,26 @@ function parseVersionOutput(stdout) {
 
 /**
  * The stderr line that explains a crash. Node prints the throw site and its
- * source line before the error, so take the first line that starts with an
- * error name (`TypeError: …`, `error: …`), else the last non-empty line. The
- * match is anchored: the echoed source line (`throw new Error(…)`, or a whole
- * minified bundle line) often contains "Error" mid-line.
+ * source line before the error, so take the line after the `^` caret, else
+ * the first line that starts with an error name (`TypeError: …`, `error: …`),
+ * else the last non-empty line that is not Node's `Node.js vNN` trailer. The
+ * name match is anchored: the echoed source line (`throw new Error(…)`, or a
+ * whole minified bundle line) often contains "Error" mid-line.
  */
 function crashDetail(stderr) {
   const lines = (stderr || "")
     .split("\n")
     .map((l) => l.trim())
     .filter(Boolean);
-  return lines.find((l) => /^\w*error\b/i.test(l)) || lines.at(-1) || "";
+  // Node's uncaught report puts the thrown value on the line after the caret,
+  // whatever its name (`AsmFatal: …`, a thrown string, a DOMException).
+  const caret = lines.findIndex((l) => /^\^+$/.test(l));
+  if (caret >= 0 && lines[caret + 1]) return lines[caret + 1];
+  return (
+    lines.find((l) => /^\w*error\b/i.test(l)) ||
+    lines.filter((l) => !/^Node\.js v\d/.test(l)).at(-1) ||
+    ""
+  );
 }
 
 /** Run the built CLI's `--version` in a sandbox; return its parsed output. */

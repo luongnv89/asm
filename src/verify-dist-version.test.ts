@@ -164,6 +164,16 @@ describe("verifyDistVersion", () => {
   test("a crash with no error-named line reports the last stderr line", () => {
     expect(guard.crashDetail("first\n  second  \n\n")).toBe("second");
     expect(guard.crashDetail("")).toBe("");
+    expect(
+      guard.crashDetail(
+        'file:///x/dist/agent-skill-manager.js:1\nthrow new F("disk full");\n      ^\n\nAsmFatal: disk full\n    at file:///x:1:7\n\nNode.js v24.21.0\n',
+      ),
+    ).toBe("AsmFatal: disk full");
+    expect(
+      guard.crashDetail(
+        "node:internal/modules/run_main:107\n    triggerUncaughtException(\n    ^\nplain string\n(Use `node --trace-uncaught ...` to show where the exception was thrown)\n\nNode.js v24.21.0\n",
+      ),
+    ).toBe("plain string");
   });
 
   test("a CLI that hangs past the timeout fails with the spawn error", () => {
