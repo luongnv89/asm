@@ -89,10 +89,13 @@ const ENTRIES = [
             Hooks a cloned repository ships no longer run, whatever your{" "}
             <code>core.hooksPath</code>, and, on every platform but Windows, asm
             starts git, gh, npm and linters only from absolute <code>PATH</code>{" "}
-            entries. A hook defined in your own git config can still run in a
-            clone in two cases: on git 2.54.x, or on any git version when it is
-            named after a git event (see{" "}
-            <code>docs/security/symlink-rule.md</code>).
+            entries. Hook commands defined in your own git config can still run
+            in a clone in two cases: on git 2.54, which lacks the switch asm
+            uses to turn them off, and when your config names a hook after a git
+            event (such as <code>hook.post-checkout.command</code>), because git
+            then uses that event&apos;s switch for that one hook and your other
+            config hooks for the event still run. See{" "}
+            <code>docs/security/symlink-rule.md</code>.
           </>,
           <>
             A skill whose <code>SKILL.md</code> links to a file outside its
