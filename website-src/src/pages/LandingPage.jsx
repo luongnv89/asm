@@ -192,8 +192,8 @@ function WhatsNew() {
     },
     {
       tag: "Fixed",
-      head: "Cloned repos can't run their code",
-      body: "asm turns off git hooks in every repository it clones and starts git, npm and linters only from absolute PATH entries. A skill whose SKILL.md links outside its folder is refused at install.",
+      head: "Git hooks off in cloned repos",
+      body: "asm turns off git hooks in the repositories it clones and, outside Windows, starts git, npm and linters only from absolute PATH entries. A skill whose SKILL.md links outside its folder is refused at install.",
     },
   ];
   return (
@@ -212,8 +212,8 @@ function WhatsNew() {
             Audit MCP servers and hooks. Safer clones.
           </h2>
           <p className="lp-lede">
-            v2.26.0 flags the MCP servers and hooks a skill ships, stops cloned
-            repositories running their own code, refuses skills that link
+            v2.26.0 flags the MCP servers and hooks a skill ships, turns off git
+            hooks in the repositories it clones, refuses skills that link
             outside their folder, and grows the catalog to 7,298 skills.
           </p>
         </div>

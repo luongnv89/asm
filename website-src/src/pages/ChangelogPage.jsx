@@ -86,10 +86,11 @@ const ENTRIES = [
         tag: "fixed",
         items: [
           <>
-            A repository asm downloads can no longer run its own git hooks or
-            programs on your machine: asm turns off git hooks in every clone,
-            whatever your <code>core.hooksPath</code>, and starts git, gh, npm
-            and linters only from absolute <code>PATH</code> entries.
+            asm turns off git hooks in the repositories it clones, whatever your{" "}
+            <code>core.hooksPath</code> (on git 2.54.x a hook from your own
+            config with a relative command can still run there; git 2.55+ closes
+            it), and, on every platform but Windows, starts git, gh, npm and
+            linters only from absolute <code>PATH</code> entries.
           </>,
           <>
             A skill whose <code>SKILL.md</code> links to a file outside its
