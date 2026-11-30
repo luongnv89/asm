@@ -1,0 +1,702 @@
+/**
+ * `asm sync <host>` (#919): compare this machine's global skills with a
+ * remote machine's over the user's own SSH setup, then install the chosen
+ * ones there through the remote asm.
+ *
+ * - SSH is the system `ssh` client, started through `runCommand`
+ *   (`utils/spawn.ts`, absolute PATH entries only) with `BatchMode=yes` and a
+ *   connect timeout, stdin closed, and a kill timer, so it can never wait on
+ *   a prompt. Everything else (aliases, `ProxyJump`, keys, agent,
+ *   `known_hosts`) comes from the user's own ssh configuration; asm reads and
+ *   writes no SSH file and handles no credential.
+ * - The host is checked by {@link validateHost} and passed after `--`.
+ * - Every word of a remote command line goes through `shellQuote`
+ *   (`utils/shell-quote.ts`); file contents go on stdin as a tar stream.
+ * - Remote output is data: JSON is validated before use and every string
+ *   is stripped of control bytes when printed (callers, #833/#881).
+ */
+
+import { readFile, stat } from "fs/promises";
+import { compareSemver } from "./scanner";
+import { collectFiles, validateManifest } from "./importer";
+import { DIGEST_SCHEME } from "./exporter";
+import { runCommand, type RunCommandResult } from "./utils/spawn";
+import { shellCommand } from "./utils/shell-quote";
+import { buildTar, type TarEntry } from "./utils/tar";
+import type {
+  ExportedSkill,
+  ExportManifest,
+  LockEntry,
+  LockFile,
+} from "./utils/types";
+
+// ─── Host ────────────────────────────────────────────────────────────────────
+
+/**
+ * `[user@]host`: an ssh_config alias, a DNS name or IPv4 address, or a
+ * bracketed IPv6 address. The first character of each part is a letter,
+ * digit or `_`, so the host can never read as an ssh option, and no shell or
+ * ssh metacharacter (space, `;`, `$`, quotes, `%`, `/`) is accepted.
+ */
+const HOST_PATTERN =
+  /^(?:[A-Za-z0-9_][A-Za-z0-9._-]{0,63}@)?(?:[A-Za-z0-9_][A-Za-z0-9._-]{0,252}|\[[0-9A-Fa-f:.]{2,45}\])$/;
+
+/** Null when `host` is usable, else the reason it is refused. */
+export function validateHost(host: string): string | null {
+  if (host.startsWith("-")) {
+    return `Invalid host "${host}": a host cannot start with "-".`;
+  }
+  if (!HOST_PATTERN.test(host)) {
+    return `Invalid host "${host}": use an ssh alias, host name or address, optionally as user@host (letters, digits, ".", "_", "-").`;
+  }
+  return null;
+}
+
+// ─── Comparison ──────────────────────────────────────────────────────────────
+
+export type SyncGroup =
+  "only-here" | "newer-here" | "newer-there" | "only-there" | "same";
+
+/** Display and JSON order of the groups. */
+export const SYNC_GROUPS: readonly SyncGroup[] = [
+  "only-here",
+  "newer-here",
+  "newer-there",
+  "only-there",
+  "same",
+];
+
+/**
+ * How a skill whose content differs was given a newer side: by `version`,
+ * by the latest file edit (`modified`, as `asm import` decides), or
+ * `unknown` when neither tells (then grouped `newer-there`, so it is not
+ * ticked by default). Null for skills on one side only or identical.
+ */
+export type SyncBasis = "version" | "modified" | "unknown" | null;
+
+export interface SyncEntry {
+  /** `<provider>/<dirName>`: the identity matched across the machines. */
+  key: string;
+  name: string;
+  dirName: string;
+  provider: string;
+  group: SyncGroup;
+  basis: SyncBasis;
+  local: ExportedSkill | null;
+  remote: ExportedSkill | null;
+}
+
+export function skillKey(skill: ExportedSkill): string {
+  return `${skill.provider}/${skill.dirName}`;
+}
+
+/** Within this many milliseconds two edit times count as equal (as import). */
+const MODIFIED_EPSILON_MS = 2000;
+
+function classify(
+  local: ExportedSkill,
+  remote: ExportedSkill,
+): { group: SyncGroup; basis: SyncBasis } {
+  if (local.digest && local.digest === remote.digest) {
+    return { group: "same", basis: null };
+  }
+  const lv = local.version ?? "";
+  const rv = remote.version ?? "";
+  if (lv && rv && lv !== rv) {
+    const cmp = compareSemver(lv, rv);
+    if (cmp !== 0) {
+      return {
+        group: cmp > 0 ? "newer-here" : "newer-there",
+        basis: "version",
+      };
+    }
+  }
+  const lm = local.modified ? Date.parse(local.modified) : NaN;
+  const rm = remote.modified ? Date.parse(remote.modified) : NaN;
+  if (
+    Number.isFinite(lm) &&
+    Number.isFinite(rm) &&
+    Math.abs(lm - rm) > MODIFIED_EPSILON_MS
+  ) {
+    return {
+      group: lm > rm ? "newer-here" : "newer-there",
+      basis: "modified",
+    };
+  }
+  return { group: "newer-there", basis: "unknown" };
+}
+
+/**
+ * Every global skill of both inventories in exactly one group, sorted by
+ * name then provider. Skills match on {@link skillKey}; a key repeated in
+ * one inventory keeps its first entry.
+ */
+export function compareInventories(
+  local: readonly ExportedSkill[],
+  remote: readonly ExportedSkill[],
+): SyncEntry[] {
+  const byKey = (skills: readonly ExportedSkill[]) => {
+    const map = new Map<string, ExportedSkill>();
+    for (const s of skills) {
+      if (s.scope !== "global") continue;
+      const key = skillKey(s);
+      if (!map.has(key)) map.set(key, s);
+    }
+    return map;
+  };
+  const here = byKey(local);
+  const there = byKey(remote);
+  const keys = new Set([...here.keys(), ...there.keys()]);
+  const entries: SyncEntry[] = [];
+  for (const key of keys) {
+    const l = here.get(key) ?? null;
+    const r = there.get(key) ?? null;
+    const base = (l ?? r)!;
+    const { group, basis } =
+      l && r
+        ? classify(l, r)
+        : { group: (l ? "only-here" : "only-there") as SyncGroup, basis: null };
+    entries.push({
+      key,
+      name: (l ?? r)!.name,
+      dirName: base.dirName,
+      provider: base.provider,
+      group,
+      basis,
+      local: l,
+      remote: r,
+    });
+  }
+  entries.sort(
+    (a, b) =>
+      a.name.localeCompare(b.name) || a.provider.localeCompare(b.provider),
+  );
+  return entries;
+}
+
+/** Skills that can be pushed: present here and not identical there. */
+export function isPushable(entry: SyncEntry): boolean {
+  return (
+    entry.local !== null &&
+    (entry.group === "only-here" ||
+      entry.group === "newer-here" ||
+      entry.group === "newer-there")
+  );
+}
+
+/** The picker's default ticks, and what `--all` selects. */
+export function isDefaultSelected(entry: SyncEntry): boolean {
+  return entry.group === "only-here" || entry.group === "newer-here";
+}
+
+export interface SkillSelection {
+  selected: SyncEntry[];
+  /** Named skills that cannot be pushed (identical, or only on the remote). */
+  notPushable: SyncEntry[];
+  /** Names that match no skill on either machine. */
+  unknown: string[];
+}
+
+/**
+ * The entries `--skills` names. A name matches a skill's `provider/dirName`
+ * key, its folder name or its `name`; a name found under several tools
+ * selects each of them.
+ */
+export function selectByNames(
+  entries: readonly SyncEntry[],
+  names: readonly string[],
+): SkillSelection {
+  const selected = new Set<SyncEntry>();
+  const notPushable = new Set<SyncEntry>();
+  const unknown: string[] = [];
+  for (const raw of names) {
+    const matches = entries.filter(
+      (e) => e.key === raw || e.dirName === raw || e.name === raw,
+    );
+    if (matches.length === 0) {
+      unknown.push(raw);
+      continue;
+    }
+    for (const m of matches) {
+      (isPushable(m) ? selected : notPushable).add(m);
+    }
+  }
+  const order = (set: Set<SyncEntry>) => entries.filter((e) => set.has(e));
+  return {
+    selected: order(selected),
+    notPushable: order(notPushable),
+    unknown,
+  };
+}
+
+// ─── Install plans ───────────────────────────────────────────────────────────
+
+export type InstallPlan =
+  { method: "github"; source: string } | { method: "copy" };
+
+const GITHUB_REPO = /^github:[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const SAFE_REF = /^[A-Za-z0-9._/-]+$/;
+
+/**
+ * How the remote installs `skill`: from the GitHub source and ref this
+ * machine's lockfile records for it, or (local, linked, unrecorded, or a
+ * lock entry for another tool's copy) from a copy of this folder.
+ */
+export function planInstall(skill: ExportedSkill, lock: LockFile): InstallPlan {
+  const entry: LockEntry | undefined =
+    lock.skills[skill.dirName] ?? lock.skills[skill.name];
+  if (!entry) return { method: "copy" };
+  if (entry.sourceType === "local" || !GITHUB_REPO.test(entry.source)) {
+    return { method: "copy" };
+  }
+  const sameInstall =
+    entry.provider === skill.provider ||
+    (entry.targetDir !== undefined && entry.targetDir === skill.path);
+  if (!sameInstall) return { method: "copy" };
+  const ref = entry.ref ?? "";
+  const skillPath = entry.skillPath ?? "";
+  if (
+    (ref && !SAFE_REF.test(ref)) ||
+    (skillPath && !SAFE_REF.test(skillPath))
+  ) {
+    return { method: "copy" };
+  }
+  // `#ref:path` needs a ref; a path without one is copied instead.
+  if (skillPath && !ref) return { method: "copy" };
+  let source = entry.source;
+  if (ref) source += `#${ref}`;
+  if (skillPath) source += `:${skillPath}`;
+  return { method: "github", source };
+}
+
+/** Largest skill folder `asm sync` copies (all file bytes). */
+export const MAX_COPY_BYTES = 64 * 1024 * 1024;
+
+/**
+ * A tar archive of the skill folder `dir`, on the file walk `asm import`
+ * and the digest use (`.git` skipped, symlinks followed).
+ */
+export async function buildSkillArchive(dir: string): Promise<Buffer> {
+  const files = await collectFiles(dir);
+  const dirs = new Set<string>();
+  const fileEntries: TarEntry[] = [];
+  let total = 0;
+  for (const rel of [...files.keys()].sort()) {
+    const full = files.get(rel)!;
+    const st = await stat(full);
+    total += st.size;
+    if (total > MAX_COPY_BYTES) {
+      throw new Error(
+        `skill folder is larger than ${MAX_COPY_BYTES / (1024 * 1024)} MiB`,
+      );
+    }
+    const parts = rel.split("/");
+    for (let i = 1; i < parts.length; i++) {
+      dirs.add(parts.slice(0, i).join("/"));
+    }
+    fileEntries.push({
+      path: rel,
+      type: "file",
+      data: await readFile(full),
+      mode: st.mode & 0o777,
+      mtimeMs: st.mtimeMs,
+    });
+  }
+  const dirEntries: TarEntry[] = [...dirs]
+    .sort()
+    .map((path) => ({ path, type: "dir" }));
+  return buildTar([...dirEntries, ...fileEntries]);
+}
+
+// ─── SSH ─────────────────────────────────────────────────────────────────────
+
+/** Default `ConnectTimeout`, in seconds. */
+export const DEFAULT_CONNECT_TIMEOUT_SEC = 10;
+
+/** `ASM_SYNC_CONNECT_TIMEOUT` (1–300 s) or the default. */
+export function connectTimeoutFromEnv(
+  value: string | undefined = process.env.ASM_SYNC_CONNECT_TIMEOUT,
+): number {
+  if (value === undefined || value === "") return DEFAULT_CONNECT_TIMEOUT_SEC;
+  const n = Number(value);
+  return Number.isInteger(n) && n >= 1 && n <= 300
+    ? n
+    : DEFAULT_CONNECT_TIMEOUT_SEC;
+}
+
+export type CommandRunner = (
+  argv: string[],
+  opts: { input?: Uint8Array; timeoutMs: number },
+) => Promise<RunCommandResult>;
+
+/** The suggested install command for a remote without (a recent) asm. */
+export const REMOTE_INSTALL_COMMAND =
+  "npm install -g agent-skill-manager@latest";
+
+/** A failure that ends the sync, with an optional hint line. */
+export class SyncError extends Error {
+  constructor(
+    message: string,
+    readonly hint?: string,
+    /** Raw remote stderr, for the caller to print sanitised. */
+    readonly detail?: string,
+  ) {
+    super(message);
+  }
+}
+
+/** SSH itself failed: no connection, a prompt it refused, or the kill timer. */
+export class SshConnectionError extends SyncError {}
+
+/** Last non-empty lines of `text`, at most `max` characters. */
+export function tailText(text: string, maxLines = 5, max = 600): string {
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.trimEnd())
+    .filter((l) => l.trim() !== "");
+  const tail = lines.slice(-maxLines).join("\n");
+  return tail.length > max ? tail.slice(tail.length - max) : tail;
+}
+
+export class SshRemote {
+  readonly host: string;
+  readonly connectTimeoutSec: number;
+  private readonly run: CommandRunner;
+
+  constructor(
+    host: string,
+    opts: { connectTimeoutSec?: number; run?: CommandRunner } = {},
+  ) {
+    const invalid = validateHost(host);
+    if (invalid) throw new SyncError(invalid);
+    this.host = host;
+    this.connectTimeoutSec =
+      opts.connectTimeoutSec ?? DEFAULT_CONNECT_TIMEOUT_SEC;
+    this.run = opts.run ?? runCommand;
+  }
+
+  /**
+   * The ssh argv for `remoteCommand`: `-T` (no tty), `BatchMode=yes` (never
+   * prompt: an unknown host key, a password or a passphrase without an
+   * agent fails at once), `ConnectTimeout`, then `--` and the host.
+   */
+  argv(remoteCommand: string): string[] {
+    return [
+      "ssh",
+      "-T",
+      "-o",
+      "BatchMode=yes",
+      "-o",
+      `ConnectTimeout=${this.connectTimeoutSec}`,
+      "--",
+      this.host,
+      remoteCommand,
+    ];
+  }
+
+  /** The hint every connection failure prints. */
+  sshHint(): string {
+    return `Run "ssh ${this.host}" once in a terminal (accept the host key, load your key into ssh-agent), then retry. asm never answers SSH prompts.`;
+  }
+
+  /**
+   * Run `remoteCommand`; `extraSec` is added to the connect timeout for the
+   * kill timer. A connection failure (ssh exit 255, the timer, no ssh
+   * client) throws {@link SshConnectionError}; any other result is
+   * returned.
+   */
+  async exec(
+    remoteCommand: string,
+    extraSec: number,
+    input?: Uint8Array,
+  ): Promise<RunCommandResult> {
+    const result = await this.run(this.argv(remoteCommand), {
+      input,
+      timeoutMs: (this.connectTimeoutSec + extraSec) * 1000,
+    });
+    if (result.timedOut) {
+      throw new SshConnectionError(
+        `No answer from ${this.host} within ${this.connectTimeoutSec + extraSec}s; SSH may be waiting for a prompt or the host is unreachable.`,
+        this.sshHint(),
+        result.stderr,
+      );
+    }
+    if (
+      result.exitCode === 127 &&
+      /spawn \S*ssh\S* ENOENT/.test(result.stderr)
+    ) {
+      throw new SshConnectionError(
+        "The ssh client was not found on PATH.",
+        "Install OpenSSH (the `ssh` command) and retry.",
+      );
+    }
+    if (result.exitCode === 255) {
+      throw new SshConnectionError(
+        `Could not connect to ${this.host} over SSH without a prompt.`,
+        this.sshHint(),
+        result.stderr,
+      );
+    }
+    return result;
+  }
+
+  /** The remote asm version, or a {@link SyncError} when asm is missing. */
+  async asmVersion(): Promise<string> {
+    const res = await this.exec(shellCommand(["asm", "--version"]), 5);
+    if (res.exitCode === 127 || res.exitCode === 126) {
+      throw new SyncError(
+        `asm is not installed on ${this.host} (or not on the PATH of a non-interactive SSH session).`,
+        `Install it there, then retry: ssh ${this.host} '${REMOTE_INSTALL_COMMAND}'`,
+        res.stderr,
+      );
+    }
+    if (res.exitCode !== 0) {
+      throw new SyncError(
+        `"asm --version" failed on ${this.host} (exit ${res.exitCode}).`,
+        undefined,
+        res.stderr,
+      );
+    }
+    const m = /asm v?(\d+\.\d+\.\d+[0-9A-Za-z.+-]*)/.exec(res.stdout);
+    return m ? m[1] : "unknown";
+  }
+
+  /** The remote global inventory with digests (`asm export --digest`). */
+  async inventory(remoteVersion: string): Promise<ExportManifest> {
+    const tooOld = () =>
+      new SyncError(
+        `asm ${remoteVersion} on ${this.host} is too old for asm sync (it needs "asm export --digest").`,
+        `Upgrade it there, then retry: ssh ${this.host} '${REMOTE_INSTALL_COMMAND}'`,
+      );
+    const res = await this.exec(
+      shellCommand(["asm", "export", "-s", "global", "--digest", "--no-color"]),
+      120,
+    );
+    if (res.exitCode === 2 && /--digest/.test(res.stderr)) throw tooOld();
+    if (res.exitCode !== 0) {
+      throw new SyncError(
+        `"asm export" failed on ${this.host} (exit ${res.exitCode}).`,
+        undefined,
+        res.stderr,
+      );
+    }
+    let data: unknown;
+    try {
+      data = JSON.parse(res.stdout);
+    } catch {
+      throw new SyncError(
+        `"asm export" on ${this.host} did not print JSON.`,
+        undefined,
+        res.stdout,
+      );
+    }
+    const validation = validateManifest(data);
+    if (!validation.valid) {
+      throw new SyncError(
+        `"asm export" on ${this.host} printed an invalid inventory: ${validation.errors.slice(0, 3).join("; ")}`,
+      );
+    }
+    const manifest = data as ExportManifest;
+    if (manifest.digest !== DIGEST_SCHEME) throw tooOld();
+    return manifest;
+  }
+
+  /** A fresh private temp folder on the remote (`mktemp -d`, mode 0700). */
+  async makeTempDir(): Promise<string> {
+    // A fixed line: no value from asm or the user is in it.
+    const res = await this.exec(
+      'umask 077 && mktemp -d "${TMPDIR:-/tmp}/asm-sync.XXXXXXXX"',
+      20,
+    );
+    const dir = res.stdout.trim().split("\n").pop() ?? "";
+    if (
+      res.exitCode !== 0 ||
+      !/^\/[A-Za-z0-9._/-]+\/asm-sync\.[A-Za-z0-9]+$/.test(dir)
+    ) {
+      throw new SyncError(
+        `Could not create a temp folder on ${this.host}.`,
+        undefined,
+        res.stderr || res.stdout,
+      );
+    }
+    return dir;
+  }
+
+  /** Unpack `archive` into the new folder `dir` on the remote. */
+  async upload(dir: string, archive: Uint8Array): Promise<void> {
+    const res = await this.exec(
+      `${shellCommand(["mkdir", "--", dir])} && ${shellCommand(["tar", "-xf", "-", "-C", dir])}`,
+      120,
+      archive,
+    );
+    if (res.exitCode !== 0) {
+      throw new Error(
+        `copy to ${this.host} failed (exit ${res.exitCode})${res.stderr ? `: ${tailText(res.stderr, 2)}` : ""}`,
+      );
+    }
+  }
+
+  /** Remove `dir` (a {@link makeTempDir} result) on the remote. */
+  async removeDir(dir: string): Promise<boolean> {
+    try {
+      const res = await this.exec(shellCommand(["rm", "-rf", "--", dir]), 30);
+      return res.exitCode === 0;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * `asm install <source> -p <provider> -s global --name <dirName> -y --json`
+   * on the remote, so its security audit runs and its lockfile records the
+   * source. Resolves to null on success, else the failure reason.
+   */
+  async install(
+    source: string,
+    skill: ExportedSkill,
+    force: boolean,
+  ): Promise<string | null> {
+    const words = [
+      "asm",
+      "install",
+      source,
+      "-p",
+      skill.provider,
+      "-s",
+      "global",
+      "--name",
+      skill.dirName,
+      "-y",
+      "--json",
+      "--no-color",
+    ];
+    if (force) words.push("--force");
+    const res = await this.exec(shellCommand(words), 600);
+    let parsed: unknown = null;
+    try {
+      parsed = JSON.parse(res.stdout);
+    } catch {
+      // Not JSON: decide on the exit code alone.
+    }
+    const reported =
+      parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? (parsed as { success?: unknown; error?: unknown })
+        : null;
+    if (res.exitCode === 0 && reported?.success !== false) return null;
+    if (reported && typeof reported.error === "string" && reported.error) {
+      return reported.error;
+    }
+    return (
+      tailText(res.stderr, 1) || `remote asm install exited ${res.exitCode}`
+    );
+  }
+}
+
+// ─── Push ────────────────────────────────────────────────────────────────────
+
+export type SyncStatus = "installed" | "skipped" | "failed" | "dry-run";
+
+export interface SyncResult {
+  key: string;
+  name: string;
+  provider: string;
+  status: SyncStatus;
+  /** How it was (or would be) installed; null for a skipped skill. */
+  method: "github" | "copy" | null;
+  /** The `asm install` source for `github`; absent for copies. */
+  source?: string;
+  reason?: string;
+}
+
+export interface PushOutcome {
+  results: SyncResult[];
+  /** The remote temp folder for copies; null when none was made. */
+  tempDir: string | null;
+  /** Whether {@link tempDir} was removed; null when none was made. */
+  tempDirRemoved: boolean | null;
+  /** The connection failure that stopped the run; later skills are failed. */
+  aborted: SshConnectionError | null;
+}
+
+/**
+ * Install each entry on the remote, in order, and report per skill. Copies
+ * go to one temp folder that is removed at the end, whatever happened. A
+ * connection failure stops the run: that skill and every later one are
+ * reported failed with its message. `onProgress` sees each result as it
+ * lands.
+ */
+export async function pushSkills(
+  remote: SshRemote,
+  entries: readonly SyncEntry[],
+  lock: LockFile,
+  onProgress: (result: SyncResult) => void = () => {},
+): Promise<PushOutcome> {
+  const results: SyncResult[] = [];
+  let tempDir: string | null = null;
+  let tempDirError: string | null = null;
+  let aborted: SshConnectionError | null = null;
+  let tempDirRemoved: boolean | null = null;
+  let copies = 0;
+  const done = (r: SyncResult) => {
+    results.push(r);
+    onProgress(r);
+  };
+  try {
+    for (const entry of entries) {
+      const skill = entry.local!;
+      const plan = planInstall(skill, lock);
+      const base = {
+        key: entry.key,
+        name: entry.name,
+        provider: entry.provider,
+        method: plan.method,
+        ...(plan.method === "github" ? { source: plan.source } : {}),
+      };
+      if (aborted) {
+        done({ ...base, status: "failed", reason: aborted.message });
+        continue;
+      }
+      // A skill already on the remote is replaced: the user picked it.
+      const force = entry.remote !== null;
+      try {
+        let target: string;
+        if (plan.method === "github") {
+          target = plan.source;
+        } else {
+          if (tempDir === null && tempDirError === null) {
+            try {
+              tempDir = await remote.makeTempDir();
+            } catch (err) {
+              if (err instanceof SshConnectionError) throw err;
+              tempDirError = err instanceof Error ? err.message : String(err);
+            }
+          }
+          if (tempDir === null) {
+            throw new Error(tempDirError ?? "no temp folder on the remote");
+          }
+          const archive = await buildSkillArchive(skill.path);
+          copies++;
+          target = `${tempDir}/${copies}`;
+          await remote.upload(target, archive);
+        }
+        const reason = await remote.install(target, skill, force);
+        done(
+          reason === null
+            ? { ...base, status: "installed" }
+            : { ...base, status: "failed", reason },
+        );
+      } catch (err) {
+        if (err instanceof SshConnectionError) aborted = err;
+        done({
+          ...base,
+          status: "failed",
+          reason: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+  } finally {
+    // Runs even when a result callback throws, so the folder never stays.
+    if (tempDir !== null) tempDirRemoved = await remote.removeDir(tempDir);
+  }
+  return { results, tempDir, tempDirRemoved, aborted };
+}

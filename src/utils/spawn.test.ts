@@ -20,6 +20,7 @@ import {
   noHooksPath,
   NO_PROGRAM_PATH,
   runCommand,
+  TIMEOUT_EXIT_CODE,
   untrustedRepoGitEnv,
 } from "./spawn";
 import { execFileSync } from "node:child_process";
@@ -40,6 +41,65 @@ describe("runCommand", () => {
     ]);
     expect(exitCode).toBe(0);
     expect(stdout.trim()).toBe("hello");
+  });
+
+  it("writes `input` to the child's stdin and closes it", async () => {
+    const { stdout, exitCode } = await runCommand(
+      [
+        node,
+        "-e",
+        "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>console.log(d.toUpperCase()))",
+      ],
+      { input: "piped data" },
+    );
+    expect(exitCode).toBe(0);
+    expect(stdout.trim()).toBe("PIPED DATA");
+  });
+
+  it("connects no stdin without `input`, so a reader sees EOF at once", async () => {
+    const { stdout, exitCode } = await runCommand(
+      [
+        node,
+        "-e",
+        "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>console.log('eof:'+d.length))",
+      ],
+      { timeoutMs: 10_000 },
+    );
+    expect(exitCode).toBe(0);
+    expect(stdout.trim()).toBe("eof:0");
+  });
+
+  it("does not fail when the child exits without reading its input", async () => {
+    const { exitCode } = await runCommand([node, "-e", "process.exit(3)"], {
+      input: "x".repeat(1 << 20),
+    });
+    expect(exitCode).toBe(3);
+  });
+
+  it("kills a child that outlives `timeoutMs` and reports exit 124", async () => {
+    const started = Date.now();
+    const result = await runCommand(
+      [
+        node,
+        "-e",
+        "process.stderr.write('password: ');setTimeout(()=>{},60000)",
+      ],
+      { timeoutMs: 500 },
+    );
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(result.timedOut).toBe(true);
+    expect(result.exitCode).toBe(TIMEOUT_EXIT_CODE);
+    expect(result.stderr).toContain("password:");
+  });
+
+  it("settles on timeout even when a grandchild keeps the pipes open", async () => {
+    if (process.platform === "win32") return;
+    const started = Date.now();
+    const result = await runCommand(["/bin/sh", "-c", "sleep 30 & wait"], {
+      timeoutMs: 300,
+    });
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(result.timedOut).toBe(true);
   });
 
   it("returns non-zero exit code on failure", async () => {

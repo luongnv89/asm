@@ -1,5 +1,14 @@
-import { describe, expect, it } from "vitest";
-import { buildManifest } from "./exporter";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { mkdir, mkdtemp, rm, utimes, writeFile } from "fs/promises";
+import { join } from "path";
+import { tmpdir } from "os";
+import {
+  addContentDigests,
+  buildManifest,
+  DIGEST_SCHEME,
+  skillTreeDigest,
+} from "./exporter";
+import { skillDirsIdentical } from "./importer";
 import type { SkillInfo } from "./utils/types";
 
 function makeSkill(overrides: Partial<SkillInfo> = {}): SkillInfo {
@@ -86,5 +95,67 @@ describe("buildManifest", () => {
     const exported = manifest.skills[0] as any;
     expect(exported.description).toBeUndefined();
     expect(exported.fileCount).toBeUndefined();
+  });
+});
+
+describe("content digests (asm export --digest, #919)", () => {
+  let root: string;
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), "asm-digest-"));
+  });
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  async function tree(name: string, files: Record<string, string>) {
+    const dir = join(root, name);
+    for (const [rel, body] of Object.entries(files)) {
+      await mkdir(join(dir, rel, ".."), { recursive: true });
+      await writeFile(join(dir, rel), body);
+    }
+    return dir;
+  }
+
+  it("is equal exactly when the file trees are byte-identical", async () => {
+    const a = await tree("a", { "SKILL.md": "x", "refs/r.md": "r" });
+    const b = await tree("b", { "refs/r.md": "r", "SKILL.md": "x" });
+    const c = await tree("c", { "SKILL.md": "x", "refs/r.md": "R" });
+    const d = await tree("d", { "SKILL.md": "x", "refs/s.md": "r" });
+    const e = await tree("e", { "SKILL.md": "x", "refs/r.md": "r" });
+    await mkdir(join(e, ".git"));
+    await writeFile(join(e, ".git", "HEAD"), "ignored like asm import");
+    const [da, db, dc, dd, de] = await Promise.all(
+      [a, b, c, d, e].map(skillTreeDigest),
+    );
+    expect(da).toMatch(/^[0-9a-f]{64}$/);
+    expect(db).toBe(da);
+    expect(de).toBe(da);
+    expect(dc).not.toBe(da);
+    expect(dd).not.toBe(da);
+    for (const [x, y] of [
+      [a, b],
+      [a, c],
+      [a, d],
+    ]) {
+      expect((await skillTreeDigest(x)) === (await skillTreeDigest(y))).toBe(
+        await skillDirsIdentical(x, y),
+      );
+    }
+  });
+
+  it("is null for a folder it cannot read", async () => {
+    expect(await skillTreeDigest(join(root, "missing"))).toBeNull();
+  });
+
+  it("adds digest, modified and the scheme name to a manifest", async () => {
+    const dir = await tree("s", { "SKILL.md": "x" });
+    const when = new Date("2024-05-06T07:08:09.000Z");
+    await utimes(join(dir, "SKILL.md"), when, when);
+    const out = await addContentDigests(
+      buildManifest([makeSkill({ path: dir })]),
+    );
+    expect(out.digest).toBe(DIGEST_SCHEME);
+    expect(out.skills[0].digest).toBe(await skillTreeDigest(dir));
+    expect(out.skills[0].modified).toBe(when.toISOString());
   });
 });

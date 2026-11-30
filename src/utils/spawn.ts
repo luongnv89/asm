@@ -161,13 +161,28 @@ export interface RunCommandOptions {
    * its PATH goes through absolutePathEnv.
    */
   env?: NodeJS.ProcessEnv;
+  /**
+   * Bytes written to the child's stdin, which is then closed. Omitted: stdin
+   * is not connected (`/dev/null`), so the child can never wait on it.
+   */
+  input?: string | Uint8Array;
+  /**
+   * Kill the child (SIGKILL) once it has run this long. The result then has
+   * `timedOut: true` and exit code 124, the code `timeout(1)` uses.
+   */
+  timeoutMs?: number;
 }
 
 export interface RunCommandResult {
   exitCode: number;
   stdout: string;
   stderr: string;
+  /** Set when `timeoutMs` elapsed and the child was killed. */
+  timedOut?: boolean;
 }
+
+/** The exit code runCommand reports for a child killed by `timeoutMs`. */
+export const TIMEOUT_EXIT_CODE = 124;
 
 export async function runCommand(
   argv: string[],
@@ -183,11 +198,36 @@ export async function runCommand(
     const child = spawn(cmd, args, {
       cwd: opts.cwd,
       env: absolutePathEnv(opts.env),
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: [opts.input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
     });
     let stdout = "";
     let stderr = "";
     let settled = false;
+    const timer =
+      opts.timeoutMs === undefined
+        ? undefined
+        : setTimeout(() => {
+            child.kill("SIGKILL");
+            // Settle now instead of on "close": a grandchild (a ProxyCommand,
+            // a shell script's `sleep`) can hold the pipes open after the
+            // child is gone, and "close" waits for them.
+            child.stdout?.destroy();
+            child.stderr?.destroy();
+            if (settled) return;
+            settled = true;
+            resolvePromise({
+              exitCode: TIMEOUT_EXIT_CODE,
+              stdout,
+              stderr,
+              timedOut: true,
+            });
+          }, opts.timeoutMs);
+    if (opts.input !== undefined && child.stdin) {
+      // A child that exits without reading its stdin closes the pipe: the
+      // EPIPE is not an error of the command, its exit code tells.
+      child.stdin.on("error", () => {});
+      child.stdin.end(opts.input);
+    }
     child.stdout?.on("data", (chunk) => {
       stdout += chunk.toString();
     });
@@ -197,6 +237,7 @@ export async function runCommand(
     child.on("error", (err) => {
       if (settled) return;
       settled = true;
+      clearTimeout(timer);
       // Missing binary should surface as a non-zero exit code, not a
       // rejection — callers like checkGhCli() rely on an exitCode guard to
       // fall back gracefully when `gh` isn't installed.
@@ -210,6 +251,7 @@ export async function runCommand(
     child.on("close", (code) => {
       if (settled) return;
       settled = true;
+      clearTimeout(timer);
       // Node returns null when the child was signal-killed; surface that as
       // non-zero so callers' `exitCode !== 0` guards fire.
       resolvePromise({ exitCode: code ?? -1, stdout, stderr });

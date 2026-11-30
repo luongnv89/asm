@@ -63,6 +63,10 @@ export interface ParsedArgs {
     dryRun: boolean;
     /** `asm import --diff` — show unified diffs for conflicts. */
     diff: boolean;
+    /** `asm export --digest` — add a content digest per skill (#919). */
+    digest: boolean;
+    /** `asm sync --skills <a,b>` — repeatable/comma-separated selection (#919). */
+    skills: string[];
     machine: boolean;
     noCache: boolean;
     fix: boolean;
@@ -185,6 +189,8 @@ export function parseArgs(argv: string[]): ParsedArgs {
       root: null,
       dryRun: false,
       diff: false,
+      digest: false,
+      skills: [],
       machine: false,
       noCache: false,
       fix: false,
@@ -390,6 +396,20 @@ export function parseArgs(argv: string[]): ParsedArgs {
       else result.flags.papercutFix = val;
     } else if (arg === "--by-skill") {
       result.flags.bySkill = true;
+    } else if (arg === "--digest") {
+      result.flags.digest = true;
+    } else if (arg === "--skills") {
+      i++;
+      // Same rules as --exclude: a long flag or only commas is no value.
+      const names = (args[i]?.startsWith("--") ? "" : (args[i] ?? ""))
+        .split(",")
+        .map((name) => name.trim())
+        .filter((name) => name.length > 0);
+      if (names.length === 0) {
+        error('Missing value for "--skills".');
+        process.exit(2);
+      }
+      result.flags.skills.push(...names);
     } else if (arg === "--fix") {
       result.flags.fix = true;
     } else if (arg === "--machine") {
@@ -533,6 +553,7 @@ ${ansi.bold("Commands:")}
   audit security <name>  Run security audit on a skill, local folder, or GitHub source
   export                 Export skill inventory as JSON manifest
   import <file>          Import skills from a previously exported manifest
+  sync <host>            Compare with another machine over SSH and push skills
   init <name>            Scaffold a new skill with SKILL.md template
   stats                  Show aggregate skill metrics dashboard
   stats repo <repo>      Show per-repo stats (indexed skills)
@@ -593,6 +614,7 @@ import { cmdPublish } from "./commands/publish";
 import { cmdOutdated, cmdUpdate } from "./commands/outdated-update";
 import { cmdDoctor } from "./commands/doctor";
 import { cmdEval, cmdEvalProviders } from "./commands/eval";
+import { cmdSync } from "./commands/sync";
 
 // ─── Re-exports for backward compat (cli.test.ts, skill-state.test.ts) ──────
 export {
@@ -622,6 +644,13 @@ export async function runCLI(argv: string[]): Promise<void> {
   // Apply --verbose
   if (args.flags.verbose) {
     setVerbose(true);
+  }
+
+  // --skills selects what `asm sync` pushes; reject it elsewhere so it is
+  // never silently ignored (same rule as --exclude, #837).
+  if (args.flags.skills.length > 0 && args.command !== "sync") {
+    error('--skills applies only to "asm sync".');
+    process.exit(2);
   }
 
   // --exclude is parsed globally but only `index ingest` reads it; reject it
@@ -782,6 +811,9 @@ export async function runCLI(argv: string[]): Promise<void> {
     case "import":
       await cmdImport(args);
       break;
+    case "sync":
+      await cmdSync(args);
+      break;
     case "init":
       await cmdInit(args);
       break;
@@ -847,6 +879,7 @@ export function isCLIMode(argv: string[]): boolean {
     "library",
     "export",
     "import",
+    "sync",
     "init",
     "stats",
     "link",
