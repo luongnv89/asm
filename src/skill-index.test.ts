@@ -297,6 +297,95 @@ describe("searchSkills with tag filters", () => {
   });
 });
 
+describe("searchSkills ranking and exclusion (issue #905)", () => {
+  const fixturePath = join(getIndexDir(), "issue-905_rank-fixture.json");
+
+  function ranked(
+    name: string,
+    overallScore: number | undefined,
+    tokenCount?: number,
+  ): IndexedSkill {
+    return {
+      ...fixtureSkill(name, name),
+      // Every row shares one description token, so the query "zqxtie"
+      // gives the same lexical score unless the name itself contains it.
+      description: "zqxtie widget helper",
+      tokenCount,
+      ...(overallScore === undefined
+        ? {}
+        : {
+            evalSummary: {
+              overallScore,
+              grade: "B" as const,
+              categories: [],
+              evaluatedAt: "2026-01-01T00:00:00.000Z",
+            },
+          }),
+    };
+  }
+
+  beforeEach(async () => {
+    await mkdir(getIndexDir(), { recursive: true });
+    // File order is deliberately the reverse of the expected ranking.
+    const skills = [
+      ranked("no-eval", undefined, 10),
+      ranked("low-eval", 60, 10),
+      ranked("zeta-tie", 90, 100),
+      ranked("alpha-tie", 90, 100),
+      ranked("high-eval-no-tokens", 90),
+      ranked("high-eval-big", 90, 500),
+      ranked("high-eval-small", 90, 50),
+      ranked("zqxtie-name-match", 10, 9999),
+    ];
+    await writeFile(
+      fixturePath,
+      JSON.stringify({
+        repoUrl: "https://github.com/issue-905/rank-fixture",
+        owner: "issue-905",
+        repo: "rank-fixture",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        skillCount: skills.length,
+        skills,
+      }),
+      "utf-8",
+    );
+    _resetMemo();
+  });
+
+  afterEach(async () => {
+    await rm(fixturePath, { force: true });
+    _resetMemo();
+  });
+
+  it("keeps lexical relevance primary, then breaks ties by eval score, token count and name", async () => {
+    const names = (await searchSkills("zqxtie", 20)).map((r) => r.skill.name);
+    expect(names).toEqual([
+      "zqxtie-name-match",
+      "high-eval-small",
+      "alpha-tie",
+      "zeta-tie",
+      "high-eval-big",
+      "high-eval-no-tokens",
+      "low-eval",
+      "no-eval",
+    ]);
+  });
+
+  it("drops excluded names before applying the limit", async () => {
+    const results = await searchSkills(
+      "zqxtie",
+      3,
+      undefined,
+      new Set(["zqxtie-name-match", "high-eval-small"]),
+    );
+    expect(results.map((r) => r.skill.name)).toEqual([
+      "alpha-tie",
+      "zeta-tie",
+      "high-eval-big",
+    ]);
+  });
+});
+
 describe("searchSkills with filters", () => {
   it("filter-only search with --missing returns results", async () => {
     // Many bundled skills have empty license/creator, others do not — this verifies the filter works
