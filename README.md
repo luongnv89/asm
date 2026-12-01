@@ -691,6 +691,7 @@ Multiple `asm` binaries on `PATH` can shadow a fresh upgrade.
 | `asm import <file>` | Import skills from exported manifest |
 | `asm outdated` | Show outdated skills, with `metadata.version` for GitHub sources; a commit outside the skill's folder does not count, and a skill whose SKILL.md is gone upstream is `removed-upstream`. The table output exits 1 when any skill is outdated, removed upstream, or could not be checked (`error`, e.g. an unreachable source) |
 | `asm update [name...]` | Update outdated skills; keeps the installed copy when the incoming folder has no SKILL.md (or is reached through a symlink) and reports it as failed. A skill whose source cannot be checked (e.g. unreachable) is reported as failed with the error. Any failed skill makes every output mode (table, `--json`, `--machine`) exit 1 |
+| `asm update <name> --rollback` | Reinstall the commit the last update replaced (see [Roll back and canary updates](#roll-back-and-canary-updates)) |
 | `asm disable <target>` | Disable skill(s) without uninstalling |
 | `asm enable <target>` | Re-enable disabled skill(s) |
 | `asm index ingest <repo>` | Index a skill repo; `--exclude <name>` (repeatable or comma-separated) leaves skills out and lists any name that matched no skill |
@@ -710,6 +711,48 @@ Multiple `asm` binaries on `PATH` can shadow a fresh upgrade.
 | `asm config reset` | Reset to defaults |
 | `asm config edit` | Open config in `$EDITOR` |
 | `asm doctor` | Run environment health checks and diagnostics |
+
+### Roll back and canary updates
+
+Every successful `asm update` records the commit it replaced as
+`previousCommitHash` in the lock file. `asm update <name> --rollback`
+reinstalls that commit through the same path as an update: the incoming folder
+must still hold a regular `SKILL.md` (no symlinked folder on the way), the
+security audit runs on that commit, a `warning` or `caution` verdict needs
+`--yes`, a `dangerous` one is blocked even with `--yes`, and the installed
+copy is replaced only once the lock entry is written. The lock then records the
+commit you rolled back from as the previous one, so a second `--rollback`
+returns to it. A skill that was never updated has no previous commit, and
+`--rollback` fails with `No previous commit recorded` and exits 1.
+
+```bash
+asm update code-review             # records the replaced commit
+asm update code-review --rollback  # back to it, byte for byte
+```
+
+A rolled-back skill that tracks a branch is outdated again, so the next plain
+`asm update` moves it forward. While you keep it back, update the other skills
+by name.
+
+**Canary a new commit before every session gets it.** Keep the global install
+on the current commit and try the new one in a few sessions first:
+
+1. Do not run `asm update` for the skill; if it already moved, run
+   `asm update <name> --rollback`.
+2. Borrow the new commit without installing it:
+   `asm get --path 'github:owner/repo#<commit>:<skill-path>'` prints a
+   directory holding that commit's skill, after the same security scan
+   `asm install` runs. Point the canary sessions at it, compare the results
+   with the global copy, then `asm cleanup <path>`.
+3. Promote it with `asm update <name>`. If it regresses after it ships,
+   `asm update <name> --rollback` returns every session to the old commit.
+
+Do not canary by installing the same skill name in project scope: the lock keeps
+one entry per name, so a project install replaces the global skill's entry and
+its previous commit. Project-scoped activation of a library copy (install the
+new commit with `--library`, then `asm activate` it in the canary project) is
+the planned route once [#800](https://github.com/luongnv89/asm/issues/800) and
+[#801](https://github.com/luongnv89/asm/issues/801) land.
 
 ### Global options
 

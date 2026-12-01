@@ -26,8 +26,10 @@ export {
 export {
   type _UpdateTestOverrides,
   type _UpdateSkillsTestOverrides,
+  type _RollbackTestOverrides,
   updateSkill,
   updateSkills,
+  rollbackSkill,
   installSourceOf,
   updateAuditSourceOf,
   formatOutdatedTable,

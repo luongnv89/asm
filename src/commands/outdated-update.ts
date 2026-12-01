@@ -2,6 +2,7 @@ import { ansi } from "../formatter";
 import {
   checkOutdated,
   updateSkills,
+  rollbackSkill,
   formatOutdatedTable,
   formatOutdatedJSON,
   formatUpdateJSON,
@@ -17,6 +18,7 @@ import { error } from "./shared";
 import { stripControlBytesDeep } from "../utils/control-chars";
 import { errorMessage } from "../utils/errors";
 import type { ParsedArgs } from "../cli";
+import type { UpdateSummary } from "../updater";
 
 function printOutdatedHelp() {
   console.log(`${ansi.bold("Usage:")} asm outdated [options]
@@ -111,6 +113,8 @@ ${ansi.bold("Arguments:")}
   name          Specific skill(s) to update (default: all outdated)
 
 ${ansi.bold("Options:")}
+  --rollback           Reinstall the commit the last update replaced (one skill;
+                       same security audit and hold as an update)
   -y, --yes            Skip confirmation prompts
   --json               Output as JSON
   --machine            Output in stable machine-readable format
@@ -120,6 +124,7 @@ ${ansi.bold("Options:")}
 ${ansi.bold("Examples:")}
   asm update                         ${ansi.dim("Update all outdated skills")}
   asm update code-review             ${ansi.dim("Update a specific skill")}
+  asm update code-review --rollback  ${ansi.dim("Return to the previous commit")}
   asm update --yes                   ${ansi.dim("Skip confirmation prompts")}
   asm update --json                  ${ansi.dim("Output as JSON")}`);
 }
@@ -140,11 +145,42 @@ export async function cmdUpdate(args: ParsedArgs) {
   if (args.subcommand) names.push(args.subcommand);
   names.push(...args.positional);
 
+  const rollback = args.flags.rollback;
+  if (rollback && names.length !== 1) {
+    const message =
+      "--rollback takes exactly one skill name: asm update <name> --rollback";
+    if (args.flags.machine) {
+      restoreConsole?.();
+      console.log(
+        formatMachineError(
+          "update",
+          ErrorCodes.INVALID_ARGUMENT,
+          message,
+          startTime,
+        ),
+      );
+      process.exit(2);
+    }
+    error(message);
+    process.exit(2);
+  }
+
   try {
-    let summary = await updateSkills(
-      names.length > 0 ? names : null,
-      args.flags.yes,
-    );
+    let summary: UpdateSummary;
+    if (rollback) {
+      const result = await rollbackSkill(names[0], args.flags.yes);
+      summary = {
+        results: [result],
+        updatedCount: result.status === "updated" ? 1 : 0,
+        skippedCount: result.status === "skipped" ? 1 : 0,
+        failedCount: result.status === "failed" ? 1 : 0,
+      };
+    } else {
+      summary = await updateSkills(
+        names.length > 0 ? names : null,
+        args.flags.yes,
+      );
+    }
 
     if (args.flags.machine) {
       restoreConsole?.();
@@ -199,7 +235,7 @@ export async function cmdUpdate(args: ParsedArgs) {
       switch (result.status) {
         case "updated":
           console.log(
-            `${ansi.green("✓")} ${result.name} ${ansi.dim(result.oldCommit || "")} → ${result.newCommit || ""}`,
+            `${ansi.green("✓")} ${result.name} ${ansi.dim(result.oldCommit || "")} → ${result.newCommit || ""}${rollback ? " (rolled back)" : ""}`,
           );
           if (result.securityVerdict === "warning") {
             const why = result.securityReasons?.length

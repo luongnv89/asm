@@ -127,6 +127,8 @@ export interface ParsedArgs {
     session: string | null;
     /** Explicit ISO-8601 cutoff for dependency stale-session recovery. */
     staleBefore: string | null;
+    /** `asm update <name> --rollback` — reinstall the lock's previous commit (#906). */
+    rollback: boolean;
   };
 }
 
@@ -190,6 +192,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
       threshold: null,
       session: null,
       staleBefore: null,
+      rollback: false,
     },
   };
 
@@ -314,6 +317,8 @@ export function parseArgs(argv: string[]): ParsedArgs {
       else result.flags.minCategory = parsed.value;
     } else if (arg === "--keep") {
       result.flags.keep = true;
+    } else if (arg === "--rollback") {
+      result.flags.rollback = true;
     } else if (arg === "--tokens") {
       result.flags.tokens = true;
     } else if (arg === "--transport" || arg === "-t") {
@@ -583,6 +588,12 @@ export async function runCLI(argv: string[]): Promise<void> {
     !(args.command === "index" && args.subcommand === "ingest")
   ) {
     error('--exclude applies only to "asm index ingest".');
+    process.exit(2);
+  }
+
+  // --rollback is parsed globally but only `update` reads it (#906).
+  if (args.flags.rollback && args.command !== "update") {
+    error('--rollback applies only to "asm update".');
     process.exit(2);
   }
 

