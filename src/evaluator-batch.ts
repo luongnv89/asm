@@ -588,6 +588,7 @@ export function buildEvalMachineData(
         id: provider.id,
         version: provider.version,
         schemaVersion: provider.schemaVersion,
+        ...(provider.advisory ? { advisory: true } : {}),
         score: provider.score,
         passed: provider.passed,
         categories: provider.categories.map((category) => ({

@@ -184,6 +184,7 @@ Return `{ ok: false, reason }` with an actionable message when the provider can'
 
 - Return `score` in `[0..100]`, not whatever scale your underlying tool uses.
 - Set `passed` per your provider's threshold semantics.
+- A report-only provider sets `advisory: true` on the provider object (see [Advisory providers](#advisory-providers)).
 - Emit at least one category (`"overall"` is fine for providers without a breakdown).
 - Leave `startedAt`/`durationMs` as placeholders — the runner stamps them.
 - Put raw tool output in `raw` so downstream consumers can reach the full payload.
@@ -210,6 +211,52 @@ Providers register unconditionally. Environment checks (binary present, API key 
 - Unit tests co-located at `index.test.ts`.
 - An integration test in `src/cli-eval.test.ts` (if the provider needs CLI plumbing).
 - A short paragraph in `docs/eval-providers.md` and an entry in `docs/ARCHITECTURE.md`.
+
+## Advisory providers
+
+A provider with `advisory: true` only reports. `asm eval` runs it and shows its
+findings, but:
+
+- it never moves the quality score or any quality category, and never feeds
+  Gate 2 (`--min-score` / `--min-category`): both read only the `quality`
+  report;
+- it always returns `passed: true`;
+- the ingester leaves it out of the committed skill index (`evalSummaries`),
+  so `npm run preindex` never writes it (`src/ingester.ts`);
+- the human report prints `<id>@<version>:  advisory  N warnings` instead of
+  a score and a pass/fail verdict, then each finding as
+  `⚠ [<code>] <message>` followed by its evidence lines
+  (`step N (line L): <what is missing>`);
+- `--json` and `--machine` keep the provider's usual fields and add
+  `advisory: true`; each finding carries its `code` and an optional
+  `evidence` array of `{ step?, line?, missing }` (`line` is 1-based in
+  `SKILL.md`, frontmatter included).
+
+The runner stamps `advisory` from the provider, on error results too, so a
+provider cannot claim or drop it from `run()`.
+
+### `procedure` (advisory)
+
+`src/eval/providers/procedure/v1/` lints a skill's procedure. Every check is
+gated on finding one: a heading (other than the document's title H1) whose
+text has the word step(s), workflow(s), procedure(s), instruction(s),
+process(es) or phase(s), or `Step N` headings. A knowledge skill with no such
+heading gets no checks and no warnings.
+
+The steps are the `Step N` headings when there are any, otherwise the
+top-level `1.` / `1)` items under a procedural heading. Lines inside
+backtick (` ``` `) or tilde (`~~~`) fences never count, as steps, headings or table rows.
+
+| Code                   | Warns when                                                                                                                                                                                                                                                                      |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `steps-numbered`       | The procedure has fewer than 3 numbered steps.                                                                                                                                                                                                                                  |
+| `step-verification`    | Fewer than half the steps say how to check they worked (verify, confirm, check, expect, should see, exit code, …). Evidence: each step with no check.                                                                                                                           |
+| `step-command-check`   | Only when the skill has a shell fence (`bash`, `sh`, `zsh`, `console`, …) or `allowed-tools` names `Bash`: fewer than half the steps run a concrete command (a fence or an inline `cmd arg` span) and check its result. Evidence: per step, the missing piece.                  |
+| `error-recovery-table` | No heading matching error, failure, troubleshoot, recover or pitfall is followed by a table of 2 or more rows (header and separator not counted).                                                                                                                               |
+| `retry-only-recovery`  | Such a table exists, but every fix cell only says retry, try again, re-run or the like. The fix column is the first header cell naming a fix (fix, solution, resolution, action, what to do, …), else the last column. Reported instead of `error-recovery-table`, not with it. |
+
+The provider's `score` is the share of the checks that applied and passed (100
+when none applied); it is informational only.
 
 ## See also
 
