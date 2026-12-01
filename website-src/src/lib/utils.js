@@ -20,6 +20,10 @@ export function licenseBucket(raw) {
   return "Other";
 }
 
+// Tooltip for the "basic checks" badge; the index field stays `verified`.
+export const BASIC_CHECKS_TITLE =
+  "Passed basic checks: name and description in the frontmatter, at least 20 characters of body text, no known malicious pattern. Not a quality review.";
+
 // Source bucketing — derive from owner/verified flag.
 export function skillSource(s) {
   if (s.owner === "anthropics") return "official";

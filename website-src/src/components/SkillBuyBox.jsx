@@ -1,5 +1,5 @@
 import { ExternalLink, Star } from "lucide-react";
-import { formatStars, formatTokens } from "../lib/utils.js";
+import { BASIC_CHECKS_TITLE, formatStars, formatTokens } from "../lib/utils.js";
 import { evalScoreClass } from "../lib/utils.js";
 import AddToCartButton from "./AddToCartButton.jsx";
 import CopyButton from "./CopyButton.jsx";
@@ -41,8 +41,10 @@ export default function SkillBuyBox({ skill }) {
 
       <ul className="shop-facts">
         <li>
-          <span>Source</span>
-          <span>{skill.verified ? "✓ verified" : "unverified"}</span>
+          <span>Checks</span>
+          <span title={BASIC_CHECKS_TITLE}>
+            {skill.verified ? "✓ basic checks" : "basic checks failed"}
+          </span>
         </li>
         <li>
           <span>License</span>

@@ -5,6 +5,7 @@ import { Badge } from "./ui/badge.jsx";
 import AddToCartButton from "./AddToCartButton.jsx";
 import { categoryLabel, categoryPageUrl } from "../lib/category-seo.js";
 import {
+  BASIC_CHECKS_TITLE,
   formatStars,
   formatTokens,
   highlightMatches,
@@ -131,8 +132,8 @@ function SkillCard({
         />
         <div className="mt-auto flex flex-wrap items-center gap-1 pt-1.5">
           {isVerified && (
-            <Badge tone="verified" title="Verified source">
-              ✓ verified
+            <Badge tone="verified" title={BASIC_CHECKS_TITLE}>
+              ✓ basic checks
             </Badge>
           )}
           {typeof skill.tokenCount === "number" && (
