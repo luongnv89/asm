@@ -8,6 +8,7 @@ import { skillMdOutside } from "../evaluator-files";
 import {
   parseFrontmatter,
   resolveCreator,
+  resolveCompatibility,
   resolveModelInvocable,
   resolveTags,
   resolveUserInvocable,
@@ -207,7 +208,7 @@ export async function reconstructDisabledSkills(
           description: (fm.description || "").replace(/\s*\n\s*/g, " ").trim(),
           creator: resolveCreator(fm),
           license: (fm.license || "").trim(),
-          compatibility: (fm.compatibility || "").trim(),
+          compatibility: resolveCompatibility(fm),
           allowedTools: [],
           tags: resolveTags(fm),
           modelInvocable: resolveModelInvocable(fm),

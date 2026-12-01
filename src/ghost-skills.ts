@@ -5,6 +5,7 @@ import { poolAll } from "./updater-core";
 import {
   parseFrontmatter,
   resolveCreator,
+  resolveCompatibility,
   resolveModelInvocable,
   resolveUserInvocable,
 } from "./utils/frontmatter";
@@ -61,7 +62,7 @@ export async function buildGhostSkills(
           .trim(),
         creator: resolveCreator(frontmatter),
         license: (frontmatter.license || "").trim(),
-        compatibility: (frontmatter.compatibility || "").trim(),
+        compatibility: resolveCompatibility(frontmatter),
         allowedTools: [],
         modelInvocable: content
           ? resolveModelInvocable(frontmatter)
