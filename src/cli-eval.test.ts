@@ -25,7 +25,7 @@ import {
   symlink,
 } from "fs/promises";
 import { tmpdir } from "os";
-import { runCLI } from "./cli-test-harness";
+import { runCLI, runCliInProcess } from "./cli-test-harness";
 
 // `asm eval` CLI tests — split from cli.test.ts (issue #678).
 
@@ -1148,6 +1148,54 @@ describe("CLI integration: eval", () => {
     ]);
     expect(r.flags.concurrency).toBe(8);
     expect(r.flags.keep).toBe(true);
+  });
+});
+
+describe("CLI integration: eval of a direct SKILL.md target (#925)", () => {
+  const SKILL = (name: string) =>
+    `---\nname: ${name}\ndescription: "Use when testing. Prints hi."\nlicense: MIT\n---\n\n# ${name}\n\nPrints hi.\n`;
+
+  test("reads the skill's own folder, whatever the cwd holds", async () => {
+    const base = await mkdtemp(join(tmpdir(), "eval-cli-925-"));
+    try {
+      const dir = join(base, "skill");
+      await mkdir(join(dir, "references"), { recursive: true });
+      await writeFile(join(dir, "SKILL.md"), SKILL("real-skill"));
+      await writeFile(
+        join(dir, "references", "notes.md"),
+        "Contact jane.doe@acme-corp.io for access.\n",
+      );
+      // A cwd with no SKILL.md, and one holding a decoy skill.
+      const empty = join(base, "empty");
+      const decoy = join(base, "decoy");
+      await mkdir(empty);
+      await mkdir(decoy);
+      await writeFile(join(decoy, "SKILL.md"), SKILL("decoy-skill"));
+
+      const evalAt = async (target: string, cwd: string) => {
+        const r = await runCliInProcess(["eval", target, "--json"], { cwd });
+        expect(r.exitCode).toBe(0);
+        return JSON.parse(r.stdout);
+      };
+      const walked = (report: {
+        categories: { id: string; score: number; max: number }[];
+      }) =>
+        report.categories.filter(
+          (c) => c.id === "pii" || c.id === "script-lint",
+        );
+
+      const folder = await evalAt(dir, base);
+      for (const cwd of [empty, decoy]) {
+        const direct = await evalAt(join(dir, "SKILL.md"), cwd);
+        expect(direct.skillMdPath).toBe(join(dir, "SKILL.md"));
+        expect(direct.frontmatter.name).toBe("real-skill");
+        const pii = walked(direct).find((c) => c.id === "pii")!;
+        expect(pii.score).toBeLessThan(pii.max);
+        expect(walked(direct)).toEqual(walked(folder));
+      }
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
   });
 });
 

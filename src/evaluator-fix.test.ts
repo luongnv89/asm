@@ -666,6 +666,26 @@ describe("applyFix — error branches", () => {
     expect(backup).toContain("name: direct");
     expect(backup).not.toContain("version:");
   });
+
+  it("walks the skill folder for a direct SKILL.md target (#925)", async () => {
+    const dir = join(tempDir, "direct-walk");
+    const skillMd = await writeSkillMd(
+      dir,
+      "---\nname: direct-walk\ndescription: does a thing\n---\n\nbody\n",
+    );
+    await mkdir(join(dir, "references"), { recursive: true });
+    await writeFile(
+      join(dir, "references", "notes.md"),
+      "Contact jane.doe@acme-corp.io for access.\n",
+    );
+    const pii = (r: Awaited<ReturnType<typeof applyFix>>) =>
+      r.report.categories.find((c) => c.id === "pii")!;
+
+    const folder = await applyFix(dir, { dryRun: true });
+    const direct = await applyFix(skillMd, { dryRun: true });
+    expect(pii(direct).score).toBeLessThan(pii(direct).max);
+    expect(pii(direct)).toEqual(pii(folder));
+  });
 });
 
 describe("detectGitAuthor — git config fallbacks", () => {

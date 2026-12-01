@@ -339,6 +339,29 @@ describe("evaluateSkill (filesystem)", () => {
     expect(report.skillMdPath).toBe(p);
   });
 
+  it("walks the skill folder for a direct SKILL.md target (#925)", async () => {
+    const dir = skillDir("direct-walk");
+    const p = await writeSkillMd(dir, HIGH_QUALITY_SKILL);
+    await writeSkillMd(
+      join(dir, "references"),
+      "Contact jane.doe@acme-corp.io for access.\n",
+      "notes.md",
+    );
+    await writeSkillMd(
+      join(dir, "scripts"),
+      "#!/bin/bash\necho $1\n",
+      "run.sh",
+    );
+    const walked = (r: Awaited<ReturnType<typeof evaluateSkill>>) =>
+      r.categories.filter((c) => c.id === "pii" || c.id === "script-lint");
+
+    const folder = await evaluateSkill(dir);
+    const direct = await evaluateSkill(p);
+    const pii = walked(direct).find((c) => c.id === "pii")!;
+    expect(pii.score).toBeLessThan(pii.max);
+    expect(walked(direct)).toEqual(walked(folder));
+  });
+
   it("throws when path does not exist", async () => {
     await expect(evaluateSkill(join(tempDir, "missing"))).rejects.toThrow(
       /does not exist/i,
@@ -1929,13 +1952,28 @@ describe("report-only eval cases and warnings (#900, #903)", () => {
     );
   });
 
-  it("says nothing about eval cases for a direct SKILL.md target", async () => {
+  it("reports a direct SKILL.md target's folder like the folder (#925)", async () => {
+    const { mkdir } = await import("fs/promises");
     const dir = skillDir("direct");
     const p = await writeSkillMd(dir, HIGH_QUALITY_SKILL);
+    await mkdir(join(dir, "evals"));
+    await writeFile(
+      join(dir, "evals", "evals.json"),
+      JSON.stringify({
+        evals: [{ id: 1 }, { id: 2, kind: "negative-trigger" }],
+      }),
+    );
+    await writeFile(
+      join(dir, ".mcp.json"),
+      '{"mcpServers":{"helper":{"command":"node","args":["s.js"]}}}',
+    );
+    const folder = await evaluateSkill(dir);
     const report = await evaluateSkill(p);
-    expect(report).not.toHaveProperty("evalCases");
+    expect(report.evalCases).toEqual({ count: 2, negativeTrigger: 1 });
+    expect(report.evalCases).toEqual(folder.evalCases);
+    expect(report.warnings).toEqual(folder.warnings);
     const testability = report.categories.find((c) => c.id === "testability")!;
-    expect(testability.findings.join(" ")).not.toContain("Static text cues");
+    expect(testability.findings.join(" ")).toContain("Static text cues");
   });
 
   const virtual = () =>
