@@ -281,6 +281,26 @@ describe.skipIf(!pythonAvailable)(
       );
     });
 
+    test("metadata.compatibility over 500 characters: exit 1", () => {
+      const { status, stdout } = validateFrontmatter([
+        "metadata:",
+        `  compatibility: "${"x".repeat(501)}"`,
+      ]);
+      expect(status).toBe(1);
+      expect(stdout).toBe(
+        "metadata.compatibility is too long (501 characters). Maximum is 500 characters.",
+      );
+    });
+
+    test("non-string metadata.compatibility: exit 1", () => {
+      const { status, stdout } = validateFrontmatter([
+        "metadata:",
+        "  compatibility: 3",
+      ]);
+      expect(status).toBe(1);
+      expect(stdout).toBe("metadata.compatibility must be a string, got int");
+    });
+
     test("legacy top-level effort: warning, still exit 0", () => {
       const { status, stdout, stderr } = validateFrontmatter(["effort: high"]);
       expect(status).toBe(0);

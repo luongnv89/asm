@@ -3,6 +3,7 @@ import {
   parseFrontmatter,
   resolveVersion,
   resolveCreator,
+  resolveCompatibility,
   resolveAllowedTools,
   resolveSkillDependencies,
   resolveTags,
@@ -373,6 +374,30 @@ dependencies:
     expect(() => parseFrontmatter(input)).toThrow(
       "use a sequence of scalar strings",
     );
+  });
+});
+
+describe("resolveCompatibility", () => {
+  it("reads top-level, falls back to metadata.compatibility, trims", () => {
+    expect(resolveCompatibility({ compatibility: " Claude 3+ " })).toBe(
+      "Claude 3+",
+    );
+    expect(
+      resolveCompatibility({ "metadata.compatibility": " Python 3 " }),
+    ).toBe("Python 3");
+    expect(
+      resolveCompatibility({
+        compatibility: "Claude 3+",
+        "metadata.compatibility": "Python 3",
+      }),
+    ).toBe("Claude 3+");
+    expect(
+      resolveCompatibility({
+        compatibility: "   ",
+        "metadata.compatibility": "Python 3",
+      }),
+    ).toBe("Python 3");
+    expect(resolveCompatibility({ name: "x" })).toBe("");
   });
 });
 

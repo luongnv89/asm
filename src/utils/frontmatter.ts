@@ -305,6 +305,17 @@ export function resolveCreator(fm: Record<string, string>): string {
   return "";
 }
 
+/**
+ * Compatibility note: top-level `compatibility` wins, then
+ * `metadata.compatibility` (the plugin-directory form). Trimmed; "" when neither.
+ */
+export function resolveCompatibility(fm: Record<string, string>): string {
+  return (
+    (fm.compatibility || "").trim() ||
+    (fm["metadata.compatibility"] || "").trim()
+  );
+}
+
 export function resolveAllowedTools(fm: Record<string, string>): string[] {
   const raw = fm["allowed-tools"] || "";
   if (!raw.trim()) return [];

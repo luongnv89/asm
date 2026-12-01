@@ -24,6 +24,7 @@ import {
   resolveAllowedTools,
   resolveSkillDependencies,
   resolveCreator,
+  resolveCompatibility,
   resolveModelInvocable,
   resolveUserInvocable,
   resolveTags,
@@ -652,11 +653,7 @@ export async function discoverSkills(
         effort: fm.effort || fm["metadata.effort"] || undefined,
         license: (fm.license || "").trim(),
         creator: resolveCreator(fm),
-        compatibility: (
-          fm.compatibility ||
-          fm["metadata.compatibility"] ||
-          ""
-        ).trim(),
+        compatibility: resolveCompatibility(fm),
         allowedTools: resolveAllowedTools(fm),
         tags: resolveTags(fm),
         dependencies: resolveSkillDependencies(fm),
@@ -711,11 +708,7 @@ export async function discoverSkills(
           effort: fm.effort || fm["metadata.effort"] || undefined,
           license: (fm.license || "").trim(),
           creator: resolveCreator(fm),
-          compatibility: (
-            fm.compatibility ||
-            fm["metadata.compatibility"] ||
-            ""
-          ).trim(),
+          compatibility: resolveCompatibility(fm),
           allowedTools: resolveAllowedTools(fm),
           tags: resolveTags(fm),
           dependencies: resolveSkillDependencies(fm),

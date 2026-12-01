@@ -15,6 +15,7 @@ import {
   resolveAllowedTools,
   resolveSkillDependencies,
   resolveCreator,
+  resolveCompatibility,
   resolveModelInvocable,
   resolveUserInvocable,
   resolveTags,
@@ -413,11 +414,7 @@ export function skillFieldsFromSkillMd(
     description: (fm.description || "").replace(/\s*\n\s*/g, " ").trim(),
     creator: resolveCreator(fm),
     license: (fm.license || "").trim(),
-    compatibility: (
-      fm.compatibility ||
-      fm["metadata.compatibility"] ||
-      ""
-    ).trim(),
+    compatibility: resolveCompatibility(fm),
     allowedTools: resolveAllowedTools(fm),
     tags: resolveTags(fm),
     dependencies: resolveSkillDependencies(fm),
@@ -659,11 +656,7 @@ export async function scanPluginMarketplaces(
         description: (fm.description || "").replace(/\s*\n\s*/g, " ").trim(),
         creator: resolveCreator(fm),
         license: (fm.license || "").trim(),
-        compatibility: (
-          fm.compatibility ||
-          fm["metadata.compatibility"] ||
-          ""
-        ).trim(),
+        compatibility: resolveCompatibility(fm),
         allowedTools: resolveAllowedTools(fm),
         tags: resolveTags(fm),
         dependencies: resolveSkillDependencies(fm),
