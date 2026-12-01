@@ -181,6 +181,12 @@ export interface CodexPluginManifest {
 export interface LockEntry {
   source: string;
   commitHash: string;
+  /**
+   * The commit installed before the last successful `asm update` (or
+   * rollback) replaced it; `asm update <name> --rollback` reinstalls it.
+   * Absent until the skill is first updated.
+   */
+  previousCommitHash?: string;
   ref: string | null;
   installedAt: string;
   provider: string;

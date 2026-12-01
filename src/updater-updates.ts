@@ -77,6 +77,13 @@ export interface _UpdateTestOverrides {
   skillMdStateFn?: typeof skillMdState;
 }
 
+/** @internal — injectable overrides for testing rollbackSkill. */
+export interface _RollbackTestOverrides extends _UpdateTestOverrides {
+  readLockFn?: typeof readLock;
+}
+
+const COMMIT_OID_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
+
 /**
  * The `asm install` source that reinstalls exactly this skill: the registry
  * name, or the lock source with its ref and skill folder (`#ref:path`), which
@@ -265,8 +272,10 @@ export async function updateSkill(
   skipConfirm: boolean,
   _overrides?: _UpdateTestOverrides,
   knownLatestCommit?: string,
+  options: { rollback?: boolean } = {},
 ): Promise<UpdateResult> {
   const sourceType = resolveSourceType(entry);
+  const rollback = options.rollback === true;
 
   // Cannot update local skills
   if (sourceType === "local") {
@@ -275,7 +284,7 @@ export async function updateSkill(
 
   let pinnedCommit: string | undefined;
   if (knownLatestCommit !== undefined) {
-    if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(knownLatestCommit)) {
+    if (!COMMIT_OID_RE.test(knownLatestCommit)) {
       return { name, status: "failed", reason: "Invalid known commit OID" };
     }
     pinnedCommit = knownLatestCommit.toLowerCase();
@@ -408,19 +417,26 @@ export async function updateSkill(
       if (securityVerdict === "dangerous") {
         // --yes never applies a dangerous update. Name the findings and the
         // deliberate override: a forced install of the same source, which
-        // runs the install preview and its own risk gate (#809).
-        const source = installSourceOf(entry, sourceType);
+        // runs the install preview and its own risk gate (#809). A rollback
+        // names the rolled-back commit, never the ref's tip (#906).
+        const source = rollback
+          ? (auditTarget ?? null)
+          : installSourceOf(entry, sourceType);
         const hold = describeSecurityHold(auditReport, {
-          verdict: "dangerous — update blocked",
+          verdict: `dangerous — ${rollback ? "rollback" : "update"} blocked`,
           prefix: "Security audit",
           auditTarget,
           ...(source !== null
             ? {
                 overrideCommand: `asm install ${shellArg(source)} --force --yes`,
-                action: "install it anyway",
+                action: rollback
+                  ? "install that commit anyway"
+                  : "install it anyway",
               }
             : {
-                action: `"asm install" cannot take ${shellArg(entry.source)}: review that source and reinstall it by hand to install it anyway`,
+                action: rollback
+                  ? `"asm install" cannot take ${shellArg(entry.source)}: review that source at ${shortHash(newCommit)} and reinstall it by hand to install that commit anyway`
+                  : `"asm install" cannot take ${shellArg(entry.source)}: review that source and reinstall it by hand to install it anyway`,
               }),
           findings: 5,
         });
@@ -440,7 +456,7 @@ export async function updateSkill(
           prefix: "Security audit",
           auditTarget,
           overrideFlag: "--yes",
-          action: "update anyway",
+          action: rollback ? "roll back anyway" : "update anyway",
         });
         securityReasons = hold.reasons;
         if (!skipConfirm) {
@@ -515,9 +531,12 @@ export async function updateSkill(
     }
 
     const writeLockFn = _overrides?.writeLockEntryFn ?? writeLockEntry;
-    const updatedEntry = {
+    // Keep the replaced commit so `asm update <name> --rollback` can
+    // reinstall it (#906).
+    const updatedEntry: LockEntry = {
       ...entry,
       commitHash: newCommit,
+      previousCommitHash: entry.commitHash,
       installedAt: new Date().toISOString(),
     };
 
@@ -663,6 +682,63 @@ export async function updateSkill(
       // Best effort cleanup
     }
   }
+}
+
+/**
+ * Reinstall the commit recorded in the lock as `previousCommitHash` (#906).
+ * It runs through updateSkill pinned to that commit, so a rollback gets the
+ * same SKILL.md refusal, security audit and hold, backup swap and lock write
+ * as an update; the lock then records the rolled-back-from commit as the
+ * previous one, so a second rollback returns to it. The lock name matches
+ * case-insensitively, as `asm update <name>` does.
+ */
+export async function rollbackSkill(
+  name: string,
+  skipConfirm: boolean,
+  _overrides?: _RollbackTestOverrides,
+): Promise<UpdateResult> {
+  const lock = await (_overrides?.readLockFn ?? readLock)();
+  const key =
+    name in lock.skills
+      ? name
+      : Object.keys(lock.skills).find(
+          (k) => k.toLowerCase() === name.toLowerCase(),
+        );
+  if (key === undefined) {
+    return {
+      name,
+      status: "failed",
+      reason: "Not found in the lock file: nothing to roll back",
+    };
+  }
+  const entry = lock.skills[key];
+  const previous = entry.previousCommitHash;
+  if (previous === undefined || previous === "") {
+    return {
+      name: key,
+      status: "failed",
+      reason:
+        'No previous commit recorded: asm records one each time "asm update" replaces the skill, so there is nothing to roll back to',
+    };
+  }
+  if (typeof previous !== "string" || !COMMIT_OID_RE.test(previous)) {
+    return {
+      name: key,
+      status: "failed",
+      reason:
+        "The previous commit recorded in the lock file is not a commit id; nothing was changed",
+    };
+  }
+  if (previous.toLowerCase() === entry.commitHash.toLowerCase()) {
+    return {
+      name: key,
+      status: "skipped",
+      reason: "Already at the previous commit",
+    };
+  }
+  return updateSkill(key, entry, skipConfirm, _overrides, previous, {
+    rollback: true,
+  });
 }
 
 /** @internal — injectable overrides for testing updateSkills. */
