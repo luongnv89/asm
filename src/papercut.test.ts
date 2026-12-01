@@ -75,6 +75,74 @@ describe("scrubPaths (#909)", () => {
   });
 });
 
+describe("scrubPaths around URLs and on long input (#939)", () => {
+  test("replaces a home that follows a URL in the same text", () => {
+    expect(
+      scrubPaths('{"repo":"https://github.com/o/r","cwd":"/root/proj"}', [
+        "/root",
+      ]),
+    ).toBe('{"repo":"https://github.com/o/r","cwd":"~/proj"}');
+    const homes = ["/var/home/me"];
+    expect(scrubPaths("see https://x.y/z,/var/home/me/a", homes)).toBe(
+      "see https://x.y/z,~/a",
+    );
+    expect(scrubPaths("https://x.y/é /var/home/me/a", homes)).toBe(
+      "https://x.y/é ~/a",
+    );
+    expect(scrubPaths("'https://x.y/z'/var/home/me/a", homes)).toBe(
+      "'https://x.y/z'~/a",
+    );
+    expect(scrubPaths("<https://x.y/z>/var/home/me/a", homes)).toBe(
+      "<https://x.y/z>~/a",
+    );
+    expect(scrubPaths("`https://x.y/z`/var/home/me/a", homes)).toBe(
+      "`https://x.y/z`~/a",
+    );
+  });
+
+  test("keeps a home in a URL path and needs a letter in the scheme", () => {
+    const homes = ["/root"];
+    expect(scrubPaths("ftp://h/root/x /root/y", homes)).toBe(
+      "ftp://h/root/x ~/y",
+    );
+    expect(scrubPaths("1://a://h/root/x", homes)).toBe("1://a://h/root/x");
+    expect(scrubPaths("1://h/root/x", homes)).toBe("1://h~/x");
+  });
+
+  test("replaces a home that starts right after :// (no host before it)", () => {
+    expect(scrubPaths("x://D:\\work\\me\\a", ["D:\\work\\me"])).toBe(
+      "x://~\\a",
+    );
+  });
+
+  test("scrubs 1 MB whitespace-free values in well under a second", () => {
+    const home = process.env.HOME!;
+    const size = 1_000_000;
+    const cases = [
+      `${home}/x`.repeat(Math.ceil(size / (home.length + 2))),
+      `a://b"${home}/x"`.repeat(Math.ceil(size / (home.length + 9))),
+      "a".repeat(size) + `://h,${home}`,
+    ];
+    for (const text of cases) {
+      const started = performance.now();
+      const out = scrubPaths(text);
+      expect(performance.now() - started).toBeLessThan(500);
+      expect(out).not.toContain(home);
+    }
+    const started = performance.now();
+    const record = buildPapercut(input({ tried: cases[0] }));
+    expect(performance.now() - started).toBeLessThan(500);
+    expect(JSON.stringify(record)).not.toContain(home);
+  });
+
+  test("replaces only up to the space in another user's spaced home", () => {
+    expect(scrubPaths("/Users/John Smith/x", ["/nope"])).toBe("~ Smith/x");
+    expect(scrubPaths("/Users/John Smith/x", ["/Users/John Smith"])).toBe(
+      "~/x",
+    );
+  });
+});
+
 describe("buildPapercut (#909)", () => {
   test("holds exactly the documented keys", () => {
     const record = buildPapercut(input({ fix: "f" }));
