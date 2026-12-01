@@ -181,6 +181,17 @@ describe("shipsMcpConfigWarnings (#903)", () => {
     });
   });
 
+  it("reports an unreadable settings file a manifest names as its server file", async () => {
+    await put({
+      ".claude-plugin/plugin.json": JSON.stringify({
+        mcpServers: "./servers/settings.json",
+      }),
+      "servers/settings.json": '{ // JSONC\n "mcpServers": {} }',
+    });
+    const warnings = await shipsMcpConfigWarnings(skill);
+    expect(warnings.map((w) => w.file)).toEqual(["servers/settings.json"]);
+  });
+
   it.skipIf(process.platform === "win32")(
     "reports a linked-out .gemini/settings.json and never reads it",
     async () => {

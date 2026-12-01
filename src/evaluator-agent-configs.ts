@@ -28,22 +28,27 @@ function isMcpConfigFile(relPath: string): boolean {
 }
 
 /**
- * Settings files are left to `asm audit security` when unread: they are
- * often JSONC (#892) and hold hooks, except Gemini's, which lists servers.
+ * Folders whose settings files hold hooks and editor options, not MCP
+ * servers (Claude Code and VS Code keep servers in `.mcp.json` /
+ * `.vscode/mcp.json`), and are often JSONC (#892): left to
+ * `asm audit security` when unread.
  */
 const SETTINGS_NAMES = new Set(["settings.json", "settings.local.json"]);
+const HOOK_SETTINGS_FOLDERS = new Set([".claude", ".vscode"]);
 
 /**
  * Whether a config asm did not read may declare MCP servers: anything but a
- * hooks file, a manifest's `hooks` reference, or a settings file outside
- * `.gemini/`.
+ * hooks file, a manifest's `hooks` reference, or a settings file in
+ * `.claude/` or `.vscode/` (so `.gemini/settings.json`, or a settings file
+ * a manifest names as its server file, still warns).
  */
 function mayHideServers(file: string, name: string): boolean {
   if (name.startsWith("hooks names ")) return false;
   const base = lowerBaseName(file);
   if (base === "hooks.json") return false;
   if (SETTINGS_NAMES.has(base)) {
-    return file.toLowerCase().split("/").at(-2) === ".gemini";
+    const folder = file.toLowerCase().split("/").at(-2) ?? "";
+    return !HOOK_SETTINGS_FOLDERS.has(folder);
   }
   return true;
 }
@@ -76,8 +81,8 @@ async function hasAgentConfig(
  * audit's detector over the audit's confined walk of `dir`. A config asm
  * did not read (a link out, a path out of the folder, over the size cap,
  * not valid JSON) is a warning too, since it may declare servers; hooks
- * files and settings outside `.gemini/` are left to `asm audit security`.
- * Never throws.
+ * files and `.claude/` / `.vscode/` settings are left to
+ * `asm audit security`. Never throws.
  */
 export async function shipsMcpConfigWarnings(
   dir: string,
