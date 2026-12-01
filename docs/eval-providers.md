@@ -258,6 +258,26 @@ backtick (` ``` `) or tilde (`~~~`) fences never count, as steps, headings or ta
 The provider's `score` is the share of the checks that applied and passed (100
 when none applied); it is informational only.
 
+### `portability` (advisory)
+
+`src/eval/providers/portability/v1/` flags habits that break a skill when two
+sessions run it at once or it leaves the author's machine. It reads `SKILL.md`
+(code fences included) and every shell (`.sh`, `.bash`, `.zsh`, `.ksh`) and
+Python (`.py`) file in the skill folder, through the same confined walk as the
+quality scorers; other files are not read.
+
+| Code                      | Warns when                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `shared-temp-file`        | A `/tmp/<name>` path has a fixed name. Not when the name holds `$` (`$$`, `$RANDOM`, `$VAR`, `${VAR}`, `$(…)`), `%`, a `<…>` / `{…}` placeholder, a glob, `XXX` or `...`, or when the line runs `mktemp` or uses `tempfile`. `$TMPDIR/…`, `/var/tmp` and URLs are not matched.                                                                                                                                                                                                                                                 |
+| `machine-specific-path`   | A path sits under one user's home directory: `/home/<u>/`, `/Users/<u>/`, `C:\Users\<u>\` (also `C:\\Users\\` and `C:/Users/`). Not when `<u>` is `me`, `user`, `username`, `you`, `runner` or `linuxbrew` (any case), a placeholder (`$USER`, `${USER}`, `%USERNAME%`, `<user>`, `{user}`, `...`) or an all-caps name such as `YOUR_NAME`.                                                                                                                                                                                    |
+| `polling-without-timeout` | Scripts only: a `while true` / `while :` (shell) or `while True:` / `while 1:` (Python) loop sleeps and nothing stops it. A bound is a counter update, or a timeout, deadline, elapsed-time (`SECONDS`, `date +%s`, `time.monotonic()`, …) or attempt-limit word on a line that tests or exits (`if`, `[`, `((`, `&&`, `break`, `exit`, `raise`, a comparison). A timeout on one call (`curl --max-time 5`, `timeout 10 cmd`, `timeout=10`) and a `break` on success are not bounds. Applies only when the skill has a script. |
+
+Each finding's evidence names the place: `line` for a hit in `SKILL.md`, and
+`<file>:<line>:` at the start of `missing` for a hit in a script. A path or
+file name is printed as the author wrote it, with control bytes escaped at
+render like every other author string. The `score` is the share of the checks
+that applied and passed; it is informational only.
+
 ## See also
 
 - [`src/eval/types.ts`](../src/eval/types.ts) — contract definitions
