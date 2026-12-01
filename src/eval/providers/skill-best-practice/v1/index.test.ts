@@ -320,6 +320,21 @@ metadata:
     });
   });
 
+  it("names a linked skill by its link, not by skillDir (#949)", async () => {
+    await withSkill("dev-folder", VALID_FRONTMATTER, async (realDir) => {
+      const link = join(dirname(realDir), "test-skill");
+      await symlink(realDir, link);
+      const result = await runProvider(skillBestPracticeProviderV1, {
+        skillPath: link,
+        skillMdPath: join(link, "SKILL.md"),
+        skillDir: realDir,
+      });
+      expect(
+        result.findings.some((f) => f.code === "name-matches-directory"),
+      ).toBe(false);
+    });
+  });
+
   it("fails when name does not match the parent directory", async () => {
     const result = await runFixture("actual-dir-name");
     expect(result.passed).toBe(false);

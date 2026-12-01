@@ -181,9 +181,15 @@ export async function evaluateSkillContent(args: {
     scriptLintResult,
   ];
 
-  // Naming bonus: the skill folder's basename matches `name` frontmatter.
-  // `skillPath` may be only a label ("SKILL.md"), so read `skillDir` (#949).
-  if (fm.name && basename(skillDir) === fm.name) {
+  // Naming bonus: directory basename matches `name` frontmatter. A direct
+  // target's `skillPath` names the file, so match its folder (#949); any
+  // other `skillPath` is the naming label (a link's name, the index's
+  // relative path), never `skillDir`.
+  const namingDir =
+    skillPath === skillMdPath || basename(skillPath) === "SKILL.md"
+      ? dirname(skillMdPath)
+      : skillPath;
+  if (fm.name && basename(namingDir) === fm.name) {
     const naming = categories.find((c) => c.id === "naming")!;
     if (naming.score < naming.max) {
       naming.score = Math.min(naming.max, naming.score + 1);
