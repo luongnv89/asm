@@ -851,6 +851,44 @@ describe("formatReport — provider failure branches", () => {
     expect(text).toContain("[warning] could be better");
     expect(text).toContain("× hard check");
     expect(text).toContain("[error] is broken");
+    expect(text).not.toContain("[warning] [warn]");
+  });
+
+  it("names the code of a failing advisory check, not of a passing one (#951)", () => {
+    const text = formatReport(
+      mkReport({
+        providers: [
+          mkProvider({
+            raw: {
+              checks: [
+                {
+                  id: "uncited-on-demand-file",
+                  label: "advisory check",
+                  passed: false,
+                  severity: "warning",
+                  message: "references/b.md",
+                  advisory: true,
+                },
+                {
+                  id: "quiet-advisory",
+                  label: "clean advisory check",
+                  passed: true,
+                  severity: "warning",
+                  message: "unused",
+                  advisory: true,
+                },
+              ],
+            },
+          }),
+        ],
+      }),
+    );
+    expect(text).toContain("⚠ advisory check");
+    expect(text).toContain(
+      "[warning] [uncited-on-demand-file] references/b.md",
+    );
+    expect(text).toContain("√ clean advisory check");
+    expect(text).not.toContain("quiet-advisory");
   });
 });
 

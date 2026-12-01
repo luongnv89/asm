@@ -615,6 +615,42 @@ describe("uncited-on-demand-file (#951)", () => {
     expect(f?.message).toContain(": references/r.md.");
   });
 
+  it("covers the files under a subfolder named with a trailing slash or glob", async () => {
+    const f = finding(
+      await runWithFiles(
+        "Copy `assets/template/` and the `assets/fonts/*.ttf` files. Read [api](references/api/a.md).\n",
+        {
+          "assets/template/index.html": "<html></html>\n",
+          "assets/template/kit/kit.css": "body{}\n",
+          "assets/fonts/a.ttf": "ttf",
+          "references/api/a.md": "# A\n",
+          "references/api/b.md": "# B\n",
+        },
+      ),
+      "uncited-on-demand-file",
+    );
+    // Citing one file in references/api/ does not cover its sibling.
+    expect(f?.message).toContain("1 of 5 on-demand file(s)");
+    expect(f?.message).toContain(": references/api/b.md.");
+  });
+
+  it("counts the modules a cited Python script imports, and only one hop", async () => {
+    const f = finding(
+      await runWithFiles("Run `python3 scripts/main.py <dir>`.\n", {
+        "scripts/main.py":
+          "import os, helper\nfrom .rel import x\nfrom scripts.root_mod import y\nfrom pkg.sub import z\n",
+        "scripts/helper.py": "import deep\n",
+        "scripts/rel.py": "",
+        "scripts/root_mod.py": "",
+        "scripts/pkg/sub.py": "",
+        "scripts/deep.py": "",
+      }),
+      "uncited-on-demand-file",
+    );
+    expect(f?.message).toContain("1 of 6 on-demand file(s)");
+    expect(f?.message).toContain(": scripts/deep.py.");
+  });
+
   it("never follows or reads a symlink out of the folder", async () => {
     const result = await runWithFiles(
       "Read `references/a.md` and `references/out.md`.\n",

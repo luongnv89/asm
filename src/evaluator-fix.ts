@@ -1084,7 +1084,10 @@ export function formatReport(
             : "×";
         lines.push(`  ${mark} ${check.label}`);
         if (!check.passed) {
-          lines.push(`      [${check.severity}] ${check.message}`);
+          // An advisory check is not scored, so its stable code is how a
+          // reader finds it in --json / --machine output.
+          const code = check.advisory ? ` [${check.id}]` : "";
+          lines.push(`      [${check.severity}]${code} ${check.message}`);
         }
       }
       continue;
@@ -1137,6 +1140,8 @@ interface ProviderCheck {
   passed: boolean;
   severity: "error" | "warning";
   message: string;
+  /** An unscored check; its line names its code (#951). */
+  advisory?: boolean;
 }
 
 function extractProviderChecks(raw: unknown): ProviderCheck[] | null {
@@ -1162,6 +1167,7 @@ function extractProviderChecks(raw: unknown): ProviderCheck[] | null {
       passed: c.passed,
       severity: c.severity,
       message: c.message,
+      ...(c.advisory === true ? { advisory: true } : {}),
     });
   }
   return parsed;

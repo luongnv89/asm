@@ -266,9 +266,40 @@ function linkedFromPage(pagePath: string, text: string): string[] {
     } catch {
       // Keep a target with a stray `%` as written.
     }
-    linked.push(posix.normalize(posix.join(base, decoded)));
+    linked.push(posix.normalize(posix.join(base, decoded)).replace(/\/+$/, ""));
   }
   return linked;
+}
+
+// `from x.y import z`, `from .x import z`, `import x, y`.
+const PY_IMPORT_RE =
+  /^[ \t]*(?:from[ \t]+(\.*[\w.]+)[ \t]+import\b|import[ \t]+([\w.]+(?:[ \t]*,[ \t]*[\w.]+)*))/gm;
+
+/**
+ * The modules a Python script imports, as paths beside the script and from
+ * the skill root (`python -m scripts.x` imports `scripts.y`): a cited
+ * script runs its helpers whether or not SKILL.md names them.
+ */
+function importedFromScript(scriptPath: string, text: string): string[] {
+  const dir = posix.dirname(scriptPath);
+  const paths: string[] = [];
+  for (const match of text.matchAll(PY_IMPORT_RE)) {
+    const modules = match[1] ? [match[1]] : (match[2] ?? "").split(",");
+    for (const module of modules) {
+      const rel = module.trim().replace(/^\.+/, "").split(".").join("/");
+      if (!rel) continue;
+      for (const path of [posix.join(dir, rel), rel]) {
+        paths.push(path, `${path}.py`);
+      }
+    }
+  }
+  return paths;
+}
+
+/** True when `text` names `folder` itself, as `assets/fonts/` or `assets/fonts/*.ttf`. */
+function namesFolder(text: string, folder: string): boolean {
+  const escaped = folder.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`${escaped}/(?![\\w.-])`).test(text);
 }
 
 /**
@@ -288,9 +319,10 @@ function namesPath(text: string, path: string): boolean {
  * On-demand files an agent never reaches (#951): it loads SKILL.md, then
  * the files SKILL.md cites, then the files those cite (one hop, so a
  * `references/index.md` routing page counts). A file is cited by a text
- * that names its path anywhere the agent reads it, or cites a subfolder
- * holding it by `extractCitedPaths`; a Markdown page also cites what its
- * relative links point at. Unlike `missing-referenced-file`, a path in a
+ * that names its path anywhere the agent reads it, or names a subfolder
+ * holding it (`assets/fonts/`); a Markdown page also cites what its
+ * relative links point at, and a Python script the modules it imports.
+ * Unlike `missing-referenced-file`, a path in a
  * fenced block or a command counts: either check warns only on evidence,
  * and the agent does read the block. Only files from the confined walk are
  * read; a link out of the folder is never read or listed. Licences,
@@ -327,14 +359,29 @@ async function uncitedOnDemandFiles(
     for (const path of extractCitedPaths(text)) cited.add(path);
     if (/\.(?:md|markdown)$/i.test(file.name)) {
       for (const path of linkedFromPage(file.relPath, text)) cited.add(path);
+    } else if (/\.py$/i.test(file.name)) {
+      for (const path of importedFromScript(file.relPath, text)) {
+        cited.add(path);
+      }
     }
   }
+  const folders = new Map<string, boolean>();
+  const folderNamed = (folder: string): boolean => {
+    let named = folders.get(folder);
+    if (named === undefined) {
+      named = texts.some((text) => namesFolder(text, folder));
+      folders.set(folder, named);
+    }
+    return named;
+  };
   const isReached = (path: string): boolean => {
     // The file or a subfolder holding it; naming a whole on-demand folder
     // (`references/`) reaches nothing in particular.
     const parts = path.split("/");
     for (let i = 2; i <= parts.length; i++) {
-      if (cited.has(parts.slice(0, i).join("/"))) return true;
+      const prefix = parts.slice(0, i).join("/");
+      if (cited.has(prefix)) return true;
+      if (i < parts.length && folderNamed(prefix)) return true;
     }
     return texts.some((text) => namesPath(text, path));
   };
