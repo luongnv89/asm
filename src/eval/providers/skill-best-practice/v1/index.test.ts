@@ -799,7 +799,8 @@ describe("uncited-on-demand-file (#951)", () => {
       "uncited-on-demand-file",
     );
     expect(f?.message).toContain("references/evil");
-    expect(f?.message).not.toMatch(/[\u0000-\u001f\u007f]/);
+    const codes = [...(f?.message ?? "")].map((c) => c.charCodeAt(0));
+    expect(codes.some((c) => c < 0x20 || c === 0x7f)).toBe(false);
   });
 
   it("covers the files under a cited subfolder, not under a bare top folder", async () => {
