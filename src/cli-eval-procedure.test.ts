@@ -108,7 +108,9 @@ describe("asm eval: advisory procedure provider (#901)", () => {
         { step: 2, line: 12, missing: "no check that the step worked" },
       ]);
       for (const p of report.providers as ProviderJson[]) {
-        if (p.id !== "procedure") expect(p).not.toHaveProperty("advisory");
+        if (p.id === "quality" || p.id === "skill-best-practice") {
+          expect(p).not.toHaveProperty("advisory");
+        }
       }
     });
   });

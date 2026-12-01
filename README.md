@@ -534,6 +534,8 @@ asm eval ./skills/ --min-score 86 --min-category 8
 
 `asm eval` also runs the advisory `procedure` provider, which warns when a skill's procedure lacks numbered steps, a way to check each step, or an error-recovery table with real fixes (codes such as `step-verification`, with the step and line in each warning). It is report-only: it changes no score, no gate and no index entry.
 
+The advisory `portability` provider likewise warns on a fixed `/tmp/<name>` path (`shared-temp-file`), a path under one user's home directory (`machine-specific-path`) and a script's `while true` loop that sleeps with no timeout (`polling-without-timeout`), naming the file and line of each.
+
 ```bash
 asm eval-providers list
 ```
