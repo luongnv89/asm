@@ -95,7 +95,7 @@ deliberate pass, with its gates checked once at the end:
 - **Take the baseline first.** Subpath B3 is selected _before_ Phase 0, so no earlier run
   has captured one, and nothing has synced the repo or set `$QV`. Before the first edit,
   run `retrofit-loop.md` → _Inputs_, _Resolve the validator_, and
-  _Repo Sync Before Edits (mandatory)_. Then run `python "$QV" "$SKILL_PATH"`,
+  _Repo Sync Before Edits (mandatory)_. Then run `"$PY" "$QV" "$SKILL_PATH"`,
   `asm eval "$SKILL_PATH" --json`, and a SKILL.md body line count, and record all
   three as the conversion report's **Before** column. Inspect all other Gate 1
   requirements, including `human-review-audit.md`, before confirming precondition
@@ -103,7 +103,7 @@ deliberate pass, with its gates checked once at the end:
   Save the five checks to `.asm-improver/baseline-human-review.md` before edits.
   If an applicable check fails, route the target to Subpath B1 before conversion.
 - Apply `human-review-audit.md` after conversion. Repair failed target requirements before the final gate checks. Record their Gate 1 status and use the output contract in the conversion report.
-- Re-run `python "$QV" "$SKILL_PATH"` and `asm eval "$SKILL_PATH" --json` after all conversion and audit edits.
+- Re-run `"$PY" "$QV" "$SKILL_PATH"` and `asm eval "$SKILL_PATH" --json` after all conversion and audit edits.
 - **Both gates must be no worse than before the conversion.** If either regressed and
   a targeted fix does not recover it, **revert the conversion** and report the
   delegability finding as advisory — the same outcome as never converting.

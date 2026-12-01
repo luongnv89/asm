@@ -5,7 +5,7 @@ license: MIT
 compatibility: "Python 3 for scripts/quick_validate.py; `asm` on PATH for the Gate 2 score check"
 effort: max
 metadata:
-  version: 2.2.2
+  version: 2.2.3
   author: "Luong NGUYEN <luongnv89@gmail.com>"
 ---
 
