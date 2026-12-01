@@ -20,6 +20,7 @@ import {
 import {
   compareInventories,
   connectTimeoutFromEnv,
+  copyRefusal,
   editNotCarried,
   isDefaultSelected,
   isPushable,
@@ -311,7 +312,9 @@ function resultLine(r: SyncResult): string {
     case "installed":
       return `  ${ansi.green("✓")} ${name}  installed${how}`;
     case "dry-run":
-      return `  ${ansi.cyan("~")} ${name}  would install${how}`;
+      return r.reason
+        ? `  ${ansi.yellow("!")} ${name}  ${showReason(r.reason)}`
+        : `  ${ansi.cyan("~")} ${name}  would install${how}`;
     case "skipped":
       return `  ${ansi.yellow("-")} ${name}  skipped: ${showReason(r.reason ?? "")}`;
     case "failed":
@@ -536,17 +539,22 @@ export async function cmdSync(args: ParsedArgs) {
   }
 
   if (args.flags.dryRun) {
-    const results: SyncResult[] = selected.map((e) => {
+    const results: SyncResult[] = [];
+    for (const e of selected) {
       const plan = planInstall(e.local!, lock);
-      return {
+      // A folder the copy would refuse is named now, not at push time.
+      const refusal =
+        plan.method === "copy" ? await copyRefusal(e.local!.path) : null;
+      results.push({
         key: e.key,
         name: e.name,
         provider: e.provider,
         status: "dry-run",
         method: plan.method,
         ...(plan.method === "github" ? { source: plan.source } : {}),
-      };
-    });
+        ...(refusal ? { reason: `would fail: ${refusal}` } : {}),
+      });
+    }
     say(
       ansi.bold(
         `Dry run: would install ${results.length} skill${results.length === 1 ? "" : "s"} on ${host}; nothing was changed.`,

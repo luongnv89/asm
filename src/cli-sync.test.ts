@@ -743,6 +743,19 @@ describe.skipIf(!onPosix)("asm sync: review round 1 (#954)", () => {
     expect(Date.now() - started).toBeLessThan(10_000);
     expect(dry.exitCode).toBe(0);
     expect(JSON.parse(dry.stdout).counts["only-here"]).toBe(2);
+    // The dry run already names the refusal the push would hit.
+    const fifoResult = JSON.parse(dry.stdout).results.find(
+      (x: { name: string }) => x.name === "fifo-skill",
+    );
+    expect(fifoResult).toMatchObject({
+      status: "dry-run",
+      method: "copy",
+      reason:
+        "would fail: not copied: pipe (not a regular file); asm sync copies only regular files inside the skill folder",
+    });
+    const human = await run(["devbox", "--dry-run"]);
+    expect(human.stdout).toMatch(/! fifo-skill\s+would fail: not copied: pipe/);
+    expect(human.stdout).toMatch(/~ plain\s+would install \(copied\)/);
     const exp = await runCliInProcess(["export", "-s", "global", "--digest"], {
       env: { HOME: home, ASM_CONFIG_DIR: cfg },
     });

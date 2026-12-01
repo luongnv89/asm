@@ -21,7 +21,7 @@
 
 import { compareSemver } from "./scanner";
 import { validateManifest } from "./importer";
-import { DIGEST_SCHEME, walkSkillTree } from "./exporter";
+import { DIGEST_SCHEME, walkSkillTree, type UnreadEntry } from "./exporter";
 import { readBoundedFile } from "./utils/fs";
 import { runCommand, type RunCommandResult } from "./utils/spawn";
 import { shellCommand } from "./utils/shell-quote";
@@ -320,14 +320,7 @@ export const MAX_COPY_BYTES = 64 * 1024 * 1024;
  */
 export async function buildSkillArchive(dir: string): Promise<Buffer> {
   const { files, unread } = await walkSkillTree(dir);
-  if (unread.length > 0) {
-    const named = unread
-      .map((u) => `${u.path} (${UNREAD_KIND[u.kind] ?? u.kind})`)
-      .join(", ");
-    throw new Error(
-      `not copied: ${named}; asm sync copies only regular files inside the skill folder`,
-    );
-  }
+  if (unread.length > 0) throw new Error(refusalReason(unread));
   const dirs = new Set<string>();
   const fileEntries: TarEntry[] = [];
   let total = 0;
@@ -358,6 +351,22 @@ export async function buildSkillArchive(dir: string): Promise<Buffer> {
     .sort()
     .map((path) => ({ path, type: "dir" }));
   return buildTar([...dirEntries, ...fileEntries]);
+}
+
+function refusalReason(unread: readonly UnreadEntry[]): string {
+  const named = unread
+    .map((u) => `${u.path} (${UNREAD_KIND[u.kind] ?? u.kind})`)
+    .join(", ");
+  return `not copied: ${named}; asm sync copies only regular files inside the skill folder`;
+}
+
+/**
+ * Why {@link buildSkillArchive} would refuse `dir`, or null when it would
+ * copy it: the same walk, for `--dry-run`.
+ */
+export async function copyRefusal(dir: string): Promise<string | null> {
+  const { unread } = await walkSkillTree(dir);
+  return unread.length > 0 ? refusalReason(unread) : null;
 }
 
 /** Reason words for each entry `walkSkillTree` does not read. */
