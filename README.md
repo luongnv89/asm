@@ -802,7 +802,11 @@ asm papercut draft code-review   # Markdown issue body on stdout
 Before saving, the current home directory (`HOME`, `USERPROFILE` and its real
 path) is replaced with `~` wherever it appears outside a URL, and so is any
 other `/Users/<name>`, `/home/<name>` or `C:\Users\<name>` path that starts a
-path (not one inside a longer path such as `/mnt/c/Users/<name>`). Other absolute paths (`/tmp`, `/opt`) are kept,
+path (not one inside a longer path such as `/mnt/c/Users/<name>`). A URL runs
+from `scheme://host` to the next whitespace, quote, `<`, `>`, backtick or
+comma, so a home after it in the same text is still replaced. Another user's
+home whose name holds a space (`/Users/John Smith`) is replaced only up to the
+space (`~ Smith`); the current home is always replaced in full outside URLs. Other absolute paths (`/tmp`, `/opt`) are kept,
 so leave them out of the text if they are private. No working directory, host
 name, user name or prompt text is stored.
 
