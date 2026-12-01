@@ -101,6 +101,42 @@ describe("CLI integration: install -p all detects agents (#908)", () => {
     }
   });
 
+  test("--all-enabled alone implies -p all and keeps absent providers", async () => {
+    const src = await mkdtemp(join(tmpdir(), "asm-908-all-"));
+    const skillDir = join(src, "enabled-908-skill");
+    const providers = getDefaultConfig().providers;
+    const absentBefore = providers.filter((p) => !existsSync(getAgentHome(p)));
+    try {
+      await mkdir(skillDir, { recursive: true });
+      await writeFile(
+        join(skillDir, "SKILL.md"),
+        "---\nname: enabled-908-skill\nversion: 1.0.0\n---\n# Enabled\n",
+      );
+      expect(absentBefore.length).toBeGreaterThan(0);
+      const { stderr, exitCode } = await runCLI(
+        "install",
+        skillDir,
+        "--all-enabled",
+        "-s",
+        "global",
+        "--yes",
+        "--json",
+      );
+      expect(exitCode).toBe(0);
+      expect(stderr).not.toContain("whose agent is not installed");
+      const target = providers.find((p) => p.name === "codex")!;
+      expect(
+        existsSync(join(getAgentHome(target), "skills", "enabled-908-skill")),
+      ).toBe(true);
+    } finally {
+      await runCLI("uninstall", "enabled-908-skill", "--yes");
+      for (const p of absentBefore) {
+        await rm(getAgentHome(p), { recursive: true, force: true });
+      }
+      await rm(src, { recursive: true, force: true });
+    }
+  });
+
   test("--all-enabled rejects a single named provider", async () => {
     const { stderr, exitCode } = await runCLI(
       "install",

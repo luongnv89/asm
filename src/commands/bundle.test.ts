@@ -73,7 +73,11 @@ beforeEach(() => {
     description: "demo bundle",
     skills: [{ name: "skill-a", installUrl: "/tmp/skill-a" }],
   });
-  mocks.resolveProvider.mockResolvedValue({ provider, allProviders: null });
+  mocks.resolveProvider.mockResolvedValue({
+    provider,
+    allProviders: null,
+    skippedProviders: [],
+  });
   mocks.promptInstallScope.mockResolvedValue("global");
   mocks.selectBundleSkills.mockImplementation(
     async (skills: unknown) => skills,
@@ -148,6 +152,7 @@ describe("bundle install picker dismissal (#629)", () => {
       expect.anything(),
       null,
       true,
+      { allEnabled: false },
     );
     expect(mocks.promptInstallScope).toHaveBeenCalledWith(
       expect.objectContaining({ scopeFlag: "both", isTTY: true, yes: false }),
