@@ -12,7 +12,12 @@
  *   - grade !== "F"           → passed
  *   - categories              → categories (1:1, id/name/score/max)
  *   - topSuggestions          → findings with severity "info"
- *   - original report         → raw (stable per schemaVersion)
+ *   - original report         → raw (stable per schemaVersion), including
+ *                               `evalCases` (#900) and the report-only
+ *                               `warnings` (#903); neither moves the score
+ *
+ * The score is a static rubric over SKILL.md text, not a behavioural test:
+ * no prompt is run.
  *
  * Non-determinism note: the underlying `EvaluationReport` contains
  * `evaluatedAt` (wall-clock) and the runner stamps `startedAt` /

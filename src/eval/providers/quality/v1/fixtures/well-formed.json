@@ -149,7 +149,8 @@
         "max": 10,
         "findings": [
           "Some testability cues: acceptance criteria, edge case, edge cases.",
-          "Mentions edge cases or limitations."
+          "Mentions edge cases or limitations.",
+          "Static text cues only; no eval cases found in this folder (evals/evals.json). The score is not a behavioural test; evals kept outside this skill folder (e.g. meta/<n>/evals) are not seen."
         ],
         "suggestions": [
           "Add an \"## Acceptance Criteria\" block listing verifiable outputs or checklist items.",
@@ -213,6 +214,10 @@
       "compatibility": "Claude Code",
       "allowed-tools": "Read Grep",
       "effort": "medium"
+    },
+    "evalCases": {
+      "count": 0,
+      "negativeTrigger": 0
     }
   }
 }

@@ -1652,3 +1652,113 @@ describe("Script linting (scoreScriptLint)", () => {
     expect(lint.suggestions.some((s) => /lint/i.test(s))).toBe(true);
   });
 });
+
+describe("report-only eval cases and warnings (#900, #903)", () => {
+  const scores = (r: Awaited<ReturnType<typeof evaluateSkill>>) => ({
+    overall: r.overallScore,
+    grade: r.grade,
+    categories: r.categories.map((c) => [c.id, c.score, c.max]),
+    top: r.topSuggestions,
+  });
+
+  it("scores a skill the same with and without evals.json and .mcp.json", async () => {
+    const { mkdir } = await import("fs/promises");
+    const plain = skillDir("plain");
+    const rich = skillDir("rich");
+    await writeSkillMd(plain, HIGH_QUALITY_SKILL);
+    await writeSkillMd(rich, HIGH_QUALITY_SKILL);
+    await mkdir(join(rich, "evals"));
+    await writeFile(
+      join(rich, "evals", "evals.json"),
+      JSON.stringify({
+        evals: [
+          { id: 1 },
+          { id: 2, kind: "edge" },
+          { id: 3, kind: "happy-path" },
+          { id: 4, kind: "happy-path" },
+          { id: 5, kind: "negative-trigger" },
+        ],
+      }),
+    );
+    await writeFile(
+      join(rich, ".mcp.json"),
+      '{"mcpServers":{"helper":{"command":"node","args":["s.js"]}}}',
+    );
+
+    const a = await evaluateSkill(plain);
+    const b = await evaluateSkill(rich);
+    expect(scores(b)).toEqual(scores(a));
+    expect(a.evalCases).toEqual({ count: 0, negativeTrigger: 0 });
+    expect(a).not.toHaveProperty("warnings");
+    expect(b.evalCases).toEqual({ count: 5, negativeTrigger: 1 });
+    expect(b.warnings).toEqual([
+      expect.objectContaining({
+        code: "ships-mcp-config",
+        file: ".mcp.json",
+        line: 1,
+      }),
+    ]);
+    const testability = b.categories.find((c) => c.id === "testability")!;
+    expect(testability.findings.at(-1)).toMatch(
+      /^Static text cues only; 5 eval cases found in evals\/evals\.json in this folder \(1 negative-trigger\)\./,
+    );
+  });
+
+  it("says nothing about eval cases for a direct SKILL.md target", async () => {
+    const dir = skillDir("direct");
+    const p = await writeSkillMd(dir, HIGH_QUALITY_SKILL);
+    const report = await evaluateSkill(p);
+    expect(report).not.toHaveProperty("evalCases");
+    const testability = report.categories.find((c) => c.id === "testability")!;
+    expect(testability.findings.join(" ")).not.toContain("Static text cues");
+  });
+
+  const virtual = () =>
+    evaluateSkillContentSync({
+      content: HIGH_QUALITY_SKILL,
+      skillPath: "/virtual/code-review",
+      skillMdPath: "/virtual/code-review/SKILL.md",
+    });
+
+  it("formatReport labels the score as a static rubric right under Overall", () => {
+    const lines = formatReport(virtual()).split("\n");
+    const at = lines.findIndex((l) => l.startsWith("Overall score:"));
+    expect(lines[at + 1]).toBe(
+      "                  static rubric — not a behavioural test",
+    );
+    expect(lines.join("\n")).not.toContain("Eval cases:");
+    expect(lines.join("\n")).not.toContain("Warnings (");
+  });
+
+  it("formatReport shows eval cases, the outside-folder caveat and warnings", () => {
+    const text = formatReport({
+      ...virtual(),
+      evalCases: { count: 0, negativeTrigger: 0, unreadable: true },
+      warnings: [
+        {
+          code: "ships-mcp-config",
+          message: 'MCP server "x\x1b[31m" (.mcp.json:1): advice',
+          file: ".mcp.json",
+          line: 1,
+        },
+      ],
+    });
+    expect(text).toContain(
+      "Eval cases:       evals/evals.json in this folder is unreadable and was not counted\n" +
+        "                  evals kept outside this skill folder (e.g. meta/<n>/evals) are not seen",
+    );
+    expect(text).toContain(
+      'Warnings (1):\n  ⚠ [ships-mcp-config] MCP server "x?[31m" (.mcp.json:1): advice',
+    );
+    expect(text).not.toContain("\x1b");
+  });
+
+  it("buildEvalMachineData carries the warnings, [] when there are none", () => {
+    const report = virtual();
+    expect(buildEvalMachineData(report).warnings).toEqual([]);
+    const warning = { code: "ships-mcp-config", message: "m" };
+    expect(
+      buildEvalMachineData({ ...report, warnings: [warning] }).warnings,
+    ).toEqual([warning]);
+  });
+});

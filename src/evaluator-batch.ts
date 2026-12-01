@@ -583,6 +583,7 @@ export function buildEvalMachineData(
       suggestions: c.suggestions,
     })),
     top_suggestions: report.topSuggestions,
+    warnings: report.warnings ?? [],
     providers:
       report.providers?.map((provider) => ({
         id: provider.id,

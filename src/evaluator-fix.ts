@@ -43,6 +43,13 @@ import {
 } from "./evaluator-core";
 import { scorePII, scoreScriptLint } from "./evaluator-pii-lint";
 import {
+  countEvalCases,
+  describeEvalCases,
+  evalCasesFinding,
+  OUTSIDE_NOT_SEEN,
+} from "./evaluator-evals";
+import { shipsMcpConfigWarnings } from "./evaluator-agent-configs";
+import {
   assertNoLinkOut,
   formatUnreadLink,
   listSkillFiles,
@@ -150,6 +157,22 @@ export async function evaluateSkillContent(args: {
     structure.suggestions.push(UNREAD_LINK_SUGGESTION);
   }
 
+  // Report only (#900, #903): the eval cases and MCP servers the skill
+  // ships move no score. A walk root that is not a folder (a direct
+  // SKILL.md target) says nothing about either.
+  const isFolder = (await stat(skillDir).catch(() => null))?.isDirectory();
+  const [evalCases, warnings] = isFolder
+    ? await Promise.all([
+        countEvalCases(files),
+        shipsMcpConfigWarnings(skillDir, { anchored: args.anchored }),
+      ])
+    : [undefined, []];
+  if (evalCases) {
+    syncCategories
+      .find((c) => c.id === "testability")!
+      .findings.push(evalCasesFinding(evalCases));
+  }
+
   const categories: CategoryResult[] = [
     ...syncCategories,
     piiResult,
@@ -204,6 +227,8 @@ export async function evaluateSkillContent(args: {
     topSuggestions,
     frontmatter: fm,
     ...(unreadLinks.length > 0 ? { externalSymlinks: unreadLinks } : {}),
+    ...(evalCases ? { evalCases } : {}),
+    ...(warnings.length > 0 ? { warnings } : {}),
   };
 }
 
@@ -912,6 +937,7 @@ export function formatReport(
   lines.push(`SKILL.md:         ${report.skillMdPath}`);
   lines.push("");
   lines.push(`Overall score:    ${report.overallScore}/100  (${report.grade})`);
+  lines.push("                  static rubric — not a behavioural test");
 
   const extraProviders = (report.providers ?? []).filter(
     (p) => p.id !== "quality",
@@ -920,6 +946,11 @@ export function formatReport(
     const verdict = provider.passed ? "pass" : "fail";
     const label = `${provider.id}@${provider.version}`;
     lines.push(`  ${label}:  ${provider.score}/100  ${verdict}`);
+  }
+
+  if (report.evalCases) {
+    lines.push(`Eval cases:       ${describeEvalCases(report.evalCases)}`);
+    lines.push(`                  ${OUTSIDE_NOT_SEEN}`);
   }
 
   lines.push("");
@@ -940,6 +971,13 @@ export function formatReport(
     }
   } else {
     lines.push("No suggestions — skill looks great.");
+  }
+
+  const warnings = report.warnings ?? [];
+  if (warnings.length > 0) {
+    lines.push("");
+    lines.push(`Warnings (${warnings.length}):`);
+    for (const w of warnings) lines.push(`  ⚠ [${w.code}] ${w.message}`);
   }
 
   const unreadLinks = report.externalSymlinks ?? [];

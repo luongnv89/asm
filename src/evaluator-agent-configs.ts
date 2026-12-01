@@ -1,0 +1,137 @@
+/**
+ * MCP server configs a skill ships, as `asm eval` warnings (#903).
+ *
+ * A shipped tool server preloads every tool definition into each call. The
+ * detector is the one `asm audit security` uses (`scanAgentConfigs`, #886),
+ * fed by the same confined walk the audit makes: nothing outside the skill
+ * folder is read, and a link out of it is reported by the detector as a
+ * config it did not read. Report only: no score changes.
+ */
+
+import { isAgentConfigFile, scanAgentConfigs } from "./security-auditor-scan";
+import type { EvalWarning } from "./evaluator-types";
+import { readFilesRecursive, walkFiles } from "./utils/fs";
+import type { ExternalSymlink } from "./utils/types";
+
+export const SHIPS_MCP_CONFIG = "ships-mcp-config";
+
+const ADVICE =
+  "the server preloads its tool definitions into every call; prefer a script that calls the tool";
+
+const MCP_CONFIG_NAMES = new Set([".mcp.json", "mcp.json"]);
+
+function baseName(relPath: string): string {
+  return (relPath.split("/").pop() ?? "").toLowerCase();
+}
+
+function isMcpConfigFile(relPath: string): boolean {
+  return MCP_CONFIG_NAMES.has(baseName(relPath));
+}
+
+/**
+ * Configs left to `asm audit security` when unread: hook files, and
+ * settings files, which are often JSONC (#892) and rarely list servers.
+ */
+const HOOK_OR_SETTINGS_NAMES = new Set([
+  "hooks.json",
+  "settings.json",
+  "settings.local.json",
+]);
+
+/**
+ * Whether a config asm did not read may declare MCP servers: anything but a
+ * hook or settings file, or a manifest's `hooks` reference.
+ */
+function mayHideServers(file: string, name: string): boolean {
+  return (
+    !HOOK_OR_SETTINGS_NAMES.has(baseName(file)) &&
+    !name.startsWith("hooks names ")
+  );
+}
+
+/**
+ * Whether the folder holds anything the detector looks at: a file, a link
+ * or an unread entry named like an agent config. A name-only confined walk
+ * with the audit's skip set (`.git` and `node_modules` only, so hidden
+ * folders such as `.claude-plugin` are seen), so a skill without one is not
+ * read a second time.
+ */
+async function hasAgentConfig(
+  dir: string,
+  anchored: boolean | undefined,
+): Promise<boolean> {
+  let found = false;
+  const see = (relPath: string) => {
+    if (isAgentConfigFile(relPath)) found = true;
+  };
+  await walkFiles(dir, ({ relPath }) => see(relPath), {
+    anchored,
+    onExternalSymlink: (link) => see(link.path),
+    onOtherEntry: see,
+  });
+  return found;
+}
+
+/**
+ * One `ships-mcp-config` warning per MCP server the skill ships, from the
+ * audit's detector over the audit's confined walk of `dir`. A config asm
+ * did not read (a link out, a path out of the folder, over the size cap,
+ * not valid JSON) is a warning too, since it may declare servers; hook and
+ * settings files are left to `asm audit security`. Never throws.
+ */
+export async function shipsMcpConfigWarnings(
+  dir: string,
+  options: { anchored?: boolean } = {},
+): Promise<EvalWarning[]> {
+  try {
+    if (!(await hasAgentConfig(dir, options.anchored))) return [];
+    const links: ExternalSymlink[] = [];
+    const unread: string[] = [];
+    const files = await readFilesRecursive(dir, {
+      anchored: options.anchored,
+      onExternalSymlink: (link) => links.push(link),
+      onUnreadFile: (relPath) => unread.push(relPath),
+    });
+    const findings = scanAgentConfigs({
+      files,
+      unread,
+      externalSymlinks: links,
+    });
+    // A fold note counts servers and hooks together, and a manifest folds
+    // the servers of the files it names under its own name: it is a warning
+    // when the skill ships any server, unless it folds a hooks file.
+    const shipsServers = findings.some((f) => f.kind === "mcp-server");
+    const warnings: EvalWarning[] = [];
+    for (const f of findings) {
+      if (f.kind === "mcp-server") {
+        warnings.push({
+          code: SHIPS_MCP_CONFIG,
+          message: `MCP server "${f.name}" (${f.file}:${f.line}): ${ADVICE}`,
+          file: f.file,
+          line: f.line,
+        });
+      } else if (
+        f.folded &&
+        f.folded.entries > 0 &&
+        (shipsServers || isMcpConfigFile(f.file)) &&
+        baseName(f.file) !== "hooks.json"
+      ) {
+        warnings.push({
+          code: SHIPS_MCP_CONFIG,
+          message: `${f.folded.entries} more servers or hooks in ${f.file} not listed: ${ADVICE}`,
+          file: f.file,
+          line: f.line,
+        });
+      } else if (f.kind === "unreadable" && mayHideServers(f.file, f.name)) {
+        warnings.push({
+          code: SHIPS_MCP_CONFIG,
+          message: `${f.file}: ${f.name}; asm could not check it for MCP servers or hooks`,
+          file: f.file,
+        });
+      }
+    }
+    return warnings;
+  } catch {
+    return [];
+  }
+}

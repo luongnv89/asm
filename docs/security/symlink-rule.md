@@ -115,7 +115,7 @@ folder reached through an in-folder link is walked again under that path,
 at most 8 times per real folder, so folders that link to each other cannot
 make the walk explode. Hidden folders and `node_modules` are skipped by
 name, but a link with such a name that leaves the folder is still
-reported. `shellcheck` runs with `--norc`, so a `.shellcheckrc` in or above
+reported. To find the MCP servers a skill ships (`ships-mcp-config`), eval makes the walk `asm audit security` makes, which enters hidden folders such as `.claude-plugin` (still skipping `.git` and `node_modules`); it stays inside the folder, and a config that links out is a warning naming it, never read. `shellcheck` runs with `--norc`, so a `.shellcheckrc` in or above
 the skill cannot make it follow `source` lines out of the folder. Each linter
 (`shellcheck`, `python3`) is run only from an absolute `PATH` entry, so an
 empty, `.` or relative entry cannot make `asm eval` run a file of that name

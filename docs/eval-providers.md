@@ -1,6 +1,6 @@
 # Evaluation Providers
 
-`asm eval` evaluates a skill against a quality rubric and returns a score, verdict, and structured findings. Behind the command is a **provider framework** that plugs different evaluators into the same `EvalResult` shape — static linters today, domain-specific evaluators in the future, all speaking the same contract.
+`asm eval` evaluates a skill against a quality rubric and returns a score, verdict, and structured findings. The `quality` score is a **static rubric** over the SKILL.md text and the files beside it, **not a behavioural test**: no prompt is run, and keyword cues earn the testability points. Behind the command is a **provider framework** that plugs different evaluators into the same `EvalResult` shape — static linters today, domain-specific evaluators in the future, all speaking the same contract.
 
 This doc covers:
 
@@ -158,6 +158,18 @@ written (use LicenseRef-… …) — SPDX licence rule applied: …`.
 | Human      | _(default)_ | Terminal reading; colors by default  |
 | JSON       | `--json`    | Ad-hoc scripting                     |
 | Machine v1 | `--machine` | CI pipelines; stable envelope schema |
+
+### Report-only fields (`quality` provider)
+
+These change no score, grade or gate:
+
+- **Static rubric label.** Every human report prints `static rubric — not a behavioural test` under `Overall score:`.
+- **Eval cases** (`evalCases` in `--json`). `asm eval` counts the cases in `evals/evals.json` inside the skill folder (the [skill-creator schema](../skills/skill-creator/references/schemas.md)): `{ "count": 5, "negativeTrigger": 1 }`, or `{ "count": 0, "negativeTrigger": 0 }` when there is no file. A file that is not valid JSON, is not `{ "evals": [ {…}, … ] }`, is over 512 KiB, or is a link out of the folder is `"unreadable": true` and never counted. The count comes from the same confined walk as the other file checks, so evals kept outside the skill folder (for example `meta/<n>/evals`) are not seen. The testability category gets a matching finding (`Static text cues only; …`) and the human report an `Eval cases:` line. A direct `SKILL.md` target reports no `evalCases`.
+- **Warnings** (`warnings` in `--json` and `--machine`, a `Warnings (N):` block in text). Each is `{ code, message, file?, line? }`; the field is absent from `--json` when there are none and `[]` in `--machine`. Codes:
+
+| Code               | When                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ships-mcp-config` | The skill ships an MCP server: one warning per server, from the detector `asm audit security` uses, over the same confined walk (hidden folders such as `.claude-plugin` included). A server preloads its tool definitions into every call; prefer a script that calls the tool. An MCP config or manifest asm did not read (a link out, a path outside the folder, invalid JSON, over the size cap) is a warning too. |
 
 ## Checklist: add a new provider
 
