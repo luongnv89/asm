@@ -786,8 +786,9 @@ asm papercut draft code-review   # Markdown issue body on stdout
 | `fix`                           | Optional text, or `null`                           |
 
 Before saving, the current home directory (`HOME`, `USERPROFILE` and its real
-path) and any other `/Users/<name>`, `/home/<name>` or `C:\Users\<name>`
-path are replaced with `~`. Other absolute paths (`/tmp`, `/opt`) are kept,
+path) is replaced with `~` wherever it appears outside a URL, and so is any
+other `/Users/<name>`, `/home/<name>` or `C:\Users\<name>` path that starts a
+path (not one inside a longer path such as `/mnt/c/Users/<name>`). Other absolute paths (`/tmp`, `/opt`) are kept,
 so leave them out of the text if they are private. No working directory, host
 name, user name or prompt text is stored.
 
