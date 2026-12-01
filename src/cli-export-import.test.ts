@@ -49,6 +49,28 @@ describe("CLI integration: export", () => {
     }
   });
 
+  test("export --digest adds digest and modified per skill (#919)", async () => {
+    const { stdout, exitCode } = await runCLI(
+      "export",
+      "-s",
+      "global",
+      "--digest",
+    );
+    expect(exitCode).toBe(0);
+    const data = JSON.parse(stdout);
+    expect(data.digest).toBe("sha256-tree-v2");
+    for (const skill of data.skills) {
+      expect(skill).toHaveProperty("digest");
+      expect(skill).toHaveProperty("modified");
+    }
+  });
+
+  test("export without --digest keeps the old shape", async () => {
+    const { stdout } = await runCLI("export");
+    const data = JSON.parse(stdout);
+    expect(data).not.toHaveProperty("digest");
+  });
+
   test("export --scope global filters to global only", async () => {
     const { stdout, exitCode } = await runCLI("export", "--scope", "global");
     expect(exitCode).toBe(0);

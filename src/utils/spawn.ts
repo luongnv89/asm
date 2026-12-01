@@ -4,6 +4,7 @@
  */
 
 import { delimiter, isAbsolute } from "path";
+import { StringDecoder } from "string_decoder";
 
 /**
  * The search path libuv uses when PATH is unset (glibc and macOS
@@ -161,13 +162,39 @@ export interface RunCommandOptions {
    * its PATH goes through absolutePathEnv.
    */
   env?: NodeJS.ProcessEnv;
+  /**
+   * Bytes written to the child's stdin, which is then closed. Omitted: stdin
+   * is not connected (`/dev/null`), so the child can never wait on it.
+   */
+  input?: string | Uint8Array;
+  /**
+   * Kill the child (SIGKILL) once it has run this long. The result then has
+   * `timedOut: true` and exit code 124, the code `timeout(1)` uses.
+   */
+  timeoutMs?: number;
+  /**
+   * Kill the child (SIGKILL) once its stdout plus stderr pass this many
+   * bytes. The result then has `outputLimitExceeded: true`, exit code 124,
+   * and the output read so far. Omitted: no cap.
+   */
+  maxOutputBytes?: number;
 }
 
 export interface RunCommandResult {
   exitCode: number;
   stdout: string;
   stderr: string;
+  /** Set when `timeoutMs` elapsed and the child was killed. */
+  timedOut?: boolean;
+  /** Set when `maxOutputBytes` was passed and the child was killed. */
+  outputLimitExceeded?: boolean;
 }
+
+/**
+ * The exit code runCommand reports for a child killed by `timeoutMs` or
+ * `maxOutputBytes`.
+ */
+export const TIMEOUT_EXIT_CODE = 124;
 
 export async function runCommand(
   argv: string[],
@@ -183,26 +210,78 @@ export async function runCommand(
     const child = spawn(cmd, args, {
       cwd: opts.cwd,
       env: absolutePathEnv(opts.env),
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: [opts.input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
     });
+    // Decoded across chunks: a UTF-8 character split between two chunks
+    // stays whole instead of turning into U+FFFD.
+    const outDecoder = new StringDecoder("utf8");
+    const errDecoder = new StringDecoder("utf8");
     let stdout = "";
     let stderr = "";
-    let settled = false;
-    child.stdout?.on("data", (chunk) => {
-      stdout += chunk.toString();
+    /** Both streams decoded to the end; called once, when settling. */
+    const flushed = () => ({
+      stdout: stdout + outDecoder.end(),
+      stderr: stderr + errDecoder.end(),
     });
-    child.stderr?.on("data", (chunk) => {
-      stderr += chunk.toString();
+    let settled = false;
+    let outputBytes = 0;
+    // Kill the child and settle now instead of on "close": a grandchild (a
+    // ProxyCommand, a shell script's `sleep`) can hold the pipes open after
+    // the child is gone, and "close" waits for them.
+    const stop = (flag: "timedOut" | "outputLimitExceeded") => {
+      child.kill("SIGKILL");
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolvePromise({
+        exitCode: TIMEOUT_EXIT_CODE,
+        ...flushed(),
+        [flag]: true,
+      });
+    };
+    const timer =
+      opts.timeoutMs === undefined
+        ? undefined
+        : setTimeout(() => stop("timedOut"), opts.timeoutMs);
+    const count = (chunk: Buffer): boolean => {
+      outputBytes += chunk.length;
+      if (
+        opts.maxOutputBytes !== undefined &&
+        outputBytes > opts.maxOutputBytes
+      ) {
+        stop("outputLimitExceeded");
+        return false;
+      }
+      return true;
+    };
+    if (opts.input !== undefined && child.stdin) {
+      // A child that exits without reading its stdin closes the pipe: the
+      // EPIPE is not an error of the command, its exit code tells.
+      child.stdin.on("error", () => {});
+      child.stdin.end(opts.input);
+    }
+    child.stdout?.on("data", (chunk: Buffer) => {
+      if (count(chunk)) stdout += outDecoder.write(chunk);
+    });
+    child.stderr?.on("data", (chunk: Buffer) => {
+      if (count(chunk)) stderr += errDecoder.write(chunk);
     });
     child.on("error", (err) => {
       if (settled) return;
       settled = true;
+      clearTimeout(timer);
       // Missing binary should surface as a non-zero exit code, not a
       // rejection — callers like checkGhCli() rely on an exitCode guard to
       // fall back gracefully when `gh` isn't installed.
       const code = (err as NodeJS.ErrnoException).code;
       if (code === "ENOENT") {
-        resolvePromise({ exitCode: 127, stdout, stderr: err.message });
+        resolvePromise({
+          exitCode: 127,
+          stdout: flushed().stdout,
+          stderr: err.message,
+        });
         return;
       }
       rejectPromise(err);
@@ -210,9 +289,10 @@ export async function runCommand(
     child.on("close", (code) => {
       if (settled) return;
       settled = true;
+      clearTimeout(timer);
       // Node returns null when the child was signal-killed; surface that as
       // non-zero so callers' `exitCode !== 0` guards fire.
-      resolvePromise({ exitCode: code ?? -1, stdout, stderr });
+      resolvePromise({ exitCode: code ?? -1, ...flushed() });
     });
   });
 }

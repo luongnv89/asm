@@ -388,6 +388,24 @@ export interface WalkFilesOptions {
    * FIFO, socket or device): never opened, only named (#886).
    */
   onOtherEntry?: (relPath: string) => void;
+  /**
+   * Entries passed over by name before anything else, so one that is a
+   * link is neither followed nor reported (unlike `skip`, which runs after
+   * the symlink check).
+   */
+  ignore?: (name: string) => boolean;
+  /**
+   * Confined mode only: called for a folder that could not be listed (`.`
+   * for `dir` itself) or an entry that could not be examined, instead of
+   * leaving it out silently. Without it such a folder or entry is skipped.
+   */
+  onUnreadable?: (relPath: string) => void;
+  /**
+   * Confined mode only: called for a folder not walked because its real
+   * folder was already walked `maxFolderVisits` times. Without it such a
+   * path is skipped silently.
+   */
+  onVisitLimit?: (relPath: string) => void;
 }
 
 const DEFAULT_SKIP = (name: string) =>
@@ -418,6 +436,7 @@ export async function walkFiles(
       dirReal = options.anchored ? dir : await realpath(dir);
       rootReal = options.root ? await realpath(options.root) : dirReal;
     } catch {
+      options.onUnreadable?.(".");
       return;
     }
     if (!isPathInside(rootReal, dirReal)) {
@@ -470,6 +489,7 @@ export async function walkFiles(
         entries = await readdir(currentDir);
       }
     } catch {
+      if (report) options.onUnreadable?.(prefix || ".");
       return;
     }
 
@@ -477,6 +497,7 @@ export async function walkFiles(
     // `currentDir` is the path shown, as before (#831).
     const listed = report ? currentReal : currentDir;
     for (const entry of entries) {
+      if (options.ignore?.(entry)) continue;
       const fullPath = join(listed, entry);
       const shownPath = join(currentDir, entry);
       const relPath = prefix ? `${prefix}/${entry}` : entry;
@@ -533,7 +554,10 @@ export async function walkFiles(
             // sibling folders linking to each other would otherwise make
             // the walk explode.
             const visits = walked.get(real) ?? 0;
-            if (visits >= maxVisits) continue;
+            if (visits >= maxVisits) {
+              options.onVisitLimit?.(relPath);
+              continue;
+            }
             walked.set(real, visits + 1);
             await walk(shownPath, relPath, new Set([...ancestors, real]), real);
           } else {
@@ -555,6 +579,7 @@ export async function walkFiles(
         // The entry may have failed because its folder was swapped (it is
         // missing from the swapped-in one): report the swap (#831).
         if (report && (await moved())) return;
+        if (report) options.onUnreadable?.(relPath);
         continue;
       }
     }
