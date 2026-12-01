@@ -253,7 +253,10 @@ describe("polling-without-timeout (c)", () => {
       "an attempt limit",
       "while true; do\n  [ $attempt -ge $MAX_ATTEMPTS ] && break\n  sleep 5\ndone\n",
     ],
-    ["date +%s", "while true; do\n  now=$(date +%s)\n  sleep 5\ndone\n"],
+    [
+      "date +%s",
+      "while true; do\n  [ $(date +%s) -ge $end ] && exit 1\n  sleep 5\ndone\n",
+    ],
     ["no sleep", "while true; do\n  read -r line || break\ndone\n"],
     ["a quoted while true", 'echo "while true; do sleep 1; done"\n'],
     ["a commented loop", "# while true; do sleep 1; done\n"],
@@ -263,6 +266,50 @@ describe("polling-without-timeout (c)", () => {
     ],
   ])("does not fire on a shell loop with %s", (_label, script) => {
     expect(poll(script)).toEqual([]);
+  });
+
+  it.each([
+    [
+      "curl --max-time",
+      "while true; do\n  curl --max-time 5 -fsS $URL && break\n  sleep 5\ndone\n",
+    ],
+    [
+      "the timeout command",
+      "while true; do\n  timeout 10 check && break\n  sleep 5\ndone\n",
+    ],
+    [
+      "a clock it only logs",
+      'while true; do\n  echo "$(date +%s) waiting"\n  sleep 5\ndone\n',
+    ],
+  ])("fires on a shell loop bounded only per call: %s", (_label, script) => {
+    expect(poll(script)).toHaveLength(1);
+  });
+
+  it.each([
+    [
+      "a requests timeout",
+      "while True:\n    r = requests.get(url, timeout=10)\n    if r.ok:\n        break\n    time.sleep(5)\n",
+    ],
+    [
+      "a logged clock",
+      "while True:\n    print(datetime.now(), 'waiting')\n    time.sleep(5)\n",
+    ],
+  ])("fires on a Python loop bounded only per call: %s", (_label, script) => {
+    expect(poll(script, "scripts/poll.py")).toHaveLength(1);
+  });
+
+  it("scans a large crafted script in linear time", () => {
+    const script = "while true; do\n".repeat(20000) + "sleep 1\n";
+    const started = Date.now();
+    expect(poll(script)).toHaveLength(20000);
+    const py = Array.from(
+      { length: 2000 },
+      (_, i) => " ".repeat(i) + "while True:",
+    ).join("\n");
+    expect(
+      poll(py + "\n" + " ".repeat(2000) + "time.sleep(1)\n", "p.py"),
+    ).toHaveLength(2000);
+    expect(Date.now() - started).toBeLessThan(2000);
   });
 
   it("does not take an (( status )) test for a counter", () => {

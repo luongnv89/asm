@@ -227,60 +227,107 @@ function stripPythonComment(text: string): string {
   return text.replace(/(^|\s)#.*$/, "$1");
 }
 
-function isBoundedShell(body: string): boolean {
-  return (
-    BOUND_WORD_RE.test(body) ||
-    SHELL_CLOCK_RE.test(body) ||
-    SHELL_COUNTER_RE.test(body)
-  );
-}
+/**
+ * A timeout on one call (`curl --max-time 5`, `timeout 10 cmd`,
+ * `requests.get(url, timeout=10)`) bounds that call, not the loop around it.
+ */
+const SHELL_CALL_TIMEOUT_RE =
+  /--[\w-]*(?:timeout|time)\b(?:[= ]\S+)?|\btimeout\s+(?:-{1,2}[\w=-]+\s+)*\d[\w.]*/g;
+const PY_CALL_TIMEOUT_RE = /[(,]\s*\w*timeout\w*\s*=\s*[^,)]*/gi;
+/** A shell line that tests something or leaves the loop. */
+const SHELL_CHECK_LINE_RE =
+  /\bif\b|\belif\b|\[|\(\(|\btest\b|\bbreak\b|\bexit\b|\breturn\b|&&|\|\|/;
+/** A Python line that tests something or leaves the loop. */
+const PY_CHECK_LINE_RE =
+  /\bif\b|\belif\b|\bbreak\b|\braise\b|\breturn\b|\bsys\.exit\b|[<>]=?/;
 
-function isBoundedPython(body: string): boolean {
-  return (
-    BOUND_WORD_RE.test(body) ||
-    PY_CLOCK_RE.test(body) ||
-    PY_COUNTER_RE.test(body)
-  );
+interface LineFlags {
+  sleep: boolean;
+  bound: boolean;
 }
 
 /**
- * A shell `while true` loop's text, from the `while` line through its
- * matching `done` (nested `do`/`done` counted), comments removed.
+ * What one line says about a loop it sits in. A bound word or clock read
+ * counts only on a line that tests or exits; a counter update counts anywhere.
  */
-function shellLoopAt(lines: string[], start: number): string {
-  const body: string[] = [];
-  let depth = 0;
-  let opened = false;
-  for (let i = start; i < lines.length; i++) {
-    const code = stripShellComment(lines[i]!);
-    body.push(code);
-    for (const m of stripShellQuotes(code).matchAll(/\b(do|done)\b/g)) {
+function shellFlags(code: string): LineFlags {
+  const text = code.replace(SHELL_CALL_TIMEOUT_RE, " ");
+  return {
+    sleep: SHELL_SLEEP_RE.test(text),
+    bound:
+      SHELL_COUNTER_RE.test(text) ||
+      (SHELL_CHECK_LINE_RE.test(text) &&
+        (BOUND_WORD_RE.test(text) || SHELL_CLOCK_RE.test(text))),
+  };
+}
+
+function pythonFlags(code: string): LineFlags {
+  const text = code.replace(PY_CALL_TIMEOUT_RE, " ");
+  return {
+    sleep: PY_SLEEP_RE.test(text),
+    bound:
+      PY_COUNTER_RE.test(text) ||
+      (PY_CHECK_LINE_RE.test(text) &&
+        (BOUND_WORD_RE.test(text) || PY_CLOCK_RE.test(text))),
+  };
+}
+
+/** Prefix counts, so any line range is checked in constant time. */
+function prefix(flags: boolean[]): number[] {
+  const out = [0];
+  for (const f of flags) out.push(out[out.length - 1]! + (f ? 1 : 0));
+  return out;
+}
+
+/**
+ * `[start, end]` line ranges of the shell `while true` loops, from the
+ * `while` line through its matching `done` (or the end of the file).
+ * One pass with a stack of open `do`s, so the scan stays linear.
+ */
+function shellLoops(codes: string[]): [number, number][] {
+  const loops: [number, number][] = [];
+  const stack: (number | null)[] = [];
+  let pending: number | null = null;
+  codes.forEach((code, i) => {
+    const bare = stripShellQuotes(code);
+    if (SHELL_WHILE_TRUE_RE.test(bare)) pending = i;
+    for (const m of bare.matchAll(/\b(do|done)\b/g)) {
       if (m[1] === "do") {
-        depth++;
-        opened = true;
-      } else if (opened) {
-        depth--;
-        if (depth === 0) return body.join("\n");
+        stack.push(pending);
+        pending = null;
+      } else if (stack.length > 0) {
+        const start = stack.pop();
+        if (start !== null && start !== undefined) loops.push([start, i]);
       }
     }
+  });
+  for (const start of stack) {
+    if (start !== null) loops.push([start, codes.length - 1]);
   }
-  return body.join("\n");
+  if (pending !== null) loops.push([pending, codes.length - 1]);
+  return loops;
 }
 
 /**
- * A Python `while True:` loop's text: the rest of its line, then every
- * following line indented deeper than the `while` (blank lines included).
+ * `[start, end]` line ranges of the Python `while True:` loops: the
+ * `while` line and every following line indented deeper. One pass with a
+ * stack of open loops.
  */
-function pythonLoopAt(lines: string[], start: number, indent: number): string {
-  const body = [stripPythonComment(PY_WHILE_TRUE_RE.exec(lines[start]!)![2]!)];
-  for (let i = start + 1; i < lines.length; i++) {
-    const text = lines[i]!;
-    if (text.trim() === "") continue;
-    const depth = text.length - text.trimStart().length;
-    if (depth <= indent) break;
-    body.push(stripPythonComment(text));
-  }
-  return body.join("\n");
+function pythonLoops(lines: string[]): [number, number][] {
+  const loops: [number, number][] = [];
+  const open: { start: number; indent: number }[] = [];
+  let last = -1;
+  lines.forEach((text, i) => {
+    if (text.trim() === "") return;
+    const indent = text.length - text.trimStart().length;
+    while (open.length > 0 && open[open.length - 1]!.indent >= indent) {
+      loops.push([open.pop()!.start, last]);
+    }
+    if (PY_WHILE_TRUE_RE.test(text)) open.push({ start: i, indent });
+    last = i;
+  });
+  while (open.length > 0) loops.push([open.pop()!.start, last]);
+  return loops;
 }
 
 /** (c) `while true` loops that sleep with nothing to stop them. Scripts only. */
@@ -288,28 +335,23 @@ export function findUnboundedPolling(file: PortabilityFile): Hit[] {
   const shell = isShell(file.relPath);
   if (!shell && !isPython(file.relPath)) return [];
   const lines = linesOf(file.content);
-  const hits: Hit[] = [];
-  lines.forEach((text, i) => {
-    let loop: string;
-    if (shell) {
-      const code = stripShellQuotes(stripShellComment(text));
-      if (!SHELL_WHILE_TRUE_RE.test(code)) return;
-      loop = shellLoopAt(lines, i);
-      if (!SHELL_SLEEP_RE.test(loop) || isBoundedShell(loop)) return;
-    } else {
-      const m = PY_WHILE_TRUE_RE.exec(text);
-      if (!m) return;
-      loop = pythonLoopAt(lines, i, m[1]!.length);
-      if (!PY_SLEEP_RE.test(loop) || isBoundedPython(loop)) return;
-    }
-    hits.push({
+  const codes = lines.map(shell ? stripShellComment : stripPythonComment);
+  const flags = codes.map(shell ? shellFlags : pythonFlags);
+  const sleeps = prefix(flags.map((f) => f.sleep));
+  const bounds = prefix(flags.map((f) => f.bound));
+  const loops = shell ? shellLoops(codes) : pythonLoops(lines);
+  return loops
+    .filter(
+      ([s, e]) =>
+        sleeps[e + 1]! - sleeps[s]! > 0 && bounds[e + 1]! - bounds[s]! === 0,
+    )
+    .sort((a, b) => a[0] - b[0])
+    .map(([s]) => ({
       file: file.relPath,
-      line: i + 1,
+      line: s + 1,
       detail:
         "polling loop sleeps with no timeout, deadline, counter or elapsed check",
-    });
-  });
-  return hits;
+    }));
 }
 
 /**
