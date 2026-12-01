@@ -724,10 +724,14 @@ Every successful `asm update` records the commit it replaced as
 reinstalls that commit through the same path as an update: the incoming folder
 must still hold a regular `SKILL.md` (no symlinked folder on the way), the
 security audit runs on that commit, a `warning` or `caution` verdict needs
-`--yes`, a `dangerous` one is blocked even with `--yes`, and the installed
-copy is replaced only once the lock entry is written. The lock then records the
-commit you rolled back from as the previous one, so a second `--rollback`
-returns to it. A skill that was never updated has no previous commit, and
+`--yes`, and a `dangerous` one is blocked even with `--yes`. The installed
+folder is moved aside to `<dir>.bak-<timestamp>`, the commit is copied into
+place, and then the lock entry is written. If the lock write fails, the new copy
+is removed and the backup restored (a skill folder that did not exist before is
+just removed); the backup is deleted only after the lock write succeeds. If the
+restore itself fails, the backup is kept and its path is reported. The lock then
+records the commit you rolled back from as the previous one, so a second
+`--rollback` returns to it. A skill that was never updated has no previous commit, and
 `--rollback` fails with `No previous commit recorded` and exits 1.
 
 ```bash
@@ -749,8 +753,16 @@ on the current commit and try the new one in a few sessions first:
    directory holding that commit's skill, after the same security scan
    `asm install` runs. Point the canary sessions at it, compare the results
    with the global copy, then `asm cleanup <path>`.
-3. Promote it with `asm update <name>`. If it regresses after it ships,
-   `asm update <name> --rollback` returns every session to the old commit.
+3. Promote the commit you tested. A plain `asm update <name>` installs the
+   branch tip at the time you run it, so first run `asm outdated --json` and
+   check that the skill's `latest` (a 7-character short hash) is the commit
+   you canaried; if the branch has moved on, canary the new commit (step 2)
+   instead. Then run `asm update <name>`, which prints
+   `<name> <old> → <new>`. If `<new>` is not the tested commit (the branch
+   moved between the check and the update), run
+   `asm update <name> --rollback` and canary again. If it regresses after it
+   ships, `asm update <name> --rollback` returns every session to the old
+   commit.
 
 Do not canary by installing the same skill name in project scope: the lock keeps
 one entry per name, so a project install replaces the global skill's entry and

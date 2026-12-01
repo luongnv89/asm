@@ -11,6 +11,7 @@
 
 ### Bug Fixes
 
+- Make `asm update --json` (including `asm update <name> --rollback --json`) print `{"error": "<message>"}` and exit 1 when the update throws, instead of printing nothing on stdout. The README's rollback section now describes the order the code follows (the installed folder is moved to a backup, the new commit is copied in, the lock entry is written, and the backup is restored if that write fails), and its canary procedure checks that the commit being promoted is the one that was tested ([#933](https://github.com/luongnv89/asm/issues/933)) — @luongnv89
 - Stop `asm init`, `asm link`, `asm activate` and `asm deactivate` from failing on `-p all` when no agent home exists: #908's agent detection now applies only to `asm install` and `asm bundle install`, so these commands again use the `agents` provider for `-p all`, as they did before #908. Before this fix, `init`, `link` and `activate` stopped with a "Fatal error" and a stack trace, and `deactivate` printed an error that suggested `--all-enabled`, a flag these commands refuse ([#937](https://github.com/luongnv89/asm/issues/937)) — @luongnv89
 - Stop the catalog's "basic checks failed" badge, on the skill page and in the install box, from showing a tooltip that says the skill passed: it now reads "Did not pass basic checks: …", which also holds for a skill that was never checked; the passing badge's tooltip is unchanged ([#931](https://github.com/luongnv89/asm/issues/931)) — @luongnv89
 
