@@ -253,10 +253,37 @@ export function getMissingMetadataFields(skill: IndexedSkill): string[] {
   return missing;
 }
 
+/**
+ * Order index search results. Lexical relevance is the primary key; ties are
+ * broken by eval score (higher first, unscored last), then token count
+ * (smaller first, unknown last), then skill name, then repo, so the order
+ * never depends on index file order (issue #905).
+ */
+export function compareSearchResults(a: SearchResult, b: SearchResult): number {
+  if (b.score !== a.score) return b.score - a.score;
+  const evalA = a.skill.evalSummary?.overallScore ?? -1;
+  const evalB = b.skill.evalSummary?.overallScore ?? -1;
+  if (evalB !== evalA) return evalB - evalA;
+  const tokensA = a.skill.tokenCount ?? Number.POSITIVE_INFINITY;
+  const tokensB = b.skill.tokenCount ?? Number.POSITIVE_INFINITY;
+  if (tokensA !== tokensB) return tokensA < tokensB ? -1 : 1;
+  return (
+    a.skill.name.localeCompare(b.skill.name) ||
+    `${a.repo.owner}/${a.repo.repo}`.localeCompare(
+      `${b.repo.owner}/${b.repo.repo}`,
+    )
+  );
+}
+
+/**
+ * Search the skill index. `excludeNames` (lowercase skill names) are dropped
+ * before the `limit` cap, so excluded rows never cost a slot.
+ */
 export async function searchSkills(
   query: string,
   limit: number = 20,
   filters?: SearchFilters,
+  excludeNames?: ReadonlySet<string>,
 ): Promise<SearchResult[]> {
   const indices = await loadAllIndices();
   const results: SearchResult[] = [];
@@ -266,6 +293,7 @@ export async function searchSkills(
   for (const index of indices) {
     for (const skill of index.skills) {
       if (filters && !matchesFilters(skill, filters)) continue;
+      if (excludeNames?.has(skill.name.toLowerCase())) continue;
       const score = isFilterOnly ? 1 : calculateScore(query, skill);
       if (score > 0) {
         results.push({
@@ -277,7 +305,7 @@ export async function searchSkills(
     }
   }
 
-  results.sort((a, b) => b.score - a.score);
+  results.sort(compareSearchResults);
   return results.slice(0, limit);
 }
 

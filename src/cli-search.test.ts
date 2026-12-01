@@ -3,6 +3,7 @@ import { mkdtemp, mkdir, writeFile, rm } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
 import { runCLI, runCliInProcess } from "./cli-test-harness";
+import { _resetMemo } from "./skill-index";
 
 // `asm search` CLI tests — split from cli.test.ts (issue #678).
 describe("CLI integration: search", () => {
@@ -94,6 +95,142 @@ describe("CLI integration: search additional flags", () => {
       "--flat",
     );
     expect(exitCode).toBe(0);
+  });
+});
+
+// ─── CLI integration: search ranking, cap and quality fields (issue #905) ───
+
+describe("CLI integration: search quality fields and cap after dedupe (issue #905)", () => {
+  let base: string;
+  let home: string;
+  let cwd: string;
+  let configDir: string;
+
+  function indexed(name: string, overallScore?: number) {
+    return {
+      name,
+      description: "qqv905 fixture helper",
+      version: "1.0.0",
+      license: "MIT",
+      creator: "",
+      compatibility: "",
+      allowedTools: [],
+      installUrl: `github:issue-905/cli-fixture:${name}`,
+      relPath: name,
+      verified: overallScore !== undefined,
+      tokenCount: overallScore === undefined ? undefined : 120,
+      ...(overallScore === undefined
+        ? {}
+        : {
+            evalSummary: {
+              overallScore,
+              grade: overallScore >= 90 ? "A" : "C",
+              categories: [],
+              evaluatedAt: "2026-01-01T00:00:00.000Z",
+            },
+          }),
+    };
+  }
+
+  const search = (...args: string[]) =>
+    runCliInProcess(["search", "qqv905", ...args], {
+      cwd,
+      env: { HOME: home, ASM_CONFIG_DIR: configDir },
+    });
+
+  beforeEach(async () => {
+    base = await mkdtemp(join(tmpdir(), "asm-search-905-"));
+    home = join(base, "home");
+    cwd = join(base, "cwd");
+    configDir = join(base, "config");
+    await mkdir(cwd, { recursive: true });
+    // The top-ranked index skill is also installed, so it must be deduped.
+    const installed = join(home, ".claude", "skills", "best-one");
+    await mkdir(installed, { recursive: true });
+    await writeFile(
+      join(installed, "SKILL.md"),
+      "---\nname: best-one\ndescription: qqv905 installed copy\n---\n\n# best-one\n",
+    );
+    const indexDir = join(configDir, "skill-index");
+    await mkdir(indexDir, { recursive: true });
+    const skills = [
+      indexed("unscored"),
+      indexed("mid-one", 70),
+      indexed("good-one", 92),
+      indexed("best-one", 99),
+    ];
+    await writeFile(
+      join(indexDir, "issue-905_cli-fixture.json"),
+      JSON.stringify({
+        repoUrl: "https://github.com/issue-905/cli-fixture",
+        owner: "issue-905",
+        repo: "cli-fixture",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        skillCount: skills.length,
+        skills,
+      }),
+    );
+    _resetMemo();
+  });
+
+  afterEach(async () => {
+    await rm(base, { recursive: true, force: true });
+    _resetMemo();
+  });
+
+  test("--json available rows carry score, grade, tokenCount and verified, ranked by score", async () => {
+    const { stdout, exitCode } = await search("--json");
+    expect(exitCode).toBe(0);
+    const rows = JSON.parse(stdout) as Array<Record<string, unknown>>;
+    const available = rows.filter((r) => r.status === "available");
+    expect(available.map((r) => r.name)).toEqual([
+      "good-one",
+      "mid-one",
+      "unscored",
+    ]);
+    expect(available[0]).toMatchObject({
+      score: 92,
+      grade: "A",
+      tokenCount: 120,
+      verified: true,
+    });
+    expect(available[2]).toMatchObject({
+      score: null,
+      grade: null,
+      tokenCount: null,
+      verified: false,
+    });
+    expect(rows.find((r) => r.name === "best-one")?.status).toBe("installed");
+  });
+
+  test("--limit N returns N available rows after removing installed duplicates", async () => {
+    const { stdout, exitCode } = await search("--json", "--limit", "2");
+    expect(exitCode).toBe(0);
+    const rows = JSON.parse(stdout) as Array<Record<string, unknown>>;
+    expect(
+      rows.filter((r) => r.status === "available").map((r) => r.name),
+    ).toEqual(["good-one", "mid-one"]);
+  });
+
+  test("--machine available rows carry score, grade, token_count and verified", async () => {
+    const { stdout, exitCode } = await search("--machine", "--available");
+    expect(exitCode).toBe(0);
+    const envelope = JSON.parse(stdout) as {
+      data: Array<Record<string, unknown>>;
+    };
+    expect(envelope.data.map((r) => r.name)).toEqual([
+      "best-one",
+      "good-one",
+      "mid-one",
+      "unscored",
+    ]);
+    expect(envelope.data[0]).toMatchObject({
+      source: "index",
+      score: 99,
+      grade: "A",
+      token_count: 120,
+      verified: true,
+    });
   });
 });
 

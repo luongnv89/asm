@@ -21,9 +21,23 @@ Example result:
   "version": "1.0.0",
   "repo": "alirezarezvani/claude-skills",
   "installCommand": "asm install github:alirezarezvani/claude-skills:.codex/skills/marketing-ideas",
-  "status": "available"
+  "tags": [],
+  "status": "available",
+  "score": 84,
+  "grade": "B",
+  "tokenCount": 1830,
+  "verified": true
 }
 ```
+
+Quality fields on `available` rows:
+
+- `score` — eval score from 0 to 100, or `null` when the skill has no eval.
+- `grade` — letter grade `A` to `F` for that score, or `null`.
+- `tokenCount` — estimated size of the skill's `SKILL.md`, or `null`.
+- `verified` — `true` when the skill passed the index's basic checks (name, description, body text, no known malicious pattern). It is not a quality review.
+
+Results come best match first. Among equally relevant matches, a higher `score` ranks first, then a smaller `tokenCount`, then the name. Installed skills are removed before the 20-row cap (`--limit <n>` changes the cap).
 
 Copy the string after `asm install ` in `installCommand` verbatim as the bundle `installUrl`. Do not hand-construct `github:owner/repo:path` URLs.
 

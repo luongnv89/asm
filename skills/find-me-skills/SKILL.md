@@ -5,7 +5,7 @@ license: MIT
 compatibility: "Claude Code with the `asm` CLI on PATH"
 effort: medium
 metadata:
-  version: 1.5.1
+  version: 1.6.0
   author: "Luong NGUYEN <luongnv89@gmail.com>"
 ---
 
@@ -96,9 +96,15 @@ From the union of search hits, build the recommendation set:
   the choice in the plan.
 - **Drop weak fits.** Keep only skills you can justify in one sentence tied to
   the user's goal.
+- **Prefer quality among equals.** Relevance to the goal decides first. Only
+  when two candidates fit equally well, keep the one with the higher `grade`,
+  then the higher `score` (a `null` score ranks below any number). Never pick a
+  weaker fit because its score is higher.
 - **Explain each in plain language** — one sentence on what it does _for this
   user_, not a paraphrase of its description. "`landing-page-generator` writes
   the words for your launch page so visitors understand and sign up."
+- **State each skill's score in the plan**, as `score 92 (A)`, or `not scored`
+  when `score` is `null`.
 
 ## Step 5 — Sequence into a step-by-step path
 
@@ -107,7 +113,7 @@ step, state its **input** (what the user or the previous step provides) and its
 **output** (what they'll have after). Example shape:
 
 ```
-Step 1 — marketing-context
+Step 1 — marketing-context  (score 92, A)
   in:  your product description, target customer
   out: a saved brand/positioning brief other skills read first
 Step 2 — landing-page-generator

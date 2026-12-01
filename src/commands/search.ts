@@ -27,6 +27,7 @@ import {
   redirectConsoleToStderr,
 } from "../utils/machine";
 import { searchSkills as searchIndexSkills } from "../skill-index";
+import type { IndexedSkill } from "../utils/types";
 import {
   applySkillTagState,
   loadSkillTagState,
@@ -37,6 +38,30 @@ import {
 import { stripControlBytes } from "../utils/control-chars";
 import { error } from "./shared";
 import type { ParsedArgs } from "../cli";
+
+/** Available rows shown when `--limit` is unset or 0. */
+const DEFAULT_AVAILABLE_LIMIT = 20;
+
+/**
+ * Quality signals for an available (index) row in `--json` / `--machine`
+ * output (#905): the eval score and grade (null when the skill has no eval
+ * summary), the SKILL.md token count (null when unknown) and whether it passed
+ * the index's basic checks.
+ */
+function qualityFields(skill: IndexedSkill) {
+  return {
+    score: skill.evalSummary?.overallScore ?? null,
+    grade: skill.evalSummary?.grade ?? null,
+    tokenCount: skill.tokenCount ?? null,
+    verified: skill.verified === true,
+  };
+}
+
+/** `qualityFields` with the machine envelope's snake_case key names. */
+function machineQualityFields(skill: IndexedSkill) {
+  const { tokenCount, ...rest } = qualityFields(skill);
+  return { ...rest, token_count: tokenCount };
+}
 
 function printSearchHelp() {
   console.log(`${ansi.bold("Usage:")} asm search <query> [options]
@@ -54,6 +79,9 @@ ${ansi.bold("Options:")}
   --user-invocable     Only skills the user can invoke (slash command)
   --tag <tag[,tag]>    Require every tag; repeatable
   --flat               Show one row per tool instance (ungrouped)
+  --limit <n>          Cap available (index) rows (default: 20). Installed
+                       matches are removed before the cap. Equal matches are
+                       ordered by eval score, then token count, then name.
   --json               Output as JSON array
   --machine            Output in stable machine-readable v1 envelope format
   --no-color           Disable ANSI colors
@@ -172,16 +200,19 @@ export async function cmdSearch(args: ParsedArgs) {
       userInvocable: args.flags.userInvocable || undefined,
       tags: parsedTags.tags.length > 0 ? parsedTags.tags : undefined,
     };
-    indexResults = await searchIndexSkills(query, 20, filters);
-    // Deduplicate: remove index results that match an installed skill by name
-    if (installedResults.length > 0) {
-      const installedNames = new Set(
-        installedResults.map((s) => s.name.toLowerCase()),
-      );
-      indexResults = indexResults.filter(
-        (r) => !installedNames.has(r.skill.name.toLowerCase()),
-      );
-    }
+    // Drop index rows that match an installed skill by name *before* the
+    // cap, so installed duplicates never cost an available slot (#905).
+    const installedNames = new Set(
+      installedResults.map((s) => s.name.toLowerCase()),
+    );
+    const limit =
+      args.flags.limit > 0 ? args.flags.limit : DEFAULT_AVAILABLE_LIMIT;
+    indexResults = await searchIndexSkills(
+      query,
+      limit,
+      filters,
+      installedNames,
+    );
   }
 
   // --- Output ---
@@ -202,6 +233,7 @@ export async function cmdSearch(args: ParsedArgs) {
       url: r.skill.installUrl,
       tags: r.skill.tags || [],
       match_count: 1,
+      ...machineQualityFields(r.skill),
     }));
     console.log(
       formatMachineOutput("search", [...installed, ...available], startTime),
@@ -227,6 +259,7 @@ export async function cmdSearch(args: ParsedArgs) {
       installCommand: `asm install ${r.skill.installUrl}`,
       tags: r.skill.tags || [],
       status: "available" as const,
+      ...qualityFields(r.skill),
     }));
     console.log(formatJSON([...installed, ...available]));
     return;
