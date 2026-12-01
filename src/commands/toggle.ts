@@ -207,7 +207,11 @@ export async function reconstructDisabledSkills(
           description: (fm.description || "").replace(/\s*\n\s*/g, " ").trim(),
           creator: resolveCreator(fm),
           license: (fm.license || "").trim(),
-          compatibility: (fm.compatibility || "").trim(),
+          compatibility: (
+            fm.compatibility ||
+            fm["metadata.compatibility"] ||
+            ""
+          ).trim(),
           allowedTools: [],
           tags: resolveTags(fm),
           modelInvocable: resolveModelInvocable(fm),

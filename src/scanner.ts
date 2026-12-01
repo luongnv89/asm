@@ -413,7 +413,11 @@ export function skillFieldsFromSkillMd(
     description: (fm.description || "").replace(/\s*\n\s*/g, " ").trim(),
     creator: resolveCreator(fm),
     license: (fm.license || "").trim(),
-    compatibility: (fm.compatibility || "").trim(),
+    compatibility: (
+      fm.compatibility ||
+      fm["metadata.compatibility"] ||
+      ""
+    ).trim(),
     allowedTools: resolveAllowedTools(fm),
     tags: resolveTags(fm),
     dependencies: resolveSkillDependencies(fm),
@@ -655,7 +659,11 @@ export async function scanPluginMarketplaces(
         description: (fm.description || "").replace(/\s*\n\s*/g, " ").trim(),
         creator: resolveCreator(fm),
         license: (fm.license || "").trim(),
-        compatibility: (fm.compatibility || "").trim(),
+        compatibility: (
+          fm.compatibility ||
+          fm["metadata.compatibility"] ||
+          ""
+        ).trim(),
         allowedTools: resolveAllowedTools(fm),
         tags: resolveTags(fm),
         dependencies: resolveSkillDependencies(fm),

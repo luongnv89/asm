@@ -61,7 +61,11 @@ export async function buildGhostSkills(
           .trim(),
         creator: resolveCreator(frontmatter),
         license: (frontmatter.license || "").trim(),
-        compatibility: (frontmatter.compatibility || "").trim(),
+        compatibility: (
+          frontmatter.compatibility ||
+          frontmatter["metadata.compatibility"] ||
+          ""
+        ).trim(),
         allowedTools: [],
         modelInvocable: content
           ? resolveModelInvocable(frontmatter)

@@ -1891,6 +1891,60 @@ describe("creator from metadata.author (#787)", () => {
   });
 });
 
+// ─── compatibility from metadata.compatibility ──────────────────────────────
+
+describe("compatibility from metadata.compatibility", () => {
+  let tempDir: string;
+
+  beforeEach(async () => {
+    tempDir = await mkdtemp(join(tmpdir(), "scanner-compat-"));
+  });
+
+  afterEach(async () => {
+    await rm(tempDir, { recursive: true, force: true });
+  });
+
+  async function writeSkill(root: string, dir: string, meta: string[]) {
+    await mkdir(join(root, dir), { recursive: true });
+    await writeFile(
+      join(root, dir, "SKILL.md"),
+      ["---", `name: ${dir}`, "description: d", ...meta, "---", "Body"].join(
+        "\n",
+      ),
+    );
+  }
+
+  const fixtures: [string, string[]][] = [
+    ["meta-only", ["metadata:", "  compatibility: Python 3"]],
+    [
+      "both-keys",
+      ["compatibility: Claude 3+", "metadata:", "  compatibility: Python 3"],
+    ],
+    ["neither", ["metadata:", "  version: 1.0.0"]],
+  ];
+
+  it("installed scan: metadata form read, top-level wins", async () => {
+    for (const [dir, meta] of fixtures) await writeSkill(tempDir, dir, meta);
+
+    const skills = await scanAllSkills(makeScanConfig([tempDir]), "project");
+    const by = (n: string) => skills.find((s) => s.name === n)!;
+    expect(by("meta-only").compatibility).toBe("Python 3");
+    expect(by("both-keys").compatibility).toBe("Claude 3+");
+    expect(by("neither").compatibility).toBe("");
+  });
+
+  it("plugin marketplace scan: metadata form read, top-level wins", async () => {
+    const skillsRoot = join(tempDir, "mkt", "skills");
+    for (const [dir, meta] of fixtures) await writeSkill(skillsRoot, dir, meta);
+
+    const skills = await scanPluginMarketplaces(tempDir);
+    const by = (n: string) => skills.find((s) => s.name === n)!;
+    expect(by("meta-only").compatibility).toBe("Python 3");
+    expect(by("both-keys").compatibility).toBe("Claude 3+");
+    expect(by("neither").compatibility).toBe("");
+  });
+});
+
 // ─── project dir that is the global dir (#806) ──────────────────────────────
 
 describe("scanAllSkills project dir aliasing the global dir (#806)", () => {
