@@ -665,6 +665,7 @@ Multiple `asm` binaries on `PATH` can shadow a fresh upgrade.
 | `asm search <query>` | Search by name/description/provider |
 | `asm search <query> --fuzzy` | Fuzzy-find installed skills in global dirs; `--root <dir>` adds projects under `<dir>` |
 | `asm tag add\|remove` | Edit local tags on an installed skill |
+| `asm papercut add\|list\|draft` | Record friction with a skill locally and print an issue draft (see [Papercuts](#papercuts)) |
 | `asm inspect <skill-name\|path>` | Show detailed info for an installed skill or a skill folder |
 | `asm get <skill>` | Print a skill's body, install nothing — `--path` borrows the full directory |
 | `asm cleanup <path>` | Remove a directory borrowed by `asm get --path` |
@@ -755,6 +756,46 @@ its previous commit. Project-scoped activation of a library copy (install the
 new commit with `--library`, then `asm activate` it in the canary project) is
 the planned route once [#800](https://github.com/luongnv89/asm/issues/800) and
 [#801](https://github.com/luongnv89/asm/issues/801) land.
+
+### Papercuts
+
+`asm papercut` records what went wrong with a skill so its owner can fix
+reports grouped by skill. It is local only: no command makes a network call,
+runs `git` or `gh`, or posts anything.
+
+```bash
+asm papercut add code-review --tried "review a 2k-line diff" \
+  --expected "a summary" --happened "it timed out" --fix "stream the output"
+asm papercut list --by-skill     # grouped and counted, most reported first
+asm papercut draft code-review   # Markdown issue body on stdout
+```
+
+`add` appends one JSON line to `<config dir>/papercuts.jsonl` (file mode
+`0600`). A line holds exactly these keys:
+
+| Key                             | Value                                              |
+| ------------------------------- | -------------------------------------------------- |
+| `v`                             | Schema version, `1`                                |
+| `id`                            | Short random hex id                                |
+| `ts`                            | ISO-8601 time of the report                        |
+| `skill`                         | Skill name, up to 128 characters                   |
+| `version`                       | Declared version of the installed skill, or `null` |
+| `commit`                        | Lock `commitHash`, or `null`                       |
+| `source`                        | Lock `source`, or `null`                           |
+| `tried`, `expected`, `happened` | Required text, up to 2000 characters each          |
+| `fix`                           | Optional text, or `null`                           |
+
+Before saving, the current home directory (`HOME`, `USERPROFILE` and its real
+path) and any other `/Users/<name>`, `/home/<name>` or `C:\Users\<name>`
+path are replaced with `~`. Other absolute paths (`/tmp`, `/opt`) are kept,
+so leave them out of the text if they are private. No working directory, host
+name, user name or prompt text is stored.
+
+`draft <skill>` puts each report's text in a code fence, so pasting it renders
+no Markdown and notifies no `@` handle. For a GitHub source it names the
+repository's `issues/new` page on stderr; copy the body there yourself. All
+three subcommands accept `--json` and `--machine`, and work for skills that are
+not installed.
 
 ### Global options
 

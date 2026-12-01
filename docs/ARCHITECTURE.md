@@ -45,7 +45,7 @@ shared helpers in `src/commands/shared.ts`. They cover discovery (`list`,
 `uninstall`, `disable`/`enable`, `activate`/`deactivate`, `update`,
 `outdated`), authoring (`init`, `link`, `eval`/`eval-providers`, `publish`),
 and organization (`audit`, `bundle`, `deps`, `library`, `stats`, `doctor`,
-`config`, `import`/`export`, `index`). See
+`config`, `import`/`export`, `index`, `papercut`). See
 [README § CLI Commands](../README.md#cli-commands) for the full, current
 reference with flags and examples.
 
@@ -114,6 +114,7 @@ Each view is an ink/React component:
 | Ghost Skills        | `ghost-skills.ts`                    | TUI library ghosts: library skills not installed in the listed scope, with display fields read from the library copy's SKILL.md                      |
 | Skill State         | `skill-state.ts`                     | Disable/enable state persisted to `skill-state.json`                                                                                                 |
 | Skill Tags          | `skill-tags.ts`                      | Local tag overlays (`asm tag add\|remove`) and `--tag` AND filters                                                                                   |
+| Papercuts           | `papercut.ts`                        | Local friction reports in `papercuts.jsonl` (`asm papercut add\|list\|draft`): schema, home-path scrubbing, grouping, Markdown issue draft           |
 | Importer / Exporter | `importer.ts` / `exporter.ts`        | `asm import` / `asm export`                                                                                                                          |
 | Updater             | `updater.ts`                         | `asm update` / `asm outdated`                                                                                                                        |
 | Doctor              | `doctor.ts`                          | `asm doctor` environment/PATH-shadowing diagnostics                                                                                                  |
