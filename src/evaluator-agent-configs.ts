@@ -8,7 +8,12 @@
  * config it did not read. Report only: no score changes.
  */
 
-import { isAgentConfigFile, scanAgentConfigs } from "./security-auditor-scan";
+import {
+  isAgentConfigFile,
+  lowerBaseName,
+  MCP_CONFIG_NAMES,
+  scanAgentConfigs,
+} from "./security-auditor-scan";
 import type { EvalWarning } from "./evaluator-types";
 import { readFilesRecursive, walkFiles } from "./utils/fs";
 import type { ExternalSymlink } from "./utils/types";
@@ -18,35 +23,29 @@ export const SHIPS_MCP_CONFIG = "ships-mcp-config";
 const ADVICE =
   "the server preloads its tool definitions into every call; prefer a script that calls the tool";
 
-const MCP_CONFIG_NAMES = new Set([".mcp.json", "mcp.json"]);
-
-function baseName(relPath: string): string {
-  return (relPath.split("/").pop() ?? "").toLowerCase();
-}
-
 function isMcpConfigFile(relPath: string): boolean {
-  return MCP_CONFIG_NAMES.has(baseName(relPath));
+  return MCP_CONFIG_NAMES.has(lowerBaseName(relPath));
 }
 
 /**
- * Configs left to `asm audit security` when unread: hook files, and
- * settings files, which are often JSONC (#892) and rarely list servers.
+ * Settings files are left to `asm audit security` when unread: they are
+ * often JSONC (#892) and hold hooks, except Gemini's, which lists servers.
  */
-const HOOK_OR_SETTINGS_NAMES = new Set([
-  "hooks.json",
-  "settings.json",
-  "settings.local.json",
-]);
+const SETTINGS_NAMES = new Set(["settings.json", "settings.local.json"]);
 
 /**
  * Whether a config asm did not read may declare MCP servers: anything but a
- * hook or settings file, or a manifest's `hooks` reference.
+ * hooks file, a manifest's `hooks` reference, or a settings file outside
+ * `.gemini/`.
  */
 function mayHideServers(file: string, name: string): boolean {
-  return (
-    !HOOK_OR_SETTINGS_NAMES.has(baseName(file)) &&
-    !name.startsWith("hooks names ")
-  );
+  if (name.startsWith("hooks names ")) return false;
+  const base = lowerBaseName(file);
+  if (base === "hooks.json") return false;
+  if (SETTINGS_NAMES.has(base)) {
+    return file.toLowerCase().split("/").at(-2) === ".gemini";
+  }
+  return true;
 }
 
 /**
@@ -76,8 +75,9 @@ async function hasAgentConfig(
  * One `ships-mcp-config` warning per MCP server the skill ships, from the
  * audit's detector over the audit's confined walk of `dir`. A config asm
  * did not read (a link out, a path out of the folder, over the size cap,
- * not valid JSON) is a warning too, since it may declare servers; hook and
- * settings files are left to `asm audit security`. Never throws.
+ * not valid JSON) is a warning too, since it may declare servers; hooks
+ * files and settings outside `.gemini/` are left to `asm audit security`.
+ * Never throws.
  */
 export async function shipsMcpConfigWarnings(
   dir: string,
@@ -114,7 +114,7 @@ export async function shipsMcpConfigWarnings(
         f.folded &&
         f.folded.entries > 0 &&
         (shipsServers || isMcpConfigFile(f.file)) &&
-        baseName(f.file) !== "hooks.json"
+        lowerBaseName(f.file) !== "hooks.json"
       ) {
         warnings.push({
           code: SHIPS_MCP_CONFIG,

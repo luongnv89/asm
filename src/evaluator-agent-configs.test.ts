@@ -171,6 +171,34 @@ describe("shipsMcpConfigWarnings (#903)", () => {
     expect(JSON.stringify(warnings)).not.toContain(MARKER);
   });
 
+  it("reports Gemini settings asm could not read, which may list servers", async () => {
+    await put({ ".gemini/settings.json": '{ // JSONC\n "mcpServers": {} }' });
+    const [warning, ...rest] = await shipsMcpConfigWarnings(skill);
+    expect(rest).toEqual([]);
+    expect(warning).toMatchObject({
+      code: SHIPS_MCP_CONFIG,
+      file: ".gemini/settings.json",
+    });
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "reports a linked-out .gemini/settings.json and never reads it",
+    async () => {
+      await put({ "outside/settings.json": servers(1, MARKER) }, base);
+      await mkdir(join(skill, ".gemini"));
+      await symlink(
+        join(base, "outside", "settings.json"),
+        join(skill, ".gemini", "settings.json"),
+      );
+      const warnings = await shipsMcpConfigWarnings(skill);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0].message).toMatch(
+        /^\.gemini\/settings\.json: symlink not followed \(file\): not read; /,
+      );
+      expect(JSON.stringify(warnings)).not.toContain(MARKER);
+    },
+  );
+
   it("reports an MCP config that is not valid JSON", async () => {
     await put({ ".mcp.json": "{ mcpServers: " });
     const [warning] = await shipsMcpConfigWarnings(skill);

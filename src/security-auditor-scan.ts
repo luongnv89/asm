@@ -929,7 +929,7 @@ export const AGENT_CONFIG_DESCRIPTION =
   "MCP servers and hooks the skill ships: an agent that loads the config runs each command on the user's machine";
 
 /** Files that are an MCP config whatever they hold. */
-const MCP_CONFIG_NAMES = new Set([".mcp.json", "mcp.json"]);
+export const MCP_CONFIG_NAMES = new Set([".mcp.json", "mcp.json"]);
 /** Agent configs and manifests: a finding when they hold servers or hooks. */
 const AGENT_CONFIG_NAMES = new Set([
   ...MCP_CONFIG_NAMES,
@@ -948,7 +948,7 @@ const MAX_FINDINGS_PER_CONFIG = 100;
 /** How deep the hook walk descends into `hooks`. */
 const MAX_HOOK_DEPTH = 8;
 
-function lowerBaseName(relPath: string): string {
+export function lowerBaseName(relPath: string): string {
   return (relPath.split("/").pop() ?? "").toLowerCase();
 }
 
