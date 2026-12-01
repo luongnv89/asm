@@ -580,6 +580,49 @@ describe("parallel skill ingestion (issue #372)", () => {
     expect(visited.sort()).toEqual([...inputOrder].sort());
   });
 
+  it("never writes an advisory provider into evalSummaries (#901)", async () => {
+    const batchRoot = join(tempDir, "advisory");
+    await writeIngestSkill(batchRoot, join("skills", "skill-00"), "skill-00");
+    const advisoryRun = vi.fn(createTestProvider().run);
+    ingestMocks.getEvalProviders.mockReturnValue([
+      createTestProvider(),
+      {
+        ...createTestProvider(),
+        id: "advisory-provider",
+        advisory: true,
+        run: advisoryRun,
+      },
+    ]);
+    ingestMocks.cloneToTemp.mockResolvedValueOnce(batchRoot);
+
+    const result = await ingestRepo(`github:issue-372-tests/${repoName}`);
+
+    expect(result.success).toBe(true);
+    const skill = result.repoIndex!.skills[0]!;
+    expect(Object.keys(skill.evalSummaries ?? {})).toEqual(["test-provider"]);
+    expect(advisoryRun).not.toHaveBeenCalled();
+  });
+
+  it("indexes the real built-ins without the procedure provider (#901)", async () => {
+    const batchRoot = join(tempDir, "builtins");
+    await writeIngestSkill(batchRoot, join("skills", "skill-00"), "skill-00");
+    const actual =
+      await vi.importActual<typeof import("./eval/builtins")>(
+        "./eval/builtins",
+      );
+    ingestMocks.getEvalProviders.mockReturnValue(actual.getEvalProviders());
+    ingestMocks.cloneToTemp.mockResolvedValueOnce(batchRoot);
+
+    const result = await ingestRepo(`github:issue-372-tests/${repoName}`);
+
+    expect(result.success).toBe(true);
+    const skill = result.repoIndex!.skills[0]!;
+    expect(Object.keys(skill.evalSummaries ?? {}).sort()).toEqual([
+      "quality",
+      "skill-best-practice",
+    ]);
+  });
+
   it("scores the license category from the cloned repo root LICENSE (#771)", async () => {
     const cloneRoot = join(tempDir, "license-clone");
     await writeIngestSkill(cloneRoot, join("skills", "skill-mit"), "skill-mit");

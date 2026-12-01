@@ -932,6 +932,13 @@ export function formatReport(
     (p) => p.id !== "quality",
   );
   for (const provider of extraProviders) {
+    if (provider.advisory) {
+      // Advisory providers report only: no score, no pass/fail (#901).
+      lines.push(
+        `  ${provider.id}@${provider.version}:  advisory  ${countLabel(provider.findings.length)}`,
+      );
+      continue;
+    }
     const verdict = provider.passed ? "pass" : "fail";
     const label = `${provider.id}@${provider.version}`;
     lines.push(`  ${label}:  ${provider.score}/100  ${verdict}`);
@@ -970,6 +977,10 @@ export function formatReport(
   }
 
   for (const provider of extraProviders) {
+    if (provider.advisory) {
+      lines.push(...formatAdvisoryFindings(provider));
+      continue;
+    }
     const checks = extractProviderChecks(provider.raw);
     if (checks && checks.length > 0) {
       lines.push("");
@@ -995,6 +1006,38 @@ export function formatReport(
     }
   }
   return lines.join("\n");
+}
+
+function countLabel(n: number): string {
+  return n === 0 ? "no warnings" : `${n} warning${n === 1 ? "" : "s"}`;
+}
+
+/**
+ * An advisory provider's findings, each with its stable code and then one
+ * line per piece of evidence (`step N (line L): what is missing`).
+ */
+function formatAdvisoryFindings(provider: ProviderEvalReport): string[] {
+  if (provider.findings.length === 0) return [];
+  const lines = [
+    "",
+    `${provider.id}@${provider.version} advisory warnings (not scored):`,
+  ];
+  for (const finding of provider.findings) {
+    const mark = finding.severity === "error" ? "×" : "⚠";
+    lines.push(
+      `  ${mark} [${finding.code ?? finding.severity}] ${finding.message}`,
+    );
+    for (const e of finding.evidence ?? []) {
+      const at =
+        e.step !== undefined
+          ? `step ${e.step}${e.line !== undefined ? ` (line ${e.line})` : ""}: `
+          : e.line !== undefined
+            ? `line ${e.line}: `
+            : "";
+      lines.push(`      ${at}${e.missing}`);
+    }
+  }
+  return lines;
 }
 
 interface ProviderCheck {

@@ -10,6 +10,8 @@ export interface ProviderEvalReport {
   categories: EvalResult["categories"];
   findings: EvalResult["findings"];
   raw?: unknown;
+  /** Present (`true`) only for an advisory provider's report. */
+  advisory?: true;
 }
 
 export function scoreToGrade(score: number): SkillEvalSummary["grade"] {
@@ -30,6 +32,7 @@ export function toProviderEvalReport(result: EvalResult): ProviderEvalReport {
     categories: result.categories,
     findings: result.findings,
     raw: result.raw,
+    ...(result.advisory ? { advisory: true as const } : {}),
   };
 }
 

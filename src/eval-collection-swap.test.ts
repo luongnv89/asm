@@ -244,7 +244,11 @@ describe.skipIf(process.platform === "win32")(
       expect(raw).not.toContain(MARKER);
       const reported = JSON.stringify(child);
       expect(reported).toContain(f.swappedIn);
-      expect(reported).toMatch(/NOT read/);
+      // Two providers walk the folder concurrently (quality and the advisory
+      // portability lint, #904), so the swap lands in whichever walk starts
+      // first: the walk reports the link unread, or the SKILL.md read that
+      // follows reports the folder moved. Either way nothing was read there.
+      expect(reported).toMatch(/NOT read|asm eval read nothing from it/);
     });
 
     // The same swap landing between the location check and the providers,
