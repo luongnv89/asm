@@ -6,6 +6,7 @@ import { scanAllSkills, searchSkills, sortSkills } from "../scanner";
 import {
   matchesInvocabilityFilters,
   formatInvocability,
+  formatDeprecation,
   readDeprecation,
 } from "../utils/frontmatter";
 import {
@@ -36,7 +37,10 @@ import {
   parseTagInputs,
 } from "../skill-tags";
 
-import { stripControlBytes } from "../utils/control-chars";
+import {
+  stripControlBytes,
+  stripControlBytesLine,
+} from "../utils/control-chars";
 import { error } from "./shared";
 import type { ParsedArgs } from "../cli";
 
@@ -62,12 +66,26 @@ function qualityFields(skill: IndexedSkill) {
 
 /** `qualityFields` with the machine envelope's snake_case key names. */
 function machineQualityFields(skill: IndexedSkill) {
-  const { tokenCount, supersededBy, ...rest } = qualityFields(skill);
+  const { tokenCount, ...rest } = qualityFields(skill);
+  delete rest.deprecated;
+  delete rest.supersededBy;
   return {
     ...rest,
     token_count: tokenCount,
-    ...(supersededBy ? { superseded_by: supersededBy } : {}),
+    ...deprecationMachineFields(skill),
   };
+}
+
+/** `deprecated` / `superseded_by` for a machine row, only when deprecated (#907). */
+function deprecationMachineFields(record: {
+  deprecated?: unknown;
+  supersededBy?: unknown;
+}) {
+  const { deprecated, supersededBy } = readDeprecation(record);
+  if (!deprecated) return {};
+  return supersededBy
+    ? { deprecated, superseded_by: supersededBy }
+    : { deprecated };
 }
 
 function printSearchHelp() {
@@ -232,6 +250,7 @@ export async function cmdSearch(args: ParsedArgs) {
       url: null,
       tags: s.tags || [],
       match_count: 1,
+      ...deprecationMachineFields(s),
     }));
     const available = indexResults.map((r) => ({
       name: r.skill.name,
@@ -257,6 +276,8 @@ export async function cmdSearch(args: ParsedArgs) {
       provider: s.provider,
       tags: s.tags || [],
       status: "installed" as const,
+      // Only on a deprecated skill (#907).
+      ...readDeprecation(s),
     }));
     const available = indexResults.map((r) => ({
       name: r.skill.name,
@@ -291,6 +312,16 @@ export async function cmdSearch(args: ParsedArgs) {
       console.log(formatSkillTable(installedResults));
     } else {
       console.log(formatSearchResults(installedResults, query));
+    }
+    // One line per deprecated installed skill (#907), below the table.
+    const seen = new Set<string>();
+    for (const skill of installedResults) {
+      const label = formatDeprecation(readDeprecation(skill));
+      if (!label || seen.has(skill.name)) continue;
+      seen.add(skill.name);
+      console.log(
+        ansi.yellow(`  ${stripControlBytesLine(skill.name)}: ${label}`),
+      );
     }
   }
 

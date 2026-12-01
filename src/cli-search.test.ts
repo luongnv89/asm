@@ -353,6 +353,35 @@ describe("CLI integration: search shows and demotes deprecated skills (issue #90
     expect(envelope.data[2]).not.toHaveProperty("superseded_by");
   });
 
+  test("installed deprecated skills carry the fields and a status line", async () => {
+    const installed = join(home, ".claude", "skills", "qqv-installed");
+    await mkdir(installed, { recursive: true });
+    await writeFile(
+      join(installed, "SKILL.md"),
+      "---\nname: qqv-installed\ndescription: qqv907 installed copy\nmetadata:\n  deprecated: true\n  superseded-by: github:issue-907/cli-fixture:zzz-new\n---\n\n# x\n",
+    );
+    const json = await search("--json", "--installed");
+    const rows = JSON.parse(json.stdout) as Array<Record<string, unknown>>;
+    expect(rows[0]).toMatchObject({
+      name: "qqv-installed",
+      status: "installed",
+      deprecated: true,
+      supersededBy: "github:issue-907/cli-fixture:zzz-new",
+    });
+    const machine = await search("--machine", "--installed");
+    const envelope = JSON.parse(machine.stdout) as {
+      data: Array<Record<string, unknown>>;
+    };
+    expect(envelope.data[0]).toMatchObject({
+      deprecated: true,
+      superseded_by: "github:issue-907/cli-fixture:zzz-new",
+    });
+    const human = await search("--installed");
+    expect(human.stdout + human.stderr).toContain(
+      "qqv-installed: deprecated → github:issue-907/cli-fixture:zzz-new",
+    );
+  });
+
   test("human output tags deprecated rows with their replacement", async () => {
     const { stdout, stderr, exitCode } = await search("--available");
     expect(exitCode).toBe(0);
