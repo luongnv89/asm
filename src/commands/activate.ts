@@ -81,6 +81,7 @@ export async function cmdActivate(args: ParsedArgs) {
     config,
     args.flags.provider,
     process.stdin.isTTY,
+    { detectAgents: false },
   );
   let scope: "global" | "project";
   try {
@@ -142,7 +143,9 @@ export async function cmdDeactivate(args: ParsedArgs) {
   let provider: ProviderConfig;
   try {
     provider = (
-      await resolveProvider(config, args.flags.provider, process.stdin.isTTY)
+      await resolveProvider(config, args.flags.provider, process.stdin.isTTY, {
+        detectAgents: false,
+      })
     ).provider;
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);

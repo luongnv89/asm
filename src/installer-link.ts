@@ -160,7 +160,15 @@ export async function resolveProvider(
   config: AppConfig,
   providerName: string | null,
   isTTY: boolean,
-  options: { allEnabled?: boolean } = {},
+  options: {
+    allEnabled?: boolean;
+    /**
+     * Filter `all` by agent home (#908). Default true. Commands that use only
+     * the primary provider (init, link, activate, deactivate) pass false and
+     * keep `agents` as `all`'s primary even when no agent is detected (#937).
+     */
+    detectAgents?: boolean;
+  } = {},
 ): Promise<{
   provider: ProviderConfig;
   allProviders: ProviderConfig[] | null;
@@ -180,7 +188,7 @@ export async function resolveProvider(
     // --all-enabled keeps every enabled provider, as before.
     let targets = enabled;
     let skippedProviders: ProviderConfig[] = [];
-    if (!options.allEnabled) {
+    if (!options.allEnabled && options.detectAgents !== false) {
       const { detected, absent } = await partitionByAgentHome(enabled);
       if (detected.length === 0) {
         throw new Error(

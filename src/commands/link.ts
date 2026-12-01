@@ -140,6 +140,7 @@ export async function cmdLink(args: ParsedArgs) {
       config,
       args.flags.provider,
       !!process.stdin.isTTY,
+      { detectAgents: false },
     );
 
     const { resolveProviderPath } = await import("../config");
@@ -397,6 +398,7 @@ export async function cmdLink(args: ParsedArgs) {
     config,
     args.flags.provider,
     !!process.stdin.isTTY,
+    { detectAgents: false },
   );
 
   const { resolveProviderPath } = await import("../config");

@@ -11,7 +11,7 @@ import {
   readlink,
 } from "fs/promises";
 import { tmpdir, homedir } from "os";
-import { runCLI } from "./cli-test-harness";
+import { runCLI, runCliInProcess } from "./cli-test-harness";
 
 // `asm init`/`asm link` CLI tests — split from cli.test.ts (issue #678).
 // ─── CLI integration: init ──────────────────────────────────────────────────
@@ -478,5 +478,54 @@ metadata:
   test("main --help includes link command", async () => {
     const { stdout } = await runCLI("--help");
     expect(stdout).toContain("link");
+  });
+});
+
+// ─── CLI integration: -p all with no detected agent (#937) ──────────────────
+
+describe("CLI integration: init/link -p all with no agent home (#937)", () => {
+  let home: string;
+
+  beforeEach(async () => {
+    // A fresh HOME holds no agent home at all, so #908's detection finds none.
+    home = await mkdtemp(join(tmpdir(), "asm-937-home-"));
+  });
+
+  afterEach(async () => {
+    await rm(home, { recursive: true, force: true });
+  });
+
+  test("init <name> -p all creates the skill under agents", async () => {
+    const { stderr, exitCode } = await runCliInProcess(
+      ["init", "demo-937", "-p", "all"],
+      { env: { HOME: home } },
+    );
+    expect(stderr).not.toContain("Fatal error");
+    expect(stderr).not.toContain("--all-enabled");
+    expect(exitCode).toBe(0);
+    const skillMd = await readFile(
+      join(home, ".agents", "skills", "demo-937", "SKILL.md"),
+      "utf-8",
+    );
+    expect(skillMd).toContain("name: demo-937");
+  });
+
+  test("link <dir> -p all links the skill under agents", async () => {
+    const skillDir = join(home, "src", "linked-937");
+    await mkdir(skillDir, { recursive: true });
+    await writeFile(
+      join(skillDir, "SKILL.md"),
+      "---\nname: linked-937\nversion: 1.0.0\n---\n# Linked\n",
+    );
+    const { stderr, exitCode } = await runCliInProcess(
+      ["link", skillDir, "-p", "all"],
+      { env: { HOME: home } },
+    );
+    expect(stderr).not.toContain("Fatal error");
+    expect(stderr).not.toContain("--all-enabled");
+    expect(exitCode).toBe(0);
+    const link = join(home, ".agents", "skills", "linked-937");
+    expect((await lstat(link)).isSymbolicLink()).toBe(true);
+    expect(await readlink(link)).toBe(skillDir);
   });
 });

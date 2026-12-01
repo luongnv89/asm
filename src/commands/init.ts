@@ -54,6 +54,7 @@ export async function cmdInit(args: ParsedArgs) {
       config,
       args.flags.provider,
       !!process.stdin.isTTY,
+      { detectAgents: false },
     );
     const { join: joinPath } = await import("path");
     const { resolveProviderPath } = await import("../config");
