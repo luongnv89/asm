@@ -992,6 +992,21 @@ describe("deprecation signal (#907)", () => {
     expect(isValidSupersededBy(long)).toBe(false);
   });
 
+  it("isValidSupersededBy rejects a . or .. repo segment (#941)", () => {
+    for (const value of [
+      "github:a/.",
+      "github:a/..",
+      "github:a/.:x",
+      "github:a/..:x",
+      "github:a/.#v1",
+      "github:a/..#v1:skills/x",
+    ]) {
+      expect(isValidSupersededBy(value)).toBe(false);
+    }
+    expect(isValidSupersededBy("github:a/.x")).toBe(true);
+    expect(isValidSupersededBy("github:a/..x:y")).toBe(true);
+  });
+
   it("readDeprecation re-checks an already-built record", () => {
     expect(readDeprecation({})).toEqual({});
     expect(readDeprecation({ deprecated: "true" })).toEqual({});

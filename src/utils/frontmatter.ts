@@ -522,7 +522,8 @@ const SUPERSEDED_BY_RE =
 /**
  * True when `value` is a string that passes the `superseded-by` token rule:
  * at most {@link SUPERSEDED_BY_MAX} characters (checked before any regex),
- * the installUrl grammar above, and no `.` / `..` or empty path segment.
+ * the installUrl grammar above, a repo that is not `.` / `..`, and no
+ * `.` / `..` or empty ref or path segment.
  */
 export function isValidSupersededBy(value: unknown): value is string {
   if (typeof value !== "string") return false;
@@ -531,6 +532,9 @@ export function isValidSupersededBy(value: unknown): value is string {
   const rest = value.slice("github:".length);
   const hash = rest.indexOf("#");
   const colon = rest.indexOf(":");
+  const repoEnd = hash !== -1 ? hash : colon !== -1 ? colon : rest.length;
+  const repo = rest.slice(rest.indexOf("/") + 1, repoEnd);
+  if (repo === "." || repo === "..") return false;
   const tails: string[] = [];
   if (hash !== -1) {
     tails.push(rest.slice(hash + 1, colon === -1 ? undefined : colon));
