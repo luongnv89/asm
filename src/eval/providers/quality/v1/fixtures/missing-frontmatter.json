@@ -165,7 +165,10 @@
         "name": "Testability",
         "score": 3,
         "max": 10,
-        "findings": ["Some testability cues: test, tests."],
+        "findings": [
+          "Some testability cues: test, tests.",
+          "Static text cues only; no eval cases found in this folder (evals/evals.json). The score is not a behavioural test; evals kept outside this skill folder (e.g. meta/<n>/evals) are not seen."
+        ],
         "suggestions": [
           "Add an \"## Acceptance Criteria\" block listing verifiable outputs or checklist items.",
           "Include an \"Expected output\" example so reviewers and the agent can verify correctness.",
@@ -218,6 +221,10 @@
       "Structure the body with \"## When to Use\" and \"## Instructions\" sections so the agent reads only what it needs.",
       "Use bulleted or numbered steps to narrow the agent's degrees of freedom."
     ],
-    "frontmatter": {}
+    "frontmatter": {},
+    "evalCases": {
+      "count": 0,
+      "negativeTrigger": 0
+    }
   }
 }

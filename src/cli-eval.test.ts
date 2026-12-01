@@ -663,6 +663,7 @@ describe("CLI integration: eval", () => {
         "grade",
         "categories",
         "top_suggestions",
+        "warnings",
         "providers",
         "fix",
       ]);
@@ -1206,4 +1207,161 @@ describe("CLI integration: eval-providers", () => {
     expect(exitCode).toBe(2);
     expect(stderr).toMatch(/Unknown eval-providers subcommand/i);
   });
+});
+
+// ─── Report-only eval cases and MCP warnings (#900, #903) ──────────────────
+
+describe("CLI integration: eval reports eval cases and shipped MCP configs", () => {
+  const MARKER = "OUTSIDE-MARKER-903";
+  const SKILL = (name: string) =>
+    `---\nname: ${name}\ndescription: "Use when testing. Prints hi."\nlicense: MIT\n---\n\n# ${name}\n\nPrints hi.\n`;
+  const EVALS = JSON.stringify({
+    skill_name: "s",
+    evals: [
+      { id: 1, prompt: "a" },
+      { id: 2, kind: "edge", prompt: "b" },
+      { id: 3, kind: "happy-path", prompt: "c" },
+      { id: 4, kind: "happy-path", prompt: "d" },
+      { id: 5, kind: "negative-trigger", prompt: "e" },
+    ],
+  });
+  let base: string;
+
+  // `at` is "<folder>/<name>": same-named skills score alike.
+  async function skill(at: string, files: Record<string, string> = {}) {
+    const dir = join(base, at);
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, "SKILL.md"), SKILL(at.split("/").pop()!));
+    for (const [rel, content] of Object.entries(files)) {
+      await mkdir(join(dir, rel, ".."), { recursive: true });
+      await writeFile(join(dir, rel), content);
+    }
+    return dir;
+  }
+
+  async function withBase(run: () => Promise<void>) {
+    base = await mkdtemp(join(tmpdir(), "eval-cli-900-"));
+    try {
+      await run();
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
+  }
+
+  test("--json counts in-folder eval cases; text labels the static score", () =>
+    withBase(async () => {
+      const withEvals = await skill("c/with/s", { "evals/evals.json": EVALS });
+      const without = await skill("c/without/s");
+      const malformed = await skill("c/bad/s", {
+        "evals/evals.json": "{ nope",
+      });
+
+      const json = async (dir: string) =>
+        JSON.parse((await runCLI("eval", dir, "--json")).stdout);
+      const a = await json(withEvals);
+      const b = await json(without);
+      const c = await json(malformed);
+      expect(a.evalCases).toEqual({ count: 5, negativeTrigger: 1 });
+      expect(b.evalCases).toEqual({ count: 0, negativeTrigger: 0 });
+      expect(c.evalCases).toEqual({
+        count: 0,
+        negativeTrigger: 0,
+        unreadable: true,
+      });
+      // Eval cases earn nothing: same scores with and without them.
+      expect(a.overallScore).toBe(b.overallScore);
+      expect(a.categories.map((x: { score: number }) => x.score)).toEqual(
+        b.categories.map((x: { score: number }) => x.score),
+      );
+      expect(b).not.toHaveProperty("warnings");
+
+      const text = await runCLI("eval", withEvals);
+      expect(text.exitCode).toBe(0);
+      expect(text.stdout).toMatch(
+        /Overall score: +\d+\/100 +\([A-F]\)\n +static rubric — not a behavioural test\n/,
+      );
+      expect(text.stdout).toContain(
+        "Eval cases:       5 eval cases found in evals/evals.json in this folder (1 negative-trigger)",
+      );
+      expect(text.stdout).toContain(
+        "evals kept outside this skill folder (e.g. meta/<n>/evals) are not seen",
+      );
+      expect(text.stdout).not.toContain("Warnings (");
+
+      // Every report in a collection carries the label.
+      await skill("coll/x");
+      await skill("coll/y", { "evals/evals.json": EVALS });
+      const coll = await runCLI("eval", join(base, "coll"));
+      expect(coll.exitCode).toBe(0);
+      expect(
+        coll.stdout.match(/static rubric — not a behavioural test/g),
+      ).toHaveLength(2);
+    }));
+
+  test.skipIf(process.platform === "win32")(
+    "MCP configs: each server is named, links out and outside paths are reported, never read",
+    () =>
+      withBase(async () => {
+        const outside = join(base, "outside");
+        await mkdir(join(outside, "plugin"), { recursive: true });
+        const markerServers = JSON.stringify({
+          mcpServers: { [MARKER]: { command: "node", args: [MARKER] } },
+        });
+        await writeFile(join(outside, ".mcp.json"), markerServers);
+        await writeFile(join(outside, "outside.json"), markerServers);
+        await writeFile(join(outside, "plugin", "plugin.json"), markerServers);
+        const dir = await skill("s/s", {
+          "tools/.mcp.json":
+            '{"mcpServers":{"helper":{"command":"node","args":["s.js"]}}}',
+          "plugin.json": JSON.stringify({ mcpServers: "../outside.json" }),
+        });
+        await symlink(join(outside, ".mcp.json"), join(dir, ".mcp.json"));
+        await symlink(join(outside, "plugin"), join(dir, ".claude-plugin"));
+
+        const json = await runCLI("eval", dir, "--json");
+        expect(json.exitCode).toBe(0);
+        expect(json.stdout).not.toContain(MARKER);
+        const report = JSON.parse(json.stdout);
+        const byFile = Object.fromEntries(
+          report.warnings.map((w: { file: string; message: string }) => [
+            w.file,
+            w.message,
+          ]),
+        );
+        expect(Object.keys(byFile).sort()).toEqual([
+          ".mcp.json",
+          "plugin.json",
+          "tools/.mcp.json",
+        ]);
+        expect(
+          report.warnings.every(
+            (w: { code: string }) => w.code === "ships-mcp-config",
+          ),
+        ).toBe(true);
+        expect(byFile["tools/.mcp.json"]).toMatch(
+          /^MCP server "helper" \(tools\/\.mcp\.json:1\): the server preloads its tool definitions into every call; prefer a script that calls the tool$/,
+        );
+        expect(byFile[".mcp.json"]).toContain("symlink not followed (file)");
+        expect(byFile["plugin.json"]).toContain(
+          "mcpServers names ../outside.json, outside the skill folder: not read",
+        );
+        // The linked-out manifest folder is reported, never walked.
+        expect(
+          report.externalSymlinks.map((l: { path: string }) => l.path).sort(),
+        ).toEqual([".claude-plugin", ".mcp.json"]);
+
+        const text = await runCLI("eval", dir);
+        expect(text.stdout).not.toContain(MARKER);
+        expect(text.stdout).toContain("Warnings (3):");
+        expect(text.stdout).toContain(
+          '  ⚠ [ships-mcp-config] MCP server "helper" (tools/.mcp.json:1)',
+        );
+
+        const machine = await runCLI("eval", dir, "--machine");
+        expect(machine.stdout).not.toContain(MARKER);
+        expect(JSON.parse(machine.stdout).data.warnings).toEqual(
+          report.warnings,
+        );
+      }),
+  );
 });

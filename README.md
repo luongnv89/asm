@@ -510,7 +510,7 @@ asm index ingest github:your-user/your-repo
 asm index search "your-skill" --json
 ```
 
-**Quality scoring** (`asm eval`) runs a rubric over structure, clarity, safety, and naming:
+**Quality scoring** (`asm eval`) runs a rubric over structure, clarity, safety, and naming. The score is a static rubric over the skill's text, not a behavioural test: no prompt is run. `asm eval` also counts the cases in the skill's own `evals/evals.json` (`evalCases` in `--json`; evals kept outside the skill folder, such as `meta/<n>/evals`, are not seen) and warns (`ships-mcp-config`) for each MCP server the skill ships. Neither changes the score:
 
 ```bash
 asm eval ./my-skill

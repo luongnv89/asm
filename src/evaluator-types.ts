@@ -41,6 +41,36 @@ export interface EvaluationReport {
    * did not read or follow (#825). Present only when non-empty.
    */
   externalSymlinks?: ExternalSymlink[];
+  /**
+   * Eval cases in `evals/evals.json` inside the skill folder (#900). Set
+   * whenever the folder was walked; they earn no score.
+   */
+  evalCases?: EvalCases;
+  /**
+   * Coded warnings that change no score (#903). Present only when non-empty.
+   */
+  warnings?: EvalWarning[];
+}
+
+/** Eval cases a skill ships in `evals/evals.json` (#900). */
+export interface EvalCases {
+  /** Cases in the file; 0 when there is none or it was not read. */
+  count: number;
+  /** Cases whose `kind` is `negative-trigger`. */
+  negativeTrigger: number;
+  /** The file exists but was not counted: malformed, too large, linked out. */
+  unreadable?: true;
+}
+
+/** A report-only warning: shown and serialised, never scored. */
+export interface EvalWarning {
+  /** Stable machine-readable code, e.g. `ships-mcp-config`. */
+  code: string;
+  /** One line for humans. */
+  message: string;
+  /** Path relative to the skill folder, when the warning is about a file. */
+  file?: string;
+  line?: number;
 }
 
 export interface FixPlanItem {
