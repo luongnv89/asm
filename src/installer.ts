@@ -49,6 +49,7 @@ export {
   buildRepoUrl,
   // ── Provider selection ──
   resolveProvider,
+  formatSkippedProviders,
   resolveInstallScope,
   buildInstallPlan,
   checkConflict,

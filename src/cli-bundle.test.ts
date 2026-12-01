@@ -408,6 +408,7 @@ describe("CLI integration: bundle", () => {
         "--force",
         "--tool",
         "all",
+        "--all-enabled",
       );
       expect(exitCode).toBe(0);
       const parsed = JSON.parse(stdout);

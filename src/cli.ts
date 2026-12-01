@@ -129,6 +129,8 @@ export interface ParsedArgs {
     staleBefore: string | null;
     /** `asm update <name> --rollback` — reinstall the lock's previous commit (#906). */
     rollback: boolean;
+    /** `asm install -p all --all-enabled` — keep providers whose agent home is missing (#908). */
+    allEnabled: boolean;
   };
 }
 
@@ -193,6 +195,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
       session: null,
       staleBefore: null,
       rollback: false,
+      allEnabled: false,
     },
   };
 
@@ -319,6 +322,8 @@ export function parseArgs(argv: string[]): ParsedArgs {
       result.flags.keep = true;
     } else if (arg === "--rollback") {
       result.flags.rollback = true;
+    } else if (arg === "--all-enabled") {
+      result.flags.allEnabled = true;
     } else if (arg === "--tokens") {
       result.flags.tokens = true;
     } else if (arg === "--transport" || arg === "-t") {
@@ -595,6 +600,26 @@ export async function runCLI(argv: string[]): Promise<void> {
   if (args.flags.rollback && args.command !== "update") {
     error('--rollback applies only to "asm update".');
     process.exit(2);
+  }
+
+  // --all-enabled widens `-p all` to every enabled provider (#908); alone it
+  // implies `-p all`, and it means nothing for a single named provider.
+  if (args.flags.allEnabled) {
+    const installs =
+      args.command === "install" ||
+      (args.command === "bundle" && args.subcommand === "install");
+    if (!installs) {
+      error(
+        '--all-enabled applies only to "asm install" and "asm bundle install".',
+      );
+      process.exit(2);
+    }
+    if (args.flags.provider === null) {
+      args.flags.provider = "all";
+    } else if (args.flags.provider !== "all") {
+      error('--all-enabled applies only with "-p all".');
+      process.exit(2);
+    }
   }
 
   // --version at top level

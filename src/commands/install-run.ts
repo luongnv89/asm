@@ -31,6 +31,7 @@ import {
   discoverSkills,
   cleanupTemp,
   resolveProvider,
+  formatSkippedProviders,
   resolveSubpath,
   findDuplicateInstallNames,
   getInstallNameFromPath,
@@ -356,9 +357,13 @@ export async function cmdInstall(args: ParsedArgs) {
         config,
         args.flags.provider,
         !!process.stdin.isTTY,
+        { allEnabled: args.flags.allEnabled },
       );
       provider = resolved.provider;
       allProviders = resolved.allProviders;
+      if (resolved.skippedProviders.length > 0) {
+        console.info(formatSkippedProviders(resolved.skippedProviders));
+      }
 
       // Step 3: Select scope (global or project) — shared preamble (#612)
       console.info(stepHeader("Selecting scope"));

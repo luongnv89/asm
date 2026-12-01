@@ -11,7 +11,7 @@ import { join, dirname } from "path";
 import { parseFrontmatter } from "./utils/frontmatter";
 import { untrustedRepoGitEnv } from "./utils/spawn";
 
-import { resolveProviderPath } from "./config";
+import { partitionByAgentHome, resolveProviderPath } from "./config";
 import { debug } from "./logger";
 
 import { checkboxPicker } from "./utils/checkbox-picker";
@@ -160,9 +160,12 @@ export async function resolveProvider(
   config: AppConfig,
   providerName: string | null,
   isTTY: boolean,
+  options: { allEnabled?: boolean } = {},
 ): Promise<{
   provider: ProviderConfig;
   allProviders: ProviderConfig[] | null;
+  /** Enabled providers `all` left out because their agent home is missing (#908). */
+  skippedProviders: ProviderConfig[];
 }> {
   const enabled = config.providers.filter((p) => p.enabled);
 
@@ -173,9 +176,24 @@ export async function resolveProvider(
         "No providers are enabled. Enable a provider in your config.",
       );
     }
-    // Use "agents" as primary provider, or first enabled if "agents" not available
-    const primary = enabled.find((p) => p.name === "agents") || enabled[0];
-    return { provider: primary, allProviders: enabled };
+    // `all` means the enabled providers whose agent is installed (#908);
+    // --all-enabled keeps every enabled provider, as before.
+    let targets = enabled;
+    let skippedProviders: ProviderConfig[] = [];
+    if (!options.allEnabled) {
+      const { detected, absent } = await partitionByAgentHome(enabled);
+      if (detected.length === 0) {
+        throw new Error(
+          "No enabled provider's agent home exists, so -p all has nothing to install to. " +
+            "Use --all-enabled to install to every enabled provider anyway.",
+        );
+      }
+      targets = detected;
+      skippedProviders = absent;
+    }
+    // Use "agents" as primary provider, or first target if "agents" not available
+    const primary = targets.find((p) => p.name === "agents") || targets[0];
+    return { provider: primary, allProviders: targets, skippedProviders };
   }
 
   if (providerName) {
@@ -191,12 +209,12 @@ export async function resolveProvider(
         `Provider "${providerName}" is disabled. Enable it in your config or choose another provider.`,
       );
     }
-    return { provider, allProviders: null };
+    return { provider, allProviders: null, skippedProviders: [] };
   }
 
   // Auto-select if only one enabled
   if (enabled.length === 1) {
-    return { provider: enabled[0], allProviders: null };
+    return { provider: enabled[0], allProviders: null, skippedProviders: [] };
   }
 
   if (!isTTY) {
@@ -245,13 +263,30 @@ export async function resolveProvider(
   await saveSelectedTools(selectedNames);
 
   if (selectedProviders.length === 1) {
-    return { provider: selectedProviders[0], allProviders: null };
+    return {
+      provider: selectedProviders[0],
+      allProviders: null,
+      skippedProviders: [],
+    };
   }
 
   // Multiple providers — use "agents" as primary if selected, else first
   const primary =
     selectedProviders.find((p) => p.name === "agents") || selectedProviders[0];
-  return { provider: primary, allProviders: selectedProviders };
+  return {
+    provider: primary,
+    allProviders: selectedProviders,
+    skippedProviders: [],
+  };
+}
+
+/**
+ * The notice `-p all` prints for the enabled providers it skipped because
+ * their agent home is missing (#908).
+ */
+export function formatSkippedProviders(skipped: ProviderConfig[]): string {
+  const names = skipped.map((p) => p.name).join(", ");
+  return `  Skipped ${skipped.length} provider(s) whose agent is not installed: ${names}. Use --all-enabled to install to them too.`;
 }
 
 // ─── Scope Selection ─────────────────────────────────────────────────────────
