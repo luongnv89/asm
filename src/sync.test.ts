@@ -662,6 +662,12 @@ describe("buildSkillArchive", () => {
     },
     10_000,
   );
+
+  it("refuses a folder that is gone instead of sending an empty archive", async () => {
+    await expect(buildSkillArchive(join(root, "gone"))).rejects.toThrow(
+      "not copied: . (could not be read)",
+    );
+  });
 });
 
 describe("IPv6 hosts (#919 N4)", () => {
@@ -814,6 +820,12 @@ describe("pushSkills with a refused folder", () => {
       // The first remote call is the temp folder for "good".
       expect(seen[0]).toContain("mktemp");
       expect(seen.join("\n")).not.toContain("TOP-SECRET");
+      // Alone, the refused skill makes no remote call at all.
+      seen.length = 0;
+      const alone = await pushSkills(remote, [mk("bad", bad)], EMPTY_LOCK);
+      expect(alone.results.map((r) => r.status)).toEqual(["failed"]);
+      expect(alone.tempDir).toBeNull();
+      expect(seen).toEqual([]);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
