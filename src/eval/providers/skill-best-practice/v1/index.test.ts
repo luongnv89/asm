@@ -666,6 +666,17 @@ describe("uncited-on-demand-file (#951)", () => {
     expect(finding(result, "uncited-on-demand-file")).toBeUndefined();
   });
 
+  it("does not count a plain word that matches an extensionless file", async () => {
+    const f = finding(
+      await runWithFiles("Then deploy the app. Run `scripts/check.sh`.\n", {
+        "scripts/deploy": "#!/bin/sh\n",
+        "scripts/check.sh": "echo ok\n",
+      }),
+      "uncited-on-demand-file",
+    );
+    expect(f?.message).toContain(": scripts/deploy.");
+  });
+
   it("does not count a bare name that two files in the skill share", async () => {
     const f = finding(
       await runWithFiles('Run `python3 "$here/run.py"`.\n', {
