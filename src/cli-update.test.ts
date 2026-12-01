@@ -495,6 +495,29 @@ describe("asm update refuses a skill whose SKILL.md is gone upstream (#814)", ()
     expect(await snapshot(join(skillsDir(), "c9"))).toEqual(c9Before);
   });
 
+  test("--rollback --json prints a JSON error object when the update throws (#933)", async () => {
+    const c9Before = await snapshot(join(skillsDir(), "c9"));
+    // readLockFile re-throws every read error but ENOENT; a directory in the
+    // lock file's place makes the read fail with EISDIR inside cmdUpdate.
+    await rm(lockPath());
+    await mkdir(lockPath());
+
+    const json = await asm("update", "c9", "--rollback", "--json");
+    expect(json.exitCode).toBe(1);
+    const out = JSON.parse(json.stdout);
+    expect(Object.keys(out)).toEqual(["error"]);
+    expect(typeof out.error).toBe("string");
+    expect(out.error).toContain("EISDIR");
+
+    const machine = await asm("update", "c9", "--rollback", "--machine");
+    expect(machine.exitCode).toBe(1);
+    expect(JSON.parse(machine.stdout).error).toMatchObject({
+      code: "UNKNOWN_ERROR",
+    });
+
+    expect(await snapshot(join(skillsDir(), "c9"))).toEqual(c9Before);
+  });
+
   test("--rollback needs exactly one name and applies only to asm update", async () => {
     const lockSum = await sha256(lockPath());
     for (const args of [

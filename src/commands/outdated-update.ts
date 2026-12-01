@@ -15,7 +15,10 @@ import {
 } from "../utils/machine";
 
 import { error } from "./shared";
-import { stripControlBytesDeep } from "../utils/control-chars";
+import {
+  stringifyForOutput,
+  stripControlBytesDeep,
+} from "../utils/control-chars";
 import { errorMessage } from "../utils/errors";
 import type { ParsedArgs } from "../cli";
 import { readDeprecation } from "../utils/frontmatter";
@@ -306,6 +309,10 @@ export async function cmdUpdate(args: ParsedArgs) {
           startTime,
         ),
       );
+      process.exit(1);
+    }
+    if (args.flags.json) {
+      console.log(stringifyForOutput({ error: message }, null, 2));
       process.exit(1);
     }
     error(message);
