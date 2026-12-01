@@ -1,7 +1,7 @@
 import { createHash } from "crypto";
 import { stat } from "fs/promises";
 import type { SkillInfo, ExportManifest, ExportedSkill } from "./utils/types";
-import { readBoundedFile, walkFiles, type WalkedFile } from "./utils/fs";
+import { hashBoundedFile, walkFiles, type WalkedFile } from "./utils/fs";
 
 /**
  * The `digest` scheme `asm export --digest` writes (#919). SHA-256 over the
@@ -111,10 +111,10 @@ export async function skillTreeDigest(dir: string): Promise<string | null> {
     if (unread.some((u) => PARTIAL_KINDS.has(u.kind))) return null;
     const lines: string[] = [];
     for (const f of files) {
-      const data = await readBoundedFile(f.fullPath, f.stats.size, f.root);
-      if (data === null) return null;
+      // Hashed in 64 KiB chunks: memory does not grow with the file.
+      const hash = await hashBoundedFile(f.fullPath, f.stats.size, f.root);
+      if (hash === null) return null;
       const exec = f.stats.mode & 0o100 ? "x" : "-";
-      const hash = createHash("sha256").update(data).digest("hex");
       lines.push(`F\0${nfc(f.relPath)}\0${exec}\0${hash}\n`);
     }
     for (const u of unread) lines.push(`U\0${nfc(u.path)}\0${u.kind}\n`);
@@ -151,18 +151,41 @@ async function skillTreeModified(dir: string): Promise<number> {
 export async function addContentDigests(
   manifest: ExportManifest,
 ): Promise<ExportManifest> {
-  const skills = await Promise.all(
-    manifest.skills.map(async (skill) => {
-      const [digest, mtimeMs] = await Promise.all([
-        skillTreeDigest(skill.path),
-        skillTreeModified(skill.path),
-      ]);
+  const skills = await mapLimit(
+    manifest.skills,
+    DIGEST_CONCURRENCY,
+    async (skill) => {
+      const digest = await skillTreeDigest(skill.path);
+      const mtimeMs = await skillTreeModified(skill.path);
       return {
         ...skill,
         digest,
         modified: mtimeMs > 0 ? new Date(mtimeMs).toISOString() : null,
       };
-    }),
+    },
   );
   return { ...manifest, digest: DIGEST_SCHEME, skills };
+}
+
+/** How many skills `addContentDigests` hashes at once. */
+const DIGEST_CONCURRENCY = 4;
+
+/** `items.map(fn)` with at most `limit` calls running, results in order. */
+async function mapLimit<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i]);
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, worker),
+  );
+  return out;
 }

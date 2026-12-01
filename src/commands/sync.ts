@@ -213,12 +213,27 @@ function version(v: string | undefined): string {
   return show(v || "-", 40);
 }
 
-/** The note for a skill the remote installs from GitHub (#919 S2). */
-function githubNote(plan: InstallPlan | null): string | null {
-  return plan?.method === "github"
-    ? `from ${show(plan.source, 160)} — edits here are not carried`
-    : null;
+/** What a skill's GitHub plan means for it (#919 S2, review nit 6). */
+interface GithubNote {
+  /** `from <source>`, for every skill the remote installs from GitHub. */
+  from: string;
+  /** Only when its difference here is an edit the plan cannot carry. */
+  edited: boolean;
 }
+
+function githubNote(
+  entry: SyncEntry,
+  plan: InstallPlan | null,
+  lock: LockFile,
+): GithubNote | null {
+  if (plan?.method !== "github") return null;
+  return {
+    from: `from ${show(plan.source, 160)}`,
+    edited: editNotCarried(entry, lock),
+  };
+}
+
+const NOT_CARRIED = "edits here are not carried";
 
 function entryDetail(entry: SyncEntry, host: string): string {
   const here = entry.local ? version(entry.local.version) : "";
@@ -264,10 +279,15 @@ export function formatComparison(
     if (group === "same" && !verbose) continue;
     for (const e of members) {
       const note = isPushable(e)
-        ? githubNote(planInstall(e.local!, lock))
+        ? githubNote(e, planInstall(e.local!, lock), lock)
         : null;
+      const shown = !note
+        ? ""
+        : note.edited
+          ? `  ${ansi.yellow(`${note.from} — ${NOT_CARRIED}`)}`
+          : `  ${ansi.dim(note.from)}`;
       lines.push(
-        `    ${color(mark)} ${displayName(e, showProvider, colliding)}  ${entryDetail(e, host)}${note ? `  ${ansi.yellow(note)}` : ""}`,
+        `    ${color(mark)} ${displayName(e, showProvider, colliding)}  ${entryDetail(e, host)}${shown}`,
       );
     }
   }
@@ -292,15 +312,17 @@ export function pickerItems(
           ? `newer here (${host}: ${there})`
           : `older than ${host}'s ${there}`;
     const label = displayName(e, showProvider, colliding, true);
-    const plan = e.local ? planInstall(e.local, lock) : null;
+    const note = githubNote(
+      e,
+      e.local ? planInstall(e.local, lock) : null,
+      lock,
+    );
     // The picker cuts a row at the terminal width: the warning goes first.
-    const note =
-      plan?.method === "github"
-        ? `edits here are not carried — from ${show(plan.source, 160)}  `
-        : "";
+    const warning = note?.edited ? `${NOT_CARRIED} — ${note.from}  ` : "";
+    const from = note && !note.edited ? `  ${note.from}` : "";
     return {
       label,
-      hint: `${here}  ${note}${e.group === "newer-there" && e.basis !== "version" ? `differs from ${host}` : why}`,
+      hint: `${here}  ${warning}${e.group === "newer-there" && e.basis !== "version" ? `differs from ${host}` : why}${from}`,
       checked: isDefaultSelected(e, lock),
     };
   });
@@ -587,16 +609,16 @@ export async function cmdSync(args: ParsedArgs) {
     (e) => planInstall(e.local!, lock).method === "github",
   );
   if (!json && fromGithub.length > 0) {
-    console.error(
-      ansi.yellow(`From GitHub on ${host} (edits made here are not carried):`),
-    );
+    console.error(ansi.bold(`From GitHub on ${host}:`));
     for (const e of fromGithub) {
-      const note = githubNote(planInstall(e.local!, lock))!;
-      const edited = editNotCarried(e, lock)
-        ? ansi.yellow("  (changed here: the remote will not get it)")
+      const note = githubNote(e, planInstall(e.local!, lock), lock)!;
+      const edited = note.edited
+        ? ansi.yellow(
+            `  — ${NOT_CARRIED} (changed here: the remote will not get it)`,
+          )
         : "";
       console.error(
-        `  ${displayName(e, false, new Set())}  ${ansi.dim(note)}${edited}`,
+        `  ${displayName(e, false, new Set())}  ${ansi.dim(note.from)}${edited}`,
       );
     }
   }
@@ -653,22 +675,31 @@ export async function cmdSync(args: ParsedArgs) {
   const onSigint = () => {
     if (control.stop) process.exit(130);
     control.stop = true;
+    // Kill the ssh call in flight (an install, an upload, the mkdir).
+    remote.abortAll();
     const dir = control.tempDir;
+    const suffix = control.tempSuffix;
     console.error(
-      `\nInterrupted${dir ? `: removing the temp folder on ${host}…` : "."}`,
+      `\nInterrupted${dir || suffix ? `: removing the temp folder on ${host}…` : "."}`,
     );
-    void (dir ? remote.removeDir(dir) : Promise.resolve(true)).then(
-      (removed) => {
-        if (!removed) {
-          console.error(
-            ansi.yellow(
-              `Warning: could not remove the temp folder ${show(dir ?? "", 200)} on ${host}; remove it by hand.`,
-            ),
-          );
-        }
-        process.exit(130);
-      },
-    );
+    // The folder's name is known before it exists, so a Ctrl-C during its
+    // mkdir still removes it.
+    void (
+      dir
+        ? remote.removeDir(dir)
+        : suffix
+          ? remote.removeTempBySuffix(suffix)
+          : Promise.resolve(true)
+    ).then((removed) => {
+      if (!removed) {
+        console.error(
+          ansi.yellow(
+            `Warning: could not remove the temp folder ${show(dir ?? "", 200)} on ${host}; remove it by hand.`,
+          ),
+        );
+      }
+      process.exit(130);
+    });
   };
   process.on("SIGINT", onSigint);
   let outcome;

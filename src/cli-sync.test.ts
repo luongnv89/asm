@@ -833,11 +833,9 @@ describe.skipIf(!onPosix)("asm sync: review round 1 (#954)", () => {
       ).toEqual([]);
       const one = await run(["devbox", "--skills", "gh-skill", "-y"]);
       expect(one.exitCode).toBe(0);
-      expect(one.stderr).toContain(
-        "From GitHub on devbox (edits made here are not carried):",
-      );
+      expect(one.stderr).toContain("From GitHub on devbox:");
       expect(one.stderr).toMatch(
-        /gh-skill\s+from github:owner\/repo#main:skills\/gh-skill — edits here are not carried\s+\(changed here: the remote will not get it\)/,
+        /gh-skill\s+from github:owner\/repo#main:skills\/gh-skill\s+— edits here are not carried \(changed here: the remote will not get it\)/,
       );
     });
   });
@@ -899,9 +897,15 @@ describe.skipIf(!onPosix)("asm sync: review round 1 (#954)", () => {
     ).toEqual(["claude/probe-a"]);
   });
 
-  test("N1: Ctrl-C during a push removes the remote temp folder and exits 130", async () => {
-    await writeSkill("slow-a", {});
-    await writeSkill("slow-b", {});
+  /**
+   * Start a real `asm sync devbox --all -y` child, wait for `ready`, send
+   * SIGINT to the asm process only (so only asm's own handler can stop the
+   * ssh call in flight), and return what happened.
+   */
+  async function interruptPush(
+    extraEnv: NodeJS.ProcessEnv,
+    ready: () => Promise<boolean>,
+  ) {
     const tsx = join(process.cwd(), "node_modules", ".bin", "tsx");
     const child = spawn(tsx, [CLI_BIN, "sync", "devbox", "--all", "-y"], {
       env: {
@@ -909,7 +913,7 @@ describe.skipIf(!onPosix)("asm sync: review round 1 (#954)", () => {
         ...dbl.env({
           FAKE_REMOTE_EXPORT: exportFile,
           ASM_SYNC_CONNECT_TIMEOUT: "2",
-          FAKE_ASM_INSTALL_SLEEP: "30",
+          ...extraEnv,
         }),
         HOME: home,
         USERPROFILE: home,
@@ -925,25 +929,17 @@ describe.skipIf(!onPosix)("asm sync: review round 1 (#954)", () => {
       child.on("exit", (code) => res(code)),
     );
     try {
-      // Wait until the first install is running inside the temp folder.
       const deadline = Date.now() + 20_000;
-      for (;;) {
-        const calls = await dbl.asmCalls();
-        if (calls.some((c) => c.argv[0] === "install")) break;
-        if (Date.now() > deadline) throw new Error(`no install: ${stderr}`);
+      while (!(await ready())) {
+        if (Date.now() > deadline) throw new Error(`not ready: ${stderr}`);
         await new Promise((r) => setTimeout(r, 100));
       }
-      expect((await readdir(dbl.remoteTmp)).length).toBe(1);
+      // The ssh call in flight now, by its recorded pid.
+      const pids = await dbl.sshPids();
+      const inFlight = pids[pids.length - 1];
       child.kill("SIGINT");
-      expect(await exited).toBe(130);
-      expect(stderr).toContain(
-        "Interrupted: removing the temp folder on devbox",
-      );
-      expect(await readdir(dbl.remoteTmp)).toEqual([]);
-      // The second skill was never started.
-      expect(
-        (await dbl.asmCalls()).filter((c) => c.argv[0] === "install").length,
-      ).toBe(1);
+      const code = await exited;
+      return { code, stderr, inFlight };
     } finally {
       // The fake remote's `sleep` is ours: end the whole group.
       try {
@@ -952,6 +948,50 @@ describe.skipIf(!onPosix)("asm sync: review round 1 (#954)", () => {
         // already gone
       }
     }
+  }
+
+  const isAlive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  test("N1: Ctrl-C during a push kills the ssh call, removes the temp folder, exits 130", async () => {
+    await writeSkill("slow-a", {});
+    await writeSkill("slow-b", {});
+    const r = await interruptPush({ FAKE_ASM_INSTALL_SLEEP: "30" }, async () =>
+      (await dbl.asmCalls()).some((c) => c.argv[0] === "install"),
+    );
+    expect(r.code).toBe(130);
+    expect(r.stderr).toContain(
+      "Interrupted: removing the temp folder on devbox",
+    );
+    expect(await readdir(dbl.remoteTmp)).toEqual([]);
+    // The install's ssh process was killed by asm, not left running.
+    expect(isAlive(r.inFlight)).toBe(false);
+    // The second skill was never started.
+    expect(
+      (await dbl.asmCalls()).filter((c) => c.argv[0] === "install").length,
+    ).toBe(1);
+  }, 40_000);
+
+  test("nit 4: Ctrl-C while the temp folder is being made still removes it", async () => {
+    await writeSkill("slow-a", {});
+    const r = await interruptPush({ FAKE_MKDIR_SLEEP: "30" }, async () =>
+      (await readdir(dbl.remoteTmp)).some((n) => n.startsWith("asm-sync.")),
+    );
+    expect(r.code).toBe(130);
+    expect(r.stderr).toContain(
+      "Interrupted: removing the temp folder on devbox",
+    );
+    expect(await readdir(dbl.remoteTmp)).toEqual([]);
+    expect(isAlive(r.inFlight)).toBe(false);
+    expect(
+      (await dbl.asmCalls()).filter((c) => c.argv[0] === "install"),
+    ).toEqual([]);
   }, 40_000);
 });
 

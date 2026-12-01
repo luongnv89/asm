@@ -178,6 +178,11 @@ export interface RunCommandOptions {
    * and the output read so far. Omitted: no cap.
    */
   maxOutputBytes?: number;
+  /**
+   * Aborting it kills the child (SIGKILL) and settles at once with
+   * `aborted: true` and exit code 130, the shell's code for an interrupt.
+   */
+  signal?: AbortSignal;
 }
 
 export interface RunCommandResult {
@@ -188,7 +193,14 @@ export interface RunCommandResult {
   timedOut?: boolean;
   /** Set when `maxOutputBytes` was passed and the child was killed. */
   outputLimitExceeded?: boolean;
+  /** Set when `signal` was aborted and the child was killed. */
+  aborted?: boolean;
+  /** The signal that ended the child, when one did (exit code is then -1). */
+  signal?: NodeJS.Signals;
 }
+
+/** The exit code runCommand reports for a child killed through `signal`. */
+export const ABORT_EXIT_CODE = 130;
 
 /**
  * The exit code runCommand reports for a child killed by `timeoutMs` or
@@ -228,19 +240,23 @@ export async function runCommand(
     // Kill the child and settle now instead of on "close": a grandchild (a
     // ProxyCommand, a shell script's `sleep`) can hold the pipes open after
     // the child is gone, and "close" waits for them.
-    const stop = (flag: "timedOut" | "outputLimitExceeded") => {
+    const stop = (flag: "timedOut" | "outputLimitExceeded" | "aborted") => {
       child.kill("SIGKILL");
       child.stdout?.destroy();
       child.stderr?.destroy();
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      opts.signal?.removeEventListener("abort", onAbort);
       resolvePromise({
-        exitCode: TIMEOUT_EXIT_CODE,
+        exitCode: flag === "aborted" ? ABORT_EXIT_CODE : TIMEOUT_EXIT_CODE,
         ...flushed(),
         [flag]: true,
       });
     };
+    const onAbort = () => stop("aborted");
+    if (opts.signal?.aborted) queueMicrotask(onAbort);
+    else opts.signal?.addEventListener("abort", onAbort, { once: true });
     const timer =
       opts.timeoutMs === undefined
         ? undefined
@@ -272,6 +288,7 @@ export async function runCommand(
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      opts.signal?.removeEventListener("abort", onAbort);
       // Missing binary should surface as a non-zero exit code, not a
       // rejection — callers like checkGhCli() rely on an exitCode guard to
       // fall back gracefully when `gh` isn't installed.
@@ -286,13 +303,18 @@ export async function runCommand(
       }
       rejectPromise(err);
     });
-    child.on("close", (code) => {
+    child.on("close", (code, signal) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      opts.signal?.removeEventListener("abort", onAbort);
       // Node returns null when the child was signal-killed; surface that as
-      // non-zero so callers' `exitCode !== 0` guards fire.
-      resolvePromise({ exitCode: code ?? -1, ...flushed() });
+      // non-zero so callers' `exitCode !== 0` guards fire, and say which.
+      resolvePromise({
+        exitCode: code ?? -1,
+        ...flushed(),
+        ...(code === null && signal ? { signal } : {}),
+      });
     });
   });
 }

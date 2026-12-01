@@ -13,9 +13,12 @@ import {
 import { isAbsolute, join, resolve, sep } from "path";
 import { tmpdir } from "os";
 import { spawnSync } from "child_process";
+import { createHash } from "crypto";
 import {
   copySkillTree,
+  hashBoundedFile,
   isPathInside,
+  readBoundedFile,
   readBoundedTextFile,
   readdirInPlace,
   readFilesRecursive,
@@ -787,3 +790,51 @@ describe.skipIf(process.platform === "win32")(
     });
   },
 );
+
+describe("hashBoundedFile (#919 nit 2)", () => {
+  let base: string;
+  beforeEach(async () => {
+    base = await mkdtemp(join(tmpdir(), "asm-hash-bounded-"));
+  });
+  afterEach(async () => {
+    await rm(base, { recursive: true, force: true });
+  });
+  const sha = (data: Buffer | string) =>
+    createHash("sha256").update(data).digest("hex");
+
+  test("hashes a file larger than one chunk the same as a whole read", async () => {
+    const data = Buffer.alloc(300 * 1024 + 7, 7);
+    await writeFile(join(base, "big.bin"), data);
+    expect(await hashBoundedFile(join(base, "big.bin"), data.length)).toBe(
+      sha(data),
+    );
+    await writeFile(join(base, "empty"), "");
+    expect(await hashBoundedFile(join(base, "empty"), 0)).toBe(sha(""));
+  });
+
+  test("is null for a file larger than maxBytes, a FIFO, or a file outside root", async () => {
+    await writeFile(join(base, "f"), "12345");
+    expect(await hashBoundedFile(join(base, "f"), 4)).toBeNull();
+    if (process.platform !== "win32") {
+      spawnSync("mkfifo", [join(base, "pipe")]);
+      expect(await hashBoundedFile(join(base, "pipe"), 10)).toBeNull();
+      const inside = join(base, "inside");
+      await mkdir(inside);
+      await symlink(join(base, "f"), join(inside, "link"));
+      expect(
+        await hashBoundedFile(join(inside, "link"), 10, await realpath(inside)),
+      ).toBeNull();
+      expect(await hashBoundedFile(join(inside, "link"), 10)).toBe(
+        sha("12345"),
+      );
+    }
+  });
+
+  test("readBoundedFile still returns the bytes, sized to the file", async () => {
+    const data = Buffer.alloc(200 * 1024, 3);
+    await writeFile(join(base, "r"), data);
+    const got = await readBoundedFile(join(base, "r"), 10 * 1024 * 1024);
+    expect(got?.equals(data)).toBe(true);
+    expect(await readBoundedFile(join(base, "r"), data.length - 1)).toBeNull();
+  });
+});

@@ -1,5 +1,13 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
-import { mkdtemp, mkdir, rm, truncate, writeFile, symlink } from "fs/promises";
+import {
+  chmod,
+  mkdtemp,
+  mkdir,
+  rm,
+  symlink,
+  truncate,
+  writeFile,
+} from "fs/promises";
 import { join } from "path";
 import { tmpdir } from "os";
 import { spawnSync } from "child_process";
@@ -27,6 +35,7 @@ import {
   sshDestination,
   validateHost,
   type CommandRunner,
+  type PushControl,
   type SyncEntry,
 } from "./sync";
 import { DIGEST_SCHEME } from "./exporter";
@@ -55,6 +64,13 @@ const EMPTY_LOCK: LockFile = { version: 1, skills: {} };
 function ack(cmd: string): string {
   const m = /'--name' '([^']*)'/.exec(cmd);
   return JSON.stringify({ success: true, name: m ? m[1] : "" });
+}
+
+/** The temp-folder mkdir line, and the suffix asm chose for it. */
+function tempSuffixOf(cmd: string): string | null {
+  return cmd.includes("asm-sync.$1") && cmd.includes("mkdir")
+    ? (/'([0-9a-f]{16})'$/.exec(cmd)?.[1] ?? null)
+    : null;
 }
 
 describe("validateHost", () => {
@@ -388,15 +404,30 @@ describe("SshRemote", () => {
     }
   });
 
-  it("accepts only a mktemp path it recognises", async () => {
-    const odd = new SshRemote("devbox", {
-      run: fake(() => ({ exitCode: 0, stdout: "/tmp/x; rm -rf ~\n" })),
-    });
-    await expect(odd.makeTempDir()).rejects.toThrow(/temp folder/);
+  it("accepts only the temp path it named", async () => {
+    const suffix = "0123456789abcdef";
+    for (const stdout of [
+      "/tmp/x; rm -rf ~\n",
+      "/tmp/asm-sync.fedcba9876543210\n", // another folder's name
+      "relative/asm-sync.0123456789abcdef\n",
+    ]) {
+      const odd = new SshRemote("devbox", {
+        run: fake(() => ({ exitCode: 0, stdout })),
+      });
+      await expect(odd.makeTempDir(suffix)).rejects.toThrow(/temp folder/);
+    }
+    const seen: string[] = [];
     const ok = new SshRemote("devbox", {
-      run: fake(() => ({ exitCode: 0, stdout: "/tmp/asm-sync.AbC123\n" })),
+      run: fake(
+        () => ({ exitCode: 0, stdout: `/tmp/asm-sync.${suffix}` }),
+        seen,
+      ),
     });
-    expect(await ok.makeTempDir()).toBe("/tmp/asm-sync.AbC123");
+    expect(await ok.makeTempDir(suffix)).toBe(`/tmp/asm-sync.${suffix}`);
+    // A fixed sh script; the name asm chose is its $1 (mkdir, mode 0700).
+    expect(seen[0]).toBe(
+      `'sh' '-c' 'umask 077 && d="\${TMPDIR:-/tmp}/asm-sync.$1" && mkdir -- "$d" || exit 1; case "$d" in /*) bad=$(printf %s "$d" | LC_ALL=C tr -d "A-Za-z0-9._/-") ;; *) bad=relative ;; esac; if [ -n "$bad" ]; then rm -rf -- "$d"; echo "unusable temp folder path: $d" >&2; exit 3; fi; echo "$d"' 'sh' '${suffix}'`,
+    );
   });
 
   it("reads an install failure from --json, then stderr, then the exit code", async () => {
@@ -476,12 +507,15 @@ describe("pushSkills", () => {
     await writeFile(join(dir, "SKILL.md"), "x");
     const seen: string[] = [];
     let installs = 0;
+    let tmp = "";
     const remote = new SshRemote("devbox", {
       run: async (argv) => {
         const cmd = argv.at(-1)!;
         seen.push(cmd);
-        if (cmd.includes("mktemp")) {
-          return { exitCode: 0, stdout: "/tmp/asm-sync.T3st\n", stderr: "" };
+        const suffix = tempSuffixOf(cmd);
+        if (suffix) {
+          tmp = `/tmp/asm-sync.${suffix}`;
+          return { exitCode: 0, stdout: `${tmp}\n`, stderr: "" };
         }
         if (cmd.includes("'install'") && ++installs === 2) {
           return { exitCode: 255, stdout: "", stderr: "Connection reset" };
@@ -507,14 +541,16 @@ describe("pushSkills", () => {
     expect(out.aborted).toBeInstanceOf(SshConnectionError);
     expect(out.results[2].reason).toContain("Could not connect");
     expect(out.tempDirRemoved).toBe(true);
-    expect(seen.at(-1)).toBe("'rm' '-rf' '--' '/tmp/asm-sync.T3st'");
+    expect(seen.at(-1)).toBe(`'rm' '-rf' '--' '${tmp}'`);
     // Shell syntax runs as a fixed sh script; the login shell sees only
     // single-quoted words, and the folder is the script's $1.
+    const suffix = tempSuffixOf(seen[0]);
+    expect(suffix).toMatch(/^[0-9a-f]{16}$/);
     expect(seen[0]).toBe(
-      `'sh' '-c' 'umask 077 && d=$(mktemp -d "\${TMPDIR:-/tmp}/asm-sync.XXXXXXXX") || exit 1; case "$d" in /*) bad=$(printf %s "$d" | LC_ALL=C tr -d "A-Za-z0-9._/-") ;; *) bad=relative ;; esac; if [ -n "$bad" ]; then rm -rf -- "$d"; echo "unusable temp folder path: $d" >&2; exit 3; fi; echo "$d"'`,
+      `'sh' '-c' 'umask 077 && d="\${TMPDIR:-/tmp}/asm-sync.$1" && mkdir -- "$d" || exit 1; case "$d" in /*) bad=$(printf %s "$d" | LC_ALL=C tr -d "A-Za-z0-9._/-") ;; *) bad=relative ;; esac; if [ -n "$bad" ]; then rm -rf -- "$d"; echo "unusable temp folder path: $d" >&2; exit 3; fi; echo "$d"' 'sh' '${suffix}'`,
     );
     expect(seen[1]).toBe(
-      `'sh' '-c' 'mkdir -- "$1" && tar -xf - -C "$1"' 'sh' '/tmp/asm-sync.T3st/1'`,
+      `'sh' '-c' 'mkdir -- "$1" && tar -xf - -C "$1"' 'sh' '${tmp}/1'`,
     );
     // The skill already on the remote was installed with --force.
     expect(seen.filter((c) => c.includes("'install'"))[1]).toContain(
@@ -528,8 +564,8 @@ describe("pushSkills", () => {
     await writeFile(join(dir, "SKILL.md"), "x");
     const remote = new SshRemote("devbox", {
       run: async (argv) =>
-        argv.at(-1)!.includes("mktemp")
-          ? { exitCode: 1, stdout: "", stderr: "mktemp: no space" }
+        tempSuffixOf(argv.at(-1)!)
+          ? { exitCode: 1, stdout: "", stderr: "mkdir: no space" }
           : { exitCode: 0, stdout: ack(argv.at(-1)!), stderr: "" },
     });
     const lock: LockFile = {
@@ -793,8 +829,9 @@ describe("pushSkills with a refused folder", () => {
       const remote = new SshRemote("devbox", {
         run: async (argv) => {
           seen.push(argv.at(-1)!);
-          return argv.at(-1)!.includes("mktemp")
-            ? { exitCode: 0, stdout: "/tmp/asm-sync.Ab12\n", stderr: "" }
+          const suffix = tempSuffixOf(argv.at(-1)!);
+          return suffix
+            ? { exitCode: 0, stdout: `/tmp/asm-sync.${suffix}\n`, stderr: "" }
             : { exitCode: 0, stdout: ack(argv.at(-1)!), stderr: "" };
         },
       });
@@ -818,7 +855,7 @@ describe("pushSkills with a refused folder", () => {
         "notes.md (link to a file outside the folder)",
       );
       // The first remote call is the temp folder for "good".
-      expect(seen[0]).toContain("mktemp");
+      expect(tempSuffixOf(seen[0])).not.toBeNull();
       expect(seen.join("\n")).not.toContain("TOP-SECRET");
       // Alone, the refused skill makes no remote call at all.
       seen.length = 0;
@@ -975,4 +1012,158 @@ describe("changedOnRemote (#954 review)", () => {
     const fresh = entries.flatMap((e) => (e.remote ? [e.remote] : []));
     expect(changedOnRemote(entries, fresh, "devbox").size).toBe(0);
   });
+});
+
+describe("review round 2 (#954)", () => {
+  let root: string;
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), "asm-r2-"));
+  });
+  afterEach(async () => {
+    spawnSync("chmod", ["-R", "u+rwx", root]);
+    await rm(root, { recursive: true, force: true });
+  });
+
+  const mk = (dirName: string, path: string, remote = false): SyncEntry => ({
+    key: `claude/${dirName}`,
+    name: dirName,
+    dirName,
+    provider: "claude",
+    group: "only-here",
+    basis: null,
+    local: skill({ dirName, path }),
+    remote: remote ? skill({ dirName }) : null,
+  });
+
+  it("B1c: the archive read checks the file is still inside the folder", async () => {
+    const dir = join(root, "skill");
+    await mkdir(dir);
+    await writeFile(join(dir, "SKILL.md"), "x");
+    await writeFile(join(root, "key"), "TOP-SECRET");
+    // The walk saw a regular file; it was swapped for an outside link
+    // before the read (a race the root check exists for).
+    const { walkSkillTree } = await import("./exporter");
+    const walked = await walkSkillTree(dir);
+    await writeFile(join(dir, "notes.md"), "safe");
+    const swappedWalk = async () => {
+      const again = await walkSkillTree(dir);
+      await rm(join(dir, "notes.md"));
+      await symlink(join(root, "key"), join(dir, "notes.md"));
+      return again;
+    };
+    expect(walked.unread).toEqual([]);
+    await expect(buildSkillArchive(dir, swappedWalk)).rejects.toThrow(
+      "could not read notes.md",
+    );
+  });
+
+  it("N1b: pushSkills starts no further skill once stop is set", async () => {
+    const dir = join(root, "s");
+    await mkdir(dir);
+    await writeFile(join(dir, "SKILL.md"), "x");
+    const control: PushControl = {};
+    const remote = new SshRemote("devbox", {
+      run: async (argv) => {
+        const cmd = argv.at(-1)!;
+        const suffix = tempSuffixOf(cmd);
+        if (suffix) {
+          return { exitCode: 0, stdout: `/tmp/asm-sync.${suffix}`, stderr: "" };
+        }
+        if (cmd.includes("'install'")) control.stop = true; // Ctrl-C here
+        return { exitCode: 0, stdout: ack(cmd), stderr: "" };
+      },
+    });
+    const out = await pushSkills(
+      remote,
+      [mk("a", dir), mk("b", dir), mk("c", dir)],
+      EMPTY_LOCK,
+      () => {},
+      control,
+    );
+    expect(out.results.map((r) => [r.name, r.status, r.reason])).toEqual([
+      ["a", "installed", undefined],
+      ["b", "skipped", "interrupted"],
+      ["c", "skipped", "interrupted"],
+    ]);
+  });
+
+  it("nit 4: the temp folder's name is known before its mkdir returns, and abortAll stops the call", async () => {
+    const dir = join(root, "s");
+    await mkdir(dir);
+    await writeFile(join(dir, "SKILL.md"), "x");
+    const control: PushControl = {};
+    let seenSuffix: string | undefined;
+    // A runner that honours the abort signal like runCommand does.
+    const run: CommandRunner = (argv, opts) =>
+      new Promise((resolve) => {
+        if (tempSuffixOf(argv.at(-1)!)) {
+          seenSuffix = control.tempSuffix;
+          opts.signal?.addEventListener("abort", () =>
+            resolve({ exitCode: 130, stdout: "", stderr: "", aborted: true }),
+          );
+          queueMicrotask(() => remote.abortAll()); // Ctrl-C mid-mkdir
+          return;
+        }
+        resolve({ exitCode: 0, stdout: "{}", stderr: "" });
+      });
+    const remote = new SshRemote("devbox", { run });
+    const out = await pushSkills(
+      remote,
+      [mk("a", dir)],
+      EMPTY_LOCK,
+      () => {},
+      control,
+    );
+    expect(seenSuffix).toMatch(/^[0-9a-f]{16}$/);
+    expect(out.results[0]).toMatchObject({
+      status: "failed",
+      reason: "Interrupted.",
+    });
+    expect(out.aborted).toBeInstanceOf(SshConnectionError);
+  });
+
+  it.each(["[.:.:]", ":::::::", "abc:def:1", "me@1:2:3", "[1:2]", "::g"])(
+    "nit 7: refuses %s, which is not an IPv6 address",
+    (host) => {
+      expect(validateHost(host)).toMatch(/^Invalid host/);
+    },
+  );
+
+  it.each(["::", "::ffff:1.2.3.4", "[DEAD::BEEF]", "u@[::1]"])(
+    "nit 7: still accepts %s",
+    (host) => {
+      expect(validateHost(host)).toBeNull();
+    },
+  );
+
+  it("nit 8: a signal-killed install names the signal", async () => {
+    const r = new SshRemote("devbox", {
+      run: async () => ({
+        exitCode: -1,
+        stdout: "",
+        stderr: "",
+        signal: "SIGTERM",
+      }),
+    });
+    expect(await r.install("src", skill({ dirName: "a" }), false)).toBe(
+      "ssh was stopped by SIGTERM",
+    );
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "nit 1: the dry run predicts an unreadable file like the push",
+    async () => {
+      const dir = join(root, "locked");
+      await mkdir(dir);
+      await writeFile(join(dir, "SKILL.md"), "x");
+      await writeFile(join(dir, "locked.md"), "y");
+      await chmod(join(dir, "locked.md"), 0o000);
+      expect(await copyRefusal(dir)).toBe("could not read locked.md");
+      await expect(buildSkillArchive(dir)).rejects.toThrow(
+        "could not read locked.md",
+      );
+      await chmod(join(dir, "locked.md"), 0o644);
+      expect(await copyRefusal(dir)).toBeNull();
+    },
+  );
 });

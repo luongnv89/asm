@@ -22,7 +22,9 @@
 import { compareSemver } from "./scanner";
 import { validateManifest } from "./importer";
 import { DIGEST_SCHEME, walkSkillTree, type UnreadEntry } from "./exporter";
-import { readBoundedFile, type WalkedFile } from "./utils/fs";
+import { hashBoundedFile, readBoundedFile, type WalkedFile } from "./utils/fs";
+import { randomBytes } from "crypto";
+import { isIPv6 } from "net";
 import { runCommand, type RunCommandResult } from "./utils/spawn";
 import { shellCommand } from "./utils/shell-quote";
 import { buildTar, type TarEntry } from "./utils/tar";
@@ -59,6 +61,12 @@ export function validateHost(host: string): string | null {
   const bracketed = /\[/.test(host);
   if (!HOST_PATTERN.test(host) || bracketed !== /\]$/.test(host)) {
     return `Invalid host "${host}": use an ssh alias, host name or address, optionally as user@host (letters, digits, ".", "_", "-").`;
+  }
+  // A host part with a colon must be a real IPv6 literal, not just its
+  // characters (`:::::::`, `abc:def:1`, `[.:.:]`).
+  const hostPart = sshDestination(host).slice(host.lastIndexOf("@") + 1);
+  if (hostPart.includes(":") && !isIPv6(hostPart)) {
+    return `Invalid host "${host}": not a valid IPv6 address.`;
   }
   return null;
 }
@@ -389,8 +397,11 @@ export const MAX_COPY_BYTES = 64 * 1024 * 1024;
  * either read outside the folder or hand the remote audit a folder without
  * the link it should have flagged.
  */
-export async function buildSkillArchive(dir: string): Promise<Buffer> {
-  const { files, refusal } = await plannedCopy(dir);
+export async function buildSkillArchive(
+  dir: string,
+  walk: typeof walkSkillTree = walkSkillTree,
+): Promise<Buffer> {
+  const { files, refusal } = await plannedCopy(dir, walk);
   if (refusal !== null) throw new Error(refusal);
   const dirs = new Set<string>();
   const fileEntries: TarEntry[] = [];
@@ -401,6 +412,7 @@ export async function buildSkillArchive(dir: string): Promise<Buffer> {
     for (let i = 1; i < parts.length; i++) {
       dirs.add(parts.slice(0, i).join("/"));
     }
+    // `root`: the file opened must still be the one inside the folder (#831).
     const data = await readBoundedFile(f.fullPath, f.stats.size, f.root);
     if (data === null) throw new Error(`could not read ${f.relPath}`);
     fileEntries.push({
@@ -420,12 +432,13 @@ export async function buildSkillArchive(dir: string): Promise<Buffer> {
 /**
  * The walk {@link buildSkillArchive} copies and why it would refuse it, or
  * null: an entry it does not read, or file bytes past {@link MAX_COPY_BYTES}
- * (exactly the limit is copied).
+ * (exactly the limit is copied). `--dry-run` shares it ({@link copyRefusal}).
  */
 async function plannedCopy(
   dir: string,
+  walk: typeof walkSkillTree = walkSkillTree,
 ): Promise<{ files: WalkedFile[]; refusal: string | null }> {
-  const { files, unread } = await walkSkillTree(dir);
+  const { files, unread } = await walk(dir);
   if (unread.length > 0) return { files, refusal: refusalReason(unread) };
   let total = 0;
   for (const f of files) total += f.stats.size;
@@ -447,10 +460,19 @@ function refusalReason(unread: readonly UnreadEntry[]): string {
 
 /**
  * Why {@link buildSkillArchive} would refuse `dir`, or null when it would
- * copy it: the same walk, for `--dry-run`.
+ * copy it, for `--dry-run`: the same walk, size cap and readability check
+ * (each file opened with the same guards and hashed in chunks, never held
+ * whole), so a dry run never promises a copy the push refuses.
  */
 export async function copyRefusal(dir: string): Promise<string | null> {
-  return (await plannedCopy(dir)).refusal;
+  const { files, refusal } = await plannedCopy(dir);
+  if (refusal !== null) return refusal;
+  for (const f of files) {
+    if ((await hashBoundedFile(f.fullPath, f.stats.size, f.root)) === null) {
+      return `could not read ${f.relPath}`;
+    }
+  }
+  return null;
 }
 
 /** Reason words for each entry `walkSkillTree` does not read. */
@@ -483,7 +505,12 @@ export function connectTimeoutFromEnv(
 
 export type CommandRunner = (
   argv: string[],
-  opts: { input?: Uint8Array; timeoutMs: number; maxOutputBytes: number },
+  opts: {
+    input?: Uint8Array;
+    timeoutMs: number;
+    maxOutputBytes: number;
+    signal?: AbortSignal;
+  },
 ) => Promise<RunCommandResult>;
 
 /** Output cap per remote call: the inventory, and everything else. */
@@ -523,6 +550,8 @@ export class SshRemote {
   readonly host: string;
   readonly connectTimeoutSec: number;
   private readonly run: CommandRunner;
+  /** One controller per call in flight, so an interrupt can stop them. */
+  private readonly inflight = new Set<AbortController>();
 
   constructor(
     host: string,
@@ -580,11 +609,22 @@ export class SshRemote {
     input?: Uint8Array,
     maxOutputBytes: number = MAX_OUTPUT_BYTES,
   ): Promise<RunCommandResult> {
-    const result = await this.run(this.argv(remoteCommand), {
-      input,
-      timeoutMs: (this.connectTimeoutSec + extraSec) * 1000,
-      maxOutputBytes,
-    });
+    const controller = new AbortController();
+    this.inflight.add(controller);
+    let result: RunCommandResult;
+    try {
+      result = await this.run(this.argv(remoteCommand), {
+        input,
+        timeoutMs: (this.connectTimeoutSec + extraSec) * 1000,
+        maxOutputBytes,
+        signal: controller.signal,
+      });
+    } finally {
+      this.inflight.delete(controller);
+    }
+    if (result.aborted) {
+      throw new SshConnectionError("Interrupted.");
+    }
     if (result.outputLimitExceeded) {
       throw new SyncError(
         `${this.host} sent more than ${maxOutputBytes / (1024 * 1024)} MiB of output; the call was stopped.`,
@@ -614,6 +654,14 @@ export class SshRemote {
       );
     }
     return result;
+  }
+
+  /**
+   * Kill every ssh call in flight (Ctrl-C): each settles at once and its
+   * `exec` throws. Calls started afterwards run normally (the cleanup).
+   */
+  abortAll(): void {
+    for (const c of this.inflight) c.abort();
   }
 
   /** The remote asm version, or a {@link SyncError} when asm is missing. */
@@ -686,17 +734,24 @@ export class SshRemote {
   }
 
   /**
-   * A fresh private temp folder on the remote (`mktemp -d`, mode 0700). A
-   * folder whose path holds anything but `A-Za-z0-9._/-` (a `TMPDIR` with a
-   * space, say) is removed there at once and refused, so none is left.
+   * Create the private temp folder `${TMPDIR:-/tmp}/asm-sync.<suffix>` on the
+   * remote (mode 0700; `mkdir` fails if it exists, so nothing is reused) and
+   * return its path. The name is chosen here, so an interrupt during the
+   * call can still remove it ({@link removeTempBySuffix}). A folder whose
+   * path holds anything but `A-Za-z0-9._/-` (a `TMPDIR` with a space, say)
+   * or is relative is removed there at once and refused, so none is left.
    */
-  async makeTempDir(): Promise<string> {
-    // A fixed POSIX sh script: no value from asm or the user is in it.
-    const res = await this.exec(shellCommand(["sh", "-c", MKTEMP_SCRIPT]), 20);
+  async makeTempDir(suffix: string = newTempSuffix()): Promise<string> {
+    // A fixed POSIX sh script; the suffix is its $1, never script text.
+    const res = await this.exec(
+      shellCommand(["sh", "-c", MKTEMP_SCRIPT, "sh", suffix]),
+      20,
+    );
     const dir = res.stdout.trim().split("\n").pop() ?? "";
     if (
       res.exitCode !== 0 ||
-      !/^\/[A-Za-z0-9._/-]+\/asm-sync\.[A-Za-z0-9]+$/.test(dir)
+      !/^\/[A-Za-z0-9._/-]+\/asm-sync\.[A-Za-z0-9]+$/.test(dir) ||
+      !dir.endsWith(`/asm-sync.${suffix}`)
     ) {
       throw new SyncError(
         `Could not create a temp folder on ${this.host}.`,
@@ -705,6 +760,25 @@ export class SshRemote {
       );
     }
     return dir;
+  }
+
+  /** Remove `${TMPDIR:-/tmp}/asm-sync.<suffix>` (an interrupted mkdir). */
+  async removeTempBySuffix(suffix: string): Promise<boolean> {
+    try {
+      const res = await this.exec(
+        shellCommand([
+          "sh",
+          "-c",
+          'rm -rf -- "${TMPDIR:-/tmp}/asm-sync.$1"',
+          "sh",
+          suffix,
+        ]),
+        30,
+      );
+      return res.exitCode === 0;
+    } catch {
+      return false;
+    }
   }
 
   /** Unpack `archive` into the new folder `dir` on the remote. */
@@ -790,6 +864,7 @@ export class SshRemote {
       return reported.error;
     }
     return (
+      (res.signal ? `ssh was stopped by ${res.signal}` : "") ||
       tailText(res.stderr, 1).trim() ||
       (res.exitCode !== 0
         ? `remote asm install exited ${res.exitCode}`
@@ -799,11 +874,12 @@ export class SshRemote {
 }
 
 /**
- * Makes the temp folder, refuses (after removing it) one whose path a later
- * step could not take, and prints the path. No value is substituted in.
+ * Makes the temp folder `asm-sync.$1` ($1 is the suffix asm chose), refuses
+ * (after removing it) one whose path a later step could not take, and
+ * prints the path. No value is substituted into the script text.
  */
 const MKTEMP_SCRIPT =
-  'umask 077 && d=$(mktemp -d "${TMPDIR:-/tmp}/asm-sync.XXXXXXXX") || exit 1; ' +
+  'umask 077 && d="${TMPDIR:-/tmp}/asm-sync.$1" && mkdir -- "$d" || exit 1; ' +
   'case "$d" in /*) bad=$(printf %s "$d" | LC_ALL=C tr -d "A-Za-z0-9._/-") ;; *) bad=relative ;; esac; ' +
   'if [ -n "$bad" ]; then rm -rf -- "$d"; echo "unusable temp folder path: $d" >&2; exit 3; fi; ' +
   'echo "$d"';
@@ -912,7 +988,14 @@ export interface SyncResult {
  */
 export interface PushControl {
   stop?: boolean;
+  /** The temp folder's name suffix, set before the folder is made. */
+  tempSuffix?: string;
   tempDir?: string | null;
+}
+
+/** A random temp-folder suffix: 16 hex digits. */
+export function newTempSuffix(): string {
+  return randomBytes(8).toString("hex");
 }
 
 export interface PushOutcome {
@@ -982,7 +1065,8 @@ export async function pushSkills(
           const archive = await buildSkillArchive(skill.path);
           if (tempDir === null && tempDirError === null) {
             try {
-              tempDir = await remote.makeTempDir();
+              control.tempSuffix = newTempSuffix();
+              tempDir = await remote.makeTempDir(control.tempSuffix);
               control.tempDir = tempDir;
             } catch (err) {
               if (err instanceof SshConnectionError) throw err;
