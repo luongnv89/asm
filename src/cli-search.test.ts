@@ -212,6 +212,18 @@ describe("CLI integration: search quality fields and cap after dedupe (issue #90
     ).toEqual(["good-one", "mid-one"]);
   });
 
+  test("--available --limit N keeps an installed skill's row: nothing installed is scanned (#935)", async () => {
+    const { stdout, exitCode } = await search(
+      "--json",
+      "--available",
+      "--limit",
+      "2",
+    );
+    expect(exitCode).toBe(0);
+    const rows = JSON.parse(stdout) as Array<Record<string, unknown>>;
+    expect(rows.map((r) => r.name)).toEqual(["best-one", "good-one"]);
+  });
+
   test("--machine available rows carry score, grade, token_count and verified", async () => {
     const { stdout, exitCode } = await search("--machine", "--available");
     expect(exitCode).toBe(0);

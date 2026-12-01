@@ -104,9 +104,11 @@ ${ansi.bold("Options:")}
   --user-invocable     Only skills the user can invoke (slash command)
   --tag <tag[,tag]>    Require every tag; repeatable
   --flat               Show one row per tool instance (ungrouped)
-  --limit <n>          Cap available (index) rows (default and 0: 20). Installed
-                       matches are removed before the cap. Equal matches are
-                       ordered by eval score, then token count, then name.
+  --limit <n>          Cap available (index) rows (default and 0: 20). Index
+                       rows named like an installed match are dropped before
+                       the cap; with --available nothing installed is scanned,
+                       so none are dropped. Equal matches are ordered by eval
+                       score, then token count, then name.
   --json               Output as JSON array
   --machine            Output in stable machine-readable v1 envelope format
   --no-color           Disable ANSI colors
