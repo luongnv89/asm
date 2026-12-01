@@ -344,6 +344,20 @@ describe("evaluateSkillContent — grade boundaries and promotions", () => {
     );
   });
 
+  it("awards the naming bonus from skillDir when skillPath is a label (#949)", async () => {
+    const report = await evaluateSkillContent({
+      content:
+        "---\nname: my-skill\ndescription: Do a thing when triggered.\nversion: 1.0.0\n---\nbody\n",
+      skillPath: "SKILL.md",
+      skillMdPath: "/virtual/my-skill/SKILL.md",
+      skillDir: "/virtual/my-skill",
+    });
+    const naming = report.categories.find((c) => c.id === "naming")!;
+    expect(naming.findings.some((f) => /Directory name matches/.test(f))).toBe(
+      true,
+    );
+  });
+
   it("promotes the README-at-root suggestion once, ahead of score order", async () => {
     const report = await evaluateSkillContent({
       content: HIGH_SKILL,

@@ -530,7 +530,9 @@ async function validate(ctx: SkillContext): Promise<{
   // exactly match the parent directory name. This is what `quick_validate.py`
   // would flag as a hard error.
   if (nameString.length > 0) {
-    const dirName = basename(ctx.skillPath);
+    // `skillPath` is only a label ("SKILL.md" for a direct target), so read
+    // the folder that holds SKILL.md, as the file walk does (#949).
+    const dirName = basename(ctx.skillDir ?? dirname(ctx.skillMdPath));
     const matchesDir = dirName === nameString;
     pushCheck(
       checks,

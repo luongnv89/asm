@@ -306,6 +306,20 @@ metadata:
     ).toBe(true);
   });
 
+  it("matches the name against the folder of a direct SKILL.md target (#949)", async () => {
+    // A direct target carries the label "SKILL.md" as `skillPath`; the
+    // directory the name must match is the one holding the file.
+    await withSkill("test-skill", VALID_FRONTMATTER, async (skillPath) => {
+      const result = await runProvider(skillBestPracticeProviderV1, {
+        skillPath: "SKILL.md",
+        skillMdPath: join(skillPath, "SKILL.md"),
+      });
+      expect(
+        result.findings.some((f) => f.code === "name-matches-directory"),
+      ).toBe(false);
+    });
+  });
+
   it("fails when name does not match the parent directory", async () => {
     const result = await runFixture("actual-dir-name");
     expect(result.passed).toBe(false);
