@@ -400,7 +400,8 @@ Select skills to install on devbox  (space toggles, a toggles all, enter confirm
   installed there from the same source and ref; any other skill is copied
   over SSH into a temp folder on the remote (removed afterwards) and installed
   from it. Either way the remote's security audit runs and its lockfile
-  records the source. Results are reported per skill: installed, skipped or
+  records the source. Edits made here to a GitHub-installed skill are not
+  carried over; the dry run shows `from github:…` for those. Results are reported per skill: installed, skipped or
   failed with the reason.
 
 asm must already be installed on the remote (`npm install -g

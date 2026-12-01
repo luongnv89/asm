@@ -57,7 +57,9 @@ the remote asm ("asm install ... -s global"), so its security audit runs
 and its lockfile records the source: a skill installed here from GitHub is
 installed there from the same source and ref; any other skill is copied
 over SSH into a temp folder on the remote (removed afterwards) and
-installed from it. A skill already on the remote is replaced.
+installed from it. A skill already on the remote is replaced. Edits made
+here to a GitHub-installed skill are not carried: the remote gets the
+recorded source and ref (the dry run shows "from github:...").
 
 ${ansi.bold("Groups:")}
   only here          Not on the remote                    (ticked by default)
