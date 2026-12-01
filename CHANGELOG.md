@@ -18,6 +18,10 @@
 - Stop `asm init`, `asm link`, `asm activate` and `asm deactivate` from failing on `-p all` when no agent home exists: #908's agent detection now applies only to `asm install` and `asm bundle install`, so these commands again use the `agents` provider for `-p all`, as they did before #908. Before this fix, `init`, `link` and `activate` stopped with a "Fatal error" and a stack trace, and `deactivate` printed an error that suggested `--all-enabled`, a flag these commands refuse ([#937](https://github.com/luongnv89/asm/issues/937)) — @luongnv89
 - Stop the catalog's "basic checks failed" badge, on the skill page and in the install box, from showing a tooltip that says the skill passed: it now reads "Did not pass basic checks: …", which also holds for a skill that was never checked; the passing badge's tooltip is unchanged ([#931](https://github.com/luongnv89/asm/issues/931)) — @luongnv89
 
+### Chores
+
+- Bump the transitive `ws` dependency (via `ink`) 8.21.0 → 8.23.0 in the lockfile — clears the high-severity GHSA-37g9-w4hg-h9qr advisory (memory exhaustion from unbounded automatic pong responses) that failed the CI `audit` job. asm loads `ws` only through ink's devtools, which run only with `DEV=true` and `react-devtools-core` installed; `package.json` is unchanged ([#955](https://github.com/luongnv89/asm/issues/955)) — @luongnv89
+
 ## v2.26.0 — 2026-11-30
 
 v2.25.0 was tagged but never published to npm, so for npm users 2.26.0 is the first update since 2.24.0 and also brings everything in the v2.25.0 section below. The npm 2.24.0 package was packed from a stale `dist/` and lacked [#752](https://github.com/luongnv89/asm/pull/752) (skip npm lifecycle scripts when installing a skill's dependencies), which 2.26.0 includes; [#916](https://github.com/luongnv89/asm/pull/916) now makes `npm pack` and `npm publish` refuse a `dist/` whose version differs from `package.json`.
