@@ -429,6 +429,32 @@ describe("missing-referenced-file (#902)", () => {
     expect(finding(result, "missing-referenced-file")).toBeUndefined();
   });
 
+  it("walks the folder holding SKILL.md when skillPath is only a label", async () => {
+    const tmpRoot = await mkdtemp(
+      join(tmpdir(), "skill-best-practice-provider-"),
+    );
+    try {
+      const skillPath = join(tmpRoot, "test-skill");
+      await mkdir(join(skillPath, "references"), { recursive: true });
+      await writeFile(join(skillPath, "references", "guide.md"), "# Guide\n");
+      await writeFile(
+        join(skillPath, "SKILL.md"),
+        VALID_FRONTMATTER +
+          "See `references/guide.md` and `references/missing.md`.\n",
+      );
+      const result = await runProvider(skillBestPracticeProviderV1, {
+        skillPath: "SKILL.md",
+        skillMdPath: join(skillPath, "SKILL.md"),
+      });
+      const f = finding(result, "missing-referenced-file");
+      expect(f?.message).toContain("1 of 2 cited file path(s)");
+      expect(f?.message).toContain("references/missing.md (not found)");
+      expect(f?.message).not.toContain("references/guide.md");
+    } finally {
+      await rm(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
   it("caps the listed paths at ten", async () => {
     const body = Array.from(
       { length: 12 },

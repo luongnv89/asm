@@ -1,5 +1,5 @@
 import { stat } from "fs/promises";
-import { basename, join, posix } from "path";
+import { basename, dirname, join, posix } from "path";
 import { parse as parseYaml } from "yaml";
 import type {
   ApplicableResult,
@@ -192,8 +192,10 @@ async function unresolvedCitedPaths(
   cited: string[],
 ): Promise<string[]> {
   if (cited.length === 0) return [];
+  // `skillPath` is only a display label (a direct SKILL.md target shows as
+  // "SKILL.md"), so without `skillDir` walk the folder holding SKILL.md.
   const { files, externalSymlinks } = await listSkillFiles(
-    ctx.skillDir ?? ctx.skillPath,
+    ctx.skillDir ?? dirname(ctx.skillMdPath),
     ctx.skillDir ? { anchored: true, shownAs: ctx.skillPath } : {},
   );
   const fileSet = new Set(files.map((file) => file.relPath));
