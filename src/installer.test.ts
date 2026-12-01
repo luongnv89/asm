@@ -1827,6 +1827,19 @@ describe("resolveProvider", () => {
       expect(result.skippedProviders).toEqual([]);
     });
 
+    test("detectAgents: false keeps agents as primary with no agent home (#937)", async () => {
+      const config = makeConfig([provider("gone"), provider("agents")]);
+      const result = await resolveProvider(config, "all", false, {
+        detectAgents: false,
+      });
+      expect(result.provider.name).toBe("agents");
+      expect(result.allProviders!.map((p) => p.name)).toEqual([
+        "gone",
+        "agents",
+      ]);
+      expect(result.skippedProviders).toEqual([]);
+    });
+
     test("ignores disabled providers either way", async () => {
       await mkdir(home("here"), { recursive: true });
       await mkdir(home("gone"), { recursive: true });

@@ -11,6 +11,7 @@
 
 ### Bug Fixes
 
+- Stop `asm init`, `asm link`, `asm activate` and `asm deactivate` from failing on `-p all` when no agent home exists: #908's agent detection now applies only to `asm install` and `asm bundle install`, so these commands again use the `agents` provider for `-p all`, as they did before #908. Before this fix, `init`, `link` and `activate` stopped with a "Fatal error" and a stack trace, and `deactivate` printed an error that suggested `--all-enabled`, a flag these commands refuse ([#937](https://github.com/luongnv89/asm/issues/937)) — @luongnv89
 - Stop the catalog's "basic checks failed" badge, on the skill page and in the install box, from showing a tooltip that says the skill passed: it now reads "Did not pass basic checks: …", which also holds for a skill that was never checked; the passing badge's tooltip is unchanged ([#931](https://github.com/luongnv89/asm/issues/931)) — @luongnv89
 
 ## v2.26.0 — 2026-11-30
