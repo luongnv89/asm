@@ -139,7 +139,7 @@ Each view is an ink/React component:
 | `eval/builtins.ts`                       | `ensureEvalBuiltins()` + registry accessors consumed by `commands/eval.ts`                                                                   |
 | `eval/providers/index.ts`                | `registerBuiltins()` calls `register()` for every built-in provider                                                                          |
 | `eval/providers/quality/v1/`             | Static SKILL.md linter — adapter over `src/evaluator.ts` (scorers split into `src/evaluator-scorers*.ts`, types in `src/evaluator-types.ts`) |
-| `eval/providers/skill-best-practice/v1/` | Frontmatter best-practice checks (allowed properties, effort values, …)                                                                      |
+| `eval/providers/skill-best-practice/v1/` | SKILL.md best-practice checks (allowed properties, effort values, 500-line body, cited files, …)                                             |
 | `eval/providers/procedure/v1/`           | Advisory procedure lint (numbered steps, per-step checks, error-recovery table); `advisory: true`, so never scored, gated or indexed         |
 | `eval/providers/portability/v1/`         | Advisory portability lint (fixed `/tmp` names, author home paths, unbounded polling loops); `advisory: true`, never scored/indexed           |
 | `eval-threshold.ts`                      | `--min-score` / `--min-category` gates: parses the flags, judges a finished report PASS/FAIL, renders the verdict and batch counts           |

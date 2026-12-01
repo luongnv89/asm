@@ -41,6 +41,7 @@ import {
   scoreNaming,
   scoreLicense,
 } from "./evaluator-core";
+import { ON_DEMAND_DIRS, type OnDemandLoadCost } from "./evaluator-scorers";
 import { scorePII, scoreScriptLint } from "./evaluator-pii-lint";
 import {
   assertNoLinkOut,
@@ -129,7 +130,7 @@ export async function evaluateSkillContent(args: {
     scoreStructure(fm, body, rawFrontmatter, rootEntries),
     scoreDescription(fm, body),
     scorePromptEngineering(fm, body),
-    scoreContextEfficiency(fm, body),
+    scoreContextEfficiency(fm, body, onDemandLoadCost(files.files)),
     scoreSafety(fm, body),
     scoreTestability(fm, body),
     scoreLicense(fm, body, licenseEntries, licenseInherited),
@@ -204,6 +205,20 @@ export async function evaluateSkillContent(args: {
     topSuggestions,
     frontmatter: fm,
     ...(unreadLinks.length > 0 ? { externalSymlinks: unreadLinks } : {}),
+  };
+}
+
+/** What the on-demand folders cost to load, from the walk's sizes (#902). */
+function onDemandLoadCost(
+  files: { relPath: string; size: number }[],
+): OnDemandLoadCost {
+  const dirs = new Set<string>(ON_DEMAND_DIRS);
+  const onDemand = files.filter((file) =>
+    dirs.has(file.relPath.split("/")[0]!),
+  );
+  return {
+    files: onDemand.length,
+    bytes: onDemand.reduce((sum, file) => sum + file.size, 0),
   };
 }
 
