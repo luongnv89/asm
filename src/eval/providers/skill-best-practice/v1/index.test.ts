@@ -756,6 +756,19 @@ describe("uncited-on-demand-file (#951)", () => {
     );
   });
 
+  it("resolves a ../ path from the page that names it", async () => {
+    const f = finding(
+      await runWithFiles("Start at `references/sub/page.md`.\n", {
+        "references/sub/page.md": "Then read ../b.md.\n",
+        "references/b.md": "# B\n",
+        "scripts/b.md": "# Other B\n",
+      }),
+      "uncited-on-demand-file",
+    );
+    expect(f?.message).toContain("1 of 3 on-demand file(s)");
+    expect(f?.message).toContain(": scripts/b.md.");
+  });
+
   it("reads at most 512 KiB of a hop file", async () => {
     const f = finding(
       await runWithFiles("Read `references/big.md`.\n", {
