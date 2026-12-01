@@ -443,11 +443,29 @@ describe("getHeadCommit", () => {
 // ─── getRemoteOrigin ───────────────────────────────────────────────────────
 
 describe("getRemoteOrigin", () => {
-  test("returns an HTTPS URL for the project root", async () => {
-    const url = await getRemoteOrigin(process.cwd());
-    expect(url).toMatch(/^https:\/\/github\.com\//);
-    // Should not end with .git
-    expect(url).not.toMatch(/\.git$/);
+  // Each case sets its own remote: the checkout's real origin may be an SSH
+  // host alias (git@my-alias:owner/repo.git) that the function leaves as is.
+  async function originOf(remote: string): Promise<string> {
+    const dir = await mkdtemp(join(tmpdir(), "publisher-remote-"));
+    try {
+      spawnSyncArgv(["git", "init"], { cwd: dir });
+      spawnSyncArgv(["git", "remote", "add", "origin", remote], { cwd: dir });
+      return await getRemoteOrigin(dir);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+
+  test("converts a GitHub SSH remote to an HTTPS URL", async () => {
+    expect(await originOf("git@github.com:owner/repo.git")).toBe(
+      "https://github.com/owner/repo",
+    );
+  });
+
+  test("strips .git from an HTTPS remote", async () => {
+    expect(await originOf("https://github.com/owner/repo.git")).toBe(
+      "https://github.com/owner/repo",
+    );
   });
 
   test("rejects for a repo without a remote", async () => {
