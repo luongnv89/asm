@@ -112,7 +112,7 @@ Search installed and catalog skills:
 asm search "code review" --json
 ```
 
-Catalog rows carry `score`, `grade`, `tokenCount` and `verified` (`token_count` under `--machine`). Equally relevant matches rank by eval score, then token count, then name. `--limit <n>` caps the catalog rows (default 20) after installed matches are removed.
+Catalog rows carry `score`, `grade`, `tokenCount` and `verified` (`token_count` under `--machine`). Equally relevant matches rank by eval score, then token count, then name. `--limit <n>` caps the catalog rows (default 20; `0` also means 20) after installed matches are removed.
 
 Alternative install: `curl -sSL https://raw.githubusercontent.com/luongnv89/asm/main/install.sh | bash`
 
