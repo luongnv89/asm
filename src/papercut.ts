@@ -86,12 +86,13 @@ export interface PapercutGroup {
 
 /** Left boundary: not inside a name or after a separator, except `://` + `/`. */
 const LEFT = String.raw`(?:(?<![\w.~/\\-])|(?<=:\/\/))`;
-/**
- * Left boundary for the current home, which is private wherever it appears:
- * glued to a flag (`-I/home/me`) or inside a longer path, but not in the
- * path of a URL with a host.
- */
-const HOME_LEFT = String.raw`(?<![A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s/][^\s]*)`;
+/** What ends a URL: whitespace, a quote, `<`, `>`, a backtick or a comma. */
+const URL_END = String.raw`\s"'<>` + "`,";
+/** A `://` with a host after it; the lookahead leaves the host unconsumed. */
+const URL_MARK = new RegExp(String.raw`:\/\/(?=[^/${URL_END}])`, "g");
+const URL_END_CHAR = new RegExp(`[${URL_END}]`, "g");
+const SCHEME_CHAR = /[A-Za-z0-9+.-]/;
+const LETTER = /[A-Za-z]/;
 /** Right boundary: the path ends here (a trailing `.` may end a sentence). */
 const RIGHT = String.raw`(?![\w~-]|\.[\w.~-])`;
 const USER_NAME = String.raw`[^/\\\s"'<>|:;,()\[\]{}` + "`]+?";
@@ -102,6 +103,32 @@ const OTHER_HOMES = [
     "gi",
   ),
 ];
+
+/**
+ * Each URL with a host in `text`, in order, as `[mark, end]`: `mark` is the
+ * index of its `://` and `end` that of the first URL_END character after it
+ * (or the text length). The scheme before `://` must hold a letter. One
+ * pass: a scheme walk stops at the previous `://` or URL end, which are not
+ * scheme characters, so a long whitespace-free value stays linear (#939).
+ */
+function urlSpans(text: string): Array<[number, number]> {
+  const spans: Array<[number, number]> = [];
+  URL_MARK.lastIndex = 0;
+  for (let match = URL_MARK.exec(text); match; match = URL_MARK.exec(text)) {
+    const mark = match.index;
+    let scheme = false;
+    for (let i = mark - 1; i >= 0 && SCHEME_CHAR.test(text[i]); i--) {
+      if (LETTER.test(text[i])) scheme = true;
+    }
+    if (!scheme) continue;
+    URL_END_CHAR.lastIndex = mark + 3;
+    const stop = URL_END_CHAR.exec(text);
+    const end = stop ? stop.index : text.length;
+    spans.push([mark, end]);
+    URL_MARK.lastIndex = end;
+  }
+  return spans;
+}
 
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -134,16 +161,29 @@ function currentHomes(): string[] {
  * `text` with the current home (HOME, USERPROFILE, `os.homedir()` and their
  * real paths) and any other user-home path (`/Users/<n>`, `/home/<n>`,
  * `C:\\Users\\<n>`) that starts a path, not inside a longer one, replaced
- * by `~`. URLs keep their paths; other absolute paths (`/tmp`, `/opt`)
- * are left as they are. `homes` lets a caller resolve the homes once.
+ * by `~`. The current home is replaced wherever it appears (glued to a flag
+ * as in `-I/home/me`, or inside a longer path) except in the path of a URL,
+ * which runs from `scheme://host` to the next whitespace, quote, `<`, `>`,
+ * backtick or comma. Other absolute paths (`/tmp`, `/opt`) are left as they
+ * are, and another user's home whose name holds a space
+ * (`/Users/John Smith`) is only replaced up to the space. `homes` lets a
+ * caller resolve the homes once.
  */
 export function scrubPaths(text: string, homes = currentHomes()): string {
   let out = text;
   for (const home of homes) {
     const flags = /^[a-z]:[\\/]/i.test(home) ? "gi" : "g";
+    const spans = urlSpans(out);
+    let next = 0;
     out = out.replace(
-      new RegExp(`${HOME_LEFT}${escapeRegExp(home)}${RIGHT}`, flags),
-      "~",
+      new RegExp(`${escapeRegExp(home)}${RIGHT}`, flags),
+      (match: string, offset: number) => {
+        while (next < spans.length && spans[next][1] <= offset) next++;
+        const span = spans[next];
+        // A URL path starts after at least one host character.
+        const inUrl = span && offset > span[0] + 3 && offset < span[1];
+        return inUrl ? match : "~";
+      },
     );
   }
   for (const pattern of OTHER_HOMES) out = out.replace(pattern, "~");
