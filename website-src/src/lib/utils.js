@@ -24,6 +24,11 @@ export function licenseBucket(raw) {
 export const BASIC_CHECKS_TITLE =
   "Passed basic checks: name and description in the frontmatter, at least 20 characters of body text, no known malicious pattern. Not a quality review.";
 
+// Tooltip for the "basic checks failed" badge (#931); `verified: false` also
+// covers skills never checked, so it must not claim a pass.
+export const BASIC_CHECKS_FAILED_TITLE =
+  "Did not pass basic checks: name and description in the frontmatter, at least 20 characters of body text, no known malicious pattern. Not a quality review.";
+
 // Tooltip for the "deprecated" badge (#907).
 export const DEPRECATED_TITLE =
   "Deprecated by its author (metadata.deprecated: true in SKILL.md).";

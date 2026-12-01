@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import { HashRouter } from "react-router-dom";
 import SkillDetail from "../components/SkillDetail.jsx";
+import { BASIC_CHECKS_FAILED_TITLE, BASIC_CHECKS_TITLE } from "../lib/utils.js";
 
 /**
  * Tests for SkillDetail component — specifically the Quick Start section
@@ -338,5 +339,27 @@ describe("SkillDetail — deprecated skills (issue #907)", () => {
     renderDetail();
     expect(screen.queryByText("deprecated")).toBeNull();
     expect(screen.queryByText("Replaced by")).toBeNull();
+  });
+});
+
+describe("SkillDetail — basic checks badge tooltip (issue #931)", () => {
+  afterEach(() => cleanup());
+
+  // verified is false when a skill failed and also when it was never
+  // checked (older index entries), so the tooltip must not claim a pass.
+  it.each([
+    ["failed", false],
+    ["never checked", undefined],
+  ])("does not say a %s skill passed", (_label, verified) => {
+    renderDetail({ slim: { ...baseSkill, verified } });
+    const title = screen.getByText("basic checks failed").getAttribute("title");
+    expect(title).not.toMatch(/passed/i);
+    expect(title).toBe(BASIC_CHECKS_FAILED_TITLE);
+  });
+
+  it("keeps the passing tooltip on a verified skill", () => {
+    renderDetail();
+    const badge = screen.getByText("✓ basic checks");
+    expect(badge.getAttribute("title")).toBe(BASIC_CHECKS_TITLE);
   });
 });

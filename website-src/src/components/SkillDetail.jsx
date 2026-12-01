@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { Star } from "lucide-react";
 import {
+  BASIC_CHECKS_FAILED_TITLE,
   BASIC_CHECKS_TITLE,
   DEPRECATED_TITLE,
   formatStars,
@@ -148,7 +149,7 @@ export default function SkillDetail({ slim }) {
               ✓ basic checks
             </Badge>
           ) : (
-            <Badge tone="default" title={BASIC_CHECKS_TITLE}>
+            <Badge tone="default" title={BASIC_CHECKS_FAILED_TITLE}>
               basic checks failed
             </Badge>
           )}
