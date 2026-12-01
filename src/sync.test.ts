@@ -1039,12 +1039,13 @@ describe("review round 2 (#954)", () => {
     const dir = join(root, "skill");
     await mkdir(dir);
     await writeFile(join(dir, "SKILL.md"), "x");
-    await writeFile(join(root, "key"), "TOP-SECRET");
+    // As long as the file it replaces, so only the root check can tell.
+    await writeFile(join(root, "key"), "KEY!");
     // The walk saw a regular file; it was swapped for an outside link
     // before the read (a race the root check exists for).
     const { walkSkillTree } = await import("./exporter");
     const walked = await walkSkillTree(dir);
-    await writeFile(join(dir, "notes.md"), "safe");
+    await writeFile(join(dir, "notes.md"), "safe"); // 4 bytes, like "KEY!"
     const swappedWalk = async () => {
       const again = await walkSkillTree(dir);
       await rm(join(dir, "notes.md"));

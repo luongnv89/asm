@@ -897,6 +897,15 @@ describe.skipIf(!onPosix)("asm sync: review round 1 (#954)", () => {
     ).toEqual(["claude/probe-a"]);
   });
 
+  const isAlive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
   /**
    * Start a real `asm sync devbox --all -y` child, wait for `ready`, send
    * SIGINT to the asm process only (so only asm's own handler can stop the
@@ -939,7 +948,9 @@ describe.skipIf(!onPosix)("asm sync: review round 1 (#954)", () => {
       const inFlight = pids[pids.length - 1];
       child.kill("SIGINT");
       const code = await exited;
-      return { code, stderr, inFlight };
+      // Before the group cleanup below: did asm itself stop the ssh call?
+      const inFlightAlive = isAlive(inFlight);
+      return { code, stderr, inFlightAlive };
     } finally {
       // The fake remote's `sleep` is ours: end the whole group.
       try {
@@ -949,15 +960,6 @@ describe.skipIf(!onPosix)("asm sync: review round 1 (#954)", () => {
       }
     }
   }
-
-  const isAlive = (pid: number) => {
-    try {
-      process.kill(pid, 0);
-      return true;
-    } catch {
-      return false;
-    }
-  };
 
   test("N1: Ctrl-C during a push kills the ssh call, removes the temp folder, exits 130", async () => {
     await writeSkill("slow-a", {});
@@ -971,7 +973,7 @@ describe.skipIf(!onPosix)("asm sync: review round 1 (#954)", () => {
     );
     expect(await readdir(dbl.remoteTmp)).toEqual([]);
     // The install's ssh process was killed by asm, not left running.
-    expect(isAlive(r.inFlight)).toBe(false);
+    expect(r.inFlightAlive).toBe(false);
     // The second skill was never started.
     expect(
       (await dbl.asmCalls()).filter((c) => c.argv[0] === "install").length,
@@ -988,7 +990,7 @@ describe.skipIf(!onPosix)("asm sync: review round 1 (#954)", () => {
       "Interrupted: removing the temp folder on devbox",
     );
     expect(await readdir(dbl.remoteTmp)).toEqual([]);
-    expect(isAlive(r.inFlight)).toBe(false);
+    expect(r.inFlightAlive).toBe(false);
     expect(
       (await dbl.asmCalls()).filter((c) => c.argv[0] === "install"),
     ).toEqual([]);

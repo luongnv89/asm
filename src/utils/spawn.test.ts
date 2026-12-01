@@ -182,7 +182,8 @@ describe("runCommand", () => {
       [
         node,
         "-e",
-        "console.log(process.pid);const b=Buffer.alloc(1<<16,120);setInterval(()=>process.stdout.write(b),1)",
+        // Ignores EPIPE once its stdout is gone: only a kill ends it.
+        "process.stdout.on('error',()=>{});console.log(process.pid);const b=Buffer.alloc(1<<16,120);setInterval(()=>{try{process.stdout.write(b)}catch{}},1)",
       ],
       { maxOutputBytes: 1 << 20, timeoutMs: 20_000 },
     );
