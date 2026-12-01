@@ -233,7 +233,11 @@ export async function ingestRepo(
               skillMdPath,
             };
             const providerResults = await Promise.all(
-              sortProviderReports(getEvalProviders()).map(async (provider) => {
+              // Advisory providers only report: they never reach the
+              // committed index (#901).
+              sortProviderReports(
+                getEvalProviders().filter((provider) => !provider.advisory),
+              ).map(async (provider) => {
                 const applicable = await provider.applicable(ctx, {});
                 if (!applicable.ok) return null;
                 return runProvider(provider, ctx);

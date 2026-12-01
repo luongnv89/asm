@@ -532,6 +532,8 @@ Gate skills in CI with inclusive floors: `--min-score N` (0–100) fails a skill
 asm eval ./skills/ --min-score 86 --min-category 8
 ```
 
+`asm eval` also runs the advisory `procedure` provider, which warns when a skill's procedure lacks numbered steps, a way to check each step, or an error-recovery table with real fixes (codes such as `step-verification`, with the step and line in each warning). It is report-only: it changes no score, no gate and no index entry.
+
 ```bash
 asm eval-providers list
 ```
