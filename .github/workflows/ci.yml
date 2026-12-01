@@ -96,12 +96,16 @@ jobs:
         run: npx tsx scripts/ci-npm-audit.ts --omit=dev
 
       # Dev-included high audit. Allowlist is exactly GHSA-fc5q-39xc-vjpf
-      # (picomatch ReDoS; dev-only via vite / vitest, no patched release).
-      # Expires 2026-12-18 — #878. The production audit above stays strict.
+      # (picomatch ReDoS; dev-only via vite / vitest, no patched release)
+      # and GHSA-ghv9-86vm-4v8m (cross-spawn, Windows-only batch-file
+      # injection; dev-only via eslint). cross-spawn 7.1.x fixes it, but
+      # min-release-age=7 in .npmrc blocks it until 2026-12-06; drop the id
+      # and bump the lockfile then. Expires 2026-12-18 — #878. The
+      # production audit above stays strict.
       - name: Audit all dependencies
         timeout-minutes: 3
         env:
-          ASM_AUDIT_ALLOWLIST: GHSA-fc5q-39xc-vjpf
+          ASM_AUDIT_ALLOWLIST: GHSA-fc5q-39xc-vjpf,GHSA-ghv9-86vm-4v8m
           ASM_AUDIT_ALLOWLIST_EXPIRES: "2026-12-18"
         run: npx tsx scripts/ci-npm-audit.ts
 
