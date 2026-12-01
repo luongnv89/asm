@@ -47,6 +47,14 @@ describe("scrubPaths (#909)", () => {
     expect(scrubPaths(`${real}/x`)).toBe("~/x");
   });
 
+  test("replaces the current home glued to a flag or inside a longer path", () => {
+    expect(scrubPaths(`-I${home}/include`)).toBe("-I~/include");
+    expect(scrubPaths(`/mnt/c${home}/x`)).toBe("/mnt/c~/x");
+    expect(scrubPaths(`https://host.example${home}/x`)).toBe(
+      `https://host.example${home}/x`,
+    );
+  });
+
   test("does not treat a longer sibling name as the home", () => {
     expect(scrubPaths(`${home}-other/x`)).toBe(`${home}-other/x`);
   });

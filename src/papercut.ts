@@ -86,6 +86,12 @@ export interface PapercutGroup {
 
 /** Left boundary: not inside a name or after a separator, except `://` + `/`. */
 const LEFT = String.raw`(?:(?<![\w.~/\\-])|(?<=:\/\/))`;
+/**
+ * Left boundary for the current home, which is private wherever it appears:
+ * glued to a flag (`-I/home/me`) or inside a longer path, but not in the
+ * path of a URL with a host.
+ */
+const HOME_LEFT = String.raw`(?<![A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s/][^\s]*)`;
 /** Right boundary: the path ends here (a trailing `.` may end a sentence). */
 const RIGHT = String.raw`(?![\w~-]|\.[\w.~-])`;
 const USER_NAME = String.raw`[^/\\\s"'<>|:;,()\[\]{}` + "`]+?";
@@ -127,16 +133,16 @@ function currentHomes(): string[] {
 /**
  * `text` with the current home (HOME, USERPROFILE, `os.homedir()` and their
  * real paths) and any other user-home path (`/Users/<n>`, `/home/<n>`,
- * `C:\\Users\\<n>`) replaced by `~`, only where a whole path segment
- * matches. URLs keep their paths; other absolute paths (`/tmp`, `/opt`)
- * are left as they are.
+ * `C:\\Users\\<n>`) that starts a path, not inside a longer one, replaced
+ * by `~`. URLs keep their paths; other absolute paths (`/tmp`, `/opt`)
+ * are left as they are. `homes` lets a caller resolve the homes once.
  */
-export function scrubPaths(text: string): string {
+export function scrubPaths(text: string, homes = currentHomes()): string {
   let out = text;
-  for (const home of currentHomes()) {
+  for (const home of homes) {
     const flags = /^[a-z]:[\\/]/i.test(home) ? "gi" : "g";
     out = out.replace(
-      new RegExp(`${LEFT}${escapeRegExp(home)}${RIGHT}`, flags),
+      new RegExp(`${HOME_LEFT}${escapeRegExp(home)}${RIGHT}`, flags),
       "~",
     );
   }
@@ -147,36 +153,44 @@ export function scrubPaths(text: string): string {
 // ─── Normalisation ──────────────────────────────────────────────────────────
 
 /** The skill key a report is stored and looked up under. */
-export function normalizePapercutSkill(name: string): string {
+export function normalizePapercutSkill(
+  name: string,
+  homes = currentHomes(),
+): string {
   return clipText(
-    scrubPaths(name.trim()),
+    scrubPaths(name.trim(), homes),
     PAPERCUT_SKILL_MAX,
     PAPERCUT_CLIP_MARKER,
   );
 }
 
-function boundText(text: string): string {
-  return clipText(scrubPaths(text), PAPERCUT_TEXT_MAX, PAPERCUT_CLIP_MARKER);
+function boundText(text: string, homes: string[]): string {
+  return clipText(
+    scrubPaths(text, homes),
+    PAPERCUT_TEXT_MAX,
+    PAPERCUT_CLIP_MARKER,
+  );
 }
 
-function boundOptional(text: string | null): string | null {
-  return text === null ? null : boundText(text);
+function boundOptional(text: string | null, homes: string[]): string | null {
+  return text === null ? null : boundText(text, homes);
 }
 
 /** A complete record from user input: scrubbed, bounded, schema keys only. */
 export function buildPapercut(input: PapercutInput): PapercutRecord {
+  const homes = currentHomes();
   return {
     v: 1,
     id: randomBytes(4).toString("hex"),
     ts: new Date().toISOString(),
-    skill: normalizePapercutSkill(input.skill),
-    version: boundOptional(input.version),
-    commit: boundOptional(input.commit),
-    source: boundOptional(input.source),
-    tried: boundText(input.tried),
-    expected: boundText(input.expected),
-    happened: boundText(input.happened),
-    fix: boundOptional(input.fix),
+    skill: normalizePapercutSkill(input.skill, homes),
+    version: boundOptional(input.version, homes),
+    commit: boundOptional(input.commit, homes),
+    source: boundOptional(input.source, homes),
+    tried: boundText(input.tried, homes),
+    expected: boundText(input.expected, homes),
+    happened: boundText(input.happened, homes),
+    fix: boundOptional(input.fix, homes),
   };
 }
 

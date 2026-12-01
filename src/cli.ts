@@ -379,7 +379,9 @@ export function parseArgs(argv: string[]): ParsedArgs {
       i++;
       const val = args[i];
       if (val === undefined || val.startsWith("--")) {
-        error(`Missing value for "${arg}".`);
+        error(
+          `Missing value for "${arg}". Put the text right after it; it cannot start with "--".`,
+        );
         process.exit(2);
       }
       if (arg === "--tried") result.flags.tried = val;

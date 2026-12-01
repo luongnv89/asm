@@ -230,6 +230,40 @@ describe("asm papercut add (#909)", () => {
     await expect(readFile(store(), "utf-8")).rejects.toThrow();
   });
 
+  test("blank text is missing for required fields and null for --fix", async () => {
+    const blank = await runCLI(
+      "papercut",
+      "add",
+      SKILL,
+      "--tried",
+      "   ",
+      "--expected",
+      "e",
+      "--happened",
+      "h",
+    );
+    expect(blank.exitCode).toBe(2);
+    expect(blank.stderr).toContain("Missing --tried");
+
+    const res = await add(SKILL, "--fix", "  ", "--json");
+    expect(res.exitCode).toBe(0);
+    expect(JSON.parse(res.stdout).fix).toBeNull();
+  });
+
+  test("an installed skill that declares no version saves version null", async () => {
+    await seedInstalledSkill();
+    await writeFile(
+      join(skillDir(), "SKILL.md"),
+      `---\nname: ${SKILL}\ndescription: No version\n---\nBody\n`,
+    );
+    const res = await add(SKILL, "--json");
+    expect(res.exitCode).toBe(0);
+    expect(JSON.parse(res.stdout)).toMatchObject({
+      version: null,
+      commit: "0123456789abcdef",
+    });
+  });
+
   test("rejects flags of another papercut action", async () => {
     const bySkill = await add(SKILL, "--by-skill");
     expect(bySkill.exitCode).toBe(2);
