@@ -6,11 +6,11 @@ This file defines the gates. It does not restate the rules behind them: each Gat
 
 ## Gate 1 — must-pass floor
 
-A skill passes Gate 1 when **all** of these hold. `$QV` is skill-creator's own `scripts/quick_validate.py` (resolution: `retrofit-loop.md` → _Resolve the validator_).
+A skill passes Gate 1 when **all** of these hold. `$QV` is skill-creator's own `scripts/quick_validate.py` and `$PY` is a Python 3 interpreter with PyYAML (resolution of both: `retrofit-loop.md` → _Resolve the validator_).
 
 | #   | Check                                                                                                                                                      | Rule owner                                                                                               |
 | --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| 1   | `python "$QV" "$SKILL_PATH"` exits 0 with no `WARNING` lines on stderr — a warning (missing negative trigger, description over 250 chars) is a finding     | `scripts/quick_validate.py`                                                                              |
+| 1   | `"$PY" "$QV" "$SKILL_PATH"` exits 0 with no `WARNING` lines on stderr — a warning (missing negative trigger, description over 250 chars) is a finding      | `scripts/quick_validate.py`                                                                              |
 | 2   | The Frontmatter Audit passes: allowed top-level keys, name/dir match, YAML safety, README consistency; `asm eval --fix` output normalized under `metadata` | `frontmatter-rules.md` → _Frontmatter Audit on Review/Evaluation_, _Normalizing `asm eval --fix` output_ |
 | 3   | The SKILL.md body is under 500 lines **and** under 3000 words — use the evaluator's count from the Context efficiency findings, never a hand estimate      | `writing-guide.md` → _Progressive Disclosure_; `cross-gate-tradeoffs.md`                                 |
 | 4   | The description is one line, ≤250 characters (1024 hard), and carries a negative-trigger clause naming 2–3 adjacent domains                                | `description-guide.md`                                                                                   |
