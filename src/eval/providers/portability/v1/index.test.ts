@@ -312,6 +312,24 @@ describe("polling-without-timeout (c)", () => {
     expect(Date.now() - started).toBeLessThan(2000);
   });
 
+  it("stays fast on long crafted lines", () => {
+    const started = Date.now();
+    const longLines = (s: string) =>
+      Array.from({ length: 100 }, () => s.repeat(4000 / s.length)).join("\n");
+    for (const f of [
+      { relPath: "a.sh", content: "-".repeat(400000) },
+      { relPath: "a.py", content: "a.".repeat(200000) },
+      { relPath: "a.sh", content: longLines("-") },
+      { relPath: "a.py", content: longLines("a.") },
+      { relPath: "a.sh", content: longLines("timeout --a ") },
+    ]) {
+      findUnboundedPolling(f);
+      findSharedTempFiles(f);
+      findMachineSpecificPaths(f);
+    }
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
+
   it("does not take an (( status )) test for a counter", () => {
     expect(
       poll("while true; do\n  (( status == 0 )) && break\n  sleep 5\ndone\n"),

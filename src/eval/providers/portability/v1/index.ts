@@ -108,7 +108,7 @@ const PY_CLOCK_RE =
 const SHELL_COUNTER_RE =
   /\(\(\s*(?:(?:\+\+|--)[A-Za-z_]\w*|[A-Za-z_]\w*\s*(?:\+\+|--|[+-]=))|\b[A-Za-z_]\w*=\$\(\(\s*\$?[A-Za-z_]\w*\s*[+-]|\blet\s+"?[A-Za-z_]\w*\s*(?:\+\+|--|[+-]=)|\bexpr\s+\$[A-Za-z_]\w*\s*[+-]/;
 /** Python counter updates: `n += 1`, `left -= 1`. */
-const PY_COUNTER_RE = /\b[A-Za-z_][\w.]*\s*[+-]=\s*\d/;
+const PY_COUNTER_RE = /(?<![\w.])[A-Za-z_][\w.]*\s*[+-]=\s*\d/;
 
 interface PortabilityCheck {
   id: PortabilityCheckId;
@@ -154,8 +154,18 @@ function isPython(relPath: string): boolean {
   return PYTHON_FILE_RE.test(relPath);
 }
 
+/**
+ * Longest line the lints read. A real path or loop header is far shorter;
+ * the cap keeps every per-line regex cheap on a crafted file.
+ */
+const MAX_LINE = 4000;
+
 function linesOf(content: string): string[] {
-  return content.split("\n").map((l) => l.replace(/\r$/, ""));
+  return content
+    .split("\n")
+    .map((l) =>
+      (l.length > MAX_LINE ? l.slice(0, MAX_LINE) : l).replace(/\r$/, ""),
+    );
 }
 
 /** (a) Fixed `/tmp/<name>` paths, one hit per distinct path per file. */
@@ -231,8 +241,10 @@ function stripPythonComment(text: string): string {
  * A timeout on one call (`curl --max-time 5`, `timeout 10 cmd`,
  * `requests.get(url, timeout=10)`) bounds that call, not the loop around it.
  */
-const SHELL_CALL_TIMEOUT_RE =
-  /--[\w-]*(?:timeout|time)\b(?:[= ]\S+)?|\btimeout\s+(?:-{1,2}[\w=-]+\s+)*\d[\w.]*/g;
+/** A long option (`--max-time 5`, `--timeout=10`); kept unless it names a time. */
+const SHELL_LONG_OPTION_RE = /--[\w-]+(?:[= ][^\s;|&]+)?/g;
+/** The `timeout` command bounding one call: `timeout 10 cmd`, `timeout -s KILL 5 cmd`. */
+const SHELL_TIMEOUT_CMD_RE = /\btimeout\s+(?:-[\w=-]*\s+)*\d[\w.]*/g;
 const PY_CALL_TIMEOUT_RE = /[(,]\s*\w*timeout\w*\s*=\s*[^,)]*/gi;
 /** A shell line that tests something or leaves the loop. */
 const SHELL_CHECK_LINE_RE =
@@ -251,7 +263,9 @@ interface LineFlags {
  * counts only on a line that tests or exits; a counter update counts anywhere.
  */
 function shellFlags(code: string): LineFlags {
-  const text = code.replace(SHELL_CALL_TIMEOUT_RE, " ");
+  const text = code
+    .replace(SHELL_LONG_OPTION_RE, (m) => (/time/i.test(m) ? " " : m))
+    .replace(SHELL_TIMEOUT_CMD_RE, " ");
   return {
     sleep: SHELL_SLEEP_RE.test(text),
     bound:
