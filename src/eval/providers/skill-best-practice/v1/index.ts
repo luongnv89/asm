@@ -99,6 +99,11 @@ function toFinding(check: ValidationCheck): Finding {
   };
 }
 
+// True when `skillPath` names the skill file rather than its folder.
+function namesFile(skillPath: string, skillMdPath: string): boolean {
+  return skillPath === skillMdPath || basename(skillPath) === "SKILL.md";
+}
+
 function pushCheck(
   checks: ValidationCheck[],
   id: string,
@@ -530,7 +535,14 @@ async function validate(ctx: SkillContext): Promise<{
   // exactly match the parent directory name. This is what `quick_validate.py`
   // would flag as a hard error.
   if (nameString.length > 0) {
-    const dirName = basename(ctx.skillPath);
+    // A direct target's `skillPath` names the file ("SKILL.md"), so match
+    // the folder that holds it (#949). A folder target keeps `skillPath`:
+    // a linked skill is named by its link, not by `skillDir`.
+    const dirName = basename(
+      namesFile(ctx.skillPath, ctx.skillMdPath)
+        ? dirname(ctx.skillMdPath)
+        : ctx.skillPath,
+    );
     const matchesDir = dirName === nameString;
     pushCheck(
       checks,
