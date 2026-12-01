@@ -10,7 +10,12 @@ import type {
   SkillContext,
 } from "../../../types";
 import { errorMessage } from "../../../../utils/errors";
-import { listSkillFiles, readSkillMd } from "../../../../evaluator-files";
+import {
+  listSkillFiles,
+  readSkillFile,
+  readSkillMd,
+  type SkillFiles,
+} from "../../../../evaluator-files";
 import {
   bodyLineCount,
   ON_DEMAND_DIRS,
@@ -19,7 +24,7 @@ import {
 import { stripControlBytes } from "../../../../security-auditor-scan";
 
 const PROVIDER_ID = "skill-best-practice";
-const PROVIDER_VERSION = "1.3.0";
+const PROVIDER_VERSION = "1.4.0";
 const SCHEMA_VERSION = 1;
 
 const ALLOWED_PROPERTIES = new Set([
@@ -59,6 +64,14 @@ const CITED_PATH_RE = new RegExp(
   "g",
 );
 
+// A relative Markdown link target, `[text](target)` or `[text](<target>)`.
+const MD_LINK_RE = /\]\(\s*<?([^)\s>]+)>?(?:\s+["'][^)]*)?\)/g;
+
+// Files a skill ships without citing them: licences, eval data, Python
+// package markers and tool litter. Matched per path segment.
+const NEVER_CITED_SEGMENT_RE =
+  /^(?:licen[cs]e|copying)(?:[.\-_].*)?$|^evals$|^__init__\.py$|^__pycache__$|^\./i;
+
 const SEMVER_RE = /^\d+\.\d+\.\d+$/;
 
 interface ValidationCheck {
@@ -67,12 +80,15 @@ interface ValidationCheck {
   passed: boolean;
   severity: "error" | "warning";
   message: string;
+  /** Reported, never counted in the score or the category (#951). */
+  advisory?: true;
 }
 
 interface ValidationPayload {
   skillPath: string;
   skillMdPath: string;
   validatedAt: string;
+  /** Scored checks only; advisory checks are listed but not counted. */
   checkCount: number;
   passedChecks: number;
   checks: ValidationCheck[];
@@ -115,12 +131,13 @@ function buildRaw(
   checks: ValidationCheck[],
   frontmatter: Record<string, unknown> | null,
 ): ValidationPayload {
+  const scored = checks.filter((check) => !check.advisory);
   return {
     skillPath: ctx.skillPath,
     skillMdPath: ctx.skillMdPath,
     validatedAt: new Date().toISOString(),
-    checkCount: checks.length,
-    passedChecks: checks.filter((check) => check.passed).length,
+    checkCount: scored.length,
+    passedChecks: scored.filter((check) => check.passed).length,
     checks,
     frontmatter,
   };
@@ -181,23 +198,24 @@ export function extractCitedPaths(body: string): string[] {
   return [...cited];
 }
 
-/**
- * Each cited path that is not a regular file inside the skill folder, with
- * the reason. Paths are looked up in one confined walk of the folder
- * (#825/#831), never opened or resolved themselves: a cited path behind a
- * link that leaves the folder is reported as not followed.
- */
-async function unresolvedCitedPaths(
-  ctx: SkillContext,
-  cited: string[],
-): Promise<string[]> {
-  if (cited.length === 0) return [];
+/** One confined walk of the skill folder (#825/#831), shared by the checks. */
+function walkSkillFolder(ctx: SkillContext): Promise<SkillFiles> {
   // `skillPath` is only a display label (a direct SKILL.md target shows as
   // "SKILL.md"), so without `skillDir` walk the folder holding SKILL.md.
-  const { files, externalSymlinks } = await listSkillFiles(
+  return listSkillFiles(
     ctx.skillDir ?? dirname(ctx.skillMdPath),
     ctx.skillDir ? { anchored: true, shownAs: ctx.skillPath } : {},
   );
+}
+
+/**
+ * Each cited path that is not a regular file inside the skill folder, with
+ * the reason. Paths are looked up in the confined walk, never opened or
+ * resolved themselves: a cited path behind a link that leaves the folder is
+ * reported as not followed.
+ */
+function unresolvedCitedPaths(walk: SkillFiles, cited: string[]): string[] {
+  const { files, externalSymlinks } = walk;
   const fileSet = new Set(files.map((file) => file.relPath));
   const folders = new Set<string>();
   for (const file of files) {
@@ -228,6 +246,99 @@ async function unresolvedCitedPaths(
     problems.push(`${path} (not found)`);
   }
   return problems;
+}
+
+/**
+ * The relative Markdown link targets on a page, resolved from the page's
+ * own folder, so a `references/index.md` routing page can link
+ * `[api](api.md)`.
+ */
+function linkedFromPage(pagePath: string, text: string): string[] {
+  const linked: string[] = [];
+  const base = posix.dirname(pagePath);
+  for (const match of text.matchAll(MD_LINK_RE)) {
+    const target = (match[1] ?? "").replace(/[#?].*$/, "");
+    if (!target || target.startsWith("/")) continue;
+    if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(target)) continue;
+    let decoded = target;
+    try {
+      decoded = decodeURIComponent(target);
+    } catch {
+      // Keep a target with a stray `%` as written.
+    }
+    linked.push(posix.normalize(posix.join(base, decoded)));
+  }
+  return linked;
+}
+
+/**
+ * True when `text` names `path`: anywhere, fenced blocks and commands
+ * included (`python3 "$DIR/scripts/x.py"` reaches the script), or as the
+ * module `python -m scripts.x` runs.
+ */
+function namesPath(text: string, path: string): boolean {
+  if (text.includes(path)) return true;
+  return (
+    path.endsWith(".py") &&
+    text.includes(path.slice(0, -3).split("/").join("."))
+  );
+}
+
+/**
+ * On-demand files an agent never reaches (#951): it loads SKILL.md, then
+ * the files SKILL.md cites, then the files those cite (one hop, so a
+ * `references/index.md` routing page counts). A file is cited by a text
+ * that names its path anywhere the agent reads it, or cites a subfolder
+ * holding it by `extractCitedPaths`; a Markdown page also cites what its
+ * relative links point at. Unlike `missing-referenced-file`, a path in a
+ * fenced block or a command counts: either check warns only on evidence,
+ * and the agent does read the block. Only files from the confined walk are
+ * read; a link out of the folder is never read or listed. Licences,
+ * `evals/` data, `__init__.py`, `__pycache__` and dotfiles are never
+ * flagged.
+ */
+async function uncitedOnDemandFiles(
+  walk: SkillFiles,
+  body: string,
+): Promise<{ onDemand: string[]; uncited: string[] }> {
+  const dirs: readonly string[] = ON_DEMAND_DIRS;
+  const onDemand = walk.files
+    .map((file) => file.relPath)
+    .filter((path) => {
+      const segments = path.split("/");
+      return (
+        segments.length > 1 &&
+        dirs.includes(segments[0] ?? "") &&
+        !segments.some((segment) => NEVER_CITED_SEGMENT_RE.test(segment))
+      );
+    })
+    .sort();
+  if (onDemand.length === 0) return { onDemand, uncited: [] };
+
+  const direct = new Set(extractCitedPaths(body));
+  const cited = new Set(direct);
+  const texts = [body];
+  for (const file of walk.files) {
+    // One hop: read only the files SKILL.md itself names.
+    if (!direct.has(file.relPath) && !namesPath(body, file.relPath)) continue;
+    const text = await readSkillFile(file);
+    if (text === null || text.includes("\0")) continue;
+    texts.push(text);
+    for (const path of extractCitedPaths(text)) cited.add(path);
+    if (/\.(?:md|markdown)$/i.test(file.name)) {
+      for (const path of linkedFromPage(file.relPath, text)) cited.add(path);
+    }
+  }
+  const isReached = (path: string): boolean => {
+    // The file or a subfolder holding it; naming a whole on-demand folder
+    // (`references/`) reaches nothing in particular.
+    const parts = path.split("/");
+    for (let i = 2; i <= parts.length; i++) {
+      if (cited.has(parts.slice(0, i).join("/"))) return true;
+    }
+    return texts.some((text) => namesPath(text, path));
+  };
+  return { onDemand, uncited: onDemand.filter((path) => !isReached(path)) };
 }
 
 async function validate(ctx: SkillContext): Promise<{
@@ -574,7 +685,8 @@ async function validate(ctx: SkillContext): Promise<{
   );
 
   const cited = extractCitedPaths(body);
-  const unresolved = await unresolvedCitedPaths(ctx, cited);
+  const walk = await walkSkillFolder(ctx);
+  const unresolved = unresolvedCitedPaths(walk, cited);
   const listed = unresolved.slice(0, MAX_LISTED_PATHS).join("; ");
   const more =
     unresolved.length > MAX_LISTED_PATHS
@@ -590,6 +702,21 @@ async function validate(ctx: SkillContext): Promise<{
       ? `${cited.length} cited references/, scripts/, templates/ or assets/ file path(s), all files inside the skill folder.`
       : `${unresolved.length} of ${cited.length} cited file path(s) are not regular files inside the skill folder: ${listed}${more}. Fix the path or add the file; asm never follows a link out of the folder.`,
   );
+
+  // Advisory (#951): reported in every output, never scored, so the score,
+  // the category and `passed` are what they were without it.
+  const { onDemand, uncited } = await uncitedOnDemandFiles(walk, body);
+  checks.push({
+    id: "uncited-on-demand-file",
+    label: "On-demand files are cited from SKILL.md (advisory, not scored)",
+    passed: uncited.length === 0,
+    severity: "warning",
+    message:
+      uncited.length === 0
+        ? `${onDemand.length} on-demand file(s) under references/, scripts/, templates/ or assets/, all cited from SKILL.md or a file it cites.`
+        : `${uncited.length} of ${onDemand.length} on-demand file(s) are not cited from SKILL.md or a file it cites, so an agent never loads them: ${uncited.map((path) => stripControlBytes(path)).join("; ")}. Cite each from SKILL.md (or a page SKILL.md cites) in the step that needs it, or remove it. Advisory: not scored.`,
+    advisory: true,
+  });
 
   const raw = buildRaw(ctx, checks, frontmatter);
   const score =

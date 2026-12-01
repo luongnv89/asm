@@ -470,6 +470,182 @@ describe("missing-referenced-file (#902)", () => {
   });
 });
 
+describe("uncited-on-demand-file (#951)", () => {
+  type Check = { id: string; passed: boolean; advisory?: boolean };
+  const uncitedCheck = (result: Awaited<ReturnType<typeof runProvider>>) =>
+    (result.raw as { checks: Check[] }).checks.find(
+      (c) => c.id === "uncited-on-demand-file",
+    );
+
+  it("passes when every on-demand file is cited", async () => {
+    const result = await runWithFiles(
+      "Read [a](references/a.md) and run `scripts/run.sh`.\n",
+      { "references/a.md": "# A\n", "scripts/run.sh": "echo ok\n" },
+    );
+    expect(finding(result, "uncited-on-demand-file")).toBeUndefined();
+    expect(uncitedCheck(result)).toMatchObject({
+      passed: true,
+      advisory: true,
+    });
+  });
+
+  it("warns on a shipped file SKILL.md never cites, without changing the score", async () => {
+    const body = "Read [a](references/a.md).\n";
+    const cited = { "references/a.md": "# A\n" };
+    const before = await runWithFiles(body, cited);
+    const result = await runWithFiles(body, {
+      ...cited,
+      "references/b.md": "# B\n",
+    });
+    const f = finding(result, "uncited-on-demand-file");
+    expect(f?.severity).toBe("warning");
+    expect(f?.message).toContain(
+      "1 of 2 on-demand file(s) are not cited from SKILL.md or a file it cites",
+    );
+    expect(f?.message).toContain(": references/b.md.");
+    expect(f?.message).not.toContain("references/a.md");
+    expect(result.score).toBe(before.score);
+    expect(result.passed).toBe(before.passed);
+    expect(result.categories[0]).toMatchObject({
+      score: before.categories[0]?.score,
+      max: before.categories[0]?.max,
+    });
+  });
+
+  it("lists every uncited file, sorted, with no cap", async () => {
+    const files: Record<string, string> = {};
+    for (let i = 0; i < 12; i++) files[`references/r${i}.md`] = "# R\n";
+    const f = finding(
+      await runWithFiles("No citations.\n", files),
+      "uncited-on-demand-file",
+    );
+    expect(f?.message).toContain("12 of 12 on-demand file(s)");
+    expect(f?.message).toContain("references/r11.md");
+    expect(f?.message).not.toContain("more");
+  });
+
+  it("accepts files cited one hop away: a routing page or a cited script", async () => {
+    const result = await runWithFiles(
+      "Start at `references/index.md`. Run `scripts/build.sh`.\n",
+      {
+        "references/index.md":
+          "# Index\n\n- [B](b.md)\n- [C](./sub/c.md#top)\n- references/d.md\n",
+        "references/b.md": "# B\n",
+        "references/sub/c.md": "# C\n",
+        "references/d.md": "# D\n",
+        "scripts/build.sh": 'cat "$(dirname "$0")/../assets/tpl.json"\n',
+        "assets/tpl.json": "{}\n",
+      },
+    );
+    expect(finding(result, "uncited-on-demand-file")).toBeUndefined();
+  });
+
+  it("flags a file cited only from an uncited file, and that file", async () => {
+    const f = finding(
+      await runWithFiles("Read `references/a.md`.\n", {
+        "references/a.md": "# A\n",
+        "references/orphan.md": "See references/deep.md and [d](deep.md).\n",
+        "references/deep.md": "# Deep\n",
+      }),
+      "uncited-on-demand-file",
+    );
+    expect(f?.message).toContain(": references/deep.md; references/orphan.md.");
+  });
+
+  it("does not follow a second hop", async () => {
+    const f = finding(
+      await runWithFiles("Read `references/a.md`.\n", {
+        "references/a.md": "See [b](b.md).\n",
+        "references/b.md": "See [c](c.md).\n",
+        "references/c.md": "# C\n",
+      }),
+      "uncited-on-demand-file",
+    );
+    expect(f?.message).toContain(": references/c.md.");
+  });
+
+  it("counts a path named in a fenced block or a command, which the agent reads", async () => {
+    const result = await runWithFiles(
+      [
+        "Read `references/a.md`. Run `python3 scripts/check.py <dir>`.",
+        "",
+        "```bash",
+        'python3 "$SKILL_DIR/scripts/fenced.py"',
+        "python -m scripts.module_form",
+        "```",
+        "",
+      ].join("\n"),
+      {
+        "references/a.md": "~~~\n[x](hop-fenced.md)\n~~~\n",
+        "references/hop-fenced.md": "# Hop\n",
+        "scripts/check.py": "print('ok')\n",
+        "scripts/fenced.py": "print('ok')\n",
+        "scripts/module_form.py": "print('ok')\n",
+        "scripts/__init__.py": "",
+      },
+    );
+    expect(finding(result, "uncited-on-demand-file")).toBeUndefined();
+    // The reverse check still reads only prose citations.
+    expect(finding(result, "missing-referenced-file")).toBeUndefined();
+  });
+
+  it("never flags evals/ data, licence files, package markers or tool litter", async () => {
+    const result = await runWithFiles("No citations.\n", {
+      "evals/evals.json": "{}\n",
+      "assets/LICENSE.txt": "MIT\n",
+      "assets/fonts/LICENCE": "OFL\n",
+      "scripts/COPYING": "GPL\n",
+      "references/evals/case.md": "# Case\n",
+      "scripts/__init__.py": "",
+      "scripts/__pycache__/x.cpython-312.pyc": "bytes",
+      "references/.gitkeep": "",
+    });
+    expect(finding(result, "uncited-on-demand-file")).toBeUndefined();
+  });
+
+  it("covers the files under a cited subfolder, not under a bare top folder", async () => {
+    const f = finding(
+      await runWithFiles("Fonts live in `assets/fonts`; see references/.\n", {
+        "assets/fonts/a.ttf": "ttf",
+        "references/r.md": "# R\n",
+      }),
+      "uncited-on-demand-file",
+    );
+    expect(f?.message).toContain("1 of 2 on-demand file(s)");
+    expect(f?.message).toContain(": references/r.md.");
+  });
+
+  it("never follows or reads a symlink out of the folder", async () => {
+    const result = await runWithFiles(
+      "Read `references/a.md` and `references/out.md`.\n",
+      {
+        "references/a.md": "# A\n",
+        "references/target.md": "# Only the outside file cites me\n",
+      },
+      async (skillPath, tmpRoot) => {
+        await mkdir(join(tmpRoot, "outside"), { recursive: true });
+        await writeFile(
+          join(tmpRoot, "outside", "out.md"),
+          "See references/target.md\n",
+        );
+        await writeFile(join(tmpRoot, "outside", "logo.png"), "png");
+        await symlink(
+          join(tmpRoot, "outside", "out.md"),
+          join(skillPath, "references", "out.md"),
+        );
+        await symlink(join(tmpRoot, "outside"), join(skillPath, "assets"));
+      },
+    );
+    const f = finding(result, "uncited-on-demand-file");
+    // The outside file's citation is never read, and nothing behind a
+    // link out of the folder is listed as an on-demand file.
+    expect(f?.message).toContain("1 of 2 on-demand file(s)");
+    expect(f?.message).toContain(": references/target.md.");
+    expect(f?.message).not.toContain("out.md");
+    expect(f?.message).not.toContain("logo.png");
+  });
+});
+
 describe("extractCitedPaths (#902)", () => {
   it("normalizes, deduplicates and strips anchors and trailing punctuation", () => {
     expect(
