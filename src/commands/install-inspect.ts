@@ -58,7 +58,10 @@ ${ansi.bold("Source Format:")}
 
 ${ansi.bold("Options:")}
   -p, --tool <name>      Target tool (claude, codex, openclaw, agents, all)
-                         Use "all" to install to all tools (shared + symlinks)
+                         Use "all" to install to every enabled tool whose agent
+                         is installed (shared + symlinks)
+  --all-enabled          With -p all: include enabled tools whose agent is not
+                         installed (implies -p all)
   -s, --scope <scope>    Installation scope: global or project (default: prompt)
                          global installs to ~/.claude/skills/ (available everywhere)
                          project installs to .claude/skills/ (this project only)

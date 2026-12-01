@@ -17,7 +17,7 @@ import {
 import { existsSync } from "fs";
 import { execFileSync } from "child_process";
 import { join, relative, resolve, isAbsolute, basename, dirname } from "path";
-import { tmpdir } from "os";
+import { tmpdir, homedir } from "os";
 import {
   parseSource,
   assertNoParentSegments,
@@ -35,6 +35,7 @@ import {
   classifyWarningRisk,
   OUTSIDE_SYMLINK_CATEGORY,
   resolveProvider,
+  formatSkippedProviders,
   resolveInstallScope,
   executeInstall,
   executeInstallAllProviders,
@@ -1726,8 +1727,11 @@ describe("resolveProvider", () => {
       enabled: true,
     };
     const config = makeConfig([claude, codex, agents]);
-    const result = await resolveProvider(config, "all", false);
+    const result = await resolveProvider(config, "all", false, {
+      allEnabled: true,
+    });
     expect(result.provider.name).toBe("agents");
+    expect(result.skippedProviders).toEqual([]);
     expect(result.allProviders).toHaveLength(3);
     expect(result.allProviders!.map((p) => p.name)).toEqual([
       "claude",
@@ -1738,9 +1742,109 @@ describe("resolveProvider", () => {
 
   test("selects first enabled as primary when 'all' and no agents provider", async () => {
     const config = makeConfig([claude, codex]);
-    const result = await resolveProvider(config, "all", false);
+    const result = await resolveProvider(config, "all", false, {
+      allEnabled: true,
+    });
     expect(result.provider.name).toBe("claude");
     expect(result.allProviders).toHaveLength(2);
+  });
+
+  describe("'all' resolves to providers whose agent home exists (#908)", () => {
+    const home = (name: string) => join(homedir(), `.asm908-${name}`);
+    const provider = (name: string): ProviderConfig => ({
+      name,
+      label: name,
+      global: `~/.asm908-${name}/skills`,
+      project: `.asm908-${name}/skills`,
+      enabled: true,
+    });
+    const names = ["agents", "here", "gone", "also"];
+
+    afterEach(async () => {
+      for (const n of names)
+        await rm(home(n), { recursive: true, force: true });
+    });
+
+    test("skips providers whose home is missing and reports them", async () => {
+      await mkdir(home("here"), { recursive: true });
+      await mkdir(home("also"), { recursive: true });
+      const config = makeConfig([
+        provider("here"),
+        provider("gone"),
+        provider("also"),
+      ]);
+      const result = await resolveProvider(config, "all", false);
+      expect(result.allProviders!.map((p) => p.name)).toEqual(["here", "also"]);
+      expect(result.provider.name).toBe("here");
+      expect(result.skippedProviders.map((p) => p.name)).toEqual(["gone"]);
+    });
+
+    test("an existing home without its skills dir counts as detected", async () => {
+      await mkdir(home("here"), { recursive: true });
+      const config = makeConfig([provider("here")]);
+      const result = await resolveProvider(config, "all", false);
+      expect(result.allProviders!.map((p) => p.name)).toEqual(["here"]);
+      expect(existsSync(join(home("here"), "skills"))).toBe(false);
+    });
+
+    test("a file where the home should be is not a detected agent", async () => {
+      await mkdir(home("here"), { recursive: true });
+      await writeFile(home("gone"), "not a dir");
+      const config = makeConfig([provider("here"), provider("gone")]);
+      const result = await resolveProvider(config, "all", false);
+      expect(result.skippedProviders.map((p) => p.name)).toEqual(["gone"]);
+    });
+
+    test("keeps agents as primary when its home exists", async () => {
+      await mkdir(home("agents"), { recursive: true });
+      await mkdir(home("here"), { recursive: true });
+      const config = makeConfig([provider("here"), provider("agents")]);
+      const result = await resolveProvider(config, "all", false);
+      expect(result.provider.name).toBe("agents");
+    });
+
+    test("falls back to a detected provider when agents is absent", async () => {
+      await mkdir(home("here"), { recursive: true });
+      const config = makeConfig([provider("agents"), provider("here")]);
+      const result = await resolveProvider(config, "all", false);
+      expect(result.provider.name).toBe("here");
+      expect(result.skippedProviders.map((p) => p.name)).toEqual(["agents"]);
+    });
+
+    test("errors, naming --all-enabled, when no enabled agent is detected", async () => {
+      const config = makeConfig([provider("gone")]);
+      await expect(resolveProvider(config, "all", false)).rejects.toThrow(
+        "--all-enabled",
+      );
+    });
+
+    test("--all-enabled keeps absent providers", async () => {
+      const config = makeConfig([provider("gone"), provider("also")]);
+      const result = await resolveProvider(config, "all", false, {
+        allEnabled: true,
+      });
+      expect(result.allProviders!.map((p) => p.name)).toEqual(["gone", "also"]);
+      expect(result.skippedProviders).toEqual([]);
+    });
+
+    test("ignores disabled providers either way", async () => {
+      await mkdir(home("here"), { recursive: true });
+      await mkdir(home("gone"), { recursive: true });
+      const config = makeConfig([
+        provider("here"),
+        { ...provider("gone"), enabled: false },
+      ]);
+      const result = await resolveProvider(config, "all", false);
+      expect(result.allProviders!.map((p) => p.name)).toEqual(["here"]);
+      expect(result.skippedProviders).toEqual([]);
+    });
+
+    test("formatSkippedProviders names each skipped provider and the flag", () => {
+      const text = formatSkippedProviders([provider("gone"), provider("also")]);
+      expect(text).toContain("Skipped 2 provider(s)");
+      expect(text).toContain("gone, also");
+      expect(text).toContain("--all-enabled");
+    });
   });
 
   test("interactive picker: single selection returns single provider", async () => {

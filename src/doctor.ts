@@ -15,6 +15,7 @@ import {
   loadConfig,
   getConfigPath,
   getLockPath,
+  partitionByAgentHome,
   resolveProviderPath,
 } from "./config";
 import { readLock } from "./utils/lock";
@@ -282,6 +283,30 @@ export async function checkAgentDirsWritable(
     status: "warn",
     message: `${writable}/${total} providers (${unwritable} not writable)`,
     fix: "Fix permissions on agent skill directories",
+  };
+}
+
+/**
+ * List which enabled providers have their agent installed (agent home
+ * exists) and which do not; `-p all` installs only to the detected ones
+ * (#908).
+ */
+export async function checkAgentsDetected(
+  config: AppConfig,
+): Promise<CheckResult> {
+  const enabled = config.providers.filter((p) => p.enabled);
+  const { detected, absent } = await partitionByAgentHome(enabled);
+  const list = (ps: typeof enabled) =>
+    ps.length > 0 ? ps.map((p) => p.name).join(", ") : "none";
+  const message = `${detected.length}/${enabled.length} enabled providers detected: ${list(detected)}; absent: ${list(absent)}`;
+  if (absent.length === 0) {
+    return { name: "Agents detected", status: "pass", message };
+  }
+  return {
+    name: "Agents detected",
+    status: "warn",
+    message,
+    fix: "Run: asm config edit and set enabled: false for absent providers (-p all already skips them)",
   };
 }
 
@@ -633,6 +658,7 @@ export async function runAllChecks(): Promise<DoctorReport> {
     checkGhAuthenticated(),
     checkNodeVersion(),
     checkAgentDirsWritable(config),
+    checkAgentsDetected(config),
     checkConfigValid(),
     checkLockFileIntegrity(),
     checkRegistryReachable(),
@@ -652,6 +678,7 @@ export async function runAllChecks(): Promise<DoctorReport> {
       "GitHub CLI authenticated",
       "Node.js version",
       "Agent directories writable",
+      "Agents detected",
       "Config file valid",
       "Lock file integrity",
       "Registry reachable",

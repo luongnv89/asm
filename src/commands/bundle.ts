@@ -13,6 +13,7 @@ import {
   executeInstallAllProviders,
   cleanupTemp,
   resolveProvider,
+  formatSkippedProviders,
   buildInstallPlan,
   checkConflict,
 } from "../installer";
@@ -26,7 +27,7 @@ import {
   listPredefinedBundles,
   removeBundle,
 } from "../bundler";
-import type { BundleSkillRef } from "../utils/types";
+import type { BundleSkillRef, ProviderConfig } from "../utils/types";
 import { errorMessage } from "../utils/errors";
 import { absolutePathEnv } from "../utils/spawn";
 import { join as joinPath } from "path";
@@ -58,6 +59,7 @@ ${ansi.bold("Subcommands:")}
 
 ${ansi.bold("Options:")}
   -p, --tool <name>    install: target tool (claude, codex, openclaw, agents, all)
+  --all-enabled        install: with -p all, include tools whose agent is not installed
   -s, --scope <s>      install: install scope, global or project (default: global)
                        create/list: filter by global, project, or both (default: both)
   -y, --yes            Skip confirmation prompts and the skill/scope pickers
@@ -282,11 +284,16 @@ export async function cmdBundle(args: ParsedArgs) {
         ) {
           console.error(ansi.bold("\nSelect tool(s) to install into:\n"));
         }
-        ({ provider, allProviders } = await resolveProvider(
+        let skippedProviders: ProviderConfig[];
+        ({ provider, allProviders, skippedProviders } = await resolveProvider(
           config,
           args.flags.provider,
           !!process.stdin.isTTY,
+          { allEnabled: args.flags.allEnabled },
         ));
+        if (skippedProviders.length > 0) {
+          console.error(formatSkippedProviders(skippedProviders));
+        }
 
         if (
           process.stdin.isTTY &&

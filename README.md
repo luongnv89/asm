@@ -613,7 +613,7 @@ asm install github:anthropics/skills --all
 <details>
 <summary><strong>Supported agent tools</strong></summary>
 
-21 built-in providers, all enabled by default. Disable via `asm config edit`.
+21 built-in providers, all enabled by default. Disable via `asm config edit`. `-p all` installs only to enabled providers whose agent is installed, meaning the folder holding its global skills dir exists (`~/.claude` for `~/.claude/skills`), and names the ones it skipped; add `--all-enabled` to install to every enabled provider. `asm doctor` lists detected and absent providers.
 
 | Tool                                       | Global Path                       | Project Path            |
 | ------------------------------------------ | --------------------------------- | ----------------------- |

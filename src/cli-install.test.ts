@@ -15,7 +15,10 @@ import {
   readdir,
   access,
 } from "fs/promises";
-import { tmpdir } from "os";
+import { tmpdir, homedir } from "os";
+import { existsSync } from "fs";
+import { getAgentHome, getDefaultConfig } from "./config";
+import { formatSkippedProviders } from "./installer";
 import { runInlineTs } from "./utils/test-spawn";
 import { runCLI, runCliInProcess, CLI_BIN } from "./cli-test-harness";
 import * as checkboxPickerMod from "./utils/checkbox-picker";
@@ -51,6 +54,105 @@ describe("CLI integration: install", () => {
   test("main --help includes install command", async () => {
     const { stdout } = await runCLI("--help");
     expect(stdout).toContain("install");
+  });
+});
+
+// ─── CLI integration: install -p all (#908) ─────────────────────────────────
+
+describe("CLI integration: install -p all detects agents (#908)", () => {
+  test("installs only to providers whose agent home exists and names the rest", async () => {
+    const src = await mkdtemp(join(tmpdir(), "asm-908-src-"));
+    const skillDir = join(src, "detect-908-skill");
+    const claudeHome = join(homedir(), ".claude");
+    const providers = getDefaultConfig().providers;
+    try {
+      await mkdir(skillDir, { recursive: true });
+      await writeFile(
+        join(skillDir, "SKILL.md"),
+        "---\nname: detect-908-skill\nversion: 1.0.0\n---\n# Detect\n",
+      );
+      await mkdir(claudeHome, { recursive: true });
+      const absentBefore = providers.filter(
+        (p) => !existsSync(getAgentHome(p)),
+      );
+      expect(absentBefore.length).toBeGreaterThan(0);
+
+      const { stderr, exitCode } = await runCLI(
+        "install",
+        skillDir,
+        "-p",
+        "all",
+        "-s",
+        "global",
+        "--yes",
+        "--json",
+      );
+      expect(exitCode).toBe(0);
+      expect(stderr).toContain(formatSkippedProviders(absentBefore));
+      for (const p of absentBefore) {
+        expect(existsSync(getAgentHome(p))).toBe(false);
+      }
+      expect(existsSync(join(claudeHome, "skills", "detect-908-skill"))).toBe(
+        true,
+      );
+    } finally {
+      await runCLI("uninstall", "detect-908-skill", "--yes");
+      await rm(src, { recursive: true, force: true });
+    }
+  });
+
+  test("--all-enabled alone implies -p all and keeps absent providers", async () => {
+    const src = await mkdtemp(join(tmpdir(), "asm-908-all-"));
+    const skillDir = join(src, "enabled-908-skill");
+    const providers = getDefaultConfig().providers;
+    const absentBefore = providers.filter((p) => !existsSync(getAgentHome(p)));
+    try {
+      await mkdir(skillDir, { recursive: true });
+      await writeFile(
+        join(skillDir, "SKILL.md"),
+        "---\nname: enabled-908-skill\nversion: 1.0.0\n---\n# Enabled\n",
+      );
+      expect(absentBefore.length).toBeGreaterThan(0);
+      const { stderr, exitCode } = await runCLI(
+        "install",
+        skillDir,
+        "--all-enabled",
+        "-s",
+        "global",
+        "--yes",
+        "--json",
+      );
+      expect(exitCode).toBe(0);
+      expect(stderr).not.toContain("whose agent is not installed");
+      const target = providers.find((p) => p.name === "codex")!;
+      expect(
+        existsSync(join(getAgentHome(target), "skills", "enabled-908-skill")),
+      ).toBe(true);
+    } finally {
+      await runCLI("uninstall", "enabled-908-skill", "--yes");
+      for (const p of absentBefore) {
+        await rm(getAgentHome(p), { recursive: true, force: true });
+      }
+      await rm(src, { recursive: true, force: true });
+    }
+  });
+
+  test("--all-enabled rejects a single named provider", async () => {
+    const { stderr, exitCode } = await runCLI(
+      "install",
+      "./x",
+      "-p",
+      "claude",
+      "--all-enabled",
+    );
+    expect(exitCode).toBe(2);
+    expect(stderr).toContain('--all-enabled applies only with "-p all"');
+  });
+
+  test("--all-enabled is refused outside install", async () => {
+    const { stderr, exitCode } = await runCLI("list", "--all-enabled");
+    expect(exitCode).toBe(2);
+    expect(stderr).toContain("--all-enabled applies only to");
   });
 });
 

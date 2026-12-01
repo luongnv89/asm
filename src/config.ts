@@ -1,4 +1,4 @@
-import { readFile, writeFile, mkdir, copyFile } from "fs/promises";
+import { readFile, writeFile, mkdir, copyFile, stat } from "fs/promises";
 import { join, resolve, dirname } from "path";
 import { fileURLToPath } from "url";
 import { homedir } from "os";
@@ -259,6 +259,38 @@ export function resolveProviderPath(pathTemplate: string): string {
   }
   // Relative path — resolve from cwd (project-level)
   return resolve(pathTemplate);
+}
+
+/**
+ * The agent's home: the folder that holds the provider's global skills dir
+ * (`~/.claude` for `~/.claude/skills`). An agent counts as installed when
+ * this folder exists (#908). The global path decides even for a project
+ * install, because it is the agent, not the project, being detected.
+ */
+export function getAgentHome(provider: ProviderConfig): string {
+  return dirname(resolveProviderPath(provider.global));
+}
+
+/**
+ * Split providers into those whose agent home is a directory (`detected`)
+ * and those whose home is missing (`absent`), keeping their order (#908).
+ */
+export async function partitionByAgentHome(
+  providers: ProviderConfig[],
+): Promise<{ detected: ProviderConfig[]; absent: ProviderConfig[] }> {
+  const homes = await Promise.all(
+    providers.map(async (p) => {
+      try {
+        return (await stat(getAgentHome(p))).isDirectory();
+      } catch {
+        return false;
+      }
+    }),
+  );
+  return {
+    detected: providers.filter((_, i) => homes[i]),
+    absent: providers.filter((_, i) => !homes[i]),
+  };
 }
 
 function mergeWithDefaults(config: Partial<AppConfig>): AppConfig {

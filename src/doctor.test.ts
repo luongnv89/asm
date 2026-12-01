@@ -1,4 +1,7 @@
-import { describe, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { homedir } from "os";
+import { join } from "path";
+import { mkdir, rm } from "fs/promises";
 
 import {
   checkGitAvailable,
@@ -11,6 +14,7 @@ import {
   checkRegistryReachable,
   checkDiskSpace,
   checkAgentDirsWritable,
+  checkAgentsDetected,
   checkInstalledSkillsIntact,
   checkNoOrphanedSkills,
   checkNoPathShadowing,
@@ -183,6 +187,54 @@ describe("checkAgentDirsWritable", () => {
     const result = await checkAgentDirsWritable(config);
     expect(["pass", "warn"]).toContain(result.status);
     expect(result.name).toBe("Agent directories writable");
+  });
+});
+
+describe("checkAgentsDetected (#908)", () => {
+  const home = (name: string) => join(homedir(), `.asm908-doc-${name}`);
+  const provider = (name: string, enabled = true) => ({
+    name,
+    label: name,
+    global: `~/.asm908-doc-${name}/skills`,
+    project: `.asm908-doc-${name}/skills`,
+    enabled,
+  });
+  const configOf = (providers: ReturnType<typeof provider>[]) => ({
+    ...getDefaultConfig(),
+    providers,
+  });
+
+  afterEach(async () => {
+    for (const n of ["a", "b", "c"]) {
+      await rm(home(n), { recursive: true, force: true });
+    }
+  });
+
+  test("passes and lists every provider when all agents are detected", async () => {
+    await mkdir(home("a"), { recursive: true });
+    const result = await checkAgentsDetected(configOf([provider("a")]));
+    expect(result.name).toBe("Agents detected");
+    expect(result.status).toBe("pass");
+    expect(result.message).toBe(
+      "1/1 enabled providers detected: a; absent: none",
+    );
+  });
+
+  test("warns, lists detected and absent, and suggests asm config edit", async () => {
+    await mkdir(home("a"), { recursive: true });
+    const result = await checkAgentsDetected(
+      configOf([provider("a"), provider("b"), provider("c", false)]),
+    );
+    expect(result.status).toBe("warn");
+    expect(result.message).toBe("1/2 enabled providers detected: a; absent: b");
+    const text = formatDoctorReport({
+      checks: [result],
+      passed: 0,
+      warnings: 1,
+      failures: 0,
+    });
+    expect(text).toContain("detected: a; absent: b");
+    expect(text).toContain("Run: asm config edit");
   });
 });
 
