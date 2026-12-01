@@ -1,4 +1,5 @@
 import { parse as parseYaml } from "yaml";
+import { clipText, stripControlBytesLine } from "./control-chars";
 
 function parseDependencyScalar(raw: string): string {
   let parsed: unknown;
@@ -487,6 +488,102 @@ export function resolveModelInvocable(fm: Record<string, string>): boolean {
 export function resolveUserInvocable(fm: Record<string, string>): boolean {
   if (!("user-invocable" in fm)) return true;
   return !isFalsyFm(fm["user-invocable"]);
+}
+
+/**
+ * Deprecation signal a skill author sets in frontmatter (#907):
+ * `metadata.deprecated: true` and, optionally, `metadata.superseded-by:
+ * <installUrl>`. Both keys are absent on a skill that sets neither, so
+ * index JSON and `--json` output for such a skill are unchanged.
+ */
+export interface SkillDeprecation {
+  deprecated?: true;
+  supersededBy?: string;
+}
+
+/** Longest `superseded-by` value accepted; longer values are dropped. */
+export const SUPERSEDED_BY_MAX = 512;
+
+/**
+ * Display width a replacement is clipped to when printed. A valid value is
+ * already at most {@link SUPERSEDED_BY_MAX}; this keeps a line readable.
+ */
+export const SUPERSEDED_BY_DISPLAY_MAX = 120;
+
+/**
+ * The token rule for `superseded-by`: one whitespace-free token in the
+ * `github:owner/repo[#ref][:path]` form the index writes as `installUrl`.
+ * Owner, repo, ref and path use a narrow character set, so control bytes,
+ * quotes, spaces and markup never pass.
+ */
+const SUPERSEDED_BY_RE =
+  /^github:[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}(?:#[A-Za-z0-9._/-]{1,200})?(?::[A-Za-z0-9._/-]{1,300})?$/;
+
+/**
+ * True when `value` is a string that passes the `superseded-by` token rule:
+ * at most {@link SUPERSEDED_BY_MAX} characters (checked before any regex),
+ * the installUrl grammar above, and no `.` / `..` or empty path segment.
+ */
+export function isValidSupersededBy(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  if (value.length === 0 || value.length > SUPERSEDED_BY_MAX) return false;
+  if (!SUPERSEDED_BY_RE.test(value)) return false;
+  const rest = value.slice("github:".length);
+  const hash = rest.indexOf("#");
+  const colon = rest.indexOf(":");
+  const tails: string[] = [];
+  if (hash !== -1) {
+    tails.push(rest.slice(hash + 1, colon === -1 ? undefined : colon));
+  }
+  if (colon !== -1) tails.push(rest.slice(colon + 1));
+  return tails.every((tail) =>
+    tail.split("/").every((seg) => seg !== "" && seg !== "." && seg !== ".."),
+  );
+}
+
+/**
+ * Read the deprecation signal from parsed frontmatter. Only a literal
+ * `true` (any case) deprecates. `superseded-by` is kept only on a
+ * deprecated skill and only when it passes {@link isValidSupersededBy};
+ * otherwise it is dropped and the skill stays deprecated without one.
+ */
+export function resolveDeprecation(
+  fm: Record<string, string>,
+): SkillDeprecation {
+  if (normalizeFmBool(fm["metadata.deprecated"]) !== "true") return {};
+  const replacement = (fm["metadata.superseded-by"] || "").trim();
+  return isValidSupersededBy(replacement)
+    ? { deprecated: true, supersededBy: replacement }
+    : { deprecated: true };
+}
+
+/**
+ * The deprecation signal of an already-built record (a `SkillInfo`, an
+ * index entry), re-checked: index files are untrusted input, so a
+ * `supersededBy` that fails the token rule is dropped here too.
+ */
+export function readDeprecation(record: {
+  deprecated?: unknown;
+  supersededBy?: unknown;
+}): SkillDeprecation {
+  if (record.deprecated !== true) return {};
+  return isValidSupersededBy(record.supersededBy)
+    ? { deprecated: true, supersededBy: record.supersededBy }
+    : { deprecated: true };
+}
+
+/**
+ * Human label for a deprecation: `deprecated`, or `deprecated → <url>`
+ * with the replacement control-stripped and clipped. Render-only.
+ */
+export function formatDeprecation(dep: SkillDeprecation): string {
+  if (!dep.deprecated) return "";
+  if (!dep.supersededBy) return "deprecated";
+  const shown = clipText(
+    stripControlBytesLine(dep.supersededBy),
+    SUPERSEDED_BY_DISPLAY_MAX,
+  );
+  return `deprecated → ${shown}`;
 }
 
 export type InvocabilityLabel = "model" | "user" | "both" | "none";

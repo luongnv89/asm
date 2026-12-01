@@ -199,3 +199,24 @@ describe("SkillCard — basic checks badge (issue #910)", () => {
     expect(screen.queryByText(/basic checks/)).toBeNull();
   });
 });
+
+describe("SkillCard — deprecated badge (issue #907)", () => {
+  afterEach(() => cleanup());
+
+  it("shows a deprecated badge naming the replacement in its title", () => {
+    renderCard({
+      ...baseSkill,
+      deprecated: true,
+      supersededBy: "github:sickn33/antigravity-awesome-skills:skills/new",
+    });
+    const badge = screen.getByText("deprecated");
+    expect(badge.getAttribute("title")).toContain(
+      "Replaced by github:sickn33/antigravity-awesome-skills:skills/new",
+    );
+  });
+
+  it("shows no badge on a skill that is not deprecated", () => {
+    renderCard(baseSkill);
+    expect(screen.queryByText("deprecated")).toBeNull();
+  });
+});

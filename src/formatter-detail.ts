@@ -6,7 +6,11 @@
 import type { SkillInfo } from "./utils/types";
 import { countFiles } from "./scanner";
 import { formatTokenCount } from "./utils/token-count";
-import { formatInvocability } from "./utils/frontmatter";
+import {
+  formatDeprecation,
+  formatInvocability,
+  readDeprecation,
+} from "./utils/frontmatter";
 import {
   ansi,
   useColor,
@@ -29,6 +33,7 @@ export async function formatSkillDetail(skill: SkillInfo): Promise<string> {
   const fileCount = skill.fileCount ?? (await countFiles(skill.path));
   const evalSummaries = stripControlBytesDeep(getEvalSummaries(skill));
   const toolWarning = toolRiskWarning(skill.allowedTools ?? []);
+  const deprecation = formatDeprecation(readDeprecation(skill));
   skill = stripControlBytesDeep(skill);
   const lines: string[] = [];
   const label = (key: string, value: string) =>
@@ -36,6 +41,11 @@ export async function formatSkillDetail(skill: SkillInfo): Promise<string> {
 
   lines.push(label("Name", skill.name));
   lines.push(label("Version", skill.version));
+  if (deprecation) {
+    lines.push(
+      label("Status", useColor() ? ansi.yellow(deprecation) : deprecation),
+    );
+  }
   lines.push(label("Creator", skill.creator || "\u2014"));
   lines.push(label("License", skill.license || "\u2014"));
   if (skill.compatibility) {
@@ -187,6 +197,7 @@ export async function formatSkillInspect(skills: SkillInfo[]): Promise<string> {
   const fileCount = skills[0].fileCount ?? (await countFiles(skills[0].path));
   const refEvalSummaries = stripControlBytesDeep(getEvalSummaries(skills[0]));
   const refToolWarning = toolRiskWarning(skills[0].allowedTools ?? []);
+  const refDeprecation = formatDeprecation(readDeprecation(skills[0]));
   skills = stripControlBytesDeep(skills);
 
   const lines: string[] = [];
@@ -207,6 +218,14 @@ export async function formatSkillInspect(skills: SkillInfo[]): Promise<string> {
 
   // ── Shared info ──
   lines.push(label("  Version", ref.version));
+  if (refDeprecation) {
+    lines.push(
+      label(
+        "  Status",
+        useColor() ? ansi.yellow(refDeprecation) : refDeprecation,
+      ),
+    );
+  }
   lines.push(label("  Creator", ref.creator || "\u2014"));
   lines.push(label("  License", ref.license || "\u2014"));
   if (ref.compatibility) {

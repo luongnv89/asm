@@ -3,6 +3,7 @@ import { mkdir, readdir, rm, writeFile } from "fs/promises";
 import { join } from "path";
 import {
   searchSkills,
+  compareSearchResults,
   getAllIndexedSkills,
   getTotalSkillCount,
   loadAllIndices,
@@ -640,5 +641,50 @@ describe("resolveIndexedSkillByName (issue #422)", () => {
       "definitely-not-a-real-skill-name-422",
     );
     expect(res.status).toBe("none");
+  });
+});
+
+describe("compareSearchResults deprecation (#907)", () => {
+  const row = (name: string, score: number, extra: object = {}) => ({
+    skill: {
+      name,
+      description: "",
+      version: "1.0.0",
+      license: "",
+      creator: "",
+      compatibility: "",
+      allowedTools: [],
+      installUrl: `github:o/r:${name}`,
+      relPath: name,
+      ...extra,
+    },
+    repo: { owner: "o", repo: "r" },
+    score,
+  });
+
+  it("ranks a deprecated skill below an equally relevant one, even with a better eval", () => {
+    const deprecated = row("aaa", 10, {
+      deprecated: true,
+      evalSummary: {
+        overallScore: 99,
+        grade: "A",
+        categories: [],
+        evaluatedAt: "2026-01-01T00:00:00.000Z",
+      },
+    });
+    const current = row("zzz", 10);
+    expect([deprecated, current].sort(compareSearchResults)).toEqual([
+      current,
+      deprecated,
+    ]);
+  });
+
+  it("keeps lexical relevance as the primary key", () => {
+    const deprecated = row("aaa", 20, { deprecated: true });
+    const current = row("zzz", 10);
+    expect([current, deprecated].sort(compareSearchResults)).toEqual([
+      deprecated,
+      current,
+    ]);
   });
 });

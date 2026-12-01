@@ -13,6 +13,12 @@ import {
   resolveUserInvocable,
   formatInvocability,
   matchesInvocabilityFilters,
+  resolveDeprecation,
+  readDeprecation,
+  formatDeprecation,
+  isValidSupersededBy,
+  SUPERSEDED_BY_MAX,
+  SUPERSEDED_BY_DISPLAY_MAX,
 } from "./frontmatter";
 
 describe("tag normalization", () => {
@@ -896,5 +902,121 @@ describe("invocability frontmatter (#417)", () => {
         userInvocable: true,
       }),
     ).toBe(true);
+  });
+});
+
+// ─── Deprecation signal (#907) ──────────────────────────────────────────────
+
+describe("deprecation signal (#907)", () => {
+  const ESC = String.fromCharCode(27);
+  const RLO = String.fromCharCode(0x202e);
+  const md = (meta: string) =>
+    parseFrontmatter(
+      `---\nname: old\ndescription: d\nmetadata:\n${meta}\n---\n`,
+    );
+
+  it("reads metadata.deprecated and metadata.superseded-by from a metadata block", () => {
+    expect(
+      resolveDeprecation(
+        md(
+          '  deprecated: true\n  superseded-by: "github:acme/skills:skills/new-one"',
+        ),
+      ),
+    ).toEqual({
+      deprecated: true,
+      supersededBy: "github:acme/skills:skills/new-one",
+    });
+  });
+
+  it("accepts any case of a literal true and nothing else", () => {
+    expect(resolveDeprecation({ "metadata.deprecated": "TRUE" })).toEqual({
+      deprecated: true,
+    });
+    for (const value of ["false", "yes", "1", "no", "", "true # later"]) {
+      expect(resolveDeprecation({ "metadata.deprecated": value })).toEqual({});
+    }
+  });
+
+  it("returns no keys for a skill without the fields", () => {
+    const fields = resolveDeprecation(parseFrontmatter("---\nname: x\n---\n"));
+    expect(fields).toEqual({});
+    expect(Object.keys(fields)).toHaveLength(0);
+  });
+
+  it("ignores superseded-by on a skill that is not deprecated", () => {
+    expect(
+      resolveDeprecation({
+        "metadata.superseded-by": "github:acme/skills:new",
+      }),
+    ).toEqual({});
+  });
+
+  it("drops a hostile superseded-by but keeps the skill deprecated", () => {
+    const hostile = [
+      `github:acme/skills:new${ESC}[31m`,
+      `github:acme/skills:${RLO}new`,
+      "use the new-one skill instead",
+      "https://github.com/acme/skills",
+      "github:acme/skills:../../etc",
+      "github:acme/skills#main/../x:new",
+      "github:acme/skills:a//b",
+      "github:acme/skills:new <script>",
+      "github:" + "a".repeat(100 * 1024),
+    ];
+    for (const value of hostile) {
+      expect(
+        resolveDeprecation({
+          "metadata.deprecated": "true",
+          "metadata.superseded-by": value,
+        }),
+      ).toEqual({ deprecated: true });
+    }
+  });
+
+  it("isValidSupersededBy accepts the installUrl forms the index writes", () => {
+    for (const value of [
+      "github:acme/skills",
+      "github:acme/skills:skills/new-one",
+      "github:acme/my.skills#v1.2.0:skills/new_one",
+      "github:acme-org/skills#feature/x",
+    ]) {
+      expect(isValidSupersededBy(value)).toBe(true);
+    }
+  });
+
+  it("isValidSupersededBy rejects non-strings and values over the cap", () => {
+    expect(isValidSupersededBy(undefined)).toBe(false);
+    expect(isValidSupersededBy(42)).toBe(false);
+    expect(isValidSupersededBy("")).toBe(false);
+    const long = "github:acme/skills:" + "a/".repeat(SUPERSEDED_BY_MAX);
+    expect(isValidSupersededBy(long)).toBe(false);
+  });
+
+  it("readDeprecation re-checks an already-built record", () => {
+    expect(readDeprecation({})).toEqual({});
+    expect(readDeprecation({ deprecated: "true" })).toEqual({});
+    expect(
+      readDeprecation({ deprecated: true, supersededBy: `x${ESC}` }),
+    ).toEqual({ deprecated: true });
+    expect(
+      readDeprecation({ deprecated: true, supersededBy: "github:a/b:c" }),
+    ).toEqual({ deprecated: true, supersededBy: "github:a/b:c" });
+  });
+
+  it("formatDeprecation labels and clips the replacement", () => {
+    expect(formatDeprecation({})).toBe("");
+    expect(formatDeprecation({ deprecated: true })).toBe("deprecated");
+    expect(
+      formatDeprecation({ deprecated: true, supersededBy: "github:a/b:c" }),
+    ).toBe("deprecated → github:a/b:c");
+    const label = formatDeprecation({
+      deprecated: true,
+      supersededBy: `github:a/b:${"x".repeat(400)}${ESC}`,
+    });
+    expect(label.length).toBeLessThanOrEqual(
+      "deprecated → ".length + SUPERSEDED_BY_DISPLAY_MAX,
+    );
+    expect(label).not.toContain(ESC);
+    expect(label.endsWith("...")).toBe(true);
   });
 });

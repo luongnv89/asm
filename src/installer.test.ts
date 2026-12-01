@@ -3865,3 +3865,34 @@ describe.skipIf(process.platform === "win32")(
     });
   },
 );
+
+describe("discoverSkills deprecation (#907)", () => {
+  let dir: string;
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), "asm-discover-907-"));
+  });
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  test("carries the deprecation signal for the index, and nothing for other skills", async () => {
+    await mkdir(join(dir, "skills", "old"), { recursive: true });
+    await mkdir(join(dir, "skills", "plain"), { recursive: true });
+    await writeFile(
+      join(dir, "skills", "old", "SKILL.md"),
+      "---\nname: old\ndescription: d\nmetadata:\n  deprecated: true\n  superseded-by: github:acme/skills:skills/plain\n---\n\n# old\n",
+    );
+    await writeFile(
+      join(dir, "skills", "plain", "SKILL.md"),
+      "---\nname: plain\ndescription: d\n---\n\n# plain\n",
+    );
+    const found = await discoverSkills(dir);
+    const byName = Object.fromEntries(found.map((s) => [s.name, s]));
+    expect(byName.old).toMatchObject({
+      deprecated: true,
+      supersededBy: "github:acme/skills:skills/plain",
+    });
+    expect(byName.plain).not.toHaveProperty("deprecated");
+    expect(byName.plain).not.toHaveProperty("supersededBy");
+  });
+});

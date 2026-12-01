@@ -16,6 +16,7 @@ import {
   resolveSkillDependencies,
   resolveCreator,
   resolveCompatibility,
+  resolveDeprecation,
   resolveModelInvocable,
   resolveUserInvocable,
   resolveTags,
@@ -406,6 +407,8 @@ export function skillFieldsFromSkillMd(
   | "modelInvocable"
   | "userInvocable"
   | "effort"
+  | "deprecated"
+  | "supersededBy"
 > {
   const fm = parseFrontmatter(content);
   return {
@@ -421,6 +424,7 @@ export function skillFieldsFromSkillMd(
     modelInvocable: resolveModelInvocable(fm),
     userInvocable: resolveUserInvocable(fm),
     effort: fm.effort || fm["metadata.effort"] || undefined,
+    ...resolveDeprecation(fm),
   };
 }
 
@@ -663,6 +667,7 @@ export async function scanPluginMarketplaces(
         modelInvocable: resolveModelInvocable(fm),
         userInvocable: resolveUserInvocable(fm),
         effort: fm.effort || fm["metadata.effort"] || undefined,
+        ...resolveDeprecation(fm),
         dirName: entry,
         path: resolvedPath,
         originalPath: skillDir,

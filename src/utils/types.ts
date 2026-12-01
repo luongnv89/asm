@@ -21,6 +21,13 @@ export interface SkillInfo {
   modelInvocable?: boolean;
   /** Agent Skills user/slash invocation. Default true when omitted. */
   userInvocable?: boolean;
+  /**
+   * Set by the author with `metadata.deprecated: true` (#907); absent
+   * otherwise. Read through `resolveDeprecation` / `readDeprecation`.
+   */
+  deprecated?: boolean;
+  /** Replacement installUrl from `metadata.superseded-by`, token-checked. */
+  supersededBy?: string;
   dirName: string;
   path: string;
   originalPath: string;
@@ -358,7 +365,7 @@ export interface TokenBudgetReport {
 
 /** Why a skill was flagged as a demotion candidate. */
 export type ResidencyReasonId =
-  "expensive-description" | "redundant-activation";
+  "deprecated" | "expensive-description" | "redundant-activation";
 
 export interface ResidencyReason {
   id: ResidencyReasonId;
@@ -430,6 +437,9 @@ export interface ResidencyCandidate {
   instances: ResidencyInstance[];
   reasons: ResidencyReason[];
   action: ResidencyAction;
+  /** The skill declares `metadata.deprecated: true` (#907); listed first. */
+  deprecated?: boolean;
+  supersededBy?: string;
 }
 
 export interface ResidencyReport {
@@ -653,6 +663,13 @@ export interface DiscoveredSkill {
   modelInvocable?: boolean;
   userInvocable?: boolean;
   /**
+   * Set by the author with `metadata.deprecated: true` (#907); absent
+   * otherwise. Read through `resolveDeprecation` / `readDeprecation`.
+   */
+  deprecated?: boolean;
+  /** Replacement installUrl from `metadata.superseded-by`, token-checked. */
+  supersededBy?: string;
+  /**
    * Estimated token count for the SKILL.md content. Populated by
    * `discoverSkills` so downstream consumers (ingester) don't have to
    * re-read the file.
@@ -694,6 +711,13 @@ export interface IndexedSkill {
   installUrl: string;
   relPath: string;
   verified?: boolean;
+  /**
+   * Set by the author with `metadata.deprecated: true` (#907); absent
+   * otherwise. Read through `resolveDeprecation` / `readDeprecation`.
+   */
+  deprecated?: boolean;
+  /** Replacement installUrl from `metadata.superseded-by`, token-checked. */
+  supersededBy?: string;
   /**
    * Pin to the top of the catalog list across every sort mode. Reserved for
    * first-party ASM skills that should always surface first (e.g. the

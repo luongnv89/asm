@@ -255,12 +255,17 @@ export function getMissingMetadataFields(skill: IndexedSkill): string[] {
 
 /**
  * Order index search results. Lexical relevance is the primary key; ties are
- * broken by eval score (higher first, unscored last), then token count
+ * broken by deprecation (a skill with `metadata.deprecated: true` after an
+ * equally relevant one without, #907), then eval score (higher first,
+ * unscored last), then token count
  * (smaller first, unknown last), then skill name, then repo, so the order
  * never depends on index file order (issue #905).
  */
 export function compareSearchResults(a: SearchResult, b: SearchResult): number {
   if (b.score !== a.score) return b.score - a.score;
+  const deprecatedA = a.skill.deprecated === true ? 1 : 0;
+  const deprecatedB = b.skill.deprecated === true ? 1 : 0;
+  if (deprecatedA !== deprecatedB) return deprecatedA - deprecatedB;
   const evalA = a.skill.evalSummary?.overallScore ?? -1;
   const evalB = b.skill.evalSummary?.overallScore ?? -1;
   if (evalB !== evalA) return evalB - evalA;

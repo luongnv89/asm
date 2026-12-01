@@ -19,6 +19,7 @@ import {
   mergeRepoBundles,
 } from "./repo-bundles";
 import { estimateTokenCount } from "./utils/token-count";
+import { readDeprecation } from "./utils/frontmatter";
 import { errorMessage } from "./utils/errors";
 import {
   evaluateSkillContent,
@@ -278,6 +279,8 @@ export async function ingestRepo(
           installUrl: buildSkillInstallUrl(source, skill.relPath),
           relPath: skill.relPath,
           verified: verification.verified,
+          // Absent unless the author deprecated the skill (#907).
+          ...readDeprecation(skill),
           tokenCount,
           evalSummary,
           evalSummaries,

@@ -503,3 +503,67 @@ describe("formatResidencyReport", () => {
     expect(output).toContain("No demotion candidates");
   });
 });
+
+// ─── Deprecated skills (#907) ───────────────────────────────────────────────
+
+describe("computeResidencyAudit — deprecated skills (#907)", () => {
+  it("lists a cheap, singly installed deprecated skill, ahead of costlier candidates", () => {
+    const report = computeResidencyAudit(
+      withBaseline(
+        makeSkill({ dirName: "heavy", description: longDescription(400) }),
+        makeSkill({
+          dirName: "retired",
+          description: "a short one",
+          deprecated: true,
+          supersededBy: "github:acme/skills:skills/heir",
+        }),
+      ),
+      { librarySkillsDir: LIBRARY },
+    );
+    expect(report.candidates.map((c) => c.dirName)).toEqual([
+      "retired",
+      "heavy",
+    ]);
+    const retired = report.candidates[0];
+    expect(retired).toMatchObject({
+      deprecated: true,
+      supersededBy: "github:acme/skills:skills/heir",
+    });
+    expect(retired.reasons[0].id).toBe("deprecated");
+    expect(retired.reasons[0].detail).toContain(
+      "deprecated → github:acme/skills:skills/heir",
+    );
+    expect(report.candidates[1]).not.toHaveProperty("deprecated");
+  });
+
+  it("says deprecated skills come first only when there is one", () => {
+    const withDeprecated = formatResidencyReport(
+      computeResidencyAudit([makeSkill({ dirName: "old", deprecated: true })]),
+    );
+    expect(withDeprecated).toContain(
+      "Deprecated skills first, then highest resident cost.",
+    );
+    expect(withDeprecated).toContain("deprecated (set by the skill's author)");
+    const without = formatResidencyReport(
+      computeResidencyAudit(
+        withBaseline(
+          makeSkill({ dirName: "heavy", description: longDescription(400) }),
+        ),
+      ),
+    );
+    expect(without).toContain("Highest resident cost first.");
+    expect(without).not.toContain("Deprecated skills first");
+  });
+
+  it("drops a replacement that fails the token rule", () => {
+    const report = computeResidencyAudit([
+      makeSkill({
+        dirName: "old",
+        deprecated: true,
+        supersededBy: "github:a/b:c" + String.fromCharCode(27),
+      }),
+    ]);
+    expect(report.candidates[0].deprecated).toBe(true);
+    expect(report.candidates[0]).not.toHaveProperty("supersededBy");
+  });
+});

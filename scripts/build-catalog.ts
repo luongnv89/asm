@@ -31,7 +31,7 @@ import {
   repoBundlesForIndex,
   type RepoBundleManifest,
 } from "../src/repo-bundles";
-import { normalizeTags } from "../src/utils/frontmatter";
+import { normalizeTags, readDeprecation } from "../src/utils/frontmatter";
 import {
   catalogRepoKey,
   collectRepoStars,
@@ -284,6 +284,8 @@ interface IndexedSkill {
   featured?: boolean;
   tokenCount?: number;
   evalSummary?: SkillEvalSummary;
+  deprecated?: boolean;
+  supersededBy?: string;
 }
 
 interface RepoIndex {
@@ -327,6 +329,13 @@ interface CatalogSkill {
    * Slim eval summary captured at index time. Surfaced in the modal.
    */
   evalSummary?: SkillEvalSummary;
+  /**
+   * `metadata.deprecated: true` (#907), re-checked with `readDeprecation`
+   * because the index is untrusted input. Omitted when not deprecated.
+   */
+  deprecated?: true;
+  /** Token-checked replacement installUrl; omitted when absent or invalid. */
+  supersededBy?: string;
 }
 
 interface CatalogRepo {
@@ -453,6 +462,7 @@ for (const file of files) {
       tokenCount:
         typeof skill.tokenCount === "number" ? skill.tokenCount : undefined,
       evalSummary: skill.evalSummary,
+      ...readDeprecation(skill),
     });
   }
 }
@@ -682,6 +692,9 @@ interface SkillsMinRow {
   evalSummary?: { overallScore: number; grade: "A" | "B" | "C" | "D" | "F" };
   /** GitHub star count for the source repo (omitted when unknown). */
   stars?: number;
+  /** Deprecated by its author (#907); omitted otherwise. */
+  deprecated?: true;
+  supersededBy?: string;
 }
 
 interface SkillsMin {
@@ -727,6 +740,10 @@ const slimSkills: SkillsMinRow[] = skills.map((s) => {
   }
   const repoStars = starsByRepo.get(repoKey);
   if (typeof repoStars === "number" && repoStars > 0) row.stars = repoStars;
+  if (s.deprecated === true) {
+    row.deprecated = true;
+    if (s.supersededBy) row.supersededBy = s.supersededBy;
+  }
   return row;
 });
 
@@ -806,6 +823,9 @@ interface SkillDetail {
   evalSummary?: SkillEvalSummary;
   /** GitHub star count for the source repo (omitted when unknown). */
   stars?: number;
+  /** Deprecated by its author (#907); omitted otherwise. */
+  deprecated?: true;
+  supersededBy?: string;
 }
 
 let detailFilesWritten = 0;
@@ -833,6 +853,10 @@ for (const s of skills) {
   if (s.evalSummary) detail.evalSummary = s.evalSummary;
   const repoStars = starsByRepo.get(s.owner + "/" + s.repo);
   if (typeof repoStars === "number" && repoStars > 0) detail.stars = repoStars;
+  if (s.deprecated === true) {
+    detail.deprecated = true;
+    if (s.supersededBy) detail.supersededBy = s.supersededBy;
+  }
   writeFileSync(
     join(skillsDetailDir, `${slug}.json`),
     JSON.stringify(detail),

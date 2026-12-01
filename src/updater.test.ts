@@ -182,6 +182,73 @@ describe("extractOwnerRepo", () => {
 
 // ─── formatOutdatedTable ────────────────────────────────────────────────────
 
+describe("formatOutdatedTable / formatOutdatedJSON deprecation (#907)", () => {
+  const ESC = String.fromCharCode(27);
+  const summary = (): OutdatedSummary => ({
+    entries: [
+      {
+        name: "old-skill",
+        installedCommit: "1234567",
+        latestCommit: "1234567",
+        source: "github:acme/skills",
+        sourceType: "github",
+        status: "up-to-date",
+        installedVersion: "1.0.0",
+        latestVersion: "1.0.0",
+        deprecated: true,
+        supersededBy: "github:acme/skills:skills/new-skill",
+      },
+      {
+        name: "hostile",
+        installedCommit: "1234567",
+        latestCommit: "1234567",
+        source: "github:acme/skills",
+        sourceType: "github",
+        status: "up-to-date",
+        deprecated: true,
+        supersededBy: `github:a/b:c${ESC}[2J`,
+      },
+      {
+        name: "plain",
+        installedCommit: "1234567",
+        latestCommit: "1234567",
+        source: "github:acme/skills",
+        sourceType: "github",
+        status: "up-to-date",
+      },
+    ],
+    outdatedCount: 0,
+    upToDateCount: 3,
+    untrackedCount: 0,
+    errorCount: 0,
+  });
+
+  test("the table shows deprecated → replacement and counts deprecated skills", () => {
+    const output = formatOutdatedTable(summary(), false);
+    expect(output).toContain(
+      "(deprecated → github:acme/skills:skills/new-skill)",
+    );
+    const hostileLine = output.split("\n").find((l) => l.startsWith("hostile"));
+    expect(hostileLine).toContain("(deprecated)");
+    expect(output).not.toContain(ESC);
+    const plainLine = output.split("\n").find((l) => l.startsWith("plain"));
+    expect(plainLine).not.toContain("deprecated");
+    expect(output).toContain("3 up to date, 2 deprecated");
+  });
+
+  test("JSON carries the fields only on deprecated skills, dropping invalid replacements", () => {
+    const data = JSON.parse(formatOutdatedJSON(summary()));
+    expect(data.skills[0]).toMatchObject({
+      deprecated: true,
+      supersededBy: "github:acme/skills:skills/new-skill",
+    });
+    expect(data.skills[1].deprecated).toBe(true);
+    expect(data.skills[1]).not.toHaveProperty("supersededBy");
+    expect(data.skills[2]).not.toHaveProperty("deprecated");
+    expect(data.skills[2]).not.toHaveProperty("supersededBy");
+  });
+});
+
 describe("formatOutdatedTable", () => {
   test("shows 'No skills installed' when empty", () => {
     const summary: OutdatedSummary = {

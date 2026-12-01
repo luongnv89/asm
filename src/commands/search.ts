@@ -6,6 +6,7 @@ import { scanAllSkills, searchSkills, sortSkills } from "../scanner";
 import {
   matchesInvocabilityFilters,
   formatInvocability,
+  readDeprecation,
 } from "../utils/frontmatter";
 import {
   formatSkillTable,
@@ -54,13 +55,19 @@ function qualityFields(skill: IndexedSkill) {
     grade: skill.evalSummary?.grade ?? null,
     tokenCount: skill.tokenCount ?? null,
     verified: skill.verified === true,
+    // Present only on a deprecated skill (#907), so other rows are unchanged.
+    ...readDeprecation(skill),
   };
 }
 
 /** `qualityFields` with the machine envelope's snake_case key names. */
 function machineQualityFields(skill: IndexedSkill) {
-  const { tokenCount, ...rest } = qualityFields(skill);
-  return { ...rest, token_count: tokenCount };
+  const { tokenCount, supersededBy, ...rest } = qualityFields(skill);
+  return {
+    ...rest,
+    token_count: tokenCount,
+    ...(supersededBy ? { superseded_by: supersededBy } : {}),
+  };
 }
 
 function printSearchHelp() {
@@ -295,6 +302,7 @@ export async function cmdSearch(args: ParsedArgs) {
         version: r.skill.version,
         description: r.skill.description,
         verified: r.skill.verified,
+        ...readDeprecation(r.skill),
         repoLabel: `${r.repo.owner}/${r.repo.repo}`,
         installUrl: r.skill.installUrl,
         invocability: formatInvocability(
@@ -390,6 +398,9 @@ async function runFuzzySearch(
     .sort(
       (a, b) =>
         b.score - a.score ||
+        // An equally relevant deprecated skill sorts after (#907).
+        Number(a.skill.deprecated === true) -
+          Number(b.skill.deprecated === true) ||
         a.skill.name.localeCompare(b.skill.name) ||
         a.skill.path.localeCompare(b.skill.path),
     );

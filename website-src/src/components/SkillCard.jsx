@@ -6,6 +6,8 @@ import AddToCartButton from "./AddToCartButton.jsx";
 import { categoryLabel, categoryPageUrl } from "../lib/category-seo.js";
 import {
   BASIC_CHECKS_TITLE,
+  DEPRECATED_TITLE,
+  supersededByText,
   formatStars,
   formatTokens,
   highlightMatches,
@@ -45,6 +47,8 @@ function SkillCard({
     (Array.isArray(skill.allowedTools) && skill.allowedTools.length > 0);
   const isOfficial = skill.owner === "anthropics";
   const isVerified = skill.verified === true;
+  const isDeprecated = skill.deprecated === true;
+  const replacement = supersededByText(skill);
   const isFeatured = skill.featured === true;
   const score = skill.evalSummary || null;
   // When the same name appears at multiple install paths inside one repo
@@ -131,6 +135,18 @@ function SkillCard({
           dangerouslySetInnerHTML={{ __html: descHtml }}
         />
         <div className="mt-auto flex flex-wrap items-center gap-1 pt-1.5">
+          {isDeprecated && (
+            <Badge
+              tone="warn"
+              title={
+                replacement
+                  ? `${DEPRECATED_TITLE} Replaced by ${replacement}`
+                  : DEPRECATED_TITLE
+              }
+            >
+              deprecated
+            </Badge>
+          )}
           {isVerified && (
             <Badge tone="verified" title={BASIC_CHECKS_TITLE}>
               ✓ basic checks

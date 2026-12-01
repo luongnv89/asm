@@ -18,7 +18,23 @@ import { error } from "./shared";
 import { stripControlBytesDeep } from "../utils/control-chars";
 import { errorMessage } from "../utils/errors";
 import type { ParsedArgs } from "../cli";
+import { readDeprecation } from "../utils/frontmatter";
 import type { UpdateSummary } from "../updater";
+
+/**
+ * `deprecated` / `superseded_by` for a machine row, present only on a
+ * deprecated skill (#907) so other rows keep their exact shape.
+ */
+function deprecationMachineFields(entry: {
+  deprecated?: unknown;
+  supersededBy?: unknown;
+}) {
+  const { deprecated, supersededBy } = readDeprecation(entry);
+  if (!deprecated) return {};
+  return supersededBy
+    ? { deprecated, superseded_by: supersededBy }
+    : { deprecated };
+}
 
 function printOutdatedHelp() {
   console.log(`${ansi.bold("Usage:")} asm outdated [options]
@@ -29,6 +45,9 @@ GitHub-sourced skills also show their metadata.version (installed → latest)
 and count as outdated only when a newer commit changes the skill's own folder.
 A skill whose folder has no SKILL.md at the latest commit is listed as
 removed-upstream: "asm update" keeps the installed copy of it.
+A skill whose latest SKILL.md sets metadata.deprecated: true is marked
+"deprecated", with "→ <installUrl>" when metadata.superseded-by names a
+replacement; its status and "asm update" are unchanged.
 
 ${ansi.bold("Options:")}
   --json               Output as JSON
@@ -64,6 +83,7 @@ export async function cmdOutdated(args: ParsedArgs) {
         latest_commit: e.latestCommit,
         source: e.sourceType,
         status: e.status,
+        ...deprecationMachineFields(e),
       }));
       console.log(formatMachineOutput("outdated", data, startTime));
       return;

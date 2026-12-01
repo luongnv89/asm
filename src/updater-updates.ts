@@ -48,6 +48,7 @@ import { isAbsolute, join, relative, sep } from "path";
 import { mkdir, rm, rename, access, lstat, readdir } from "fs/promises";
 import { debug } from "./logger";
 import { ansi } from "./formatter";
+import { formatDeprecation, readDeprecation } from "./utils/frontmatter";
 import {
   stringifyForOutput,
   stripControlBytesDeep,
@@ -926,6 +927,11 @@ export function formatOutdatedTable(
   const folderUnchanged = summary.entries.map(
     (e) => e.installedCommit !== e.latestCommit,
   );
+  // `deprecated` or `deprecated → <replacement>`, stripped and clipped (#907).
+  const deprecationCells = summary.entries.map((e) =>
+    formatDeprecation(readDeprecation(e)),
+  );
+  const deprecatedCount = deprecationCells.filter(Boolean).length;
   summary = stripControlBytesDeep(summary, stripControlBytesLine);
 
   const id = (s: string) => s;
@@ -978,6 +984,10 @@ export function formatOutdatedTable(
         break;
     }
 
+    if (deprecationCells[index]) {
+      sourceCol += ` ${yellow(`(${deprecationCells[index]})`)}`;
+    }
+
     lines.push(
       `${nameCol}${installedCol}${latestCol}${versionCol}${sourceCol}`,
     );
@@ -995,6 +1005,7 @@ export function formatOutdatedTable(
   if (summary.untrackedCount > 0)
     parts.push(yellow(`${summary.untrackedCount} untracked`));
   if (summary.errorCount > 0) parts.push(dim(`${summary.errorCount} error`));
+  if (deprecatedCount > 0) parts.push(yellow(`${deprecatedCount} deprecated`));
   lines.push(parts.join(", "));
 
   // Say when the folder check was incomplete, without needing --verbose.
@@ -1027,6 +1038,8 @@ export function formatOutdatedJSON(summary: OutdatedSummary): string {
           : {}),
         ...(e.error ? { error: e.error } : {}),
         ...(e.inspectionError ? { inspectionError: e.inspectionError } : {}),
+        // Only on a deprecated skill (#907), so other rows are unchanged.
+        ...readDeprecation(e),
       })),
       summary: {
         outdated: summary.outdatedCount,

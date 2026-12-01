@@ -1,7 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { Star } from "lucide-react";
-import { BASIC_CHECKS_TITLE, formatStars, formatTokens } from "../lib/utils.js";
+import {
+  BASIC_CHECKS_TITLE,
+  DEPRECATED_TITLE,
+  formatStars,
+  formatTokens,
+  supersededByText,
+} from "../lib/utils.js";
 import CopyButton from "./CopyButton.jsx";
 import EvalScoreBreakdown from "./EvalScoreBreakdown.jsx";
 import { Badge } from "./ui/badge.jsx";
@@ -132,6 +138,11 @@ export default function SkillDetail({ slim }) {
         <h1 className="shop-product-title">{skill.name}</h1>
         <p className="shop-lede">{skill.description}</p>
         <div className="flex flex-wrap items-center gap-1">
+          {skill.deprecated === true && (
+            <Badge tone="warn" title={DEPRECATED_TITLE}>
+              deprecated
+            </Badge>
+          )}
           {skill.verified ? (
             <Badge tone="verified" title={BASIC_CHECKS_TITLE}>
               ✓ basic checks
@@ -157,6 +168,11 @@ export default function SkillDetail({ slim }) {
         <dl className="shop-specs">
           {skill.version && skill.version !== "0.0.0" && (
             <Row label="Version">{skill.version}</Row>
+          )}
+          {skill.deprecated === true && supersededByText(skill) && (
+            <Row label="Replaced by" title="metadata.superseded-by">
+              <code className="break-all">{supersededByText(skill)}</code>
+            </Row>
           )}
           <Row label="License">{skill.license || "not declared"}</Row>
           {skill.creator && <Row label="Creator">{skill.creator}</Row>}

@@ -2321,3 +2321,23 @@ describe("SKILL.md that resolves outside the skill folder (#795)", () => {
     }
   });
 });
+
+describe("skillFieldsFromSkillMd deprecation (#907)", () => {
+  it("carries metadata.deprecated and a valid superseded-by", () => {
+    const fields = skillFieldsFromSkillMd(
+      "---\nname: old\ndescription: d\nmetadata:\n  deprecated: true\n  superseded-by: github:acme/skills:skills/new\n---\n",
+      "old",
+    );
+    expect(fields.deprecated).toBe(true);
+    expect(fields.supersededBy).toBe("github:acme/skills:skills/new");
+  });
+
+  it("adds no keys to a skill without the fields", () => {
+    const fields = skillFieldsFromSkillMd(
+      "---\nname: plain\ndescription: d\n---\n",
+      "plain",
+    );
+    expect(fields).not.toHaveProperty("deprecated");
+    expect(fields).not.toHaveProperty("supersededBy");
+  });
+});
