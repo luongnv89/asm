@@ -472,7 +472,7 @@ describe("formatRepoStatsReport", () => {
     expect(output).toContain("Repo: anthropics/skills");
     expect(output).toContain("Skills:");
     expect(output).toContain("5");
-    expect(output).toContain("Verified:");
+    expect(output).toContain("Basic checks:");
     expect(output).toContain("3");
     expect(output).toContain("Avg Eval:");
     expect(output).toContain("85");

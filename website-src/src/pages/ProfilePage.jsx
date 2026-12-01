@@ -107,7 +107,7 @@ export default function ProfilePage() {
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
         <StatCard label="Total Skills" value={author.totalSkills} />
         <StatCard label="Repos" value={author.repos.length} />
-        <StatCard label="Verified" value={author.verifiedCount} />
+        <StatCard label="Basic checks" value={author.verifiedCount} />
         <StatCard
           label="Avg Tokens"
           value={

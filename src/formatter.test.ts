@@ -1129,7 +1129,8 @@ describe("formatAvailableSearchResults", () => {
       [makeAvailableResult({ verified: true })],
       "scientific",
     );
-    expect(output).toContain("[verified]");
+    expect(output).toContain("[basic checks]");
+    expect(output).not.toContain("[verified]");
   });
 
   test("does not show verified tag when not verified", () => {
@@ -1137,7 +1138,7 @@ describe("formatAvailableSearchResults", () => {
       [makeAvailableResult({ verified: false })],
       "scientific",
     );
-    expect(output).not.toContain("[verified]");
+    expect(output).not.toContain("[basic checks]");
   });
 
   test("shows description text", () => {

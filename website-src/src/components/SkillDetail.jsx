@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { Star } from "lucide-react";
-import { formatStars, formatTokens } from "../lib/utils.js";
+import { BASIC_CHECKS_TITLE, formatStars, formatTokens } from "../lib/utils.js";
 import CopyButton from "./CopyButton.jsx";
 import EvalScoreBreakdown from "./EvalScoreBreakdown.jsx";
 import { Badge } from "./ui/badge.jsx";
@@ -133,9 +133,13 @@ export default function SkillDetail({ slim }) {
         <p className="shop-lede">{skill.description}</p>
         <div className="flex flex-wrap items-center gap-1">
           {skill.verified ? (
-            <Badge tone="verified">✓ verified</Badge>
+            <Badge tone="verified" title={BASIC_CHECKS_TITLE}>
+              ✓ basic checks
+            </Badge>
           ) : (
-            <Badge tone="default">unverified</Badge>
+            <Badge tone="default" title={BASIC_CHECKS_TITLE}>
+              basic checks failed
+            </Badge>
           )}
           {skill.owner === "anthropics" && (
             <Badge tone="official">official</Badge>

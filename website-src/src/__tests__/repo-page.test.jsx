@@ -153,7 +153,7 @@ describe("RepoPage — repo detail page (issue #623)", () => {
     });
     expect(screen.getByText("Alice's toolbox")).toBeTruthy();
     expect(screen.getByText(/2 skills/)).toBeTruthy();
-    expect(screen.getByText(/1 verified/)).toBeTruthy();
+    expect(screen.getByText(/1 pass basic checks/)).toBeTruthy();
     // 1234 -> "1.2k" via formatStars
     expect(screen.getByText(/1\.2k/)).toBeTruthy();
     const github = screen.getByRole("link", { name: /GitHub/ });

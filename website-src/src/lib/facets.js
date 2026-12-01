@@ -10,6 +10,7 @@ export const FACET_DEFS = [
     key: "source",
     label: "Source",
     order: ["official", "verified", "community"],
+    display: { verified: "basic checks" },
   },
   { key: "grade", label: "Grade", order: ["A", "B", "C", "D", "F"] },
   {

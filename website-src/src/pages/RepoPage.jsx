@@ -125,7 +125,7 @@ export default function RepoPage() {
         </span>
         {verifiedCount > 0 && (
           <span className="text-[var(--fg-dim)]">
-            · {verifiedCount} verified
+            · {verifiedCount} pass basic checks
           </span>
         )}
         {formatStars(stars) && (

@@ -187,8 +187,8 @@ export function formatAvailableSearchResults(
     lines.push(
       `  ${ansi.dim("To install:")} ${ansi.green(`asm install ${result.installUrl}`)}`,
     );
-    // Skill name + version + verified badge + repo
-    const verifiedTag = result.verified ? ansi.blue(" [verified]") : "";
+    // Skill name + version + basic-checks badge + repo
+    const verifiedTag = result.verified ? ansi.blue(" [basic checks]") : "";
     const invokeTag = result.invocability
       ? ansi.dim(` [${result.invocability}]`)
       : "";

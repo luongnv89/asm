@@ -107,7 +107,7 @@ export default function StatsPage() {
           <StatCard label="Repos" value={idx.totalRepos} />
           <StatCard label="Skills" value={idx.totalSkills} />
           <StatCard label="Authors" value={idx.totalAuthors} />
-          <StatCard label="Verified" value={idx.verifiedCount} />
+          <StatCard label="Basic checks" value={idx.verifiedCount} />
         </div>
       )}
 

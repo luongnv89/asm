@@ -183,3 +183,19 @@ describe("SkillCard — GitHub star stat in the tile (repo trust signal)", () =>
     expect(badge.textContent).toContain("42");
   });
 });
+
+describe("SkillCard — basic checks badge (issue #910)", () => {
+  afterEach(() => cleanup());
+
+  it("labels a passing skill 'basic checks' and explains what is checked", () => {
+    renderCard(baseSkill);
+    const badge = screen.getByText("✓ basic checks");
+    expect(badge.getAttribute("title")).toMatch(/20 characters of body text/);
+    expect(screen.queryByText(/verified/i)).toBeNull();
+  });
+
+  it("shows no badge when the skill did not pass", () => {
+    renderCard({ ...baseSkill, verified: false });
+    expect(screen.queryByText(/basic checks/)).toBeNull();
+  });
+});

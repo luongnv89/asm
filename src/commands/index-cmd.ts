@@ -202,7 +202,7 @@ export async function cmdIndex(args: ParsedArgs) {
         console.error(ansi.bold(`Found ${results.length} skills:\n`));
         for (const result of results) {
           const verifiedTag = result.skill.verified
-            ? ansi.blue(" [verified]")
+            ? ansi.blue(" [basic checks]")
             : "";
           console.error(
             `${ansi.cyan(stripControlBytesLine(result.skill.name))} ${ansi.dim(`v${stripControlBytesLine(result.skill.version)}`)}${verifiedTag} ${ansi.dim(`[${stripControlBytesLine(`${result.repo.owner}/${result.repo.repo}`)}]`)}`,

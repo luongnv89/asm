@@ -493,9 +493,9 @@ Requires [`gh` CLI](https://cli.github.com) authenticated with `gh auth login`.
 <details>
 <summary><strong>Skill verification and quality eval</strong></summary>
 
-Indexed skills are evaluated automatically. Skills passing all criteria get a **verified** badge in the catalog.
+Indexed skills are checked automatically. Skills passing all criteria get a **basic checks** badge in the catalog and `[basic checks]` in `asm search` / `asm index search`. It means the `SKILL.md` has a name and description, at least 20 characters of body text, and no known malicious pattern; it is not a quality review or curation (see the score below). The index and `--json` field keeps the name `verified`.
 
-**Verification criteria (all required):**
+**Basic checks (all required):**
 
 1. Valid frontmatter with `name` and `description`
 2. Body content with at least 20 characters of instruction text

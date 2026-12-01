@@ -192,7 +192,7 @@ export function formatRepoStatsReport(report: RepoStatsReport): string {
     `  ${ansi.bold("Skills: ")}${ansi.cyan(String(report.skillCount))}`,
   );
   lines.push(
-    `  ${ansi.bold("Verified: ")}${ansi.cyan(String(report.verifiedCount))}`,
+    `  ${ansi.bold("Basic checks: ")}${ansi.cyan(String(report.verifiedCount))}`,
   );
   lines.push(
     `  ${ansi.bold("Tokens: ")}${ansi.cyan(formatTokenCount(report.totalTokens))}`,
@@ -242,7 +242,7 @@ export function formatAuthorStatsReport(report: AuthorStatsReport): string {
     `  ${ansi.bold("Repos: ")}${ansi.cyan(String(report.repos.length))}`,
   );
   lines.push(
-    `  ${ansi.bold("Verified: ")}${ansi.cyan(String(report.verifiedCount))}`,
+    `  ${ansi.bold("Basic checks: ")}${ansi.cyan(String(report.verifiedCount))}`,
   );
   lines.push(
     `  ${ansi.bold("Tokens: ")}${ansi.cyan(formatTokenCount(report.totalTokens))}`,
@@ -302,7 +302,7 @@ export function formatIndexStatsReport(report: IndexStatsReport): string {
     `  ${ansi.bold("Authors: ")}${ansi.cyan(String(report.totalAuthors))}`,
   );
   lines.push(
-    `  ${ansi.bold("Verified: ")}${ansi.cyan(String(report.verifiedCount))}`,
+    `  ${ansi.bold("Basic checks: ")}${ansi.cyan(String(report.verifiedCount))}`,
   );
   lines.push(
     `  ${ansi.bold("Avg Tokens/Skill: ")}${ansi.cyan(formatTokenCount(report.avgTokensPerSkill))}`,
