@@ -9,6 +9,10 @@
 
 - **Behaviour change:** `asm install … -p all` and `asm bundle install … -p all` now install only to enabled providers whose agent is installed, meaning the folder that holds the provider's global skills dir exists (`~/.claude` for `~/.claude/skills`, checked at the global path even for `-s project`); they create nothing for the others and print `Skipped N provider(s) whose agent is not installed: …`, and exit 1 when no enabled provider is detected. Pass the new `--all-enabled` flag (alone it implies `-p all`) to install to every enabled provider as before. A home that an earlier `-p all` created counts as detected. `asm doctor` gains an **Agents detected** check that lists detected and absent providers and, when any is absent, warns and suggests `asm config edit` to disable them ([#908](https://github.com/luongnv89/asm/issues/908)) — @luongnv89
 
+### Bug Fixes
+
+- Stop the catalog's "basic checks failed" badge, on the skill page and in the install box, from showing a tooltip that says the skill passed: it now reads "Did not pass basic checks: …", which also holds for a skill that was never checked; the passing badge's tooltip is unchanged ([#931](https://github.com/luongnv89/asm/issues/931)) — @luongnv89
+
 ## v2.26.0 — 2026-11-30
 
 v2.25.0 was tagged but never published to npm, so for npm users 2.26.0 is the first update since 2.24.0 and also brings everything in the v2.25.0 section below. The npm 2.24.0 package was packed from a stale `dist/` and lacked [#752](https://github.com/luongnv89/asm/pull/752) (skip npm lifecycle scripts when installing a skill's dependencies), which 2.26.0 includes; [#916](https://github.com/luongnv89/asm/pull/916) now makes `npm pack` and `npm publish` refuse a `dist/` whose version differs from `package.json`.
