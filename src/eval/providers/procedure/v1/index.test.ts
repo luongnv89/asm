@@ -254,6 +254,43 @@ describe("procedureProviderV1", () => {
     });
   });
 
+  describe("hostile input", () => {
+    const PROC = FM + "## Steps\n\n1. a\n2. b\n3. c\n\n";
+    const ws = " \t".repeat(25_000);
+
+    function timed(content: string) {
+      const start = performance.now();
+      const result = lintProcedure(content);
+      return { ...result, ms: performance.now() - start };
+    }
+
+    it("reads a long whitespace-mixed heading line in linear time", () => {
+      const { ms } = timed(PROC + "# x" + ws + "a\n");
+      expect(ms).toBeLessThan(1000);
+    });
+
+    it("reads a long whitespace-mixed separator candidate in linear time", () => {
+      const { findings, ms } = timed(
+        PROC +
+          "## Errors\n\n| Error | Fix |\n|---" +
+          ws +
+          "x\n| a | Use b |\n| c | Use d |\n",
+      );
+      expect(ms).toBeLessThan(1000);
+      // Not a separator row, so the section has no table.
+      expect(byCode(findings, "error-recovery-table")).toBeDefined();
+    });
+
+    it("still strips a heading's closing hashes and reads separator rows", () => {
+      const { raw, findings } = lintProcedure(
+        FM +
+          "## Steps ##\n\n1. a\n2. b\n3. c\n\n## Errors\n\n| Error | Fix |\n| :-- | --: |\n| a | Use b |\n| c | Use d |\n",
+      );
+      expect(raw.procedureHeading?.text).toBe("Steps");
+      expect(byCode(findings, "error-recovery-table")).toBeUndefined();
+    });
+  });
+
   it("refuses a SKILL.md that links outside the skill folder", async () => {
     const root = await mkdtemp(join(tmpdir(), "procedure-provider-link-"));
     try {

@@ -60,7 +60,12 @@ const STEP_HEADING_RE = /^step\s+(\d{1,3})\b/i;
 const RECOVERY_HEADING_RE = /\b(?:error|failure|troubleshoot|recover|pitfall)/i;
 /** A top-level numbered list item (`1.` or `1)`, at most 3 spaces in). */
 const NUMBERED_ITEM_RE = /^ {0,3}(\d{1,3})[.)]\s+\S/;
-const HEADING_RE = /^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
+/**
+ * An ATX heading's opening: up to 3 spaces, 1-6 `#`, then whitespace. Only
+ * the opening is matched; the text is cut with string operations, because a
+ * regex over the whole line backtracks super-linearly on long whitespace runs.
+ */
+const HEADING_OPEN_RE = /^ {0,3}(#{1,6})\s/;
 const FENCE_OPEN_RE = /^ {0,3}(`{3,}|~{3,})\s*([^\s`]*)/;
 const SHELL_LANG_RE =
   /^(?:bash|sh|shell|zsh|fish|ksh|console|terminal|shell-session|shellsession|sh-session|pwsh|powershell|ps1|cmd|bat)$/i;
@@ -121,6 +126,14 @@ interface ProcedurePayload {
   checks: ProcedureCheck[];
 }
 
+/** A heading's text: trimmed, without its closing run of `#`. */
+function headingText(rest: string): string {
+  const text = rest.trim();
+  let end = text.length;
+  while (end > 0 && text[end - 1] === "#") end--;
+  return text.slice(0, end).trimEnd();
+}
+
 /** Split a body into lines, tracking ``` and ~~~ fences and ATX headings. */
 function scanLines(body: string, lineOffset: number): ScannedLine[] {
   const out: ScannedLine[] = [];
@@ -147,14 +160,17 @@ function scanLines(body: string, lineOffset: number): ScannedLine[] {
         return;
       }
     }
-    const heading = HEADING_RE.exec(text);
+    const heading = HEADING_OPEN_RE.exec(text);
     out.push(
       heading
         ? {
             line,
             text,
             fenced: false,
-            heading: { level: heading[1]!.length, text: heading[2]! },
+            heading: {
+              level: heading[1]!.length,
+              text: headingText(text.slice(heading[0].length)),
+            },
           }
         : { line, text, fenced: false },
     );
@@ -275,7 +291,17 @@ function splitRow(text: string): string[] {
   return row.split(/(?<!\\)\|/).map((c) => c.trim());
 }
 
-const SEPARATOR_RE = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
+/**
+ * A table's separator row, such as `|---|:-:|`. Checked cell by cell: a single
+ * regex over the row backtracks super-linearly on long whitespace runs.
+ */
+function isSeparatorRow(text: string): boolean {
+  let row = text.trim();
+  if (!row.includes("|")) return false;
+  if (row.startsWith("|")) row = row.slice(1);
+  if (row.endsWith("|")) row = row.slice(0, -1);
+  return row.split("|").every((c) => /^:?-+:?$/.test(c.trim()));
+}
 
 interface RecoveryTable {
   heading: string;
@@ -289,7 +315,7 @@ function tablesIn(lines: ScannedLine[], section: Section): RecoveryTable[] {
     const header = lines[i]!;
     const sep = lines[i + 1]!;
     if (header.fenced || sep.fenced || !header.text.includes("|")) continue;
-    if (!SEPARATOR_RE.test(sep.text) || !sep.text.includes("|")) continue;
+    if (!isSeparatorRow(sep.text)) continue;
     const cells = splitRow(header.text);
     let fixCol = cells.findIndex((c) => FIX_HEADER_RE.test(c));
     if (fixCol < 0) fixCol = cells.length - 1;
