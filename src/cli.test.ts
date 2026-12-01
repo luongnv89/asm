@@ -41,6 +41,37 @@ describe("parseArgs", () => {
     expect(result.positional).toEqual(["code-review", "cli,testing"]);
   });
 
+  test("parses papercut text flags, with --fix taking a value (#909)", () => {
+    const result = parse(
+      "papercut",
+      "add",
+      "code-review",
+      "--tried",
+      "t",
+      "--expected",
+      "e",
+      "--happened",
+      "h",
+      "--fix",
+      "f",
+    );
+    expect(result.positional).toEqual(["code-review"]);
+    expect(result.flags.tried).toBe("t");
+    expect(result.flags.expected).toBe("e");
+    expect(result.flags.happened).toBe("h");
+    expect(result.flags.papercutFix).toBe("f");
+    expect(result.flags.fix).toBe(false);
+    expect(parse("papercut", "list", "--by-skill").flags.bySkill).toBe(true);
+  });
+
+  test("eval --fix stays a boolean flag (#909)", () => {
+    const result = parse("eval", "./skill", "--fix", "--dry-run");
+    expect(result.flags.fix).toBe(true);
+    expect(result.flags.papercutFix).toBeNull();
+    expect(result.subcommand).toBe("./skill");
+    expect(result.flags.dryRun).toBe(true);
+  });
+
   test("parses inspect with skill name", () => {
     const result = parse("inspect", "blog-draft");
     expect(result.command).toBe("inspect");
@@ -1165,6 +1196,10 @@ describe("isCLIMode: newer commands", () => {
   test("doctor → CLI mode", () => {
     expect(check("doctor")).toBe(true);
   });
+
+  test("papercut → CLI mode", () => {
+    expect(check("papercut", "list")).toBe(true);
+  });
 });
 
 // ─── CLI integration: per-command --help (new commands) ─────────────────────
@@ -1247,6 +1282,38 @@ describe("CLI integration: per-command --help (new commands)", () => {
     const { stdout, exitCode } = await runCLI("--help");
     expect(exitCode).toBe(0);
     expect(stdout).toContain("eval-providers");
+  });
+
+  test("papercut --help shows papercut usage (#909)", async () => {
+    const { stdout, exitCode } = await runCLI("papercut", "--help");
+    expect(exitCode).toBe(0);
+    expect(stdout).toContain("asm papercut add <skill>");
+    expect(stdout).toContain("--tried");
+    expect(stdout).toContain("--expected");
+    expect(stdout).toContain("--happened");
+    expect(stdout).toContain("--fix");
+    expect(stdout).toContain("--by-skill");
+    expect(stdout).toContain("Nothing is sent anywhere");
+  });
+
+  test("main --help documents papercut command (#909)", async () => {
+    const { stdout, exitCode } = await runCLI("--help");
+    expect(exitCode).toBe(0);
+    expect(stdout).toContain("papercut <action>");
+  });
+
+  test("papercut flags are rejected on other commands (#909)", async () => {
+    const cases: [string, string[]][] = [
+      ["--tried", ["list", "--tried", "t"]],
+      ["--expected", ["list", "--expected", ""]],
+      ["--happened", ["search", "x", "--happened", "h"]],
+      ["--by-skill", ["list", "--by-skill"]],
+    ];
+    for (const [flag, args] of cases) {
+      const res = await runCLI(...args);
+      expect(res.exitCode).toBe(2);
+      expect(res.stderr).toContain(`${flag} applies only to "asm papercut".`);
+    }
   });
 });
 
