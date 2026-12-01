@@ -224,6 +224,29 @@ describe("planInstall", () => {
   ])("copies the folder for %s", (_label, lock) => {
     expect(planInstall(a, lock)).toEqual({ method: "copy" });
   });
+
+  it("trusts a recorded targetDir only for that exact folder", () => {
+    // Same tool, but the entry was installed to another folder.
+    expect(planInstall(a, lockWith({ targetDir: "/x/other" }))).toEqual({
+      method: "copy",
+    });
+    // targetDir is this folder: the recorded source is used.
+    expect(planInstall(a, lockWith({ targetDir: a.path }))).toEqual({
+      method: "github",
+      source: "github:acme/skills#v1:skills/a",
+    });
+  });
+
+  it("copies a renamed folder found only by its frontmatter name", () => {
+    // ~/.claude/skills/a-mine still says `name: a`; the lock entry is a's.
+    const mine = skill({ dirName: "a-mine", name: "a" });
+    expect(planInstall(mine, lockWith({}))).toEqual({ method: "copy" });
+    // Without targetDir, an entry under the folder name, same tool, is used.
+    expect(planInstall(a, lockWith({ targetDir: undefined }))).toEqual({
+      method: "github",
+      source: "github:acme/skills#v1:skills/a",
+    });
+  });
 });
 
 describe("connectTimeoutFromEnv", () => {

@@ -242,19 +242,26 @@ const SAFE_REF = /^[A-Za-z0-9._/-]+$/;
 
 /**
  * How the remote installs `skill`: from the GitHub source and ref this
- * machine's lockfile records for it, or (local, linked, unrecorded, or a
- * lock entry for another tool's copy) from a copy of this folder.
+ * machine's lockfile records for this very folder, or else from a copy of
+ * it (local, linked, unrecorded, or an entry for another folder).
+ *
+ * An entry is this folder's only when its `targetDir` is `skill.path`; an
+ * older entry without `targetDir` counts only when it is keyed by the
+ * folder name and recorded for the same tool. An entry found by the
+ * frontmatter `name` alone is never trusted: a renamed, edited copy that
+ * kept `name:` would otherwise be replaced by the upstream content.
  */
 export function planInstall(skill: ExportedSkill, lock: LockFile): InstallPlan {
-  const entry: LockEntry | undefined =
-    lock.skills[skill.dirName] ?? lock.skills[skill.name];
+  const byDir: LockEntry | undefined = lock.skills[skill.dirName];
+  const entry: LockEntry | undefined = byDir ?? lock.skills[skill.name];
   if (!entry) return { method: "copy" };
   if (entry.sourceType === "local" || !GITHUB_REPO.test(entry.source)) {
     return { method: "copy" };
   }
   const sameInstall =
-    entry.provider === skill.provider ||
-    (entry.targetDir !== undefined && entry.targetDir === skill.path);
+    entry.targetDir !== undefined
+      ? entry.targetDir === skill.path
+      : entry === byDir && entry.provider === skill.provider;
   if (!sameInstall) return { method: "copy" };
   const ref = entry.ref ?? "";
   const skillPath = entry.skillPath ?? "";
