@@ -637,8 +637,145 @@ describe("uncited-on-demand-file (#951)", () => {
       "scripts/__init__.py": "",
       "scripts/__pycache__/x.cpython-312.pyc": "bytes",
       "references/.gitkeep": "",
+      "assets/LICENSE-MIT": "MIT\n",
+      "assets/LICENSE-APACHE.txt": "Apache\n",
+      "assets/LICENSE-2.0.txt": "Apache\n",
     });
     expect(finding(result, "uncited-on-demand-file")).toBeUndefined();
+  });
+
+  it("still flags files whose names only start like a licence", async () => {
+    const f = finding(
+      await runWithFiles("No citations.\n", {
+        "scripts/license_check.py": "print('ok')\n",
+        "references/copying-files.md": "# Copying\n",
+        "references/licenses-overview.md": "# Licenses\n",
+      }),
+      "uncited-on-demand-file",
+    );
+    expect(f?.message).toContain(
+      ": references/copying-files.md; references/licenses-overview.md; scripts/license_check.py.",
+    );
+  });
+
+  it("counts a script run through a script-dir variable, by its bare name", async () => {
+    const result = await runWithFiles(
+      'Set `here` to the scripts/ folder, then run `python3 "$here/run.py"`.\n',
+      { "scripts/run.py": "print('ok')\n" },
+    );
+    expect(finding(result, "uncited-on-demand-file")).toBeUndefined();
+  });
+
+  it("does not count a bare name that two files in the skill share", async () => {
+    const f = finding(
+      await runWithFiles('Run `python3 "$here/run.py"`.\n', {
+        "scripts/run.py": "print('new')\n",
+        "scripts/old/run.py": "print('old')\n",
+      }),
+      "uncited-on-demand-file",
+    );
+    expect(f?.message).toContain(": scripts/old/run.py; scripts/run.py.");
+  });
+
+  it("counts a bare name in SKILL.md or in a page it cites", async () => {
+    const result = await runWithFiles(
+      [
+        "`references/` holds:",
+        "",
+        "| File | Use |",
+        "| --- | --- |",
+        "| `guide.md` | the full flow |",
+        "",
+        "Read `references/a.md` first.",
+        "",
+      ].join("\n"),
+      {
+        "references/guide.md": "# Guide\n",
+        "references/a.md": "Then read `b.md`.\n",
+        "references/b.md": "# B\n",
+      },
+    );
+    expect(finding(result, "uncited-on-demand-file")).toBeUndefined();
+  });
+
+  it("counts what a script run by bare name imports, one hop only", async () => {
+    const f = finding(
+      await runWithFiles('Run `python3 "$here/agent.py" start`.\n', {
+        "scripts/agent.py": "import hclib\n",
+        "scripts/hclib.py": "import deep\n",
+        "scripts/deep.py": "",
+      }),
+      "uncited-on-demand-file",
+    );
+    expect(f?.message).toContain("1 of 3 on-demand file(s)");
+    expect(f?.message).toContain(": scripts/deep.py.");
+  });
+
+  it("never reads SKILL.md as its own hop, so frontmatter is not routing", async () => {
+    const frontmatter = VALID_FRONTMATTER.replace(
+      "  author: Test\n",
+      "  author: Test\n  docs: references/a.md\n",
+    );
+    for (const body of ["No citations.\n", "This SKILL.md file is short.\n"]) {
+      const f = finding(
+        await runWithFiles(
+          body,
+          { "references/a.md": "# A\n" },
+          async (skillPath) => {
+            await writeFile(join(skillPath, "SKILL.md"), frontmatter + body);
+          },
+        ),
+        "uncited-on-demand-file",
+      );
+      expect(f?.message).toContain(": references/a.md.");
+    }
+  });
+
+  it("decodes SKILL.md's own Markdown links", async () => {
+    const result = await runWithFiles("See [a](references/my%20file.md).\n", {
+      "references/my file.md": "# A\n",
+    });
+    expect(finding(result, "uncited-on-demand-file")).toBeUndefined();
+  });
+
+  it("does not count a URL or another skill's path, but counts ../ inside the skill", async () => {
+    const f = finding(
+      await runWithFiles(
+        "See https://example.com/references/a.md and ../other/references/b.md. Start at `references/index.md`.\n",
+        {
+          "references/a.md": "# A\n",
+          "references/b.md": "# B\n",
+          "references/index.md": "Run ../scripts/run.sh when done.\n",
+          "scripts/run.sh": "echo ok\n",
+        },
+      ),
+      "uncited-on-demand-file",
+    );
+    expect(f?.message).toContain(
+      "2 of 4 on-demand file(s) are not cited from SKILL.md or a file it cites, so an agent never loads them: references/a.md; references/b.md.",
+    );
+  });
+
+  it("reads at most 512 KiB of a hop file", async () => {
+    const f = finding(
+      await runWithFiles("Read `references/big.md`.\n", {
+        "references/big.md": "[b](b.md)\n" + "x".repeat(600 * 1024),
+        "references/b.md": "# B\n",
+      }),
+      "uncited-on-demand-file",
+    );
+    expect(f?.message).toContain(": references/b.md.");
+  });
+
+  it("strips control bytes from the listed file names", async () => {
+    const f = finding(
+      await runWithFiles("No citations.\n", {
+        "references/evil\u001b[31m\u0007.md": "# Evil\n",
+      }),
+      "uncited-on-demand-file",
+    );
+    expect(f?.message).toContain("references/evil");
+    expect(f?.message).not.toMatch(/[\u0000-\u001f\u007f]/);
   });
 
   it("covers the files under a cited subfolder, not under a bare top folder", async () => {

@@ -12,7 +12,6 @@ import type {
 import { errorMessage } from "../../../../utils/errors";
 import {
   listSkillFiles,
-  readSkillFile,
   readSkillMd,
   type SkillFiles,
 } from "../../../../evaluator-files";
@@ -22,6 +21,7 @@ import {
   splitSkillMd,
 } from "../../../../evaluator-scorers";
 import { stripControlBytes } from "../../../../security-auditor-scan";
+import { MAX_FILE_SIZE, readBoundedTextFile } from "../../../../utils/fs";
 
 const PROVIDER_ID = "skill-best-practice";
 const PROVIDER_VERSION = "1.4.0";
@@ -70,7 +70,7 @@ const MD_LINK_RE = /\]\(\s*<?([^)\s>]+)>?(?:\s+["'][^)]*)?\)/g;
 // Files a skill ships without citing them: licences, eval data, Python
 // package markers and tool litter. Matched per path segment.
 const NEVER_CITED_SEGMENT_RE =
-  /^(?:licen[cs]e|copying)(?:[.\-_].*)?$|^evals$|^__init__\.py$|^__pycache__$|^\./i;
+  /^(?:licen[cs]e|copying)(?:[.\-_](?:txt|md|rst|mit|apache|bsd|gpl|lgpl|mpl|ofl|cc0|[0-9.]+))*$|^evals$|^__init__\.py$|^__pycache__$|^\./i;
 
 const SEMVER_RE = /^\d+\.\d+\.\d+$/;
 
@@ -301,38 +301,70 @@ function importedFromScript(scriptPath: string, text: string): string[] {
   return paths;
 }
 
-/** True when `text` names `folder` itself, as `assets/fonts/` or `assets/fonts/*.ttf`. */
-function namesFolder(text: string, folder: string): boolean {
-  const escaped = folder.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`${escaped}/(?![\\w.-])`).test(text);
+interface PathTokens {
+  names: Set<string>;
+  folders: Set<string>;
 }
 
+// A path-like run of characters: `scripts/x.py`, `scripts.x`, `assets/fonts/`.
+const PATH_TOKEN_RE = /[A-Za-z0-9_./-]+/g;
+
 /**
- * True when `text` names `path`: anywhere, fenced blocks and commands
- * included (`python3 "$DIR/scripts/x.py"` reaches the script), or as the
- * module `python -m scripts.x` runs.
+ * Index every path-like token of `text` read from folder `dir`, and each
+ * suffix of it at a `/` boundary up to `depth` segments, so
+ * `$DIR/scripts/x.py` names `scripts/x.py` and `x.py`. A token ending in
+ * `/` names a folder. Built once per text, so each later lookup is a set
+ * probe, not a scan of every text; capping the suffixes at the deepest
+ * on-demand path keeps it linear in the text (#951).
  */
-function namesPath(text: string, path: string): boolean {
-  if (text.includes(path)) return true;
-  return (
-    path.endsWith(".py") &&
-    text.includes(path.slice(0, -3).split("/").join("."))
-  );
+function addPathTokens(
+  text: string,
+  dir: string,
+  into: PathTokens,
+  depth: number,
+): void {
+  for (const match of text.matchAll(PATH_TOKEN_RE)) {
+    let token = match[0].replace(/\.+$/, "");
+    // `https://host/references/a.md` names a page on the web.
+    if (token.startsWith("//") && text[match.index - 1] === ":") continue;
+    // `../other/references/b.md` resolves from the text's own folder; one
+    // that climbs out of the skill names another skill's file.
+    if (/^(?:\.\/)*\.\.\//.test(token)) {
+      const resolved = posix.normalize(posix.join(dir, token));
+      if (resolved === ".." || resolved.startsWith("../")) continue;
+      token = resolved;
+    }
+    const variants = [token];
+    // `python -m scripts.x` runs `scripts/x.py`.
+    if (!token.includes("/") && token.includes(".")) {
+      variants.push(`${token.split(".").join("/")}.py`);
+    }
+    for (const variant of variants) {
+      const folder = variant.endsWith("/");
+      const segments = variant.replace(/\/+$/, "").split("/");
+      const last = segments.length;
+      for (let k = 1; k <= Math.min(last, depth); k++) {
+        const suffix = segments.slice(last - k).join("/");
+        if (suffix) (folder ? into.folders : into.names).add(suffix);
+      }
+    }
+  }
 }
 
 /**
  * On-demand files an agent never reaches (#951): it loads SKILL.md, then
- * the files SKILL.md cites, then the files those cite (one hop, so a
- * `references/index.md` routing page counts). A file is cited by a text
- * that names its path anywhere the agent reads it, or names a subfolder
- * holding it (`assets/fonts/`); a Markdown page also cites what its
- * relative links point at, and a Python script the modules it imports.
- * Unlike `missing-referenced-file`, a path in a
- * fenced block or a command counts: either check warns only on evidence,
- * and the agent does read the block. Only files from the confined walk are
- * read; a link out of the folder is never read or listed. Licences,
- * `evals/` data, `__init__.py`, `__pycache__` and dotfiles are never
- * flagged.
+ * the files SKILL.md names, then the files those name (one hop, so a
+ * `references/index.md` routing page counts). A text names a file by its
+ * path anywhere the agent reads it (fenced blocks and commands included,
+ * unlike `missing-referenced-file`: either check warns only on evidence),
+ * by a path ending in it (`$here/x.py`), by its bare name when no other
+ * file in the skill shares it, or by a subfolder holding it
+ * (`assets/fonts/`). A Markdown page also names its relative links' targets
+ * and a Python script the modules it imports. A URL or a `../` path that
+ * leaves the skill names nothing here. Only files from the confined walk
+ * are read, each at most 512 KiB; a link out of the folder is never read or
+ * listed. Licence files, `evals/` data, `__init__.py`, `__pycache__` and
+ * dotfiles are never flagged.
  */
 async function uncitedOnDemandFiles(
   walk: SkillFiles,
@@ -352,15 +384,48 @@ async function uncitedOnDemandFiles(
     .sort();
   if (onDemand.length === 0) return { onDemand, uncited: [] };
 
-  const direct = new Set(extractCitedPaths(body));
-  const cited = new Set(direct);
-  const texts = [body];
+  // A bare file name counts when it names exactly one file in the skill:
+  // `python3 "$here/run.py"` with `here` set to scripts/, or a routing
+  // page that says "read `b.md`".
+  const baseCount = new Map<string, number>();
   for (const file of walk.files) {
-    // One hop: read only the files SKILL.md itself names.
-    if (!direct.has(file.relPath) && !namesPath(body, file.relPath)) continue;
-    const text = await readSkillFile(file);
+    const base = posix.basename(file.relPath);
+    baseCount.set(base, (baseCount.get(base) ?? 0) + 1);
+  }
+  const depth = onDemand.reduce(
+    (most, path) => Math.max(most, path.split("/").length),
+    0,
+  );
+  const names = (tokens: PathTokens, path: string): boolean => {
+    if (tokens.names.has(path)) return true;
+    const base = posix.basename(path);
+    return baseCount.get(base) === 1 && tokens.names.has(base);
+  };
+
+  const direct = new Set([
+    ...extractCitedPaths(body),
+    ...linkedFromPage("SKILL.md", body),
+  ]);
+  const cited = new Set(direct);
+  const bodyTokens: PathTokens = { names: new Set(), folders: new Set() };
+  addPathTokens(body, ".", bodyTokens, depth);
+  const all: PathTokens = {
+    names: new Set(bodyTokens.names),
+    folders: new Set(bodyTokens.folders),
+  };
+  for (const file of walk.files) {
+    // One hop: read only the files SKILL.md itself names, never SKILL.md
+    // (its frontmatter is not routing), and at most 512 KiB of each: a
+    // page larger than that is not on-demand detail.
+    if (file.relPath === "SKILL.md" || file.size > MAX_FILE_SIZE) continue;
+    if (!direct.has(file.relPath) && !names(bodyTokens, file.relPath)) continue;
+    const text = await readBoundedTextFile(
+      file.fullPath,
+      MAX_FILE_SIZE,
+      file.root,
+    );
     if (text === null || text.includes("\0")) continue;
-    texts.push(text);
+    addPathTokens(text, posix.dirname(file.relPath), all, depth);
     for (const path of extractCitedPaths(text)) cited.add(path);
     if (/\.(?:md|markdown)$/i.test(file.name)) {
       for (const path of linkedFromPage(file.relPath, text)) cited.add(path);
@@ -370,15 +435,6 @@ async function uncitedOnDemandFiles(
       }
     }
   }
-  const folders = new Map<string, boolean>();
-  const folderNamed = (folder: string): boolean => {
-    let named = folders.get(folder);
-    if (named === undefined) {
-      named = texts.some((text) => namesFolder(text, folder));
-      folders.set(folder, named);
-    }
-    return named;
-  };
   const isReached = (path: string): boolean => {
     // The file or a subfolder holding it; naming a whole on-demand folder
     // (`references/`) reaches nothing in particular.
@@ -386,9 +442,9 @@ async function uncitedOnDemandFiles(
     for (let i = 2; i <= parts.length; i++) {
       const prefix = parts.slice(0, i).join("/");
       if (cited.has(prefix)) return true;
-      if (i < parts.length && folderNamed(prefix)) return true;
+      if (i < parts.length && all.folders.has(prefix)) return true;
     }
-    return texts.some((text) => namesPath(text, path));
+    return names(all, path);
   };
   return { onDemand, uncited: onDemand.filter((path) => !isReached(path)) };
 }
