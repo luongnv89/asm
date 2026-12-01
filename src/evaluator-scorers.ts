@@ -172,6 +172,36 @@ export function lineCount(str: string): number {
   return str.split("\n").length;
 }
 
+/**
+ * Lines in a SKILL.md body; a final newline ends the last line rather than
+ * starting another (#902).
+ */
+export function bodyLineCount(body: string): number {
+  if (!body) return 0;
+  const lines = body.split("\n");
+  if (lines[lines.length - 1] === "") lines.pop();
+  return lines.length;
+}
+
+/** The skill folders an agent loads only in the step that needs them (#902). */
+export const ON_DEMAND_DIRS = [
+  "references",
+  "scripts",
+  "templates",
+  "assets",
+] as const;
+
+/** Files under {@link ON_DEMAND_DIRS}, as one confined walk measured them. */
+export interface OnDemandLoadCost {
+  files: number;
+  bytes: number;
+}
+
+/** A rough token count: one token per four characters (or bytes). */
+function estimateTokens(chars: number): number {
+  return Math.ceil(chars / 4);
+}
+
 function wordCount(str: string): number {
   if (!str) return 0;
   return str
@@ -514,8 +544,9 @@ export function scorePromptEngineering(
 }
 
 export function scoreContextEfficiency(
-  _fm: Record<string, string>,
+  fm: Record<string, string>,
   body: string,
+  onDemand?: OnDemandLoadCost,
 ): CategoryResult {
   const findings: string[] = [];
   const suggestions: string[] = [];
@@ -579,6 +610,17 @@ export function scoreContextEfficiency(
   if (/\btoken\b|\bbudget\b|\bcontext window\b/i.test(body)) {
     score += 1;
     findings.push("Mentions tokens/budget/context window.");
+  }
+
+  // The three load costs, reported only: they never change the score (#902).
+  if (onDemand) {
+    const description =
+      typeof fm.description === "string" ? fm.description.trim() : "";
+    findings.push(
+      `Load costs (~tokens = chars / 4): description ${description.length} chars (~${estimateTokens(description.length)} tokens); ` +
+        `body ${bodyLineCount(body)} lines, ${words} words (~${estimateTokens(body.length)} tokens); ` +
+        `on demand ${onDemand.files} file(s) under ${ON_DEMAND_DIRS.map((d) => `${d}/`).join(", ")} (~${estimateTokens(onDemand.bytes)} tokens).`,
+    );
   }
 
   return {

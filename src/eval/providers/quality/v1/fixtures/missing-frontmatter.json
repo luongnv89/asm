@@ -140,7 +140,11 @@
         "name": "Context efficiency",
         "score": 2,
         "max": 10,
-        "findings": ["Body is 35 words.", "No oversized code blocks."],
+        "findings": [
+          "Body is 35 words.",
+          "No oversized code blocks.",
+          "Load costs (~tokens = chars / 4): description 0 chars (~0 tokens); body 5 lines, 35 words (~55 tokens); on demand 0 file(s) under references/, scripts/, templates/, assets/ (~0 tokens)."
+        ],
         "suggestions": [
           "Offload verbose content to referenced files and link to them (\"see `./templates/x.md`\")."
         ]

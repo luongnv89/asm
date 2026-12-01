@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "fs/promises";
-import { join } from "path";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "fs/promises";
+import { dirname, join } from "path";
 import { tmpdir } from "os";
 import { runProvider } from "../../../runner";
-import { skillBestPracticeProviderV1 } from "./index";
+import { extractCitedPaths, skillBestPracticeProviderV1 } from "./index";
 
 const FIXTURES_DIR = join(__dirname, "fixtures");
 
@@ -38,6 +38,55 @@ async function run(content: string, dirName = "test-skill") {
     });
   });
   return result!;
+}
+
+const VALID_FRONTMATTER = `---
+name: test-skill
+description: Validate a skill when asked. Don't use for unrelated docs.
+metadata:
+  version: 1.0.0
+  author: Test
+---
+`;
+
+// Run the provider on a skill folder holding SKILL.md plus `files`
+// (relative path -> content) and the symlinks `setup` creates.
+async function runWithFiles(
+  body: string,
+  files: Record<string, string> = {},
+  setup?: (skillPath: string, tmpRoot: string) => Promise<void>,
+) {
+  const tmpRoot = await mkdtemp(
+    join(tmpdir(), "skill-best-practice-provider-"),
+  );
+  try {
+    const skillPath = join(tmpRoot, "test-skill");
+    await mkdir(skillPath, { recursive: true });
+    await writeFile(join(skillPath, "SKILL.md"), VALID_FRONTMATTER + body);
+    for (const [rel, content] of Object.entries(files)) {
+      await mkdir(dirname(join(skillPath, rel)), { recursive: true });
+      await writeFile(join(skillPath, rel), content);
+    }
+    await setup?.(skillPath, tmpRoot);
+    return await runProvider(skillBestPracticeProviderV1, {
+      skillPath,
+      skillMdPath: join(skillPath, "SKILL.md"),
+    });
+  } finally {
+    await rm(tmpRoot, { recursive: true, force: true });
+  }
+}
+
+function finding(
+  result: Awaited<ReturnType<typeof runProvider>>,
+  code: string,
+) {
+  return result.findings.find((f) => f.code === code);
+}
+
+// A body of exactly `n` newline-terminated lines.
+function bodyOfLines(n: number): string {
+  return Array.from({ length: n }, (_, i) => `Line ${i + 1}.\n`).join("");
 }
 
 // Load a fixture skill from `./fixtures/<fixtureName>/SKILL.md`, copy it into
@@ -263,5 +312,152 @@ metadata:
     expect(
       result.findings.some((f) => f.code === "name-matches-directory"),
     ).toBe(true);
+  });
+});
+
+describe("body-line-budget (#902)", () => {
+  it("does not warn on a body of exactly 500 lines", async () => {
+    const result = await runWithFiles(bodyOfLines(500));
+    expect(finding(result, "body-line-budget")).toBeUndefined();
+    const check = (
+      result.raw as { checks: { id: string; message: string }[] }
+    ).checks.find((c) => c.id === "body-line-budget");
+    expect(check?.message).toBe("Body is 500 lines (target ≤ 500).");
+  });
+
+  it("warns on a body of 501 lines, giving the measured value and target", async () => {
+    const result = await runWithFiles(bodyOfLines(501));
+    const f = finding(result, "body-line-budget");
+    expect(f?.severity).toBe("warning");
+    expect(f?.message).toContain("Body is 501 lines; target ≤ 500.");
+    expect(result.passed).toBe(true);
+  });
+});
+
+describe("missing-referenced-file (#902)", () => {
+  it("warns when the body cites references/missing.md", async () => {
+    const result = await runWithFiles("See `references/missing.md`.\n");
+    const f = finding(result, "missing-referenced-file");
+    expect(f?.severity).toBe("warning");
+    expect(f?.message).toContain("references/missing.md (not found)");
+    expect(result.passed).toBe(true);
+    expect(result.score).toBeLessThan(100);
+  });
+
+  it("accepts cited files that exist, in code, prose and link targets", async () => {
+    const result = await runWithFiles(
+      [
+        "Read `references/guide.md` first.",
+        "Then run scripts/check.sh, and see [the template](./templates/report.md#top).",
+        "Logo: **assets/logo.png**.",
+        "",
+      ].join("\n"),
+      {
+        "references/guide.md": "# Guide\n",
+        "scripts/check.sh": "echo ok\n",
+        "templates/report.md": "# Report\n",
+        "assets/logo.png": "png",
+      },
+    );
+    expect(finding(result, "missing-referenced-file")).toBeUndefined();
+    expect(result.score).toBe(100);
+  });
+
+  it("skips placeholders, folder mentions, commands and other folders' paths", async () => {
+    const result = await runWithFiles(
+      [
+        "Write `references/<topic>.md`, `scripts/*.py`, `assets/{name}.png` or `templates/x.md`.",
+        "Keep detail in `references/` and `scripts/`.",
+        "Run `npx tsx scripts/build-catalog.ts` from the repo root.",
+        "Use `$SS/scripts/measure.py` or <SKILL_DIR>/scripts/quick_validate.py.",
+        "See skills/other/references/guide.md and https://example.com/scripts/x.sh.",
+        "```bash",
+        "python3 scripts/fenced.py",
+        "```",
+        "",
+      ].join("\n"),
+    );
+    expect(finding(result, "missing-referenced-file")).toBeUndefined();
+  });
+
+  it("reports a cited path behind a link out of the folder as not followed", async () => {
+    const result = await runWithFiles(
+      "See `references/linked.md` and `assets/outside/logo.png`.\n",
+      {},
+      async (skillPath, tmpRoot) => {
+        await mkdir(join(tmpRoot, "outside"), { recursive: true });
+        await writeFile(join(tmpRoot, "outside", "secret.md"), "secret\n");
+        await writeFile(join(tmpRoot, "outside", "logo.png"), "png");
+        await mkdir(join(skillPath, "references"), { recursive: true });
+        await mkdir(join(skillPath, "assets"), { recursive: true });
+        await symlink(
+          join(tmpRoot, "outside", "secret.md"),
+          join(skillPath, "references", "linked.md"),
+        );
+        await symlink(
+          join(tmpRoot, "outside"),
+          join(skillPath, "assets", "outside"),
+        );
+      },
+    );
+    const f = finding(result, "missing-referenced-file");
+    expect(f?.message).toContain("2 of 2 cited file path(s)");
+    expect(f?.message).toMatch(
+      /references\/linked\.md \(symlink references\/linked\.md -> [^)]*outside[^)]*secret\.md, file, not followed\)/,
+    );
+    expect(f?.message).toMatch(
+      /assets\/outside\/logo\.png \(symlink assets\/outside -> [^)]*, directory, not followed\)/,
+    );
+    expect(f?.message).not.toContain("secret\n");
+  });
+
+  it("reports a cited path that climbs out of the folder", async () => {
+    const result = await runWithFiles("See references/../../etc/passwd.\n");
+    expect(finding(result, "missing-referenced-file")?.message).toContain(
+      "../etc/passwd (leaves the skill folder)",
+    );
+  });
+
+  it("accepts a cited link that stays inside the folder", async () => {
+    const result = await runWithFiles(
+      "See `references/alias.md`.\n",
+      { "references/real.md": "# Real\n" },
+      async (skillPath) => {
+        await symlink("real.md", join(skillPath, "references", "alias.md"));
+      },
+    );
+    expect(finding(result, "missing-referenced-file")).toBeUndefined();
+  });
+
+  it("caps the listed paths at ten", async () => {
+    const body = Array.from(
+      { length: 12 },
+      (_, i) => `See \`references/gone-${i}.md\`.`,
+    ).join("\n");
+    const f = finding(
+      await runWithFiles(body + "\n"),
+      "missing-referenced-file",
+    );
+    expect(f?.message).toContain("12 of 12 cited file path(s)");
+    expect(f?.message).toContain("; +2 more.");
+    expect(f?.message).not.toContain("gone-10.md");
+  });
+});
+
+describe("extractCitedPaths (#902)", () => {
+  it("normalizes, deduplicates and strips anchors and trailing punctuation", () => {
+    expect(
+      extractCitedPaths(
+        "See references/a.md, ./references/a.md and [b](references/sub/../b.md#x); also scripts/run.sh.\n",
+      ),
+    ).toEqual(["references/a.md", "references/b.md", "scripts/run.sh"]);
+  });
+
+  it("ignores everything inside fenced blocks, including ~~~ fences", () => {
+    expect(
+      extractCitedPaths(
+        "~~~\nreferences/a.md\n```\nreferences/b.md\n~~~\nreferences/c.md\n",
+      ),
+    ).toEqual(["references/c.md"]);
   });
 });

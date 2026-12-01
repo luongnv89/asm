@@ -314,6 +314,24 @@ describe("evaluateSkill (filesystem)", () => {
     expect(report.overallScore).toBeGreaterThan(60);
   });
 
+  it("reports the three load costs in context-efficiency, on-demand files from the walk (#902)", async () => {
+    const { mkdir } = await import("fs/promises");
+    const dir = skillDir("load-costs");
+    await writeSkillMd(dir, HIGH_QUALITY_SKILL);
+    await mkdir(join(dir, "references"), { recursive: true });
+    await mkdir(join(dir, "scripts"), { recursive: true });
+    await writeFile(join(dir, "references", "guide.md"), "x".repeat(400));
+    await writeFile(join(dir, "scripts", "run.sh"), "y".repeat(39));
+    await writeFile(join(dir, "LICENSE"), "MIT\n");
+    const report = await evaluateSkill(dir);
+    const ce = report.categories.find((c) => c.id === "context-efficiency")!;
+    const cost = ce.findings.find((f) => f.startsWith("Load costs"));
+    expect(cost).toMatch(/description \d+ chars \(~\d+ tokens\)/);
+    expect(cost).toMatch(/body \d+ lines, \d+ words \(~\d+ tokens\)/);
+    expect(cost).toContain("on demand 2 file(s) under");
+    expect(cost).toContain("(~110 tokens)");
+  });
+
   it("accepts a direct SKILL.md file path", async () => {
     const dir = skillDir("ok2");
     const p = await writeSkillMd(dir, HIGH_QUALITY_SKILL);

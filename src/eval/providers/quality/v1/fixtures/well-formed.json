@@ -126,7 +126,8 @@
         "findings": [
           "Body is 158 words.",
           "References external files or links (reference, references, see).",
-          "No oversized code blocks."
+          "No oversized code blocks.",
+          "Load costs (~tokens = chars / 4): description 92 chars (~23 tokens); body 41 lines, 158 words (~232 tokens); on demand 0 file(s) under references/, scripts/, templates/, assets/ (~0 tokens)."
         ],
         "suggestions": []
       },
