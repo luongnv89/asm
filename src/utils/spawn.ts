@@ -4,6 +4,7 @@
  */
 
 import { delimiter, isAbsolute } from "path";
+import { StringDecoder } from "string_decoder";
 
 /**
  * The search path libuv uses when PATH is unset (glibc and macOS
@@ -211,8 +212,17 @@ export async function runCommand(
       env: absolutePathEnv(opts.env),
       stdio: [opts.input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
     });
+    // Decoded across chunks: a UTF-8 character split between two chunks
+    // stays whole instead of turning into U+FFFD.
+    const outDecoder = new StringDecoder("utf8");
+    const errDecoder = new StringDecoder("utf8");
     let stdout = "";
     let stderr = "";
+    /** Both streams decoded to the end; called once, when settling. */
+    const flushed = () => ({
+      stdout: stdout + outDecoder.end(),
+      stderr: stderr + errDecoder.end(),
+    });
     let settled = false;
     let outputBytes = 0;
     // Kill the child and settle now instead of on "close": a grandchild (a
@@ -227,8 +237,7 @@ export async function runCommand(
       clearTimeout(timer);
       resolvePromise({
         exitCode: TIMEOUT_EXIT_CODE,
-        stdout,
-        stderr,
+        ...flushed(),
         [flag]: true,
       });
     };
@@ -254,10 +263,10 @@ export async function runCommand(
       child.stdin.end(opts.input);
     }
     child.stdout?.on("data", (chunk: Buffer) => {
-      if (count(chunk)) stdout += chunk.toString();
+      if (count(chunk)) stdout += outDecoder.write(chunk);
     });
     child.stderr?.on("data", (chunk: Buffer) => {
-      if (count(chunk)) stderr += chunk.toString();
+      if (count(chunk)) stderr += errDecoder.write(chunk);
     });
     child.on("error", (err) => {
       if (settled) return;
@@ -268,7 +277,11 @@ export async function runCommand(
       // fall back gracefully when `gh` isn't installed.
       const code = (err as NodeJS.ErrnoException).code;
       if (code === "ENOENT") {
-        resolvePromise({ exitCode: 127, stdout, stderr: err.message });
+        resolvePromise({
+          exitCode: 127,
+          stdout: flushed().stdout,
+          stderr: err.message,
+        });
         return;
       }
       rejectPromise(err);
@@ -279,7 +292,7 @@ export async function runCommand(
       clearTimeout(timer);
       // Node returns null when the child was signal-killed; surface that as
       // non-zero so callers' `exitCode !== 0` guards fire.
-      resolvePromise({ exitCode: code ?? -1, stdout, stderr });
+      resolvePromise({ exitCode: code ?? -1, ...flushed() });
     });
   });
 }

@@ -16,7 +16,9 @@ import {
   buildManifest,
   DIGEST_SCHEME,
   skillTreeDigest,
+  walkSkillTree,
 } from "./exporter";
+import { buildSkillArchive, copyRefusal } from "./sync";
 import type { SkillInfo } from "./utils/types";
 
 function makeSkill(overrides: Partial<SkillInfo> = {}): SkillInfo {
@@ -189,6 +191,67 @@ describe("content digests (asm export --digest, #919)", () => {
     const b = await tree("nfd", { [nfd]: "x" });
     expect(await skillTreeDigest(a)).toBe(await skillTreeDigest(b));
   });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "a subfolder it cannot read: no digest, and the copy is refused (#954 review)",
+    async () => {
+      const dir = await tree("locked", {
+        "SKILL.md": "x",
+        "refs/r.md": "r",
+      });
+      await chmod(join(dir, "refs"), 0o000);
+      try {
+        expect(await skillTreeDigest(dir)).toBeNull();
+        expect((await walkSkillTree(dir)).unread).toEqual([
+          { path: "refs", kind: "unreadable" },
+        ]);
+        expect(await copyRefusal(dir)).toMatch(/refs \(could not be read\)/);
+        await expect(buildSkillArchive(dir)).rejects.toThrow(
+          /could not be read/,
+        );
+      } finally {
+        await chmod(join(dir, "refs"), 0o755);
+      }
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "passes over a .git link leaving the folder, as it does a .git folder (#954 review)",
+    async () => {
+      const plain = await tree("plain-git", { "SKILL.md": "x" });
+      const linked = await tree("linked-git", { "SKILL.md": "x" });
+      const outside = await tree("outside-git", { HEAD: "ref" });
+      await symlink(outside, join(linked, ".git"));
+      expect((await walkSkillTree(linked)).unread).toEqual([]);
+      expect(await skillTreeDigest(linked)).toBe(await skillTreeDigest(plain));
+      expect(await copyRefusal(linked)).toBeNull();
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "a folder past the visit bound: no digest, and the copy is refused (#954 review)",
+    async () => {
+      const dir = await tree("many-links", {
+        "SKILL.md": "x",
+        "real/f.md": "f",
+      });
+      for (let i = 0; i < 9; i++) {
+        await symlink(join(dir, "real"), join(dir, `l${i}`));
+      }
+      const { unread } = await walkSkillTree(dir);
+      expect(unread.some((u) => u.kind === "limit")).toBe(true);
+      expect(await skillTreeDigest(dir)).toBeNull();
+      expect(await copyRefusal(dir)).toMatch(/too many in-folder links/);
+      // Within the bound the tree is whole, as before.
+      const few = await tree("few-links", {
+        "SKILL.md": "x",
+        "real/f.md": "f",
+      });
+      await symlink(join(few, "real"), join(few, "l0"));
+      expect((await walkSkillTree(few)).unread).toEqual([]);
+      expect(await skillTreeDigest(few)).toMatch(/^[0-9a-f]{64}$/);
+    },
+  );
 
   it("names the scheme v2", () => {
     expect(DIGEST_SCHEME).toBe("sha256-tree-v2");

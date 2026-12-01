@@ -24,7 +24,6 @@ const HOSTILE_WORDS = [
   "~",
   "$HOME",
   "${IFS}",
-  "!",
   "#comment",
   "",
   "ünïcödé ✓",
@@ -47,6 +46,9 @@ describe("shellQuote", () => {
     // fish reads \' and \\ as escapes inside single quotes.
     ["backslash", "\\"],
     ["backslash before a quote", "a\\';touch x;#"],
+    // csh/tcsh expand history at ! even inside single quotes.
+    ["!", "!"],
+    ["history reference", "a!!b"],
   ])("refuses a word with a %s", (_label, word) => {
     expect(() => shellQuote(word)).toThrow(UnsafeShellWordError);
   });

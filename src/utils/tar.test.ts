@@ -43,6 +43,38 @@ describe("buildTar", () => {
     );
   });
 
+  it("takes a folder name of exactly 100 bytes, typeflag 5, without the /", () => {
+    const name = "d".repeat(100);
+    const tar = buildTar([{ path: name, type: "dir" }]);
+    expect(tar.subarray(0, 100).toString("ascii")).toBe(name);
+    expect(tar.subarray(156, 157).toString("ascii")).toBe("5");
+    // A shorter folder keeps its trailing "/".
+    const short = buildTar([{ path: "d".repeat(99), type: "dir" }]);
+    expect(short.subarray(0, 100).toString("ascii")).toBe(`${"d".repeat(99)}/`);
+    expect(() => buildTar([{ path: "d".repeat(101), type: "dir" }])).toThrow(
+      /too long/,
+    );
+  });
+
+  it.skipIf(!hasTar)(
+    "extracts a 100-byte folder name with the system tar",
+    async () => {
+      const name = "d".repeat(100);
+      const dir = await extract(
+        buildTar([
+          { path: name, type: "dir" },
+          { path: `${name}/f.txt`, type: "file", data: Buffer.from("f") },
+        ]),
+      );
+      try {
+        expect((await stat(join(dir, name))).isDirectory()).toBe(true);
+        expect(await readFile(join(dir, name, "f.txt"), "utf-8")).toBe("f");
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
   it.skipIf(!hasTar)(
     "extracts with the system tar: contents, folders, modes, long paths, odd names",
     async () => {

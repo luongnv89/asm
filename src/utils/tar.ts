@@ -82,7 +82,8 @@ function header(entry: TarEntry, size: number): Buffer {
 /**
  * A ustar archive of `entries`, in order, ending with the two zero blocks.
  * Throws for an unsafe path (absolute, `..`, empty segment) or one too long
- * for ustar, or a file over 8 GiB.
+ * for ustar (a folder's trailing "/" is dropped when only that does not
+ * fit), or a file over 8 GiB.
  */
 export function buildTar(entries: readonly TarEntry[]): Buffer {
   const chunks: Buffer[] = [];
@@ -95,7 +96,12 @@ export function buildTar(entries: readonly TarEntry[]): Buffer {
     if (data.length > 0o77777777777) {
       throw new Error(`File too large for a tar archive: ${entry.path}`);
     }
-    const path = entry.type === "dir" ? `${entry.path}/` : entry.path;
+    // A folder's name ends with "/" when it fits; typeflag 5 marks it a
+    // folder either way, so a name that only fits without the "/" keeps it off.
+    const path =
+      entry.type === "dir" && splitPath(`${entry.path}/`)
+        ? `${entry.path}/`
+        : entry.path;
     chunks.push(header({ ...entry, path }, data.length));
     if (data.length > 0) {
       chunks.push(data);

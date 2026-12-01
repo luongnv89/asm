@@ -48,9 +48,19 @@ export function buildManifest(skills: SkillInfo[]): ExportManifest {
 export interface UnreadEntry {
   /** Path inside the skill folder, `/`-separated. */
   path: string;
-  /** `file`/`directory`/`special` (a link leaving the folder), `dangling`, `loop`, or `other` (FIFO, socket, device). */
+  /**
+   * `file`/`directory`/`special` (a link leaving the folder), `dangling`,
+   * `loop`, `other` (FIFO, socket, device), `unreadable` (a folder or entry
+   * that could not be read) or `limit` (a folder past {@link MAX_FOLDER_VISITS}).
+   */
   kind: string;
 }
+
+/**
+ * Kinds that mean part of the tree was not seen: a digest of it would
+ * describe a partial folder, so there is none, and it is never copied.
+ */
+const PARTIAL_KINDS: ReadonlySet<string> = new Set(["unreadable", "limit"]);
 
 /**
  * How many paths may lead into one real folder inside the skill (an in-folder
@@ -62,8 +72,10 @@ const MAX_FOLDER_VISITS = 8;
  * The skill folder `dir` on asm's confined walk (docs/security/symlink-rule.md):
  * regular files inside the folder (in-folder links followed), and, by name
  * only, every entry that is not read: a link leaving the folder, a dangling
- * or looping link, a FIFO, socket or device. Nothing outside the folder is
- * opened, read or walked. `.git` is skipped.
+ * or looping link, a FIFO, socket or device; also a folder or entry that
+ * could not be read and a folder past the visit bound, so a partial walk
+ * is never taken for the whole folder. Nothing outside the folder is
+ * opened, read or walked. `.git` is passed over by name, even as a link.
  */
 export async function walkSkillTree(
   dir: string,
@@ -74,7 +86,10 @@ export async function walkSkillTree(
     onExternalSymlink: (link) =>
       unread.push({ path: link.path, kind: link.kind }),
     onOtherEntry: (path) => unread.push({ path, kind: "other" }),
-    skip: (name) => name === ".git",
+    onUnreadable: (path) => unread.push({ path, kind: "unreadable" }),
+    onVisitLimit: (path) => unread.push({ path, kind: "limit" }),
+    ignore: (name) => name === ".git",
+    skip: () => false,
     maxFolderVisits: MAX_FOLDER_VISITS,
   });
   return { files, unread };
@@ -85,13 +100,15 @@ const byCodeUnit = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 /**
  * The {@link DIGEST_SCHEME} digest of the skill folder `dir`, or null when
- * it cannot be walked or a file cannot be read (a null never equals another
- * digest).
+ * it cannot be walked whole (a folder or entry it could not read, a folder
+ * past the visit bound) or a file cannot be read (a null never equals
+ * another digest).
  */
 export async function skillTreeDigest(dir: string): Promise<string | null> {
   try {
     if (!(await stat(dir)).isDirectory()) return null;
     const { files, unread } = await walkSkillTree(dir);
+    if (unread.some((u) => PARTIAL_KINDS.has(u.kind))) return null;
     const lines: string[] = [];
     for (const f of files) {
       const data = await readBoundedFile(f.fullPath, f.stats.size, f.root);

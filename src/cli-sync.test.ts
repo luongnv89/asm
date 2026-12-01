@@ -5,6 +5,7 @@ import {
   mkdtemp,
   mkdir,
   readdir,
+  readFile,
   rm,
   stat,
   symlink,
@@ -180,18 +181,22 @@ describe.skipIf(!onPosix)("asm sync: usage and host safety", () => {
     const calls = await dbl.sshCalls();
     expect(calls.length).toBe(2);
     for (const argv of calls) {
-      expect(argv.slice(0, 7)).toEqual([
+      expect(argv.slice(0, 11)).toEqual([
         "-T",
         "-o",
         "BatchMode=yes",
+        "-o",
+        "StrictHostKeyChecking=yes",
+        "-o",
+        "UpdateHostKeys=no",
         "-o",
         "ConnectTimeout=1",
         "--",
         "me@devbox",
       ]);
     }
-    expect(calls[0][7]).toBe("'asm' '--version'");
-    expect(calls[1][7]).toBe(
+    expect(calls[0][11]).toBe("'asm' '--version'");
+    expect(calls[1][11]).toBe(
       "'asm' 'export' '-s' 'global' '--digest' '--no-color'",
     );
   });
@@ -868,7 +873,7 @@ describe.skipIf(!onPosix)("asm sync: review round 1 (#954)", () => {
     const r = await run(["me@[::1]", "--dry-run"]);
     expect(r.exitCode).toBe(0);
     const [first] = await dbl.sshCalls();
-    expect(first.slice(5, 7)).toEqual(["--", "me@::1"]);
+    expect(first.slice(9, 11)).toEqual(["--", "me@::1"]);
     const bare = await run(["::1", "--dry-run"]);
     expect(bare.exitCode).toBe(0);
   });
@@ -948,4 +953,85 @@ describe.skipIf(!onPosix)("asm sync: review round 1 (#954)", () => {
       }
     }
   }, 40_000);
+});
+
+describe.skipIf(!onPosix)("asm sync: review round 2 (#954)", () => {
+  test("a dry run with no config file writes none on this machine", async () => {
+    await writeSkill("alpha", {});
+    const r = await run(["devbox", "--dry-run"]);
+    expect(r.exitCode, r.stderr).toBe(0);
+    expect(await readdir(cfg)).toEqual([]);
+  });
+
+  test("--dry-run in a terminal compares only: no checklist", async () => {
+    await writeSkill("alpha", {});
+    const tty = (stream: NodeJS.ReadStream | NodeJS.WriteStream) =>
+      Object.getOwnPropertyDescriptor(stream, "isTTY");
+    const saved = [tty(process.stdin), tty(process.stderr)];
+    Object.defineProperty(process.stdin, "isTTY", {
+      value: true,
+      configurable: true,
+    });
+    Object.defineProperty(process.stderr, "isTTY", {
+      value: true,
+      configurable: true,
+    });
+    try {
+      const r = await run(["devbox", "--dry-run"]);
+      expect(r.exitCode, r.stderr).toBe(0);
+      expect(r.stderr).not.toContain("Select skills");
+      expect(r.stdout).toMatch(/Dry run: would install 1 skill on devbox/);
+    } finally {
+      for (const [stream, d] of [
+        [process.stdin, saved[0]],
+        [process.stderr, saved[1]],
+      ] as const) {
+        if (d) Object.defineProperty(stream, "isTTY", d);
+        else delete (stream as { isTTY?: boolean }).isTTY;
+      }
+    }
+  });
+
+  test("a skill that changed on the remote since the comparison is skipped, not replaced", async () => {
+    await standardFixture();
+    const next = join(tmp, "remote-export-next.json");
+    const first = JSON.parse(await readFile(exportFile, "utf-8"));
+    first.skills = first.skills.map((s: ExportedSkill) =>
+      s.dirName === "bravo" ? { ...s, version: "1.0.5", digest: "changed" } : s,
+    );
+    await writeFile(next, JSON.stringify(first));
+    const r = await run(["devbox", "--all", "-y", "--json"], {
+      FAKE_REMOTE_EXPORT_NEXT: next,
+    });
+    expect(r.exitCode, r.stderr).toBe(0);
+    const out = JSON.parse(r.stdout);
+    expect(
+      out.results.find((x: { name: string }) => x.name === "bravo"),
+    ).toMatchObject({
+      status: "skipped",
+      reason: "changed on devbox since the comparison; run asm sync again",
+    });
+    const installs = (await dbl.asmCalls()).filter(
+      (c) => c.argv[0] === "install",
+    );
+    expect(installs.map((c) => c.argv[c.argv.indexOf("--name") + 1])).toEqual([
+      "alpha",
+      "gh-skill",
+    ]);
+    expect(out.summary).toMatchObject({ installed: 2, skipped: 1, failed: 0 });
+  });
+
+  test("a remote TMPDIR asm sync cannot use is refused and leaves no folder", async () => {
+    await writeSkill("alpha", {});
+    const spaced = join(tmp, "remote tmp");
+    await mkdir(spaced);
+    const r = await run(["devbox", "--all", "-y", "--json"], {
+      FAKE_REMOTE_TMPDIR: spaced,
+    });
+    expect(r.exitCode).toBe(1);
+    const [res] = JSON.parse(r.stdout).results;
+    expect(res).toMatchObject({ name: "alpha", status: "failed" });
+    expect(res.reason).toContain("temp folder");
+    expect(await readdir(spaced)).toEqual([]);
+  });
 });

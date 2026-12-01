@@ -4,7 +4,7 @@
  * safety rules live in `src/sync.ts`; this file is the CLI surface.
  */
 
-import { loadConfig } from "../config";
+import { readConfigReadOnly } from "../config";
 import { scanAllSkills } from "../scanner";
 import { ansi } from "../formatter";
 import { addContentDigests, buildManifest } from "../exporter";
@@ -18,6 +18,7 @@ import {
   stripControlBytesLine,
 } from "../utils/control-chars";
 import {
+  changedOnRemote,
   compareInventories,
   connectTimeoutFromEnv,
   copyRefusal,
@@ -53,23 +54,26 @@ changes, and nothing is removed on the remote.
 ~/.ssh/config (User, Port, IdentityFile, ProxyJump all apply), a host name,
 or user@host. asm runs the system ssh client non-interactively
 (BatchMode=yes, ConnectTimeout); it never asks for, stores or generates a
-password or key and never writes to ~/.ssh. If SSH would need a prompt
-(unknown host key, password), the command stops: run "ssh <host>" once in
-a terminal, then retry.
+password or key and never writes to ~/.ssh (StrictHostKeyChecking=yes,
+UpdateHostKeys=no: ssh adds no host key, even under accept-new). If SSH
+would need a prompt (unknown host key, password), the command stops: run
+"ssh <host>" once in a terminal, then retry.
 
 asm must already be installed on the remote. Each skill is installed by
 the remote asm ("asm install ... -s global"), so its security audit runs
 and its lockfile records the source: a skill installed here from GitHub is
 installed there from the same source and ref; any other skill is copied
 over SSH into a temp folder on the remote (removed afterwards) and
-installed from it. A skill already on the remote is replaced. Edits made
+installed from it. A skill already on the remote is replaced, unless it
+changed there since the comparison (then it is skipped). Edits made
 here to a GitHub-installed skill are not carried: the remote gets the
 recorded source and ref. The comparison, the checklist and the
 confirmation mark those skills "from github:... — edits here are not
 carried", and one whose only change is such an edit is not ticked.
 Only regular files inside a skill folder are copied: a skill with a link
-leaving its folder, a dangling or looping link, or a FIFO, socket or
-device is not copied (the result names each entry).
+leaving its folder, a dangling or looping link, a FIFO, socket or device,
+a folder or file asm cannot read, or more than 64 MiB of files is not
+copied (the result names the reason).
 
 ${ansi.bold("Groups:")}
   only here          Not on the remote                    (ticked by default)
@@ -77,10 +81,12 @@ ${ansi.bold("Groups:")}
   newer on <host>    Differs; the remote's is newer, or neither side is
   only on <host>     Not on this machine (never pushed)
   same               Identical content (never pushed)
-  "Newer" compares versions, then the latest file edit, as asm import does.
+  "Newer" compares versions (semver: 2.0.0-rc.1 is older than 2.0.0), then
+  the latest file edit, as asm import does.
 
 ${ansi.bold("Options:")}
-  --dry-run          Show the comparison and what would be installed;
+  --dry-run          Show the comparison and what would be installed
+                     (the default picks, or --skills/--all; no checklist);
                      change nothing on either machine
   --skills <a,b>     Push these skills (name, folder name or tool/folder);
                      repeatable. A name several skills share selects all
@@ -437,7 +443,8 @@ export async function cmdSync(args: ParsedArgs) {
   };
 
   // This machine: the same inventory `asm export -s global --digest` prints.
-  const config = await loadConfig();
+  // The config is only read: asm sync never writes on this machine.
+  const config = await readConfigReadOnly();
   const localManifest = await addContentDigests(
     buildManifest(await scanAllSkills(config, "global")),
   );
@@ -492,7 +499,10 @@ export async function cmdSync(args: ParsedArgs) {
     }
   } else if (args.flags.all) {
     selected = pushable.filter((e) => isDefaultSelected(e, lock));
-  } else if (interactive && pushable.length > 0) {
+  } else if (args.flags.dryRun || pushable.length === 0) {
+    // A dry run compares only: no picker, the default picks are shown.
+    selected = pushable.filter((e) => isDefaultSelected(e, lock));
+  } else if (interactive) {
     console.error(
       ansi.bold(
         `Select skills to install on ${host}  ${ansi.dim("(space toggles, a toggles all, enter confirms)")}`,
@@ -502,8 +512,6 @@ export async function cmdSync(args: ParsedArgs) {
       items: pickerItems(pushable, host, lock),
     });
     selected = picked.map((i) => pushable[i]);
-  } else if (args.flags.dryRun || pushable.length === 0) {
-    selected = pushable.filter((e) => isDefaultSelected(e, lock));
   } else {
     usageError(
       "No terminal for the skill picker: choose skills with --skills <a,b> or --all, and add -y to install.",
@@ -607,8 +615,38 @@ export async function cmdSync(args: ParsedArgs) {
     }
   }
 
+  // ── Re-check the remote ──
+  // A skill installed or changed there since the comparison is skipped:
+  // installing would replace a revision the user never saw.
+  if (selected.some((e) => e.remote !== null)) {
+    let fresh;
+    try {
+      fresh = await remote.inventory(remoteVersion);
+    } catch (err) {
+      if (err instanceof SyncError) reportSyncError(err, host, json);
+      throw err;
+    }
+    const changed = changedOnRemote(selected, fresh.skills, host);
+    for (const [e, reason] of changed) {
+      const r: SyncResult = {
+        key: e.key,
+        name: e.name,
+        provider: e.provider,
+        status: "skipped",
+        method: null,
+        reason,
+      };
+      skipped.push(r);
+      if (!json) console.error(resultLine(r));
+    }
+    selected = selected.filter((e) => !changed.has(e));
+  }
+
   // ── Install through the remote asm ──
-  if (!json) console.error(`Installing ${label} on ${host}…`);
+  const m = selected.length;
+  if (!json && m > 0) {
+    console.error(`Installing ${m} skill${m === 1 ? "" : "s"} on ${host}…`);
+  }
   // Ctrl-C: start no further skill, remove the remote temp folder (bounded
   // by its kill timer), exit 130. A second Ctrl-C exits at once.
   const control: PushControl = {};

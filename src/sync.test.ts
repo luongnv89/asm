@@ -1,11 +1,15 @@
-import { describe, it, expect, afterEach, beforeEach } from "vitest";
-import { mkdtemp, mkdir, rm, writeFile, symlink } from "fs/promises";
+import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
+import { mkdtemp, mkdir, rm, truncate, writeFile, symlink } from "fs/promises";
 import { join } from "path";
 import { tmpdir } from "os";
 import { spawnSync } from "child_process";
 import {
   buildSkillArchive,
+  changedOnRemote,
   compareInventories,
+  compareVersions,
+  copyRefusal,
+  MAX_COPY_BYTES,
   connectTimeoutFromEnv,
   DEFAULT_CONNECT_TIMEOUT_SEC,
   editNotCarried,
@@ -46,6 +50,12 @@ function skill(
 }
 
 const EMPTY_LOCK: LockFile = { version: 1, skills: {} };
+
+/** What the remote asm prints for an installed skill: the --name folder. */
+function ack(cmd: string): string {
+  const m = /'--name' '([^']*)'/.exec(cmd);
+  return JSON.stringify({ success: true, name: m ? m[1] : "" });
+}
 
 describe("validateHost", () => {
   it.each([
@@ -254,6 +264,14 @@ describe("planInstall", () => {
 });
 
 describe("connectTimeoutFromEnv", () => {
+  // `undefined` reads the default parameter, process.env: pin it.
+  beforeEach(() => {
+    vi.stubEnv("ASM_SYNC_CONNECT_TIMEOUT", undefined);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it.each([
     [undefined, DEFAULT_CONNECT_TIMEOUT_SEC],
     ["", DEFAULT_CONNECT_TIMEOUT_SEC],
@@ -286,6 +304,10 @@ describe("SshRemote", () => {
       "-T",
       "-o",
       "BatchMode=yes",
+      "-o",
+      "StrictHostKeyChecking=yes",
+      "-o",
+      "UpdateHostKeys=no",
       "-o",
       "ConnectTimeout=7",
       "--",
@@ -381,7 +403,25 @@ describe("SshRemote", () => {
     const a = skill({ dirName: "a" });
     const run = (r: { exitCode: number; stdout?: string; stderr?: string }) =>
       new SshRemote("devbox", { run: fake(() => r) }).install("src", a, false);
-    expect(await run({ exitCode: 0, stdout: "{}" })).toBeNull();
+    // A positive report of this skill: by folder or name, or by path.
+    expect(
+      await run({ exitCode: 0, stdout: '{"success":true,"name":"a"}' }),
+    ).toBeNull();
+    expect(
+      await run({ exitCode: 0, stdout: '{"name":"A","path":"/r/skills/a/"}' }),
+    ).toBeNull();
+    // Exit 0 without one is not an install (#954 review).
+    for (const stdout of [
+      "{}",
+      "[null]",
+      "[{}]",
+      '{"success":true,"name":"other","path":"/r/other"}',
+      '[{"success":false,"name":"a"}]',
+    ]) {
+      expect(await run({ exitCode: 0, stdout })).toBe(
+        "remote asm install reported no installed skill",
+      );
+    }
     expect(
       await run({
         exitCode: 1,
@@ -446,7 +486,7 @@ describe("pushSkills", () => {
         if (cmd.includes("'install'") && ++installs === 2) {
           return { exitCode: 255, stdout: "", stderr: "Connection reset" };
         }
-        return { exitCode: 0, stdout: "{}", stderr: "" };
+        return { exitCode: 0, stdout: ack(cmd), stderr: "" };
       },
     });
     const a = skill({ dirName: "a", path: dir });
@@ -471,7 +511,7 @@ describe("pushSkills", () => {
     // Shell syntax runs as a fixed sh script; the login shell sees only
     // single-quoted words, and the folder is the script's $1.
     expect(seen[0]).toBe(
-      `'sh' '-c' 'umask 077 && mktemp -d "\${TMPDIR:-/tmp}/asm-sync.XXXXXXXX"'`,
+      `'sh' '-c' 'umask 077 && d=$(mktemp -d "\${TMPDIR:-/tmp}/asm-sync.XXXXXXXX") || exit 1; if [ -n "$(printf %s "$d" | tr -d "A-Za-z0-9._/-")" ]; then rm -rf -- "$d"; echo "unusable temp folder path: $d" >&2; exit 3; fi; echo "$d"'`,
     );
     expect(seen[1]).toBe(
       `'sh' '-c' 'mkdir -- "$1" && tar -xf - -C "$1"' 'sh' '/tmp/asm-sync.T3st/1'`,
@@ -483,11 +523,14 @@ describe("pushSkills", () => {
   });
 
   it("fails copies but still installs GitHub skills when no temp folder can be made", async () => {
+    // A real folder: a missing one is refused before any temp folder.
+    dir = await mkdtemp(join(tmpdir(), "asm-push-"));
+    await writeFile(join(dir, "SKILL.md"), "x");
     const remote = new SshRemote("devbox", {
       run: async (argv) =>
         argv.at(-1)!.includes("mktemp")
           ? { exitCode: 1, stdout: "", stderr: "mktemp: no space" }
-          : { exitCode: 0, stdout: "{}", stderr: "" },
+          : { exitCode: 0, stdout: ack(argv.at(-1)!), stderr: "" },
     });
     const lock: LockFile = {
       version: 1,
@@ -505,7 +548,7 @@ describe("pushSkills", () => {
     const out = await pushSkills(
       remote,
       [
-        entry(skill({ dirName: "a" }), null),
+        entry(skill({ dirName: "a", path: dir }), null),
         entry(skill({ dirName: "gh" }), null),
       ],
       lock,
@@ -746,7 +789,7 @@ describe("pushSkills with a refused folder", () => {
           seen.push(argv.at(-1)!);
           return argv.at(-1)!.includes("mktemp")
             ? { exitCode: 0, stdout: "/tmp/asm-sync.Ab12\n", stderr: "" }
-            : { exitCode: 0, stdout: "{}", stderr: "" };
+            : { exitCode: 0, stdout: ack(argv.at(-1)!), stderr: "" };
         },
       });
       const mk = (dirName: string, path: string): SyncEntry => ({
@@ -774,5 +817,150 @@ describe("pushSkills with a refused folder", () => {
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe("compareVersions: semver precedence (#954 review)", () => {
+  it.each([
+    ["2.0.0-rc.1", "2.0.0", -1],
+    ["2.0.0", "2.0.0-rc.1", 1],
+    ["1.0.0-alpha", "1.0.0-alpha.1", -1],
+    ["1.0.0-alpha.1", "1.0.0-alpha.beta", -1],
+    ["1.0.0-alpha.beta", "1.0.0-beta", -1],
+    ["1.0.0-beta.2", "1.0.0-beta.11", -1],
+    ["1.0.0-beta.11", "1.0.0-rc.1", -1],
+    ["1.0.0+build.5", "1.0.0", 0],
+    ["v1.10.0", "1.9.9", 1],
+    ["1.10.2", "1.10.0", 1],
+    ["1.0", "1.0.0", 0],
+    ["99999999999999999999.0.0", "99999999999999999998.0.0", 1],
+  ])("%s vs %s -> %d", (a, b, sign) => {
+    expect(Math.sign(compareVersions(a, b))).toBe(sign);
+  });
+
+  it("a local prerelease of the remote release is newer there, not ticked", () => {
+    const [e] = compareInventories(
+      [skill({ dirName: "a", version: "2.0.0-rc.1", digest: "x" })],
+      [skill({ dirName: "a", version: "2.0.0", digest: "y" })],
+    );
+    expect([e.group, e.basis]).toEqual(["newer-there", "version"]);
+    expect(isDefaultSelected(e)).toBe(false);
+  });
+});
+
+describe("planInstall lock entry choice (#954 review)", () => {
+  const gh = (over: Record<string, unknown>) =>
+    ({
+      source: "github:acme/skills",
+      commitHash: "abc",
+      ref: "v1",
+      installedAt: "",
+      provider: "claude",
+      sourceType: "github",
+      ...over,
+    }) as LockFile["skills"][string];
+
+  it("prefers the entry recorded for this folder over an unrelated one under the folder name", () => {
+    const s = skill({ dirName: "probe", name: "probe-skill" });
+    const lock: LockFile = {
+      version: 1,
+      skills: {
+        probe: gh({ targetDir: "/elsewhere/probe", skillPath: "skills/other" }),
+        "probe-skill": gh({ targetDir: s.path, skillPath: "skills/probe" }),
+      },
+    };
+    expect(planInstall(s, lock)).toEqual({
+      method: "github",
+      source: "github:acme/skills#v1:skills/probe",
+    });
+  });
+
+  it("uses a repo path with spaces, never one with a .. segment", () => {
+    const s = skill({ dirName: "a" });
+    const lock = (skillPath: string): LockFile => ({
+      version: 1,
+      skills: { a: gh({ targetDir: s.path, skillPath }) },
+    });
+    expect(planInstall(s, lock("skills/my skill"))).toEqual({
+      method: "github",
+      source: "github:acme/skills#v1:skills/my skill",
+    });
+    expect(planInstall(s, lock("skills/../../x"))).toEqual({ method: "copy" });
+    expect(planInstall(s, lock("skills/a!b"))).toEqual({ method: "copy" });
+  });
+});
+
+describe("copyRefusal size check (#954 review)", () => {
+  let root: string;
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), "asm-size-"));
+  });
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  it("copies exactly MAX_COPY_BYTES and refuses one byte more, as the push does", async () => {
+    await writeFile(join(root, "SKILL.md"), "");
+    // Sparse: only the size counts, nothing is read.
+    await writeFile(join(root, "big.bin"), "");
+    await truncate(join(root, "big.bin"), MAX_COPY_BYTES);
+    expect(await copyRefusal(root)).toBeNull();
+    await writeFile(join(root, "SKILL.md"), "x");
+    expect(await copyRefusal(root)).toMatch(/larger than 64 MiB/);
+    await expect(buildSkillArchive(root)).rejects.toThrow(/larger than 64 MiB/);
+  });
+});
+
+describe("remote inventory field types (#954 review)", () => {
+  it("refuses a skill whose version, digest or modified has the wrong type", async () => {
+    for (const bad of [
+      { version: 2 },
+      { digest: 5 },
+      { modified: {} },
+      { path: null },
+    ]) {
+      const stdout = JSON.stringify({
+        version: 1,
+        exportedAt: "x",
+        digest: DIGEST_SCHEME,
+        skills: [{ ...skill({ dirName: "a" }), ...bad }],
+      });
+      const r = new SshRemote("devbox", {
+        run: async () => ({ exitCode: 0, stdout, stderr: "" }),
+      });
+      await expect(r.inventory("x")).rejects.toThrow(/invalid inventory/);
+    }
+  });
+});
+
+describe("changedOnRemote (#954 review)", () => {
+  const entries = compareInventories(
+    [
+      skill({ dirName: "new", digest: "n" }),
+      skill({ dirName: "upd", version: "2.0.0" }),
+      skill({ dirName: "steady", version: "2.0.0" }),
+    ],
+    [
+      skill({ dirName: "upd", version: "1.0.0", digest: "u1" }),
+      skill({ dirName: "steady", version: "1.0.0", digest: "s1" }),
+    ],
+  );
+
+  it("names skills installed or changed on the remote since the comparison", () => {
+    const fresh = [
+      skill({ dirName: "new", digest: "other" }),
+      skill({ dirName: "upd", version: "1.5.0", digest: "u2" }),
+      skill({ dirName: "steady", version: "1.0.0", digest: "s1" }),
+    ];
+    const changed = changedOnRemote(entries, fresh, "devbox");
+    expect([...changed].map(([e, reason]) => [e.dirName, reason])).toEqual([
+      ["new", "installed on devbox since the comparison; run asm sync again"],
+      ["upd", "changed on devbox since the comparison; run asm sync again"],
+    ]);
+  });
+
+  it("names nothing when the remote is as compared", () => {
+    const fresh = entries.flatMap((e) => (e.remote ? [e.remote] : []));
+    expect(changedOnRemote(entries, fresh, "devbox").size).toBe(0);
   });
 });

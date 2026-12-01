@@ -56,6 +56,21 @@ describe("runCommand", () => {
     expect(stdout.trim()).toBe("PIPED DATA");
   });
 
+  it("keeps a UTF-8 character split across two output chunks whole", async () => {
+    // "€" is E2 82 AC: the first two bytes, a pause, then the last one, on
+    // stdout and on stderr.
+    const script = [
+      "process.stdout.write(Buffer.from([0x61,0xe2,0x82]));",
+      "process.stderr.write(Buffer.from([0xe2,0x82]));",
+      "setTimeout(()=>{process.stdout.write(Buffer.from([0xac,0x62]));",
+      "process.stderr.write(Buffer.from([0xac]));},100);",
+    ].join("");
+    const { stdout, stderr, exitCode } = await runCommand([node, "-e", script]);
+    expect(exitCode).toBe(0);
+    expect(stdout).toBe("a€b");
+    expect(stderr).toBe("€");
+  });
+
   it("connects no stdin without `input`, so a reader sees EOF at once", async () => {
     const { stdout, exitCode } = await runCommand(
       [

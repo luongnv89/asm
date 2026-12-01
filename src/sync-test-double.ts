@@ -16,12 +16,16 @@
  *   with `FAKE_ASM_VERSION_OUT`, `export` with the file `FAKE_REMOTE_EXPORT`
  *   (or "Unknown option: --digest" when `FAKE_ASM_OLD` is set), and
  *   `install` with success, recording the files of a local source folder,
+ *   (`{"success":true,"name":<folder>,"path":"/remote/<folder>"}`, or
+ *   `FAKE_ASM_INSTALL_ACK` verbatim when set),
  *   or with `FAKE_ASM_INSTALL_STDERR` and exit 1 when that is set, or (as
  *   the real asm does when the one skill fails) with a failure line on
  *   stderr, `[]` on stdout and exit 0 when `FAKE_ASM_INSTALL_EMPTY` is set.
  *   `FAKE_ASM_INSTALL_SLEEP=<s>` makes `install` sleep first (a push to
  *   interrupt); `FAKE_ASM_EXPORT_FLOOD=<bytes>` makes `export` print that
- *   many bytes instead of the inventory.
+ *   many bytes instead of the inventory; `FAKE_REMOTE_EXPORT_NEXT` is
+ *   printed by every `export` after the first (a remote that changed).
+ *   `FAKE_REMOTE_TMPDIR` replaces the remote `TMPDIR`.
  *   `remoteAsm: { script }` writes a custom `asm` instead.
  */
 
@@ -48,7 +52,7 @@ while [ $# -gt 0 ]; do
 done
 shift # the host
 cd "$FAKE_SSH_ROOT/remote-home" || exit 255
-PATH="$FAKE_SSH_ROOT/remote-bin:/usr/bin:/bin" TMPDIR="$FAKE_SSH_ROOT/remote-tmp" exec /bin/sh -c "$*"
+PATH="$FAKE_SSH_ROOT/remote-bin:/usr/bin:/bin" TMPDIR="\${FAKE_REMOTE_TMPDIR:-$FAKE_SSH_ROOT/remote-tmp}" exec /bin/sh -c "$*"
 `;
 
 const FAKE_ASM_SCRIPT = `#!/bin/sh
@@ -69,6 +73,11 @@ case "$1" in
       head -c "$FAKE_ASM_EXPORT_FLOOD" /dev/zero | tr '\\0' x
       exit 0
     fi
+    if [ -n "$FAKE_REMOTE_EXPORT_NEXT" ] && [ -f "$FAKE_SSH_ROOT/exported" ]; then
+      cat "$FAKE_REMOTE_EXPORT_NEXT"
+      exit 0
+    fi
+    : > "$FAKE_SSH_ROOT/exported"
     cat "$FAKE_REMOTE_EXPORT"
     exit 0 ;;
   install)
@@ -83,7 +92,12 @@ case "$1" in
       printf '[]\\n'
       exit 0
     fi
-    printf '{"success":true,"name":"x","path":"/remote/x"}\\n'
+    if [ -n "$FAKE_ASM_INSTALL_ACK" ]; then
+      printf '%s\\n' "$FAKE_ASM_INSTALL_ACK"
+      exit 0
+    fi
+    esc=$(printf '%s' "$8" | sed 's/\\\\/\\\\\\\\/g; s/"/\\\\"/g')
+    printf '{"success":true,"name":"%s","path":"/remote/%s"}\\n' "$esc" "$esc"
     exit 0 ;;
 esac
 exit 3

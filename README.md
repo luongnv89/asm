@@ -384,8 +384,9 @@ Select skills to install on devbox  (space toggles, a toggles all, enter confirm
 - **Your SSH setup, nothing else.** `<host>` is anything `ssh` accepts: an
   alias from `~/.ssh/config` (with its `User`, `Port`, `IdentityFile`,
   `ProxyJump`), a host name, or `user@host`. asm runs the system `ssh`
-  non-interactively (`BatchMode=yes`, a connect timeout); it never asks for,
-  stores or generates a password or key and never writes to `~/.ssh`. If SSH
+  non-interactively (`BatchMode=yes`, `StrictHostKeyChecking=yes`,
+  `UpdateHostKeys=no`, a connect timeout); it never asks for, stores or
+  generates a password or key and never writes to `~/.ssh`. If SSH
   would need a prompt (unknown host key, password), the command stops and
   tells you to run `ssh <host>` once first.
 - **Compare first.** Every global skill lands in one group: only here, newer
@@ -405,7 +406,10 @@ Select skills to install on devbox  (space toggles, a toggles all, enter confirm
   `from github:… — edits here are not carried`, and one whose only change is
   such an edit is not ticked. Only regular files inside a skill folder are
   copied: a skill with a link leaving its folder, a dangling or looping link,
-  or a FIFO, socket or device is reported as not copied, naming each entry.
+  a FIFO, socket or device, a folder or file asm cannot read, or more than
+  64 MiB of files is reported as not copied, with the reason. A skill that
+  changed on the remote between the comparison and the install is skipped,
+  not replaced.
   Ctrl-C during a push removes the remote temp folder before exiting. Results are reported per skill: installed, skipped or
   failed with the reason.
 

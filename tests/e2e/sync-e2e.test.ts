@@ -13,6 +13,7 @@ import {
 import { tmpdir } from "os";
 import { spawnCollect } from "../../src/utils/test-spawn";
 import { createSshDouble, type SshDouble } from "../../src/sync-test-double";
+import { shellQuote } from "../../src/utils/shell-quote";
 
 // `asm sync` with the built CLI on both ends (#919). The ssh test double runs
 // the remote command line through `sh -c`, and the remote `asm` is this same
@@ -65,7 +66,7 @@ beforeEach(async () => {
   dbl = await createSshDouble(join(tmp, "ssh"), {
     remoteAsm: {
       script: `#!/bin/sh
-exec env HOME='${remoteHome}' USERPROFILE='${remoteHome}' ASM_CONFIG_DIR='${remoteHome}/.config/agent-skill-manager' NO_COLOR=1 '${process.execPath}' '${DIST_BIN}' "$@"
+exec env HOME=${shellQuote(remoteHome)} USERPROFILE=${shellQuote(remoteHome)} ASM_CONFIG_DIR=${shellQuote(join(remoteHome, ".config", "agent-skill-manager"))} NO_COLOR=1 ${shellQuote(process.execPath)} ${shellQuote(DIST_BIN)} "$@"
 `,
     },
   });

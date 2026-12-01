@@ -22,7 +22,7 @@
 import { compareSemver } from "./scanner";
 import { validateManifest } from "./importer";
 import { DIGEST_SCHEME, walkSkillTree, type UnreadEntry } from "./exporter";
-import { readBoundedFile } from "./utils/fs";
+import { readBoundedFile, type WalkedFile } from "./utils/fs";
 import { runCommand, type RunCommandResult } from "./utils/spawn";
 import { shellCommand } from "./utils/shell-quote";
 import { buildTar, type TarEntry } from "./utils/tar";
@@ -101,6 +101,59 @@ export function skillKey(skill: ExportedSkill): string {
   return `${skill.provider}/${skill.dirName}`;
 }
 
+const SEMVER =
+  /^v?(\d+(?:\.\d+)*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z.-]+)?$/;
+
+/** Numeric strings by value, without Number's precision limit. */
+function compareNumeric(a: string, b: string): number {
+  const x = a.replace(/^0+(?=\d)/, "");
+  const y = b.replace(/^0+(?=\d)/, "");
+  if (x.length !== y.length) return x.length - y.length;
+  return x < y ? -1 : x > y ? 1 : 0;
+}
+
+/**
+ * Semver precedence for two skill versions: the numeric core first, then a
+ * prerelease (`2.0.0-rc.1`) sorts before its release, prerelease
+ * identifiers compared one by one (numeric by value and below alphanumeric,
+ * alphanumeric by ASCII, a shorter list first), build metadata ignored.
+ * A version that is not semver-shaped falls back to `compareSemver`.
+ */
+export function compareVersions(a: string, b: string): number {
+  const pa = SEMVER.exec(a);
+  const pb = SEMVER.exec(b);
+  if (!pa || !pb) return compareSemver(a, b);
+  const ca = pa[1].split(".");
+  const cb = pb[1].split(".");
+  for (let i = 0; i < Math.max(ca.length, cb.length); i++) {
+    const c = compareNumeric(ca[i] ?? "0", cb[i] ?? "0");
+    if (c !== 0) return c;
+  }
+  const ra = pa[2]?.split(".") ?? [];
+  const rb = pb[2]?.split(".") ?? [];
+  if (ra.length === 0 || rb.length === 0) return rb.length - ra.length;
+  for (let i = 0; i < Math.min(ra.length, rb.length); i++) {
+    const x = ra[i];
+    const y = rb[i];
+    const nx = /^\d+$/.test(x);
+    const ny = /^\d+$/.test(y);
+    const c =
+      nx && ny
+        ? compareNumeric(x, y)
+        : nx !== ny
+          ? nx
+            ? -1
+            : 1
+          : x < y
+            ? -1
+            : x > y
+              ? 1
+              : 0;
+    if (c !== 0) return c;
+  }
+  return ra.length - rb.length;
+}
+
 /** Within this many milliseconds two edit times count as equal (as import). */
 const MODIFIED_EPSILON_MS = 2000;
 
@@ -114,7 +167,7 @@ function classify(
   const lv = local.version ?? "";
   const rv = remote.version ?? "";
   if (lv && rv && lv !== rv) {
-    const cmp = compareSemver(lv, rv);
+    const cmp = compareVersions(lv, rv);
     if (cmp !== 0) {
       return {
         group: cmp > 0 ? "newer-here" : "newer-there",
@@ -266,6 +319,15 @@ export type InstallPlan =
 
 const GITHUB_REPO = /^github:[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const SAFE_REF = /^[A-Za-z0-9._/-]+$/;
+/**
+ * A repo subpath sent as one quoted word: the ref characters plus spaces and
+ * `@+,`, which folder names in skill repos use; never a `..` segment.
+ */
+const SAFE_SKILL_PATH = /^[A-Za-z0-9._/ @+,-]+$/;
+
+function isSafeSkillPath(path: string): boolean {
+  return SAFE_SKILL_PATH.test(path) && !path.split("/").includes("..");
+}
 
 /**
  * How the remote installs `skill`: from the GitHub source and ref this
@@ -275,26 +337,35 @@ const SAFE_REF = /^[A-Za-z0-9._/-]+$/;
  * An entry is this folder's only when its `targetDir` is `skill.path`; an
  * older entry without `targetDir` counts only when it is keyed by the
  * folder name and recorded for the same tool. An entry found by the
- * frontmatter `name` alone is never trusted: a renamed, edited copy that
- * kept `name:` would otherwise be replaced by the upstream content.
+ * frontmatter `name` is used only when its `targetDir` is this folder: a
+ * renamed, edited copy that kept `name:` would otherwise be replaced by the
+ * upstream content. Of the entries under the folder name and under the
+ * `name`, the one recorded for this folder wins, so an unrelated entry
+ * under the folder name does not hide it.
  */
 export function planInstall(skill: ExportedSkill, lock: LockFile): InstallPlan {
   const byDir: LockEntry | undefined = lock.skills[skill.dirName];
-  const entry: LockEntry | undefined = byDir ?? lock.skills[skill.name];
+  const byName: LockEntry | undefined = lock.skills[skill.name];
+  const ownsByTarget = (e: LockEntry | undefined) =>
+    e !== undefined && e.targetDir !== undefined && e.targetDir === skill.path;
+  const entry: LockEntry | undefined = ownsByTarget(byDir)
+    ? byDir
+    : ownsByTarget(byName)
+      ? byName
+      : byDir !== undefined &&
+          byDir.targetDir === undefined &&
+          byDir.provider === skill.provider
+        ? byDir
+        : undefined;
   if (!entry) return { method: "copy" };
   if (entry.sourceType === "local" || !GITHUB_REPO.test(entry.source)) {
     return { method: "copy" };
   }
-  const sameInstall =
-    entry.targetDir !== undefined
-      ? entry.targetDir === skill.path
-      : entry === byDir && entry.provider === skill.provider;
-  if (!sameInstall) return { method: "copy" };
   const ref = entry.ref ?? "";
   const skillPath = entry.skillPath ?? "";
   if (
     (ref && !SAFE_REF.test(ref)) ||
-    (skillPath && !SAFE_REF.test(skillPath))
+    (skillPath && !isSafeSkillPath(skillPath))
   ) {
     return { method: "copy" };
   }
@@ -319,20 +390,13 @@ export const MAX_COPY_BYTES = 64 * 1024 * 1024;
  * the link it should have flagged.
  */
 export async function buildSkillArchive(dir: string): Promise<Buffer> {
-  const { files, unread } = await walkSkillTree(dir);
-  if (unread.length > 0) throw new Error(refusalReason(unread));
+  const { files, refusal } = await plannedCopy(dir);
+  if (refusal !== null) throw new Error(refusal);
   const dirs = new Set<string>();
   const fileEntries: TarEntry[] = [];
-  let total = 0;
   for (const f of [...files].sort((a, b) =>
     a.relPath < b.relPath ? -1 : a.relPath > b.relPath ? 1 : 0,
   )) {
-    total += f.stats.size;
-    if (total > MAX_COPY_BYTES) {
-      throw new Error(
-        `skill folder is larger than ${MAX_COPY_BYTES / (1024 * 1024)} MiB`,
-      );
-    }
     const parts = f.relPath.split("/");
     for (let i = 1; i < parts.length; i++) {
       dirs.add(parts.slice(0, i).join("/"));
@@ -353,6 +417,27 @@ export async function buildSkillArchive(dir: string): Promise<Buffer> {
   return buildTar([...dirEntries, ...fileEntries]);
 }
 
+/**
+ * The walk {@link buildSkillArchive} copies and why it would refuse it, or
+ * null: an entry it does not read, or file bytes past {@link MAX_COPY_BYTES}
+ * (exactly the limit is copied).
+ */
+async function plannedCopy(
+  dir: string,
+): Promise<{ files: WalkedFile[]; refusal: string | null }> {
+  const { files, unread } = await walkSkillTree(dir);
+  if (unread.length > 0) return { files, refusal: refusalReason(unread) };
+  let total = 0;
+  for (const f of files) total += f.stats.size;
+  if (total > MAX_COPY_BYTES) {
+    return {
+      files,
+      refusal: `skill folder is larger than ${MAX_COPY_BYTES / (1024 * 1024)} MiB`,
+    };
+  }
+  return { files, refusal: null };
+}
+
 function refusalReason(unread: readonly UnreadEntry[]): string {
   const named = unread
     .map((u) => `${u.path} (${UNREAD_KIND[u.kind] ?? u.kind})`)
@@ -365,8 +450,7 @@ function refusalReason(unread: readonly UnreadEntry[]): string {
  * copy it: the same walk, for `--dry-run`.
  */
 export async function copyRefusal(dir: string): Promise<string | null> {
-  const { unread } = await walkSkillTree(dir);
-  return unread.length > 0 ? refusalReason(unread) : null;
+  return (await plannedCopy(dir)).refusal;
 }
 
 /** Reason words for each entry `walkSkillTree` does not read. */
@@ -377,6 +461,8 @@ const UNREAD_KIND: Record<string, string> = {
   dangling: "dangling link",
   loop: "looping link",
   other: "not a regular file",
+  unreadable: "could not be read",
+  limit: "folder reached through too many in-folder links",
 };
 
 // ─── SSH ─────────────────────────────────────────────────────────────────────
@@ -453,7 +539,10 @@ export class SshRemote {
   /**
    * The ssh argv for `remoteCommand`: `-T` (no tty), `BatchMode=yes` (never
    * prompt: an unknown host key, a password or a passphrase without an
-   * agent fails at once), `ConnectTimeout`, then `--` and the host.
+   * agent fails at once), `StrictHostKeyChecking=yes` and
+   * `UpdateHostKeys=no` (ssh never adds to `known_hosts`, even under a
+   * user's `accept-new`: an unknown host is refused with the hint),
+   * `ConnectTimeout`, then `--` and the host.
    */
   argv(remoteCommand: string): string[] {
     return [
@@ -461,6 +550,10 @@ export class SshRemote {
       "-T",
       "-o",
       "BatchMode=yes",
+      "-o",
+      "StrictHostKeyChecking=yes",
+      "-o",
+      "UpdateHostKeys=no",
       "-o",
       `ConnectTimeout=${this.connectTimeoutSec}`,
       "--",
@@ -583,20 +676,23 @@ export class SshRemote {
     }
     const manifest = data as ExportManifest;
     if (manifest.digest !== DIGEST_SCHEME) throw tooOld();
+    const fieldError = inventoryFieldError(manifest.skills);
+    if (fieldError) {
+      throw new SyncError(
+        `"asm export" on ${this.host} printed an invalid inventory: ${fieldError}`,
+      );
+    }
     return manifest;
   }
 
-  /** A fresh private temp folder on the remote (`mktemp -d`, mode 0700). */
+  /**
+   * A fresh private temp folder on the remote (`mktemp -d`, mode 0700). A
+   * folder whose path holds anything but `A-Za-z0-9._/-` (a `TMPDIR` with a
+   * space, say) is removed there at once and refused, so none is left.
+   */
   async makeTempDir(): Promise<string> {
     // A fixed POSIX sh script: no value from asm or the user is in it.
-    const res = await this.exec(
-      shellCommand([
-        "sh",
-        "-c",
-        'umask 077 && mktemp -d "${TMPDIR:-/tmp}/asm-sync.XXXXXXXX"',
-      ]),
-      20,
-    );
+    const res = await this.exec(shellCommand(["sh", "-c", MKTEMP_SCRIPT]), 20);
     const dir = res.stdout.trim().split("\n").pop() ?? "";
     if (
       res.exitCode !== 0 ||
@@ -646,9 +742,11 @@ export class SshRemote {
    * `asm install <source> -p <provider> -s global --name <dirName> -y --json`
    * on the remote, so its security audit runs and its lockfile records the
    * source. Resolves to null on success, else the failure reason. Success
-   * needs exit 0 and a report of an installed skill: a non-empty array, or
-   * an object whose `success` is not false. asm exits 0 with `[]` when the
-   * one skill failed, so an empty array (or no JSON) is a failure.
+   * needs exit 0 and a report of this skill installed: an object (alone or
+   * in an array) whose `success` is not false and whose `name` is the
+   * folder or skill name, or whose `path` ends in the folder. asm exits 0
+   * with `[]` when the one skill failed, so an empty array, `{}`, `[null]`
+   * or no JSON is a failure.
    */
   async install(
     source: string,
@@ -681,9 +779,12 @@ export class SshRemote {
       parsed && typeof parsed === "object" && !Array.isArray(parsed)
         ? (parsed as { success?: unknown; error?: unknown })
         : null;
-    const installed = Array.isArray(parsed)
-      ? parsed.length > 0
-      : reported !== null && reported.success !== false;
+    const reports: unknown[] = Array.isArray(parsed)
+      ? parsed
+      : reported
+        ? [reported]
+        : [];
+    const installed = reports.some((r) => acknowledges(r, skill));
     if (res.exitCode === 0 && installed) return null;
     if (reported && typeof reported.error === "string" && reported.error) {
       return reported.error;
@@ -695,6 +796,96 @@ export class SshRemote {
         : "remote asm install reported no installed skill")
     );
   }
+}
+
+/**
+ * Makes the temp folder, refuses (after removing it) one whose path a later
+ * step could not take, and prints the path. No value is substituted in.
+ */
+const MKTEMP_SCRIPT =
+  'umask 077 && d=$(mktemp -d "${TMPDIR:-/tmp}/asm-sync.XXXXXXXX") || exit 1; ' +
+  'if [ -n "$(printf %s "$d" | tr -d "A-Za-z0-9._/-")" ]; then rm -rf -- "$d"; echo "unusable temp folder path: $d" >&2; exit 3; fi; ' +
+  'echo "$d"';
+
+/** True when `report` (one `asm install --json` entry) installed `skill`. */
+function acknowledges(report: unknown, skill: ExportedSkill): boolean {
+  if (!report || typeof report !== "object" || Array.isArray(report)) {
+    return false;
+  }
+  const r = report as { success?: unknown; name?: unknown; path?: unknown };
+  if (r.success === false) return false;
+  if (r.name === skill.dirName || r.name === skill.name) return true;
+  return (
+    typeof r.path === "string" &&
+    r.path
+      .replace(/[\\/]+$/, "")
+      .split(/[\\/]/)
+      .pop() === skill.dirName
+  );
+}
+
+/**
+ * Why the inventory's skills cannot be compared (a field asm sync reads has
+ * the wrong type), or null.
+ */
+export function inventoryFieldError(skills: readonly unknown[]): string | null {
+  const optionalString = (v: unknown) =>
+    v === undefined || v === null || typeof v === "string";
+  for (let i = 0; i < skills.length; i++) {
+    const s = skills[i] as Record<string, unknown>;
+    if (!optionalString(s.version)) {
+      return `skills[${i}]: 'version' must be a string.`;
+    }
+    if (!optionalString(s.digest)) {
+      return `skills[${i}]: 'digest' must be a string or null.`;
+    }
+    if (!optionalString(s.modified)) {
+      return `skills[${i}]: 'modified' must be a string or null.`;
+    }
+    if (typeof s.path !== "string") {
+      return `skills[${i}]: 'path' must be a string.`;
+    }
+  }
+  return null;
+}
+
+/**
+ * Entries whose remote side changed since the comparison, by `fresh` (the
+ * remote inventory read again just before installing), each with the
+ * reason to skip it: a skill installed there since, or one whose version,
+ * digest or edit time differs from the one compared. Installing them would
+ * replace (`--force`) a revision the user never saw.
+ */
+export function changedOnRemote(
+  entries: readonly SyncEntry[],
+  fresh: readonly ExportedSkill[],
+  host: string,
+): Map<SyncEntry, string> {
+  const now = new Map<string, ExportedSkill>();
+  for (const s of fresh) {
+    if (s.scope === "global" && !now.has(skillKey(s))) now.set(skillKey(s), s);
+  }
+  const changed = new Map<SyncEntry, string>();
+  for (const e of entries) {
+    const current = now.get(e.key) ?? null;
+    if (current === null) continue;
+    if (e.remote === null) {
+      changed.set(
+        e,
+        `installed on ${host} since the comparison; run asm sync again`,
+      );
+    } else if (
+      (current.digest ?? null) !== (e.remote.digest ?? null) ||
+      (current.version ?? "") !== (e.remote.version ?? "") ||
+      (current.modified ?? null) !== (e.remote.modified ?? null)
+    ) {
+      changed.set(
+        e,
+        `changed on ${host} since the comparison; run asm sync again`,
+      );
+    }
+  }
+  return changed;
 }
 
 // ─── Push ────────────────────────────────────────────────────────────────────
@@ -779,8 +970,8 @@ export async function pushSkills(
       // A skill already on the remote is replaced: the user picked it.
       const force = entry.remote !== null;
       try {
-        // Refuse a name the remote shell cannot take (a backslash, a control
-        // character) before anything runs for this skill.
+        // Refuse a name the remote shell cannot take (a backslash, a `!`, a
+        // control character) before anything runs for this skill.
         shellCommand([skill.provider, skill.dirName]);
         let target: string;
         if (plan.method === "github") {
