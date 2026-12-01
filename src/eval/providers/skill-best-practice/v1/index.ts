@@ -306,22 +306,31 @@ interface PathTokens {
   folders: Set<string>;
 }
 
-// A path-like run of characters: `scripts/x.py`, `scripts.x`, `assets/fonts/`.
-const PATH_TOKEN_RE = /[A-Za-z0-9_./-]+/g;
+/** The names and folders a token could match, and the deepest path. */
+interface PathTargets extends PathTokens {
+  depth: number;
+}
+
+// A path-like run of characters holding a `.` or `/`: `scripts/x.py`,
+// `scripts.x`, `assets/fonts/`, `b.md`. Plain words never match, so prose
+// costs one regex pass and an extensionless bare name is not a citation;
+// the lookbehind starts a match only at a token's first character.
+const PATH_TOKEN_RE = /(?<![A-Za-z0-9_./-])[A-Za-z0-9_-]*[./][A-Za-z0-9_./-]*/g;
 
 /**
  * Index every path-like token of `text` read from folder `dir`, and each
- * suffix of it at a `/` boundary up to `depth` segments, so
- * `$DIR/scripts/x.py` names `scripts/x.py` and `x.py`. A token ending in
- * `/` names a folder. Built once per text, so each later lookup is a set
- * probe, not a scan of every text; capping the suffixes at the deepest
- * on-demand path keeps it linear in the text (#951).
+ * suffix of it at a `/` boundary, so `$DIR/scripts/x.py` names
+ * `scripts/x.py` and `x.py`. A token ending in `/` names a folder. Built
+ * once per text, so each later lookup is a set probe, not a scan of every
+ * text. Only suffixes that match one of the skill's `targets` are kept,
+ * up to its deepest path, so the work and the sets stay linear in the
+ * text and the skill (#951).
  */
 function addPathTokens(
   text: string,
   dir: string,
   into: PathTokens,
-  depth: number,
+  targets: PathTargets,
 ): void {
   for (const match of text.matchAll(PATH_TOKEN_RE)) {
     let token = match[0].replace(/\.+$/, "");
@@ -343,9 +352,13 @@ function addPathTokens(
       const folder = variant.endsWith("/");
       const segments = variant.replace(/\/+$/, "").split("/");
       const last = segments.length;
-      for (let k = 1; k <= Math.min(last, depth); k++) {
+      for (let k = 1; k <= Math.min(last, targets.depth); k++) {
         const suffix = segments.slice(last - k).join("/");
-        if (suffix) (folder ? into.folders : into.names).add(suffix);
+        if (folder) {
+          if (targets.folders.has(suffix)) into.folders.add(suffix);
+        } else if (targets.names.has(suffix)) {
+          into.names.add(suffix);
+        }
       }
     }
   }
@@ -392,10 +405,23 @@ async function uncitedOnDemandFiles(
     const base = posix.basename(file.relPath);
     baseCount.set(base, (baseCount.get(base) ?? 0) + 1);
   }
-  const depth = onDemand.reduce(
-    (most, path) => Math.max(most, path.split("/").length),
-    0,
-  );
+  const targets: PathTargets = {
+    names: new Set(),
+    folders: new Set(),
+    depth: 0,
+  };
+  for (const file of walk.files) {
+    const parts = file.relPath.split("/");
+    targets.names.add(file.relPath);
+    targets.names.add(posix.basename(file.relPath));
+    targets.depth = Math.max(targets.depth, parts.length);
+  }
+  for (const path of onDemand) {
+    const parts = path.split("/");
+    for (let i = 1; i < parts.length; i++) {
+      targets.folders.add(parts.slice(0, i).join("/"));
+    }
+  }
   const names = (tokens: PathTokens, path: string): boolean => {
     if (tokens.names.has(path)) return true;
     const base = posix.basename(path);
@@ -408,7 +434,7 @@ async function uncitedOnDemandFiles(
   ]);
   const cited = new Set(direct);
   const bodyTokens: PathTokens = { names: new Set(), folders: new Set() };
-  addPathTokens(body, ".", bodyTokens, depth);
+  addPathTokens(body, ".", bodyTokens, targets);
   const all: PathTokens = {
     names: new Set(bodyTokens.names),
     folders: new Set(bodyTokens.folders),
@@ -425,7 +451,7 @@ async function uncitedOnDemandFiles(
       file.root,
     );
     if (text === null || text.includes("\0")) continue;
-    addPathTokens(text, posix.dirname(file.relPath), all, depth);
+    addPathTokens(text, posix.dirname(file.relPath), all, targets);
     for (const path of extractCitedPaths(text)) cited.add(path);
     if (/\.(?:md|markdown)$/i.test(file.name)) {
       for (const path of linkedFromPage(file.relPath, text)) cited.add(path);
