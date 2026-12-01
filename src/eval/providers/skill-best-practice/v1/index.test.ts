@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "fs/promises";
 import { dirname, join } from "path";
 import { tmpdir } from "os";
 import { runProvider } from "../../../runner";
@@ -321,17 +329,18 @@ metadata:
   });
 
   it("names a linked skill by its link, not by skillDir (#949)", async () => {
-    await withSkill("dev-folder", VALID_FRONTMATTER, async (realDir) => {
-      const link = join(dirname(realDir), "test-skill");
+    await withSkill("dev-folder", VALID_FRONTMATTER, async (dir) => {
+      // `asm eval` sets skillDir to the link's resolved target.
+      const realDir = await realpath(dir);
+      const link = join(dirname(dir), "test-skill");
       await symlink(realDir, link);
       const result = await runProvider(skillBestPracticeProviderV1, {
         skillPath: link,
         skillMdPath: join(link, "SKILL.md"),
         skillDir: realDir,
       });
-      expect(
-        result.findings.some((f) => f.code === "name-matches-directory"),
-      ).toBe(false);
+      expect(result.findings).toEqual([]);
+      expect(result.passed).toBe(true);
     });
   });
 
