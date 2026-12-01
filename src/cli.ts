@@ -131,6 +131,19 @@ export interface ParsedArgs {
     rollback: boolean;
     /** `asm install -p all --all-enabled` — keep providers whose agent home is missing (#908). */
     allEnabled: boolean;
+    /** `asm papercut add --tried <text>` — what was tried (#909). */
+    tried: string | null;
+    /** `asm papercut add --expected <text>` — what was expected (#909). */
+    expected: string | null;
+    /** `asm papercut add --happened <text>` — what happened instead (#909). */
+    happened: string | null;
+    /**
+     * `asm papercut add --fix <text>` — what would fix it (#909). Under
+     * `papercut`, `--fix` takes a value; elsewhere it stays the boolean `fix`.
+     */
+    papercutFix: string | null;
+    /** `asm papercut list --by-skill` — group and count by skill (#909). */
+    bySkill: boolean;
   };
 }
 
@@ -196,6 +209,11 @@ export function parseArgs(argv: string[]): ParsedArgs {
       staleBefore: null,
       rollback: false,
       allEnabled: false,
+      tried: null,
+      expected: null,
+      happened: null,
+      papercutFix: null,
+      bySkill: false,
     },
   };
 
@@ -352,6 +370,26 @@ export function parseArgs(argv: string[]): ParsedArgs {
       result.flags.dryRun = true;
     } else if (arg === "--diff") {
       result.flags.diff = true;
+    } else if (
+      arg === "--tried" ||
+      arg === "--expected" ||
+      arg === "--happened" ||
+      (arg === "--fix" && result.command === "papercut")
+    ) {
+      i++;
+      const val = args[i];
+      if (val === undefined || val.startsWith("--")) {
+        error(
+          `Missing value for "${arg}". Put the text right after it; it cannot start with "--".`,
+        );
+        process.exit(2);
+      }
+      if (arg === "--tried") result.flags.tried = val;
+      else if (arg === "--expected") result.flags.expected = val;
+      else if (arg === "--happened") result.flags.happened = val;
+      else result.flags.papercutFix = val;
+    } else if (arg === "--by-skill") {
+      result.flags.bySkill = true;
     } else if (arg === "--fix") {
       result.flags.fix = true;
     } else if (arg === "--machine") {
@@ -479,6 +517,7 @@ ${ansi.bold("Commands:")}
   search <query>         Search skills by name/description/tool
   search <query> --fuzzy Fuzzy-find installed skills; --root <dir> adds projects
   tag add|remove         Edit local tags for an installed skill
+  papercut <action>      Record skill friction locally (add, list, draft)
   inspect <name|path>    Show detailed info for a skill or skill folder
   get <skill>            Print a skill body, or borrow its directory with --path
   cleanup <path>         Remove an exact directory borrowed by get --path
@@ -532,6 +571,7 @@ ${ansi.bold("Global Options:")}
 import { cmdList } from "./commands/list";
 import { cmdSearch } from "./commands/search";
 import { cmdTag } from "./commands/tag";
+import { cmdPapercut } from "./commands/papercut";
 import { cmdInspect } from "./commands/inspect";
 import { cmdGet } from "./commands/get";
 import { cmdCleanup } from "./commands/cleanup";
@@ -600,6 +640,24 @@ export async function runCLI(argv: string[]): Promise<void> {
   if (args.flags.rollback && args.command !== "update") {
     error('--rollback applies only to "asm update".');
     process.exit(2);
+  }
+
+  // The papercut flags are parsed globally but only `papercut` reads them (#909).
+  if (args.command !== "papercut") {
+    const papercutFlag =
+      args.flags.tried !== null
+        ? "--tried"
+        : args.flags.expected !== null
+          ? "--expected"
+          : args.flags.happened !== null
+            ? "--happened"
+            : args.flags.bySkill
+              ? "--by-skill"
+              : null;
+    if (papercutFlag) {
+      error(`${papercutFlag} applies only to "asm papercut".`);
+      process.exit(2);
+    }
   }
 
   // --all-enabled widens `-p all` to every enabled provider (#908); alone it
@@ -675,6 +733,9 @@ export async function runCLI(argv: string[]): Promise<void> {
       break;
     case "tag":
       await cmdTag(args);
+      break;
+    case "papercut":
+      await cmdPapercut(args);
       break;
     case "inspect":
       await cmdInspect(args);
@@ -772,6 +833,7 @@ export function isCLIMode(argv: string[]): boolean {
     "list",
     "search",
     "tag",
+    "papercut",
     "inspect",
     "get",
     "cleanup",

@@ -209,6 +209,11 @@ export function getSkillTagsPath(): string {
   return join(getConfigDir(), "skill-tags.json");
 }
 
+/** Local friction reports, one JSON object per line (#909). */
+export function getPapercutsPath(): string {
+  return join(getConfigDir(), "papercuts.jsonl");
+}
+
 export function getIndexDir(): string {
   return join(getConfigDir(), "skill-index");
 }
