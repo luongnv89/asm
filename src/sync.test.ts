@@ -511,7 +511,7 @@ describe("pushSkills", () => {
     // Shell syntax runs as a fixed sh script; the login shell sees only
     // single-quoted words, and the folder is the script's $1.
     expect(seen[0]).toBe(
-      `'sh' '-c' 'umask 077 && d=$(mktemp -d "\${TMPDIR:-/tmp}/asm-sync.XXXXXXXX") || exit 1; if [ -n "$(printf %s "$d" | tr -d "A-Za-z0-9._/-")" ]; then rm -rf -- "$d"; echo "unusable temp folder path: $d" >&2; exit 3; fi; echo "$d"'`,
+      `'sh' '-c' 'umask 077 && d=$(mktemp -d "\${TMPDIR:-/tmp}/asm-sync.XXXXXXXX") || exit 1; case "$d" in /*) bad=$(printf %s "$d" | LC_ALL=C tr -d "A-Za-z0-9._/-") ;; *) bad=relative ;; esac; if [ -n "$bad" ]; then rm -rf -- "$d"; echo "unusable temp folder path: $d" >&2; exit 3; fi; echo "$d"'`,
     );
     expect(seen[1]).toBe(
       `'sh' '-c' 'mkdir -- "$1" && tar -xf - -C "$1"' 'sh' '/tmp/asm-sync.T3st/1'`,

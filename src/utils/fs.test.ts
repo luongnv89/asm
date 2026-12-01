@@ -1,5 +1,6 @@
 import { describe, test, expect, beforeEach, afterEach } from "vitest";
 import {
+  chmod,
   link,
   mkdtemp,
   mkdir,
@@ -701,6 +702,88 @@ describe.skipIf(process.platform === "win32")(
       expect(links).toEqual([
         expect.objectContaining({ path: "b", target: join(base, "outside") }),
       ]);
+    });
+  },
+);
+
+describe.skipIf(process.platform === "win32")(
+  "walkFiles opt-in reports: ignore, onUnreadable, onVisitLimit (#919)",
+  () => {
+    let base: string;
+    let outside: string;
+    beforeEach(async () => {
+      base = await realpath(await mkdtemp(join(tmpdir(), "asm-walk-opt-")));
+      outside = join(base, "outside");
+      await mkdir(outside);
+      await writeFile(join(outside, "HEAD"), "ref");
+    });
+    afterEach(async () => {
+      await rm(base, { recursive: true, force: true });
+    });
+
+    test("ignore passes over a name before the link check; skip does not", async () => {
+      const root = join(base, "s");
+      await mkdir(root);
+      await writeFile(join(root, "a.md"), "a");
+      await symlink(outside, join(root, ".git"));
+      const withIgnore: ExternalSymlink[] = [];
+      await walkFiles(root, () => {}, {
+        onExternalSymlink: (l) => withIgnore.push(l),
+        ignore: (name) => name === ".git",
+      });
+      expect(withIgnore).toEqual([]);
+      // Unchanged without it: the default skip still reports the link.
+      const withSkip: ExternalSymlink[] = [];
+      await walkFiles(root, () => {}, {
+        onExternalSymlink: (l) => withSkip.push(l),
+      });
+      expect(withSkip.map((l) => l.path)).toEqual([".git"]);
+    });
+
+    test.skipIf(process.getuid?.() === 0)(
+      "onUnreadable names a folder it cannot list; without it the folder is skipped silently",
+      async () => {
+        const root = join(base, "u");
+        await mkdir(join(root, "locked"), { recursive: true });
+        await writeFile(join(root, "locked", "x.md"), "x");
+        await writeFile(join(root, "ok.md"), "ok");
+        await chmod(join(root, "locked"), 0o000);
+        try {
+          const unreadable: string[] = [];
+          const seen: string[] = [];
+          await walkFiles(root, (f) => void seen.push(f.relPath), {
+            onExternalSymlink: () => {},
+            onUnreadable: (p) => unreadable.push(p),
+          });
+          expect(seen).toEqual(["ok.md"]);
+          expect(unreadable).toEqual(["locked"]);
+          const silent: string[] = [];
+          await walkFiles(root, (f) => void silent.push(f.relPath), {
+            onExternalSymlink: () => {},
+          });
+          expect(silent).toEqual(["ok.md"]);
+        } finally {
+          await chmod(join(root, "locked"), 0o755);
+        }
+      },
+    );
+
+    test("onVisitLimit names each path past maxFolderVisits", async () => {
+      const root = join(base, "v");
+      await mkdir(join(root, "real"), { recursive: true });
+      await writeFile(join(root, "real", "f.md"), "f");
+      for (const n of ["l1", "l2", "l3"]) {
+        await symlink(join(root, "real"), join(root, n));
+      }
+      const limited: string[] = [];
+      let files = 0;
+      await walkFiles(root, () => void files++, {
+        onExternalSymlink: () => {},
+        onVisitLimit: (p) => limited.push(p),
+        maxFolderVisits: 2,
+      });
+      expect(files).toBe(2);
+      expect(limited).toHaveLength(2);
     });
   },
 );

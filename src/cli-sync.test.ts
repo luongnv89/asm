@@ -1021,17 +1021,27 @@ describe.skipIf(!onPosix)("asm sync: review round 2 (#954)", () => {
     expect(out.summary).toMatchObject({ installed: 2, skipped: 1, failed: 0 });
   });
 
-  test("a remote TMPDIR asm sync cannot use is refused and leaves no folder", async () => {
-    await writeSkill("alpha", {});
-    const spaced = join(tmp, "remote tmp");
-    await mkdir(spaced);
-    const r = await run(["devbox", "--all", "-y", "--json"], {
-      FAKE_REMOTE_TMPDIR: spaced,
-    });
-    expect(r.exitCode).toBe(1);
-    const [res] = JSON.parse(r.stdout).results;
-    expect(res).toMatchObject({ name: "alpha", status: "failed" });
-    expect(res.reason).toContain("temp folder");
-    expect(await readdir(spaced)).toEqual([]);
-  });
+  test.each([
+    ["with a space", () => join(tmp, "remote tmp")],
+    ["relative", () => "rel-tmp"],
+  ])(
+    "a remote TMPDIR %s is refused and leaves no folder",
+    async (_label, tmpdirOf) => {
+      await writeSkill("alpha", {});
+      const remoteTmpdir = tmpdirOf();
+      // A relative TMPDIR is under the remote login folder.
+      const onDisk = remoteTmpdir.startsWith("/")
+        ? remoteTmpdir
+        : join(dbl.remoteHome, remoteTmpdir);
+      await mkdir(onDisk, { recursive: true });
+      const r = await run(["devbox", "--all", "-y", "--json"], {
+        FAKE_REMOTE_TMPDIR: remoteTmpdir,
+      });
+      expect(r.exitCode).toBe(1);
+      const [res] = JSON.parse(r.stdout).results;
+      expect(res).toMatchObject({ name: "alpha", status: "failed" });
+      expect(res.reason).toContain("temp folder");
+      expect(await readdir(onDisk)).toEqual([]);
+    },
+  );
 });

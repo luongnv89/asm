@@ -804,7 +804,8 @@ export class SshRemote {
  */
 const MKTEMP_SCRIPT =
   'umask 077 && d=$(mktemp -d "${TMPDIR:-/tmp}/asm-sync.XXXXXXXX") || exit 1; ' +
-  'if [ -n "$(printf %s "$d" | tr -d "A-Za-z0-9._/-")" ]; then rm -rf -- "$d"; echo "unusable temp folder path: $d" >&2; exit 3; fi; ' +
+  'case "$d" in /*) bad=$(printf %s "$d" | LC_ALL=C tr -d "A-Za-z0-9._/-") ;; *) bad=relative ;; esac; ' +
+  'if [ -n "$bad" ]; then rm -rf -- "$d"; echo "unusable temp folder path: $d" >&2; exit 3; fi; ' +
   'echo "$d"';
 
 /** True when `report` (one `asm install --json` entry) installed `skill`. */
