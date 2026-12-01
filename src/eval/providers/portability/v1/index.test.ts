@@ -93,6 +93,29 @@ describe("portabilityProviderV1", () => {
     ]);
   });
 
+  it("walks the skill folder for a direct SKILL.md target (#925)", async () => {
+    const root = await mkdtemp(join(tmpdir(), "portability-provider-"));
+    try {
+      const skillPath = join(root, "skill");
+      await mkdir(join(skillPath, "scripts"), { recursive: true });
+      await writeFile(join(skillPath, "SKILL.md"), FM + "# s\n");
+      await writeFile(
+        join(skillPath, "scripts", "pr.sh"),
+        "#!/bin/sh\necho msg > /tmp/pr_body.md\n",
+      );
+      // `asm eval <skill>/SKILL.md` passes the bare label as skillPath.
+      const result = await runProvider(portabilityProviderV1, {
+        skillPath: "SKILL.md",
+        skillMdPath: join(skillPath, "SKILL.md"),
+      });
+      expect(byCode(result.findings, "shared-temp-file")?.evidence).toEqual([
+        { missing: "scripts/pr.sh:2: /tmp/pr_body.md has a fixed name" },
+      ]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("gives a clean skill no warnings", async () => {
     const result = await run({
       "SKILL.md": FM + "Run `scripts/ci.sh`.\n",

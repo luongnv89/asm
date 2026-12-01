@@ -160,8 +160,8 @@ export async function evaluateSkillContent(args: {
   }
 
   // Report only (#900, #903): the eval cases and MCP servers the skill
-  // ships move no score. A walk root that is not a folder (a direct
-  // SKILL.md target) says nothing about either.
+  // ships move no score. A walk root that is not a folder says nothing
+  // about either; a direct SKILL.md target walks its folder (#925).
   const isFolder = (await stat(skillDir).catch(() => null))?.isDirectory();
   const [evalCases, warnings] = isFolder
     ? await Promise.all([
@@ -387,6 +387,9 @@ export async function evaluateSkill(
       skillPath:
         basename(resolved) === "SKILL.md" ? basename(resolved) : resolved,
       skillMdPath,
+      // `skillPath` is only a label here: the walks read the file's own
+      // folder, never that label against the working directory (#925).
+      skillDir: dirname(resolved),
     });
   }
 
@@ -939,7 +942,9 @@ export async function applyFix(
     content: options.dryRun ? original : plan.newContent,
     skillPath: resolved,
     skillMdPath,
-    ...(s.isDirectory() ? await readSkillDirContext(resolved) : {}),
+    ...(s.isDirectory()
+      ? await readSkillDirContext(resolved)
+      : { skillDir: dirname(resolved) }),
   });
 
   return {

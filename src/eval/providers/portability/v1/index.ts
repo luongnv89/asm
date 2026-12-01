@@ -21,7 +21,7 @@
  */
 
 import { stat } from "fs/promises";
-import { join } from "path";
+import { dirname, join } from "path";
 import type {
   ApplicableResult,
   EvalOpts,
@@ -483,9 +483,10 @@ export const portabilityProviderV1: EvalProvider = {
 
   async run(ctx: SkillContext, _opts: EvalOpts): Promise<EvalResult> {
     // The confined walk (#825): nothing outside the skill folder is read,
-    // and an anchored `skillDir` is never resolved again (#831).
+    // and an anchored `skillDir` is never resolved again (#831). A direct
+    // SKILL.md target's skillPath is only a label: walk its folder (#925).
     const { files } = await listSkillFiles(
-      ctx.skillDir ?? ctx.skillPath,
+      ctx.skillDir ?? dirname(ctx.skillMdPath),
       ctx.skillDir ? { anchored: true, shownAs: ctx.skillPath } : {},
     );
     const toRead = files.filter(

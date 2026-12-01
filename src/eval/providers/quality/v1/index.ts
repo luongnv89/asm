@@ -26,7 +26,7 @@
  */
 
 import { stat } from "fs/promises";
-import { join } from "path";
+import { join, resolve } from "path";
 import { evaluateSkill, type EvaluationReport } from "../../../../evaluator";
 import type {
   ApplicableResult,
@@ -85,7 +85,8 @@ function mapCategories(report: EvaluationReport): EvalResult["categories"] {
  * else (frontmatter validity, body length, etc.) is the evaluator's job
  * and shows up as findings/suggestions in the report.
  *
- * `run()` delegates to `evaluateSkill(ctx.skillPath)` and maps the
+ * `run()` delegates to `evaluateSkill(ctx.skillPath)` (the file itself for
+ * a direct SKILL.md target, #925) and maps the
  * `EvaluationReport` onto an `EvalResult`. Errors thrown by the evaluator
  * (missing SKILL.md, unreadable path) bubble up to the runner, which
  * wraps them into an error-shaped result with a single `severity: "error"`
@@ -122,9 +123,15 @@ export const qualityProviderV1: EvalProvider = {
   },
 
   async run(ctx: SkillContext, _opts: EvalOpts): Promise<EvalResult> {
-    const report = await evaluateSkill(ctx.skillPath, {
-      skillDir: ctx.skillDir,
-    });
+    // A direct SKILL.md target's skillPath is only a label (#925): read the
+    // file itself, never that label against the working directory.
+    const direct =
+      !ctx.skillDir &&
+      resolve(ctx.skillMdPath) !== resolve(ctx.skillPath, "SKILL.md");
+    const report = await evaluateSkill(
+      direct ? ctx.skillMdPath : ctx.skillPath,
+      { skillDir: ctx.skillDir },
+    );
     return {
       providerId: PROVIDER_ID,
       providerVersion: PROVIDER_VERSION,
