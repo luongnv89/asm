@@ -112,7 +112,7 @@ Search installed and catalog skills:
 asm search "code review" --json
 ```
 
-Catalog rows carry `score`, `grade`, `tokenCount` and `verified` (`token_count` under `--machine`). Equally relevant matches rank by eval score, then token count, then name. `--limit <n>` caps the catalog rows (default 20; `0` also means 20) after installed matches are removed.
+Catalog rows carry `score`, `grade`, `tokenCount` and `verified` (`token_count` under `--machine`). Equally relevant matches rank by eval score, then token count, then name. `--limit <n>` caps the catalog rows (default 20; `0` also means 20). Without `--available`, catalog rows that match an installed skill by name are removed before the cap; `--available` does not scan installed skills, so it removes nothing and an installed skill can take a row.
 
 Alternative install: `curl -sSL https://raw.githubusercontent.com/luongnv89/asm/main/install.sh | bash`
 

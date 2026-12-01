@@ -37,7 +37,7 @@ Quality fields on `available` rows:
 - `tokenCount` — estimated size of the skill's `SKILL.md`, or `null`.
 - `verified` — `true` when the skill passed the index's basic checks (name, description, body text, no known malicious pattern). It is not a quality review.
 
-Results come best match first. Among equally relevant matches, a higher `score` ranks first, then a smaller `tokenCount`, then the name. Installed skills are removed before the 20-row cap (`--limit <n>` changes the cap).
+Results come best match first. Among equally relevant matches, a higher `score` ranks first, then a smaller `tokenCount`, then the name. The 20-row cap (`--limit <n>` changes it) counts catalog rows. Without `--available`, catalog rows that match an installed skill by name are removed before the cap. With `--available`, as in the command above, installed skills are not scanned, so nothing is removed and an installed skill can take a row; the installed search in Step 3 catches it.
 
 Copy the string after `asm install ` in `installCommand` verbatim as the bundle `installUrl`. Do not hand-construct `github:owner/repo:path` URLs.
 
