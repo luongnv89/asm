@@ -286,10 +286,15 @@ export function pickerItems(
           ? `newer here (${host}: ${there})`
           : `older than ${host}'s ${there}`;
     const label = displayName(e, showProvider, colliding, true);
-    const note = githubNote(e.local ? planInstall(e.local, lock) : null);
+    const plan = e.local ? planInstall(e.local, lock) : null;
+    // The picker cuts a row at the terminal width: the warning goes first.
+    const note =
+      plan?.method === "github"
+        ? `edits here are not carried — from ${show(plan.source, 160)}  `
+        : "";
     return {
       label,
-      hint: `${here}  ${e.group === "newer-there" && e.basis !== "version" ? `differs from ${host}` : why}${note ? `  ${note}` : ""}`,
+      hint: `${here}  ${note}${e.group === "newer-there" && e.basis !== "version" ? `differs from ${host}` : why}`,
       checked: isDefaultSelected(e, lock),
     };
   });
