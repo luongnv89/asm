@@ -759,8 +759,8 @@ the planned route once [#800](https://github.com/luongnv89/asm/issues/800) and
 
 ### Papercuts
 
-`asm papercut` records what went wrong with a skill so its owner can fix
-reports grouped by skill. It is local only: no command makes a network call,
+`asm papercut` records what went wrong with a skill and lists the reports
+grouped by skill, so its owner can fix them. It is local only: no command makes a network call,
 runs `git` or `gh`, or posts anything.
 
 ```bash
