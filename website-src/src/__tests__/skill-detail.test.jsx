@@ -313,3 +313,30 @@ describe("SkillDetail — full-details fetch resilience (issue #737)", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("SkillDetail — deprecated skills (issue #907)", () => {
+  afterEach(() => cleanup());
+
+  it("shows the badge and the replacement as plain text", () => {
+    render(
+      <HashRouter>
+        <SkillDetail
+          slim={{
+            ...baseSkill,
+            deprecated: true,
+            supersededBy: "github:test/repo:skills/new-skill",
+          }}
+        />
+      </HashRouter>,
+    );
+    expect(screen.getByText("deprecated")).toBeTruthy();
+    expect(screen.getByText("Replaced by")).toBeTruthy();
+    expect(screen.getByText("github:test/repo:skills/new-skill")).toBeTruthy();
+  });
+
+  it("shows neither for a skill that is not deprecated", () => {
+    renderDetail();
+    expect(screen.queryByText("deprecated")).toBeNull();
+    expect(screen.queryByText("Replaced by")).toBeNull();
+  });
+});

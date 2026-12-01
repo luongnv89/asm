@@ -15,7 +15,11 @@ import { tmpdir } from "os";
 
 import { debug } from "./logger";
 import { readLock } from "./utils/lock";
-import { parseFrontmatter } from "./utils/frontmatter";
+import {
+  parseFrontmatter,
+  resolveDeprecation,
+  type SkillDeprecation,
+} from "./utils/frontmatter";
 import { absolutePathEnv, untrustedRepoGitEnv } from "./utils/spawn";
 import { fetchRegistryIndex } from "./registry";
 import type { RegistryIndex } from "./registry";
@@ -96,6 +100,13 @@ export interface OutdatedEntry {
    * rests on the commit comparison alone (#807).
    */
   inspectionError?: string;
+  /**
+   * The SKILL.md at the latest commit declares `metadata.deprecated: true`
+   * (#907), with its token-checked `superseded-by` replacement when set.
+   * GitHub-sourced entries only; absent otherwise. Never changes `status`.
+   */
+  deprecated?: boolean;
+  supersededBy?: string;
 }
 
 export interface OutdatedSummary {
@@ -323,6 +334,9 @@ export interface SkillFolderReport {
    * tree could not be read or the installed one had no SKILL.md there.
    */
   removedUpstream?: boolean;
+  /** The latest SKILL.md is deprecated (#907); absent otherwise. */
+  deprecated?: true;
+  supersededBy?: string;
 }
 
 /** First line of a git failure: its stderr when present, else the message. */
@@ -355,6 +369,16 @@ function isUnderSkillPath(file: string, skillPath: string): boolean {
 export function readSkillVersion(content: string): string | null {
   const fm = parseFrontmatter(content);
   return fm["metadata.version"] || fm.version || null;
+}
+
+/** Deprecation signal from SKILL.md frontmatter (#907); `{}` when none. */
+export function readSkillDeprecation(content: string): SkillDeprecation {
+  try {
+    return resolveDeprecation(parseFrontmatter(content));
+  } catch {
+    // Malformed frontmatter elsewhere (e.g. dependencies) never fails outdated.
+    return {};
+  }
 }
 
 /** A `git ls-tree` mode for a regular file: never a symlink (120000). */
@@ -559,10 +583,18 @@ export async function inspectSkillFolders(
       }
     }
 
-    const versionAt = (commit: string, skillPath: string): string | null => {
+    const textAt = (commit: string, skillPath: string): string | undefined => {
       const oid = skillMdByCommit.get(commit)?.get(skillPath);
-      const text = oid ? contents.get(oid) : undefined;
+      return oid ? contents.get(oid) : undefined;
+    };
+    const versionAt = (commit: string, skillPath: string): string | null => {
+      const text = textAt(commit, skillPath);
       return text === undefined ? null : readSkillVersion(text);
+    };
+    // Deprecation is the author's word at the latest commit (#907).
+    const deprecationAt = (skillPath: string): SkillDeprecation => {
+      const text = textAt(latest, skillPath);
+      return text === undefined ? {} : readSkillDeprecation(text);
     };
 
     return probes.map((probe, i) => {
@@ -595,6 +627,7 @@ export async function inspectSkillFolders(
         changed,
         installedVersion: versionAt(installed, skillPath),
         latestVersion: versionAt(latest, skillPath),
+        ...deprecationAt(skillPath),
         ...(error ? { error } : {}),
         // Known only when both trees were read and the installed one had a
         // SKILL.md there; a path git never knew stays a plain `outdated`.
@@ -903,6 +936,10 @@ export async function checkOutdated(
       if (!report) return;
       entry.installedVersion = report.installedVersion;
       entry.latestVersion = report.latestVersion;
+      if (report.deprecated) {
+        entry.deprecated = true;
+        if (report.supersededBy) entry.supersededBy = report.supersededBy;
+      }
       if (report.error && entry.status === "outdated") {
         entry.inspectionError = report.error;
       }

@@ -497,6 +497,8 @@ Requires [`gh` CLI](https://cli.github.com) authenticated with `gh auth login`.
 
 Indexed skills are checked automatically. Skills passing all criteria get a **basic checks** badge in the catalog and `[basic checks]` in `asm search` / `asm index search`. It means the `SKILL.md` has a name and description, at least 20 characters of body text, and no known malicious pattern; it is not a quality review or curation (see the score below). The index and `--json` field keeps the name `verified`.
 
+A skill author can retire a skill by setting `metadata.deprecated: true` in its `SKILL.md`, optionally naming the replacement with `metadata.superseded-by: github:owner/repo[#ref][:path]` (the `installUrl` form; any other value is dropped and the skill stays deprecated without a replacement). The index carries both fields; `asm outdated`, `asm search`, `asm index search` and `asm inspect` show `deprecated → <replacement>`, search ranks a deprecated skill below an equally relevant one, the catalog badges it, and `asm audit residency` lists it first. Skills without the fields are unchanged, and `--json` adds `deprecated` / `supersededBy` only to deprecated skills.
+
 **Basic checks (all required):**
 
 1. Valid frontmatter with `name` and `description`
@@ -692,7 +694,7 @@ Multiple `asm` binaries on `PATH` can shadow a fresh upgrade.
 | `asm library update --all` | Update all local library skills |
 | `asm export` | Export inventory as JSON |
 | `asm import <file>` | Import skills from exported manifest |
-| `asm outdated` | Show outdated skills, with `metadata.version` for GitHub sources; a commit outside the skill's folder does not count, and a skill whose SKILL.md is gone upstream is `removed-upstream`. The table output exits 1 when any skill is outdated, removed upstream, or could not be checked (`error`, e.g. an unreachable source) |
+| `asm outdated` | Show outdated skills, with `metadata.version` for GitHub sources; a commit outside the skill's folder does not count, a skill whose SKILL.md is gone upstream is `removed-upstream`, and one whose latest SKILL.md sets `metadata.deprecated: true` shows `deprecated → <replacement>` beside its status. The table output exits 1 when any skill is outdated, removed upstream, or could not be checked (`error`, e.g. an unreachable source) |
 | `asm update [name...]` | Update outdated skills; keeps the installed copy when the incoming folder has no SKILL.md (or is reached through a symlink) and reports it as failed. A skill whose source cannot be checked (e.g. unreachable) is reported as failed with the error. Any failed skill makes every output mode (table, `--json`, `--machine`) exit 1 |
 | `asm update <name> --rollback` | Reinstall the commit the last update replaced (see [Roll back and canary updates](#roll-back-and-canary-updates)) |
 | `asm disable <target>` | Disable skill(s) without uninstalling |

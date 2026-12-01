@@ -599,6 +599,49 @@ describe("checkOutdated skill folder inspection (#807)", () => {
     await rm(tempDir, { recursive: true, force: true });
   });
 
+  it("reads the deprecation signal from the latest SKILL.md (#907)", async () => {
+    const repo = await makeRepo("deprecated", true);
+    await write(repo.work, "skills/old/SKILL.md", skillMd("old", "1.0.0"));
+    await write(repo.work, "skills/keep/SKILL.md", skillMd("keep", "1.0.0"));
+    await write(repo.work, "skills/bad/SKILL.md", skillMd("bad", "1.0.0"));
+    const installed = await commitAll(repo.work, "v1");
+    await write(
+      repo.work,
+      "skills/old/SKILL.md",
+      "---\nname: old\ndescription: d\nmetadata:\n  version: 1.1.0\n  deprecated: true\n  superseded-by: github:acme/skills:skills/new\n---\n\n# old\n",
+    );
+    await write(
+      repo.work,
+      "skills/bad/SKILL.md",
+      "---\nname: bad\ndescription: d\nmetadata:\n  deprecated: true\n  superseded-by: see the new one\n---\n\n# bad\n",
+    );
+    await commitAll(repo.work, "deprecate old and bad");
+    await repo.publish();
+    const summary = await checkOutdated({
+      lock: {
+        version: 1,
+        skills: {
+          old: lockEntry(repo.url, installed, "skills/old"),
+          keep: lockEntry(repo.url, installed, "skills/keep"),
+          bad: lockEntry(repo.url, installed, "skills/bad"),
+        },
+      },
+      fetchRegistryIndexFn: async () => null,
+    });
+    const byName = Object.fromEntries(summary.entries.map((e) => [e.name, e]));
+    // Status is unchanged: deprecation is shown beside it, never instead.
+    expect(byName.old).toMatchObject({
+      status: "outdated",
+      deprecated: true,
+      supersededBy: "github:acme/skills:skills/new",
+    });
+    expect(byName.bad.deprecated).toBe(true);
+    expect(byName.bad).not.toHaveProperty("supersededBy");
+    expect(byName.keep.status).toBe("up-to-date");
+    expect(byName.keep).not.toHaveProperty("deprecated");
+    expect(byName.keep).not.toHaveProperty("supersededBy");
+  });
+
   it("reports versions, keeps outdated skills outdated, and treats untouched folders as current", async () => {
     const repo = await multiSkillRepo();
     const skills: Record<string, LockEntry> = {};

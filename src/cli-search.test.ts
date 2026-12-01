@@ -234,6 +234,167 @@ describe("CLI integration: search quality fields and cap after dedupe (issue #90
   });
 });
 
+// ─── CLI integration: deprecated skills (issue #907) ────────────────────────
+
+describe("CLI integration: search shows and demotes deprecated skills (issue #907)", () => {
+  let base: string;
+  let home: string;
+  let cwd: string;
+  let configDir: string;
+  const ESC = String.fromCharCode(27);
+
+  function indexed(name: string, extra: Record<string, unknown> = {}) {
+    return {
+      name,
+      description: "qqv907 fixture helper",
+      version: "1.0.0",
+      license: "MIT",
+      creator: "",
+      compatibility: "",
+      allowedTools: [],
+      installUrl: `github:issue-907/cli-fixture:${name}`,
+      relPath: name,
+      verified: true,
+      ...extra,
+    };
+  }
+
+  const search = (...args: string[]) =>
+    runCliInProcess(["search", "qqv907", ...args], {
+      cwd,
+      env: { HOME: home, ASM_CONFIG_DIR: configDir },
+    });
+
+  beforeEach(async () => {
+    base = await mkdtemp(join(tmpdir(), "asm-search-907-"));
+    home = join(base, "home");
+    cwd = join(base, "cwd");
+    configDir = join(base, "config");
+    await mkdir(cwd, { recursive: true });
+    const indexDir = join(configDir, "skill-index");
+    await mkdir(indexDir, { recursive: true });
+    // Equally relevant: the query matches only the shared description.
+    const skills = [
+      indexed("aaa-old", {
+        deprecated: true,
+        supersededBy: "github:issue-907/cli-fixture:zzz-new",
+      }),
+      indexed("bbb-hostile", {
+        deprecated: true,
+        supersededBy: `github:x/y:z${ESC}[2J${ESC}]0;pwned`,
+      }),
+      indexed("ccc-huge", {
+        deprecated: true,
+        supersededBy: "github:x/y:" + "a".repeat(100 * 1024),
+      }),
+      indexed("ddd-text", {
+        deprecated: true,
+        supersededBy: "please use zzz-new instead",
+      }),
+      indexed("zzz-new"),
+    ];
+    await writeFile(
+      join(indexDir, "issue-907_cli-fixture.json"),
+      JSON.stringify({
+        repoUrl: "https://github.com/issue-907/cli-fixture",
+        owner: "issue-907",
+        repo: "cli-fixture",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        skillCount: skills.length,
+        skills,
+      }),
+    );
+    _resetMemo();
+  });
+
+  afterEach(async () => {
+    await rm(base, { recursive: true, force: true });
+    _resetMemo();
+  });
+
+  test("--json ranks a deprecated skill below an equally relevant one and drops invalid replacements", async () => {
+    const { stdout, exitCode } = await search("--json", "--available");
+    expect(exitCode).toBe(0);
+    const rows = JSON.parse(stdout) as Array<Record<string, unknown>>;
+    expect(rows.map((r) => r.name)).toEqual([
+      "zzz-new",
+      "aaa-old",
+      "bbb-hostile",
+      "ccc-huge",
+      "ddd-text",
+    ]);
+    expect(rows[0]).not.toHaveProperty("deprecated");
+    expect(rows[0]).not.toHaveProperty("supersededBy");
+    expect(rows[1]).toMatchObject({
+      deprecated: true,
+      supersededBy: "github:issue-907/cli-fixture:zzz-new",
+    });
+    for (const row of rows.slice(2)) {
+      expect(row.deprecated).toBe(true);
+      expect(row).not.toHaveProperty("supersededBy");
+    }
+    expect(stdout).not.toContain(ESC);
+    expect(stdout.length).toBeLessThan(100 * 1024);
+  });
+
+  test("--machine carries deprecated and superseded_by", async () => {
+    const { stdout, exitCode } = await search("--machine", "--available");
+    expect(exitCode).toBe(0);
+    const envelope = JSON.parse(stdout) as {
+      data: Array<Record<string, unknown>>;
+    };
+    expect(envelope.data[0].name).toBe("zzz-new");
+    expect(envelope.data[0]).not.toHaveProperty("deprecated");
+    expect(envelope.data[1]).toMatchObject({
+      name: "aaa-old",
+      deprecated: true,
+      superseded_by: "github:issue-907/cli-fixture:zzz-new",
+    });
+    expect(envelope.data[2]).not.toHaveProperty("superseded_by");
+  });
+
+  test("installed deprecated skills carry the fields and a status line", async () => {
+    const installed = join(home, ".claude", "skills", "qqv-installed");
+    await mkdir(installed, { recursive: true });
+    await writeFile(
+      join(installed, "SKILL.md"),
+      "---\nname: qqv-installed\ndescription: qqv907 installed copy\nmetadata:\n  deprecated: true\n  superseded-by: github:issue-907/cli-fixture:zzz-new\n---\n\n# x\n",
+    );
+    const json = await search("--json", "--installed");
+    const rows = JSON.parse(json.stdout) as Array<Record<string, unknown>>;
+    expect(rows[0]).toMatchObject({
+      name: "qqv-installed",
+      status: "installed",
+      deprecated: true,
+      supersededBy: "github:issue-907/cli-fixture:zzz-new",
+    });
+    const machine = await search("--machine", "--installed");
+    const envelope = JSON.parse(machine.stdout) as {
+      data: Array<Record<string, unknown>>;
+    };
+    expect(envelope.data[0]).toMatchObject({
+      deprecated: true,
+      superseded_by: "github:issue-907/cli-fixture:zzz-new",
+    });
+    const human = await search("--installed");
+    expect(human.stdout + human.stderr).toContain(
+      "qqv-installed: deprecated → github:issue-907/cli-fixture:zzz-new",
+    );
+  });
+
+  test("human output tags deprecated rows with their replacement", async () => {
+    const { stdout, stderr, exitCode } = await search("--available");
+    expect(exitCode).toBe(0);
+    const out = stdout + stderr;
+    expect(out).toContain(
+      "[deprecated → github:issue-907/cli-fixture:zzz-new]",
+    );
+    expect(out).toContain("[deprecated]");
+    expect(out).not.toContain(ESC + "[2J");
+    expect(out).not.toContain("pwned");
+  });
+});
+
 // ─── CLI integration: search --fuzzy / --root (issue #735) ──────────────────
 
 describe("CLI integration: search --fuzzy / --root (issue #735)", () => {

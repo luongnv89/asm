@@ -6,6 +6,7 @@ import {
   parseFrontmatter,
   resolveCreator,
   resolveCompatibility,
+  resolveDeprecation,
   resolveModelInvocable,
   resolveUserInvocable,
 } from "./utils/frontmatter";
@@ -69,6 +70,7 @@ export async function buildGhostSkills(
           : undefined,
         userInvocable: content ? resolveUserInvocable(frontmatter) : undefined,
         effort: frontmatter.effort || frontmatter["metadata.effort"],
+        ...(content ? resolveDeprecation(frontmatter) : {}),
         dirName: lib.dirName,
         path: lib.libraryPath,
         originalPath: lib.libraryPath,

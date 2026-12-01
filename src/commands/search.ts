@@ -6,6 +6,8 @@ import { scanAllSkills, searchSkills, sortSkills } from "../scanner";
 import {
   matchesInvocabilityFilters,
   formatInvocability,
+  formatDeprecation,
+  readDeprecation,
 } from "../utils/frontmatter";
 import {
   formatSkillTable,
@@ -35,7 +37,10 @@ import {
   parseTagInputs,
 } from "../skill-tags";
 
-import { stripControlBytes } from "../utils/control-chars";
+import {
+  stripControlBytes,
+  stripControlBytesLine,
+} from "../utils/control-chars";
 import { error } from "./shared";
 import type { ParsedArgs } from "../cli";
 
@@ -54,13 +59,33 @@ function qualityFields(skill: IndexedSkill) {
     grade: skill.evalSummary?.grade ?? null,
     tokenCount: skill.tokenCount ?? null,
     verified: skill.verified === true,
+    // Present only on a deprecated skill (#907), so other rows are unchanged.
+    ...readDeprecation(skill),
   };
 }
 
 /** `qualityFields` with the machine envelope's snake_case key names. */
 function machineQualityFields(skill: IndexedSkill) {
   const { tokenCount, ...rest } = qualityFields(skill);
-  return { ...rest, token_count: tokenCount };
+  delete rest.deprecated;
+  delete rest.supersededBy;
+  return {
+    ...rest,
+    token_count: tokenCount,
+    ...deprecationMachineFields(skill),
+  };
+}
+
+/** `deprecated` / `superseded_by` for a machine row, only when deprecated (#907). */
+function deprecationMachineFields(record: {
+  deprecated?: unknown;
+  supersededBy?: unknown;
+}) {
+  const { deprecated, supersededBy } = readDeprecation(record);
+  if (!deprecated) return {};
+  return supersededBy
+    ? { deprecated, superseded_by: supersededBy }
+    : { deprecated };
 }
 
 function printSearchHelp() {
@@ -225,6 +250,7 @@ export async function cmdSearch(args: ParsedArgs) {
       url: null,
       tags: s.tags || [],
       match_count: 1,
+      ...deprecationMachineFields(s),
     }));
     const available = indexResults.map((r) => ({
       name: r.skill.name,
@@ -250,6 +276,8 @@ export async function cmdSearch(args: ParsedArgs) {
       provider: s.provider,
       tags: s.tags || [],
       status: "installed" as const,
+      // Only on a deprecated skill (#907).
+      ...readDeprecation(s),
     }));
     const available = indexResults.map((r) => ({
       name: r.skill.name,
@@ -285,6 +313,16 @@ export async function cmdSearch(args: ParsedArgs) {
     } else {
       console.log(formatSearchResults(installedResults, query));
     }
+    // One line per deprecated installed skill (#907), below the table.
+    const seen = new Set<string>();
+    for (const skill of installedResults) {
+      const label = formatDeprecation(readDeprecation(skill));
+      if (!label || seen.has(skill.name)) continue;
+      seen.add(skill.name);
+      console.log(
+        ansi.yellow(`  ${stripControlBytesLine(skill.name)}: ${label}`),
+      );
+    }
   }
 
   if (hasAvailable) {
@@ -295,6 +333,7 @@ export async function cmdSearch(args: ParsedArgs) {
         version: r.skill.version,
         description: r.skill.description,
         verified: r.skill.verified,
+        ...readDeprecation(r.skill),
         repoLabel: `${r.repo.owner}/${r.repo.repo}`,
         installUrl: r.skill.installUrl,
         invocability: formatInvocability(
@@ -390,6 +429,9 @@ async function runFuzzySearch(
     .sort(
       (a, b) =>
         b.score - a.score ||
+        // An equally relevant deprecated skill sorts after (#907).
+        Number(a.skill.deprecated === true) -
+          Number(b.skill.deprecated === true) ||
         a.skill.name.localeCompare(b.skill.name) ||
         a.skill.path.localeCompare(b.skill.path),
     );

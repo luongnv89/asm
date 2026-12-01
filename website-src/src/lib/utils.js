@@ -24,6 +24,26 @@ export function licenseBucket(raw) {
 export const BASIC_CHECKS_TITLE =
   "Passed basic checks: name and description in the frontmatter, at least 20 characters of body text, no known malicious pattern. Not a quality review.";
 
+// Tooltip for the "deprecated" badge (#907).
+export const DEPRECATED_TITLE =
+  "Deprecated by its author (metadata.deprecated: true in SKILL.md).";
+
+// Replacement installUrl of a deprecated skill (#907), as display text: the
+// catalog build already token-checks it, and this strips control and bidi
+// characters and clips it again at render. "" when the skill names none.
+const CONTROL_CHARS =
+  // eslint-disable-next-line no-control-regex
+  /[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+export const SUPERSEDED_BY_DISPLAY_MAX = 120;
+export function supersededByText(skill) {
+  const raw = skill && skill.deprecated === true ? skill.supersededBy : null;
+  if (typeof raw !== "string" || raw === "") return "";
+  const clean = raw.replace(CONTROL_CHARS, "?");
+  return clean.length > SUPERSEDED_BY_DISPLAY_MAX
+    ? clean.slice(0, SUPERSEDED_BY_DISPLAY_MAX - 3) + "..."
+    : clean;
+}
+
 // Source bucketing — derive from owner/verified flag.
 export function skillSource(s) {
   if (s.owner === "anthropics") return "official";

@@ -4,6 +4,7 @@ import {
   stripControlBytesLine,
 } from "../utils/control-chars";
 import { ingestRepo, listIndexedRepos, removeRepoIndex } from "../ingester";
+import { formatDeprecation, readDeprecation } from "../utils/frontmatter";
 import {
   getTotalSkillCount,
   getMissingMetadataFields,
@@ -192,6 +193,8 @@ export async function cmdIndex(args: ParsedArgs) {
               compatibility: r.skill.compatibility || "",
               allowedTools: r.skill.allowedTools || [],
               verified: r.skill.verified === true,
+              // Only on a deprecated skill (#907).
+              ...readDeprecation(r.skill),
               installUrl: r.skill.installUrl,
               installCommand: `asm install ${r.skill.installUrl}`,
               repo: `${r.repo.owner}/${r.repo.repo}`,
@@ -204,8 +207,12 @@ export async function cmdIndex(args: ParsedArgs) {
           const verifiedTag = result.skill.verified
             ? ansi.blue(" [basic checks]")
             : "";
+          const deprecation = formatDeprecation(readDeprecation(result.skill));
+          const deprecatedTag = deprecation
+            ? ansi.yellow(` [${deprecation}]`)
+            : "";
           console.error(
-            `${ansi.cyan(stripControlBytesLine(result.skill.name))} ${ansi.dim(`v${stripControlBytesLine(result.skill.version)}`)}${verifiedTag} ${ansi.dim(`[${stripControlBytesLine(`${result.repo.owner}/${result.repo.repo}`)}]`)}`,
+            `${ansi.cyan(stripControlBytesLine(result.skill.name))} ${ansi.dim(`v${stripControlBytesLine(result.skill.version)}`)}${verifiedTag}${deprecatedTag} ${ansi.dim(`[${stripControlBytesLine(`${result.repo.owner}/${result.repo.repo}`)}]`)}`,
           );
           for (const dl of wordWrap(result.skill.description, 80)) {
             console.error(`  ${stripControlBytes(dl)}`);

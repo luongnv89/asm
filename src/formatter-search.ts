@@ -1,6 +1,7 @@
 import type { SkillInfo } from "./utils/types";
 import { useColor, ansi, colorEffort, providerBadge } from "./formatter-colors";
 import { groupSkills, shortenPath } from "./formatter-table";
+import { formatDeprecation, readDeprecation } from "./utils/frontmatter";
 import {
   stripControlBytes,
   stripControlBytesDeep,
@@ -158,6 +159,9 @@ export interface AvailableSkillResult {
   version: string;
   description: string;
   verified?: boolean;
+  /** `metadata.deprecated: true` on the indexed skill (#907). */
+  deprecated?: boolean;
+  supersededBy?: string;
   repoLabel: string;
   installUrl: string;
   invocability?: string;
@@ -167,7 +171,12 @@ export function formatAvailableSearchResults(
   results: AvailableSkillResult[],
   query: string,
 ): string {
-  // Render-only: no decision below reads these strings (#830).
+  // Render-only: no decision below reads these strings (#830). The
+  // deprecation label strips and clips its own copy (#907).
+  const deprecationTags = results.map((r) => {
+    const label = formatDeprecation(readDeprecation(r));
+    return label ? ansi.yellow(` [${label}]`) : "";
+  });
   results = stripControlBytesDeep(results);
   if (results.length === 0) {
     return "";
@@ -182,7 +191,7 @@ export function formatAvailableSearchResults(
     ) + "\n",
   );
 
-  for (const result of results) {
+  for (const [index, result] of results.entries()) {
     // Install command hint
     lines.push(
       `  ${ansi.dim("To install:")} ${ansi.green(`asm install ${result.installUrl}`)}`,
@@ -193,7 +202,7 @@ export function formatAvailableSearchResults(
       ? ansi.dim(` [${result.invocability}]`)
       : "";
     lines.push(
-      `  ${ansi.cyan(result.name)} ${ansi.dim(`v${result.version}`)}${verifiedTag}${invokeTag} ${ansi.dim(`[${result.repoLabel}]`)}`,
+      `  ${ansi.cyan(result.name)} ${ansi.dim(`v${result.version}`)}${verifiedTag}${deprecationTags[index]}${invokeTag} ${ansi.dim(`[${result.repoLabel}]`)}`,
     );
     // Description
     for (const dl of wordWrap(result.description, 76)) {

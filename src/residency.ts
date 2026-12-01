@@ -29,6 +29,7 @@ import type {
   SkillInfo,
 } from "./utils/types";
 import { stripControlBytesDeep } from "./utils/control-chars";
+import { formatDeprecation, readDeprecation } from "./utils/frontmatter";
 
 /**
  * Providers whose skills ASM does not own. `asm disable` explicitly skips
@@ -230,6 +231,19 @@ export function computeResidencyAudit(
 
     const reasons: ResidencyReason[] = [];
 
+    // A deprecated skill (#907) is a candidate whatever it costs, and its
+    // reason comes first. Any instance in the group carrying the flag counts.
+    const deprecation = readDeprecation(
+      group.find((s) => s.deprecated === true) ?? first,
+    );
+    if (deprecation.deprecated) {
+      reasons.push({
+        id: "deprecated",
+        // formatDeprecation strips and clips the replacement for display.
+        detail: `${formatDeprecation(deprecation)} (set by the skill's author)`,
+      });
+    }
+
     if (resident >= expensiveThreshold && resident > 0) {
       const multiple =
         medianResidentTokens > 0
@@ -262,10 +276,17 @@ export function computeResidencyAudit(
       instances,
       reasons,
       action: chooseDemotionAction(dirName, instances),
+      ...deprecation,
     });
   }
 
-  candidates.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
+  // Deprecated skills first (#907), then the highest resident cost.
+  candidates.sort(
+    (a, b) =>
+      Number(b.deprecated === true) - Number(a.deprecated === true) ||
+      b.score - a.score ||
+      a.name.localeCompare(b.name),
+  );
 
   return {
     scannedAt: new Date().toISOString(),
@@ -317,7 +338,13 @@ export function formatResidencyReport(
     lines.push(
       ansi.bold(`  Demotion candidates (${report.candidates.length})`),
     );
-    lines.push(ansi.dim("  Highest resident cost first."));
+    lines.push(
+      ansi.dim(
+        report.candidates.some((c) => c.deprecated === true)
+          ? "  Deprecated skills first, then highest resident cost."
+          : "  Highest resident cost first.",
+      ),
+    );
     lines.push("");
     for (const candidate of shown) {
       lines.push(

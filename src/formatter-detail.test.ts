@@ -429,3 +429,38 @@ describe("colourised output", () => {
     expect(colorEvalScore(95)).toBe("95");
   });
 });
+
+describe("deprecation status line (#907)", () => {
+  test("formatSkillDetail shows the replacement", async () => {
+    const out = await formatSkillDetail(
+      makeSkill({
+        deprecated: true,
+        supersededBy: "github:acme/skills:skills/new",
+      }),
+    );
+    expect(out).toContain("deprecated → github:acme/skills:skills/new");
+  });
+
+  test("formatSkillDetail omits an invalid replacement and the line for other skills", async () => {
+    const bad = await formatSkillDetail(
+      makeSkill({ deprecated: true, supersededBy: "use the new one" }),
+    );
+    expect(bad).toMatch(/Status:.*deprecated/);
+    expect(bad).not.toContain("use the new one");
+    const plain = await formatSkillDetail(makeSkill());
+    expect(plain).not.toContain("Status:");
+  });
+
+  test("formatSkillInspect shows it for multi-instance skills", async () => {
+    const out = await formatSkillInspect([
+      makeSkill({ deprecated: true, supersededBy: "github:a/b:c" }),
+      makeSkill({
+        deprecated: true,
+        supersededBy: "github:a/b:c",
+        provider: "codex",
+        providerLabel: "Codex",
+      }),
+    ]);
+    expect(out).toContain("deprecated → github:a/b:c");
+  });
+});
