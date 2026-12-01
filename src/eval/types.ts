@@ -42,6 +42,22 @@ export interface Finding {
   categoryId?: string;
   /** Optional machine-readable code for tooling (e.g. "missing-frontmatter"). */
   code?: string;
+  /**
+   * Optional structured evidence: where the finding applies and what is
+   * missing there (e.g. step 3 → "no check that the step worked").
+   * Additive; consumers that do not know it ignore it.
+   */
+  evidence?: FindingEvidence[];
+}
+
+/** One place a finding points at, and what is missing there. */
+export interface FindingEvidence {
+  /** The step number as the skill writes it, when the finding is per step. */
+  step?: number;
+  /** 1-based line in SKILL.md (frontmatter included). */
+  line?: number;
+  /** What is missing at this place. */
+  missing: string;
 }
 
 /**
@@ -87,6 +103,11 @@ export interface EvalResult {
   findings: Finding[];
   /** Provider-specific raw payload (opaque; stable per schemaVersion). */
   raw?: unknown;
+  /**
+   * Set (always `true`) when the result comes from an advisory provider;
+   * the runner stamps it from `EvalProvider.advisory`. Absent otherwise.
+   */
+  advisory?: true;
   /** ISO-8601 timestamp of when `run()` started. */
   startedAt: string;
   /** Wall-clock duration in milliseconds. */
@@ -106,6 +127,12 @@ export interface SkillContext {
   skillPath: string;
   /** Absolute path to the skill's `SKILL.md`. */
   skillMdPath: string;
+  /**
+   * The real path `asm eval` checked for a collection child or clone
+   * (#831). When set, providers read the skill from here, never through
+   * `skillPath`/`skillMdPath`, which are only what reports show.
+   */
+  skillDir?: string;
   /** Optional skill name (falls back to directory basename). */
   skillName?: string;
 }
@@ -177,6 +204,14 @@ export interface EvalProvider {
   requires?: string[];
   /** Optional external binary / version prerequisite. */
   externalRequires?: ExternalRequirement;
+  /**
+   * An advisory provider only reports: its findings are shown by `asm eval`
+   * (human, `--json`, `--machine`), but it never moves the quality score,
+   * never feeds Gate 2 (`--min-score` / `--min-category`), and the ingester
+   * never writes it into the committed skill index. Its human headline reads
+   * "advisory" instead of a score and a pass/fail verdict.
+   */
+  advisory?: boolean;
 
   /**
    * Quick feasibility check before running.

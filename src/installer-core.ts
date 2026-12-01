@@ -7,16 +7,15 @@ import { promisify } from "util";
 import {
   mkdtemp,
   readdir,
-  readFile,
   rm,
-  cp,
   access,
   stat,
   lstat,
   mkdir,
+  realpath,
 } from "fs/promises";
 
-import { join, resolve, relative, basename, sep } from "path";
+import { join, resolve, relative, basename, dirname, sep } from "path";
 import { homedir } from "os";
 import { tmpdir } from "os";
 import {
@@ -25,23 +24,43 @@ import {
   resolveAllowedTools,
   resolveSkillDependencies,
   resolveCreator,
+  resolveCompatibility,
   resolveModelInvocable,
   resolveUserInvocable,
   resolveTags,
 } from "./utils/frontmatter";
 import { estimateTokenCount } from "./utils/token-count";
+import { absolutePathEnv, untrustedRepoGitEnv } from "./utils/spawn";
 import { resolveProviderPath } from "./config";
 import { debug } from "./logger";
-import { createDirSymlink, readFilesRecursive } from "./utils/fs";
 import {
+  copySkillTree,
+  createDirSymlink,
+  readFilesRecursive,
+} from "./utils/fs";
+import {
+  AGENT_CONFIG_CATEGORY,
+  AGENT_CONFIG_RISK_CATEGORY,
   CALL_CANDIDATE,
+  DYNAMIC_EXEC_RULES,
   METHOD_CALL_CATEGORY,
-  isRealCall,
+  POSSIBLE_DYNAMIC_CATEGORY,
+  describeAgentConfigFinding,
+  fileScanContext,
+  matchLineRule,
+  scanAgentConfigs,
   stripControlBytes,
-  type CallName,
+  type LineRule,
 } from "./security-auditor-scan";
+import {
+  readSkillMd,
+  skillMdOutside,
+  SkillMdOutsideLinkError,
+} from "./evaluator-files";
+import { skillMdOutsideWarning } from "./scanner";
 
 import type {
+  ExternalSymlink,
   ParsedSource,
   InstallPlan,
   InstallResult,
@@ -285,7 +304,7 @@ export async function resolveSubpath(
     const { stdout } = await execFileAsync(
       "git",
       ["ls-remote", "--heads", "--tags", source.cloneUrl],
-      { timeout: 15_000 },
+      { timeout: 15_000, env: untrustedRepoGitEnv() },
     );
 
     const refs = new Set<string>();
@@ -379,11 +398,13 @@ export function findDuplicateInstallNames(
 
 export async function checkGitAvailable(): Promise<void> {
   try {
-    await execFileAsync("git", ["--version"]);
+    await execFileAsync("git", ["--version"], { env: absolutePathEnv() });
     debug("install: git available");
   } catch {
+    // Only absolute PATH entries are searched (#894), so a git reached
+    // through `.` or a relative entry is reported as missing.
     throw new Error(
-      "git is required for installing skills. Install git from https://git-scm.com",
+      "git is required for installing skills, and no absolute PATH entry holds it. Install git from https://git-scm.com",
     );
   }
 }
@@ -427,10 +448,12 @@ async function cloneWithUrl(
     // Clone without --depth so we can checkout an arbitrary commit
     await execFileAsync("git", ["clone", "--no-checkout", url, tempDir], {
       timeout: 60_000,
+      env: untrustedRepoGitEnv(),
     });
     await execFileAsync("git", ["checkout", ref], {
       cwd: tempDir,
       timeout: 30_000,
+      env: untrustedRepoGitEnv(),
     });
     return tempDir;
   }
@@ -441,7 +464,10 @@ async function cloneWithUrl(
   }
   args.push(url, tempDir);
 
-  await execFileAsync("git", args, { timeout: 60_000 });
+  await execFileAsync("git", args, {
+    timeout: 60_000,
+    env: untrustedRepoGitEnv(),
+  });
   return tempDir;
 }
 
@@ -524,18 +550,58 @@ export async function skillMdState(dir: string): Promise<SkillMdState> {
   return stats.isFile() ? "file" : "other";
 }
 
+/**
+ * A source whose SKILL.md links out of the skill folder (#869): refused
+ * before it is read or copied. The message names the link and its target,
+ * never anything from the file.
+ */
+export class SkillMdOutsideFolderError extends Error {
+  readonly link: ExternalSymlink;
+  constructor(link: ExternalSymlink) {
+    super(skillMdOutsideWarning(link).message);
+    this.name = "SkillMdOutsideFolderError";
+    this.link = link;
+  }
+}
+
+/**
+ * Read a source SKILL.md bound to its folder (#869). A link out of the folder
+ * is refused unread with `SkillMdOutsideFolderError`. The read goes through
+ * a descriptor checked to be inside the folder's real path, so a file swapped
+ * for an outside link after the check is never read: it is refused by name
+ * when the re-check sees the link, and otherwise read as missing. Null when
+ * the file is missing or cannot be read.
+ */
+export async function readSourceSkillMd(
+  skillMdPath: string,
+): Promise<string | null> {
+  const abs = resolve(skillMdPath);
+  let root: string;
+  try {
+    root = await realpath(dirname(abs));
+  } catch {
+    return null;
+  }
+  try {
+    return await readSkillMd(abs, { root, shownAs: abs });
+  } catch (err) {
+    if (err instanceof SkillMdOutsideLinkError) {
+      throw new SkillMdOutsideFolderError(err.link);
+    }
+    const outside = await skillMdOutside(abs);
+    if (outside) throw new SkillMdOutsideFolderError(outside);
+    return null;
+  }
+}
+
 export async function validateSkill(tempDir: string): Promise<{
   name: string;
   version: string;
   description: string;
   effort?: string;
 }> {
-  const skillMdPath = join(tempDir, SKILL_MD);
-
-  let content: string;
-  try {
-    content = await readFile(skillMdPath, "utf-8");
-  } catch {
+  const content = await readSourceSkillMd(join(tempDir, SKILL_MD));
+  if (content === null) {
     throw new Error("Not a valid skill: SKILL.md not found in repository root");
   }
 
@@ -553,35 +619,51 @@ export async function validateSkill(tempDir: string): Promise<{
   };
 }
 
+/**
+ * Discover the skills in `tempDir`: its own SKILL.md, then nested skill
+ * folders. A SKILL.md that links out of its folder is skipped unread and not
+ * recursed into; `onRefused` gets its relPath ("" for the root) and the link
+ * (#869).
+ */
 export async function discoverSkills(
   tempDir: string,
   maxDepth: number = 5,
+  onRefused?: (relPath: string, link: ExternalSymlink) => void,
 ): Promise<DiscoveredSkill[]> {
   const skills: DiscoveredSkill[] = [];
 
   // Index root SKILL.md when present, then discover nested skills in
   // subdirectories (same walk rules as repos without a root skill).
+  let rootContent: string | null = null;
   try {
-    const content = await readFile(join(tempDir, "SKILL.md"), "utf-8");
-    const fm = parseFrontmatter(content);
-    skills.push({
-      relPath: "",
-      name: fm.name || basename(tempDir),
-      version: resolveVersion(fm),
-      description: (fm.description || "").replace(/\s*\n\s*/g, " ").trim(),
-      effort: fm.effort || fm["metadata.effort"] || undefined,
-      license: (fm.license || "").trim(),
-      creator: resolveCreator(fm),
-      compatibility: (fm.compatibility || "").trim(),
-      allowedTools: resolveAllowedTools(fm),
-      tags: resolveTags(fm),
-      dependencies: resolveSkillDependencies(fm),
-      modelInvocable: resolveModelInvocable(fm),
-      userInvocable: resolveUserInvocable(fm),
-      tokenCount: estimateTokenCount(content),
-    });
-  } catch {
-    // No root skill; subdirectory discovery still runs below.
+    rootContent = await readSourceSkillMd(join(tempDir, SKILL_MD));
+  } catch (err) {
+    if (!(err instanceof SkillMdOutsideFolderError)) throw err;
+    onRefused?.("", err.link);
+  }
+  if (rootContent !== null) {
+    try {
+      const content = rootContent;
+      const fm = parseFrontmatter(content);
+      skills.push({
+        relPath: "",
+        name: fm.name || basename(tempDir),
+        version: resolveVersion(fm),
+        description: (fm.description || "").replace(/\s*\n\s*/g, " ").trim(),
+        effort: fm.effort || fm["metadata.effort"] || undefined,
+        license: (fm.license || "").trim(),
+        creator: resolveCreator(fm),
+        compatibility: resolveCompatibility(fm),
+        allowedTools: resolveAllowedTools(fm),
+        tags: resolveTags(fm),
+        dependencies: resolveSkillDependencies(fm),
+        modelInvocable: resolveModelInvocable(fm),
+        userInvocable: resolveUserInvocable(fm),
+        tokenCount: estimateTokenCount(content),
+      });
+    } catch {
+      // No root skill; subdirectory discovery still runs below.
+    }
   }
 
   async function walk(dir: string, relPrefix: string, depth: number) {
@@ -606,9 +688,17 @@ export async function discoverSkills(
       const relPath = relPrefix ? `${relPrefix}/${entry}` : entry;
       const childDepth = depth + 1;
 
-      const skillMdPath = join(fullPath, "SKILL.md");
+      const skillMdPath = join(fullPath, SKILL_MD);
+      let content: string | null;
       try {
-        const content = await readFile(skillMdPath, "utf-8");
+        content = await readSourceSkillMd(skillMdPath);
+      } catch (err) {
+        if (!(err instanceof SkillMdOutsideFolderError)) throw err;
+        onRefused?.(relPath, err.link);
+        continue;
+      }
+      try {
+        if (content === null) throw new Error("no SKILL.md");
         const fm = parseFrontmatter(content);
         skills.push({
           relPath,
@@ -618,7 +708,7 @@ export async function discoverSkills(
           effort: fm.effort || fm["metadata.effort"] || undefined,
           license: (fm.license || "").trim(),
           creator: resolveCreator(fm),
-          compatibility: (fm.compatibility || "").trim(),
+          compatibility: resolveCompatibility(fm),
           allowedTools: resolveAllowedTools(fm),
           tags: resolveTags(fm),
           dependencies: resolveSkillDependencies(fm),
@@ -686,14 +776,14 @@ export async function installScriptDependencies(
       {
         cwd: scriptsDir,
         timeout: 120_000,
-        env: {
+        env: untrustedRepoGitEnv({
           ...process.env,
           npm_config_git: "git",
           npm_config_ignore_scripts: "true",
           npm_config_allow_git: "none",
           npm_config_global: "false",
           npm_config_location: "user",
-        },
+        }),
       },
     );
   } catch (err: unknown) {
@@ -716,20 +806,21 @@ export interface SecurityWarning {
   match: string;
 }
 
-// `exec`, `eval` and `Function` use the audit's candidate + real-call rule
-// (#809), so `asm install` and `asm audit security` / `asm update` classify the
-// same lines: a real call is "Shell commands" / "Code execution" (high risk), a
-// method-shaped one such as `obj.eval(` is `METHOD_CALL_CATEGORY` (medium risk).
-const WARNING_PATTERNS: Array<{
-  category: string;
-  pattern: RegExp;
-  /** `pattern` is `CALL_CANDIDATE[call]`; see `isRealCall`. */
-  call?: CallName;
-}> = [
+// `exec`, `spawn`, `eval` and `Function` use the audit's candidate + real-call
+// rule (#809, #820), so `asm install` and `asm audit security` / `asm update`
+// classify the same lines: a real call is "Shell commands" / "Code execution"
+// (high risk), a method-shaped one such as `obj.eval(` is
+// `METHOD_CALL_CATEGORY` (medium risk). The indirect and string-based rules
+// (`DYNAMIC_EXEC_RULES`, #815) are the audit's own, mapped to these
+// categories, with `POSSIBLE_DYNAMIC_CATEGORY` as medium risk.
+const WARNING_PATTERNS: Array<LineRule & { category: string }> = [
   { category: "Shell commands", pattern: /\b(bash|sh\s+-c)\b/ },
   { category: "Shell commands", pattern: CALL_CANDIDATE.exec, call: "exec" },
   { category: "Shell commands", pattern: /\bchild_process\b/ },
   { category: "Shell commands", pattern: /\bBun\.spawn\b/ },
+  // `child_process.spawn`, `pexpect.spawn`, `pty.spawn`, Ruby `spawn(…)`:
+  // critical in the audit, so high risk here (#820).
+  { category: "Shell commands", pattern: CALL_CANDIDATE.spawn, call: "spawn" },
   // As in the audit: `shell.exec(cmd)` is method-shaped, so the import is
   // what keeps a shelljs skill high risk (#809).
   { category: "Shell commands", pattern: /\bshelljs\b/ },
@@ -740,6 +831,15 @@ const WARNING_PATTERNS: Array<{
     call: "Function",
   },
   { category: "Code execution", pattern: /\bnew\s+Function\b/ },
+  ...DYNAMIC_EXEC_RULES.map(({ kind, ...rule }) => ({
+    ...rule,
+    category:
+      kind === "shell"
+        ? "Shell commands"
+        : kind === "code"
+          ? "Code execution"
+          : POSSIBLE_DYNAMIC_CATEGORY,
+  })),
   {
     category: "Credentials",
     pattern: /\b(API_KEY|SECRET|TOKEN|PASSWORD)\s*[=:]/,
@@ -761,9 +861,13 @@ export async function scanForWarnings(
   options: { root?: string } = {},
 ): Promise<SecurityWarning[]> {
   const warnings: SecurityWarning[] = [];
+  const links: ExternalSymlink[] = [];
+  const unread: string[] = [];
   const files = await readFilesRecursive(dir, {
     root: options.root,
-    onExternalSymlink: (link) =>
+    onUnreadFile: (relPath) => unread.push(relPath),
+    onExternalSymlink: (link) => {
+      links.push(link);
       warnings.push({
         category: OUTSIDE_SYMLINK_CATEGORY,
         file: stripControlBytes(link.path),
@@ -772,16 +876,35 @@ export async function scanForWarnings(
           link.kind === "dangling" || link.kind === "loop"
             ? `symlink ${link.kind === "loop" ? "loops" : "dangles"} -> ${stripControlBytes(link.target)} — not followed`
             : `symlink leaves the skill folder -> ${stripControlBytes(link.target)} (${link.kind}) — not read`,
-      }),
+      });
+    },
   });
 
+  // MCP servers and hooks (#886), as `asm audit security` finds them. Kept
+  // as the original strings; the preview strips and clips them to print.
+  for (const f of scanAgentConfigs({
+    files,
+    unread,
+    externalSymlinks: links,
+  })) {
+    warnings.push({
+      category:
+        f.risks.length > 0 ? AGENT_CONFIG_RISK_CATEGORY : AGENT_CONFIG_CATEGORY,
+      file: f.file,
+      line: f.line,
+      match: describeAgentConfigFinding(f),
+    });
+  }
+
   for (const { relPath, content } of files) {
+    const context = fileScanContext(relPath, content);
     const lines = content.split("\n");
     for (let i = 0; i < lines.length; i++) {
-      for (const { category, pattern, call } of WARNING_PATTERNS) {
-        if (!pattern.test(lines[i])) continue;
-        const method =
-          call !== undefined && !isRealCall(call, lines[i], relPath);
+      for (const rule of WARNING_PATTERNS) {
+        const hit = matchLineRule(rule, lines[i], context);
+        if (hit === null) continue;
+        const { category } = rule;
+        const method = hit === "method";
         const match = stripControlBytes(lines[i].trim());
         warnings.push({
           category: method ? METHOD_CALL_CATEGORY : category,
@@ -802,9 +925,15 @@ export const HIGH_RISK_WARNING_CATEGORIES = [
   "Code execution",
   "Credentials",
   OUTSIDE_SYMLINK_CATEGORY,
+  AGENT_CONFIG_RISK_CATEGORY,
 ];
 /** Warning categories that make an install a medium-risk preview. */
-const MEDIUM_RISK_WARNING_CATEGORIES = ["External URLs", METHOD_CALL_CATEGORY];
+const MEDIUM_RISK_WARNING_CATEGORIES = [
+  "External URLs",
+  METHOD_CALL_CATEGORY,
+  POSSIBLE_DYNAMIC_CATEGORY,
+  AGENT_CONFIG_CATEGORY,
+];
 
 /**
  * Collapse raw `scanForWarnings` output into the High / Medium / Safe label
@@ -824,6 +953,11 @@ export function classifyWarningRisk(
 export async function executeInstall(
   plan: InstallPlan,
 ): Promise<InstallResult> {
+  // Refuse a SKILL.md that links out of the source folder before anything
+  // is removed or copied (#869).
+  const outside = await skillMdOutside(join(plan.sourceDir, SKILL_MD));
+  if (outside) throw new SkillMdOutsideFolderError(outside);
+
   const sourceStr = plan.source.isLocal
     ? `local:${plan.source.localPath}`
     : `github:${plan.source.owner}/${plan.source.repo}${plan.source.ref ? `#${plan.source.ref}` : ""}${plan.source.subpath ? `:${plan.source.subpath}` : ""}`;
@@ -843,7 +977,7 @@ export async function executeInstall(
 
   // Copy source to target (always copy since sourceDir may be a subdirectory)
   try {
-    await cp(installSource, plan.targetDir, { recursive: true });
+    await copySkillTree(installSource, plan.targetDir);
   } catch (cpErr: unknown) {
     const msg = cpErr instanceof Error ? cpErr.message : String(cpErr);
     throw new Error(`Failed to install: ${msg}`, { cause: cpErr });
@@ -859,20 +993,23 @@ export async function executeInstall(
 
   debug(`install: copied files to ${plan.targetDir}`);
 
-  // Verify SKILL.md at target
-  const skillMd = join(plan.targetDir, SKILL_MD);
+  // Verify SKILL.md at target, read bound to the copy: a source swapped for
+  // an outside link after the check above copies as that link, and is
+  // refused here and removed before anything runs in it (#869).
+  let content: string | null;
   try {
-    await access(skillMd);
-  } catch {
+    content = await readSourceSkillMd(join(plan.targetDir, SKILL_MD));
+  } catch (err) {
+    await rm(plan.targetDir, { recursive: true, force: true });
+    throw err;
+  }
+  if (content === null) {
     throw new Error(
       "Installation verification failed: SKILL.md not found at target",
     );
   }
 
   await installScriptDependencies(plan.targetDir);
-
-  // Read metadata for result
-  const content = await readFile(skillMd, "utf-8");
   const fm = parseFrontmatter(content);
 
   return {

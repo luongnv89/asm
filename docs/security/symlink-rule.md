@@ -22,6 +22,7 @@ symlink that leaves the folder is a finding and is never followed
 | `asm eval <collection>`                                    | each child skill's folder; a child that is a link is its own real folder        |
 | `asm eval github:…`                                        | each skill's folder, and the skill must sit inside the temporary clone          |
 | `asm inspect <path>`                                       | the folder you name                                                             |
+| Finding skills: `asm list`, `inspect`, `search`, the TUI   | each skill's `SKILL.md` must resolve inside the skill's real folder             |
 
 The boundary of a remote source is the whole checkout for `audit`, `get`,
 `install` and `update`, so a skill may link to a sibling folder in the same
@@ -38,6 +39,16 @@ link that leaves the folder, dangles or loops adds 0
 [#829](https://github.com/luongnv89/asm/issues/829)) reads only that folder's
 `SKILL.md`, and refuses one that links outside the folder as `asm eval` does
 (`SKILL_MD_OUTSIDE_LINK` with `--machine`).
+
+Finding skills (the scanner behind `asm list`, `asm inspect <name>`,
+`asm search`, `asm get <name>`, `--json` and the TUI, including library rows)
+reads a skill's `SKILL.md` only when it resolves inside the skill's real
+folder, so an `asm link` folder and an in-folder `SKILL.md -> real.md` link
+keep working. A `SKILL.md` that leaves the folder is never opened: the skill
+is listed under its folder name with no frontmatter fields and a
+`skill-md-outside-folder` warning, `SKILL.md -> target (file, NOT read)`, and
+`asm get <name>` refuses it, for an installed or a library skill
+([#795](https://github.com/luongnv89/asm/issues/795)).
 
 ## What a link becomes
 
@@ -74,6 +85,15 @@ Review those targets by hand. In practice:
   `asm install` then copies such a link is tracked in
   [#753](https://github.com/luongnv89/asm/issues/753).
 
+When `asm install` and `asm update` copy a skill, a relative link whose
+target stays inside the copied folder (by its text and by its real path,
+through real files and folders only, never through another link) keeps its
+relative text, so it still resolves in the installed copy. Every
+other link is copied as before: a relative link that leaves the folder,
+dangles or loops is rewritten to an absolute path into the source
+(the temporary clone for a remote skill), and an absolute link is kept
+([#819](https://github.com/luongnv89/asm/issues/819)).
+
 ## In `asm eval`
 
 A link that leaves the skill folder, dangles or loops is never linted,
@@ -95,8 +115,54 @@ folder reached through an in-folder link is walked again under that path,
 at most 8 times per real folder, so folders that link to each other cannot
 make the walk explode. Hidden folders and `node_modules` are skipped by
 name, but a link with such a name that leaves the folder is still
-reported. `shellcheck` runs with `--norc`, so a `.shellcheckrc` in or above
-the skill cannot make it follow `source` lines out of the folder.
+reported. To find the MCP servers a skill ships (`ships-mcp-config`), eval makes the walk `asm audit security` makes, which enters hidden folders such as `.claude-plugin` (still skipping `.git` and `node_modules`); it stays inside the folder, and an MCP config or manifest that links out is a warning naming it, never read (a linked-out hooks file or `.claude/` / `.vscode/` settings file is left to `asm audit security`). `shellcheck` runs with `--norc`, so a `.shellcheckrc` in or above
+the skill cannot make it follow `source` lines out of the folder. Each linter
+(`shellcheck`, `python3`) is run only from an absolute `PATH` entry, so an
+empty, `.` or relative entry cannot make `asm eval` run a file of that name
+the skill ships; with no absolute hit the lint is skipped as not installed
+(on Windows the linter is still started by name). The linter itself starts
+in asm's temporary copy folder with only the absolute `PATH` entries, so a
+linter that looks up another program (an `env bash` shebang, a
+version-manager shim) cannot reach the skill through a relative or `..`
+entry either, even when `TMPDIR` is inside the skill (not on Windows).
+The same `PATH` rule covers every `git` and `gh` child asm starts (clone,
+checkout, fetch, `ls-remote` and `rev-parse` for `asm install`, `asm eval
+github:…`, `asm update`, `asm outdated`, `asm index ingest` and the library,
+plus `asm publish` and `asm doctor`) and the `npm` and `npx` it runs. Without
+it, git's filter lookup (a `git-lfs` smudge filter in the user's config) ran
+an executable the fresh clone ships. When no `PATH` entry is absolute, these
+commands report that git was not found (not on Windows).
+The git children that work on a repository asm does not own also run with
+hooks turned off, except in the cases listed below. That covers the clone,
+checkout, fetch, `ls-remote` and `rev-parse` above, `npx` (`skills add`
+clones), and `npm`, whose
+`--allow-git=none` stops it from cloning only where its version knows that
+flag. Without this, a relative `core.hooksPath` in the user's config (such
+as `.githooks`) resolved inside the fresh clone, and git ran the
+`post-checkout` hook the clone ships before any audit. These settings are
+added after any git config inherited from the environment, except that the
+skill-folder check of `asm outdated` and `asm update` and every git command
+`asm update` runs on the pinned commit drop inherited git config first, as
+before (their `ls-remote` keeps it):
+
+- `core.hooksPath` points at `/dev/null`, or at the node binary on Windows,
+  where Git for Windows would read `/dev/null` as a folder at the drive root.
+  The Windows form has not been run on Windows.
+- `hook.<event>.enabled=false` is set for every hook event. In git 2.55 and
+  later this also turns off hooks defined in config (`hook.<name>.command`).
+  Two cases are not covered, so a hook command in the user's own config
+  still runs there: git 2.54, which has config-defined hooks but not this
+  switch, and a user config that names a hook after an event (such as
+  `hook.post-checkout.command` or `hook.post-checkout.parallel`, which git
+  accepts). Git then reads `hook.post-checkout.enabled` as the switch for
+  that one hook, and the user's other config hooks for `post-checkout` run.
+- `core.fsmonitor` is set to an empty value, which turns the fsmonitor hook
+  off. Git starts that hook from `core.fsmonitor`, not from the hooks
+  folder, so a relative value (such as `./fsmonitor`) would run a file the
+  clone ships when asm checks out a commit.
+
+`asm publish`, `asm doctor` and the `git config` reads keep the user's
+hooks, because they work on the user's own repository or config.
 
 In a collection (`asm eval skills/`), a child that is a link to a folder
 whose real path holds a `SKILL.md` is a skill folder in its own right, as
@@ -111,6 +177,19 @@ file, or a folder with no `SKILL.md` (a link to `/` or `/proc/self`
 included), is not a skill and is not listed: only the target and its
 `SKILL.md` are `stat`ed, nothing is walked. A collection folder that is itself a link is
 followed (see "Linked folders").
+
+Each child's real path is resolved once, when the collection is read, and
+that path is both the one checked and the only one read: `SKILL.md`, the
+root listing, the walk, every file read and the linters' copies of the
+scripts all go through it, never through the child's name again. A child
+re-pointed or swapped for a link during the run is therefore never read
+where it now leads: a linked child is still evaluated at the target its
+`link` names, and a folder that no longer resolves to the path checked is
+reported (`Symlink not read: . -> new target`, or an error saying it
+changed after it was checked) and nothing more is read from it. Every file
+read is checked after it is opened: the open file must be the one its path
+names inside the checked folder. `asm audit security <collection>` walks
+each child's checked real path the same way.
 
 A `github:` source is untrusted content, so there a skill folder or subpath
 that links outside the clone is not evaluated: its result is an error
@@ -131,14 +210,20 @@ full.
 
 ## Known limits
 
-- Finding installed skills (the scanner behind `asm list`) still reads each
-  `SKILL.md`'s frontmatter, even through a link. An audit never prints a
-  name taken from a `SKILL.md` outside the folder, but `asm list` and the
-  body that `asm get` prints can show it.
+- Discovery (`asm install` of a collection, the index) follows a sub-folder
+  that is itself a link, as a linked skill folder is followed by design (see
+  "Linked folders"), so a `SKILL.md` inside such a folder is read (tracked in
+  [#753](https://github.com/luongnv89/asm/issues/753)).
 - `asm eval` gives a skill with no licence file credit for the repository's
   (#771): it lists the names in the folders above the skill, up to the git
   root, and `stat`s a `LICENSE` candidate there. It never opens a file
   outside the skill folder.
 - The walk resolves each entry, checks it, and then opens it by path. A link
   swapped in during that window could be followed (TOCTOU). It needs a writer
-  racing the scan inside the folder.
+  racing the scan inside the folder. A `SKILL.md` read by `asm install` or
+  `asm get` is the exception: it is read through a descriptor checked to be
+  inside its folder, so a swap after the check reads nothing.
+- `asm install --method vercel` hands the source to the Vercel skills CLI. A
+  local source is checked first and refused when any `SKILL.md` in it links
+  outside its folder; a remote source is cloned by that CLI, out of asm's
+  reach, and only asm's own install that follows is checked.

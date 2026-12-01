@@ -1,6 +1,6 @@
 # Evaluation Providers
 
-`asm eval` evaluates a skill against a quality rubric and returns a score, verdict, and structured findings. Behind the command is a **provider framework** that plugs different evaluators into the same `EvalResult` shape — static linters today, domain-specific evaluators in the future, all speaking the same contract.
+`asm eval` evaluates a skill against a quality rubric and returns a score, verdict, and structured findings. The `quality` score is a **static rubric** over the SKILL.md text and the files beside it, **not a behavioural test**: no prompt is run, and keyword cues earn the testability points. Behind the command is a **provider framework** that plugs different evaluators into the same `EvalResult` shape — static linters today, domain-specific evaluators in the future, all speaking the same contract.
 
 This doc covers:
 
@@ -177,6 +177,18 @@ written (use LicenseRef-… …) — SPDX licence rule applied: …`.
 | JSON       | `--json`    | Ad-hoc scripting                     |
 | Machine v1 | `--machine` | CI pipelines; stable envelope schema |
 
+### Report-only fields (`quality` provider)
+
+These change no score, grade or gate:
+
+- **Static rubric label.** Every human report prints `static rubric — not a behavioural test` under `Overall score:`.
+- **Eval cases** (`evalCases` in `--json`). `asm eval` counts the cases in `evals/evals.json` inside the skill folder (the [skill-creator schema](../skills/skill-creator/references/schemas.md)): `{ "count": 5, "negativeTrigger": 1 }`, or `{ "count": 0, "negativeTrigger": 0 }` when there is no file. A file that is not valid JSON, is not `{ "evals": [ {…}, … ] }`, is over 512 KiB, or is a link out of the folder is `"unreadable": true` and never counted. The count comes from the same confined walk as the other file checks, so evals kept outside the skill folder (for example `meta/<n>/evals`) are not seen. The testability category gets a matching finding (`Static text cues only; …`) and the human report an `Eval cases:` line. A direct `SKILL.md` target reports no `evalCases`.
+- **Warnings** (`warnings` in `--json` and `--machine`, a `Warnings (N):` block in text). Each is `{ code, message, file?, line? }`; the field is absent from `--json` when there are none and `[]` in `--machine`. Codes:
+
+| Code               | When                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ships-mcp-config` | The skill ships an MCP server: one warning per server, from the detector `asm audit security` uses, over the same confined walk (hidden folders such as `.claude-plugin` included). A server preloads its tool definitions into every call; prefer a script that calls the tool. An MCP config or manifest asm did not read (a link out, a path outside the folder, invalid JSON, over the size cap) is a warning too. |
+
 ## Checklist: add a new provider
 
 Follow these steps when wiring a new evaluator into the framework.
@@ -202,6 +214,7 @@ Return `{ ok: false, reason }` with an actionable message when the provider can'
 
 - Return `score` in `[0..100]`, not whatever scale your underlying tool uses.
 - Set `passed` per your provider's threshold semantics.
+- A report-only provider sets `advisory: true` on the provider object (see [Advisory providers](#advisory-providers)).
 - Emit at least one category (`"overall"` is fine for providers without a breakdown).
 - Leave `startedAt`/`durationMs` as placeholders — the runner stamps them.
 - Put raw tool output in `raw` so downstream consumers can reach the full payload.
@@ -228,6 +241,72 @@ Providers register unconditionally. Environment checks (binary present, API key 
 - Unit tests co-located at `index.test.ts`.
 - An integration test in `src/cli-eval.test.ts` (if the provider needs CLI plumbing).
 - A short paragraph in `docs/eval-providers.md` and an entry in `docs/ARCHITECTURE.md`.
+
+## Advisory providers
+
+A provider with `advisory: true` only reports. `asm eval` runs it and shows its
+findings, but:
+
+- it never moves the quality score or any quality category, and never feeds
+  Gate 2 (`--min-score` / `--min-category`): both read only the `quality`
+  report;
+- it always returns `passed: true`;
+- the ingester leaves it out of the committed skill index (`evalSummaries`),
+  so `npm run preindex` never writes it (`src/ingester.ts`);
+- the human report prints `<id>@<version>:  advisory  N warnings` instead of
+  a score and a pass/fail verdict, then each finding as
+  `⚠ [<code>] <message>` followed by its evidence lines
+  (`step N (line L): <what is missing>`);
+- `--json` and `--machine` keep the provider's usual fields and add
+  `advisory: true`; each finding carries its `code` and an optional
+  `evidence` array of `{ step?, line?, missing }` (`line` is 1-based in
+  `SKILL.md`, frontmatter included).
+
+The runner stamps `advisory` from the provider, on error results too, so a
+provider cannot claim or drop it from `run()`.
+
+### `procedure` (advisory)
+
+`src/eval/providers/procedure/v1/` lints a skill's procedure. Every check is
+gated on finding one: a heading (other than the document's title H1) whose
+text has the word step(s), workflow(s), procedure(s), instruction(s),
+process(es) or phase(s), or `Step N` headings. A knowledge skill with no such
+heading gets no checks and no warnings.
+
+The steps are the `Step N` headings when there are any, otherwise the
+top-level `1.` / `1)` items under a procedural heading. Lines inside
+backtick (` ``` `) or tilde (`~~~`) fences never count, as steps, headings or table rows.
+
+| Code                   | Warns when                                                                                                                                                                                                                                                                      |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `steps-numbered`       | The procedure has fewer than 3 numbered steps.                                                                                                                                                                                                                                  |
+| `step-verification`    | Fewer than half the steps say how to check they worked (verify, confirm, check, expect, should see, exit code, …). Evidence: each step with no check.                                                                                                                           |
+| `step-command-check`   | Only when the skill has a shell fence (`bash`, `sh`, `zsh`, `console`, …) or `allowed-tools` names `Bash`: fewer than half the steps run a concrete command (a fence or an inline `cmd arg` span) and check its result. Evidence: per step, the missing piece.                  |
+| `error-recovery-table` | No heading matching error, failure, troubleshoot, recover or pitfall is followed by a table of 2 or more rows (header and separator not counted).                                                                                                                               |
+| `retry-only-recovery`  | Such a table exists, but every fix cell only says retry, try again, re-run or the like. The fix column is the first header cell naming a fix (fix, solution, resolution, action, what to do, …), else the last column. Reported instead of `error-recovery-table`, not with it. |
+
+The provider's `score` is the share of the checks that applied and passed (100
+when none applied); it is informational only.
+
+### `portability` (advisory)
+
+`src/eval/providers/portability/v1/` flags habits that break a skill when two
+sessions run it at once or it leaves the author's machine. It reads `SKILL.md`
+(code fences included) and every shell (`.sh`, `.bash`, `.zsh`, `.ksh`) and
+Python (`.py`) file in the skill folder, through the same confined walk as the
+quality scorers; other files are not read.
+
+| Code                      | Warns when                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `shared-temp-file`        | A `/tmp/<name>` path has a fixed name. Not when the name holds `$` (`$$`, `$RANDOM`, `$VAR`, `${VAR}`, `$(…)`), `%`, a `<…>` / `{…}` placeholder, a glob, `XXX` or `...`, or when the line runs `mktemp` or uses `tempfile`. `$TMPDIR/…`, `/var/tmp` and URLs are not matched.                                                                                                                                                                                                                                                 |
+| `machine-specific-path`   | A path sits under one user's home directory: `/home/<u>/`, `/Users/<u>/`, `C:\Users\<u>\` (also `C:\\Users\\` and `C:/Users/`). Not when `<u>` is `me`, `user`, `username`, `you`, `runner` or `linuxbrew` (any case), a placeholder (`$USER`, `${USER}`, `%USERNAME%`, `<user>`, `{user}`, `...`) or an all-caps name such as `YOUR_NAME`.                                                                                                                                                                                    |
+| `polling-without-timeout` | Scripts only: a `while true` / `while :` (shell) or `while True:` / `while 1:` (Python) loop sleeps and nothing stops it. A bound is a counter update, or a timeout, deadline, elapsed-time (`SECONDS`, `date +%s`, `time.monotonic()`, …) or attempt-limit word on a line that tests or exits (`if`, `[`, `((`, `&&`, `break`, `exit`, `raise`, a comparison). A timeout on one call (`curl --max-time 5`, `timeout 10 cmd`, `timeout=10`) and a `break` on success are not bounds. Applies only when the skill has a script. |
+
+Each finding's evidence names the place: `line` for a hit in `SKILL.md`, and
+`<file>:<line>:` at the start of `missing` for a hit in a script. A path or
+file name is printed as the author wrote it, with control bytes escaped at
+render like every other author string. The `score` is the share of the checks
+that applied and passed; it is informational only.
 
 ## See also
 

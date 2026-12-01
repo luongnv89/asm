@@ -50,7 +50,7 @@ function errorMessage(err: unknown): string {
  * times out. Kept as a tiny helper so timing fields stay consistent.
  */
 function buildErrorResult(
-  provider: Pick<EvalProvider, "id" | "version" | "schemaVersion">,
+  provider: Pick<EvalProvider, "id" | "version" | "schemaVersion" | "advisory">,
   startedAt: string,
   durationMs: number,
   message: string,
@@ -70,6 +70,7 @@ function buildErrorResult(
     categories: [],
     findings: [finding],
     raw: undefined,
+    ...(provider.advisory ? { advisory: true as const } : {}),
     startedAt,
     durationMs,
   };
@@ -107,6 +108,7 @@ export async function runProvider(
     id: provider.id,
     version: provider.version,
     schemaVersion: provider.schemaVersion,
+    advisory: provider.advisory === true,
   };
 
   // Compose timeout + external signal so both can trigger cancellation.
@@ -167,9 +169,11 @@ export async function runProvider(
 
     // Normalize provider-returned result: stamp timing and identity so
     // providers can't lie about who they are or skip timing fields.
-    const result = raced.value;
+    // `advisory` follows the provider, never the result it returned.
+    const { advisory: _advisory, ...result } = raced.value;
     return {
       ...result,
+      ...(identity.advisory ? { advisory: true as const } : {}),
       providerId: identity.id,
       providerVersion: identity.version,
       schemaVersion: result.schemaVersion ?? identity.schemaVersion,

@@ -4,6 +4,7 @@ import {
   scoreDescription,
   scorePromptEngineering,
   scoreContextEfficiency,
+  bodyLineCount,
 } from "./evaluator-scorers";
 import {
   COMPLETE_FM,
@@ -204,6 +205,30 @@ describe("scoreContextEfficiency", () => {
     ).toBe(true);
   });
 
+  it("lists the three load costs when on-demand sizes are given, score unchanged (#902)", () => {
+    const fm = { description: "Review diffs. Don't use for docs." };
+    const without = scoreContextEfficiency(fm, EFFICIENT_BODY);
+    const withCosts = scoreContextEfficiency(fm, EFFICIENT_BODY, {
+      files: 3,
+      bytes: 4001,
+    });
+    expect(withCosts.score).toBe(without.score);
+    expect(withCosts.suggestions).toEqual(without.suggestions);
+    expect(withCosts.findings.slice(0, -1)).toEqual(without.findings);
+    const cost = withCosts.findings.at(-1)!;
+    expect(cost).toContain("description 33 chars (~9 tokens)");
+    expect(cost).toContain(`body ${bodyLineCount(EFFICIENT_BODY)} lines, `);
+    expect(cost).toContain(`(~${Math.ceil(EFFICIENT_BODY.length / 4)} tokens)`);
+    expect(cost).toContain(
+      "on demand 3 file(s) under references/, scripts/, templates/, assets/ (~1001 tokens)",
+    );
+  });
+
+  it("adds no load-cost finding without on-demand sizes", () => {
+    const result = scoreContextEfficiency({}, EFFICIENT_BODY);
+    expect(result.findings.some((f) => f.startsWith("Load costs"))).toBe(false);
+  });
+
   it("emits no length feedback for bodies under 60 words", () => {
     const result = scoreContextEfficiency({}, "Quick note only.");
     expect(result.score).toBe(2);
@@ -215,5 +240,14 @@ describe("scoreContextEfficiency", () => {
     expect(
       result.suggestions.some((s) => s.includes("Offload verbose content")),
     ).toBe(true);
+  });
+});
+
+describe("bodyLineCount (#902)", () => {
+  it("does not count a final newline as another line", () => {
+    expect(bodyLineCount("")).toBe(0);
+    expect(bodyLineCount("one")).toBe(1);
+    expect(bodyLineCount("one\n")).toBe(1);
+    expect(bodyLineCount("\none\ntwo\n")).toBe(3);
   });
 });

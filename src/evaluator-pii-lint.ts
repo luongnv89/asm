@@ -8,8 +8,27 @@
 
 import type { CategoryResult } from "./evaluator-core";
 import {
+  absolutePathEntries,
+  absolutePathEnv,
+  type RunCommandOptions,
+} from "./utils/spawn";
+import {
+  access,
+  chmod,
+  mkdir,
+  mkdtemp,
+  rm,
+  stat,
+  writeFile,
+} from "fs/promises";
+import { constants as fsConstants } from "fs";
+import { tmpdir } from "os";
+import { basename, join, resolve } from "path";
+import {
   listSkillFiles,
   readSkillFile,
+  readSkillFileBytes,
+  type SkillFile,
   type SkillFiles,
 } from "./evaluator-files";
 
@@ -33,7 +52,9 @@ import {
  *
  * Email addresses on domains reserved for documentation and testing
  * (RFC 2606 / RFC 6761) are placeholders, not personal data, and are ignored —
- * see isReservedEmailDomain (issue #772).
+ * see isReservedEmailDomain (issue #772). Versioned file names and package
+ * specs such as `web@0.4.1.js` share the `local@domain.tld` shape and are
+ * ignored too — see isVersionSpecMatch (issue #841).
  *
  * Severity: "warning" — a PII hit does NOT block indexing; it warns the
  * author so they can scrub examples, transcripts, or fixture data before
@@ -73,16 +94,69 @@ export function isPlaceholderEmail(email: string): boolean {
 }
 
 /**
- * True when an email match may be exempted as a placeholder. The email
- * pattern's `\b` and character classes are ASCII-only, so a non-ASCII letter,
- * combining mark (decomposed accents) or digit ends the match early:
- * `contact@team.testé.fr` matches as `contact@team.test`. A match followed
- * directly by one of those does not show the real domain, so it is not
- * exempted and stays flagged.
+ * File extensions that end a versioned file name such as `web@0.js`. Only
+ * consulted when the part after `@` is a single number, which on its own is
+ * also the shape of real mail domains like `163.com`.
+ */
+const VERSIONED_FILE_EXTENSIONS = new Set([
+  "js",
+  "mjs",
+  "cjs",
+  "jsx",
+  "ts",
+  "tsx",
+  "mts",
+  "cts",
+  "css",
+  "scss",
+  "less",
+  "map",
+  "json",
+  "wasm",
+  "html",
+  "htm",
+  "svg",
+  "md",
+  "txt",
+  "tgz",
+  "gz",
+  "zip",
+  "tar",
+  "whl",
+]);
+
+/**
+ * True when an email-shaped match is a versioned file name or package spec
+ * (issue #841): the part after the last `@` starts with a version number that
+ * ends at a `.`, `-`, `+` or the end of the match, and either
+ *   - the version has two or more numeric parts (`web@0.4.1.js`,
+ *     `lib@3.7.1.min.js`, `pkg@1.2.3-beta.rc`) — no mail domain starts with
+ *     two all-digit labels, or
+ *   - it is a single number and the last label is a file extension
+ *     (`name@0.js`, `styles@2.css`).
+ * Digit-led mail domains such as `user@163.com` or `ops@1and1.com` match
+ * neither arm and are still reported.
+ */
+function isVersionSpecMatch(match: string): boolean {
+  const domain = match.slice(match.lastIndexOf("@") + 1);
+  const version = /^\d+(?:\.\d+)*(?=$|[.+-])/.exec(domain);
+  if (!version) return false;
+  if (version[0].includes(".")) return true;
+  const ext = domain.slice(domain.lastIndexOf(".") + 1).toLowerCase();
+  return VERSIONED_FILE_EXTENSIONS.has(ext);
+}
+
+/**
+ * True when an email match may be exempted as a placeholder or a versioned
+ * file name / package spec. The email pattern's `\b` and character classes
+ * are ASCII-only, so a non-ASCII letter, combining mark (decomposed accents)
+ * or digit ends the match early: `contact@team.testé.fr` matches as
+ * `contact@team.test`. A match followed directly by one of those does not
+ * show the real domain, so it is not exempted and stays flagged.
  */
 function isIgnorableEmailMatch(match: string, nextChar: string): boolean {
   if (/[\p{L}\p{M}\p{N}]/u.test(nextChar)) return false;
-  return isPlaceholderEmail(match);
+  return isPlaceholderEmail(match) || isVersionSpecMatch(match);
 }
 
 /** The full code point at UTF-16 index `i` of `line` ("" past the end). */
@@ -258,8 +332,10 @@ const SCRIPT_EXTENSIONS = new Set([".sh", ".bash", ".py"]);
  * same `py_compile.PyCompileError`, and prints what `py_compile`'s CLI
  * prints (the same stderr text and exit code 1). It skips the bytecode
  * write, so the stderr parser below sees the same output as before.
- * Run with `-I -B`: isolated mode keeps the skill folder off `sys.path`,
- * and -B stops any stdlib import from writing bytecode.
+ * Run with `-I -B -W ignore`: isolated mode keeps the skill folder off
+ * `sys.path`, -B stops any stdlib import from writing bytecode, and
+ * `-W ignore` keeps compile warnings (a SyntaxWarning echoes a source line)
+ * out of the stderr the parser reads (#891). -I does not disable -W.
  */
 const PY_SYNTAX_CHECK = [
   "import sys, importlib.machinery, py_compile",
@@ -303,7 +379,7 @@ const LINTER_CONFIG: Record<
   },
   ".py": {
     command: "python3",
-    args: ["-I", "-B", "-c", PY_SYNTAX_CHECK],
+    args: ["-I", "-B", "-W", "ignore", "-c", PY_SYNTAX_CHECK],
     language: "python",
   },
 };
@@ -315,21 +391,143 @@ interface LintFinding {
   message: string;
 }
 
+/** A lint that did not happen, and why (the text after "lint skipped — "). */
+interface LintSkip {
+  skipped: string;
+}
+
+const MAX_LINT_TEXT = 200;
+
 /**
- * Run a linter on a single script file and return structured findings.
- * Returns null when the linter is unavailable.
+ * The first `max` code points of `s`, never splitting a surrogate pair.
+ * The first 2*max UTF-16 units always hold those code points intact.
+ */
+function clip(s: string, max = MAX_LINT_TEXT): string {
+  return Array.from(s.slice(0, 2 * max))
+    .slice(0, max)
+    .join("");
+}
+
+/**
+ * The single warning for a linter that ran but exited non-zero without
+ * output we could parse: reported, never counted as clean (#884).
+ */
+function exitedWarning(
+  filePath: string,
+  result: { exitCode: number; stdout: string; stderr: string },
+): LintFinding[] {
+  return [
+    {
+      file: filePath,
+      line: 0,
+      severity: "warning",
+      message: `Linter exited with code ${result.exitCode}: ${clip(result.stderr || result.stdout)}`,
+    },
+  ];
+}
+
+/**
+ * The linter `cmd` resolved to an absolute path (#890), or null when it is
+ * not installed.
+ *
+ * Only absolute PATH entries are searched: an empty, `.` or relative entry
+ * names the current directory or a folder under it, which can be the skill
+ * being evaluated, and spawning the bare name would run a file the skill
+ * ships. Like execvp, the first executable regular file wins; when no entry
+ * holds one, the first regular file found is returned so spawning it fails
+ * with EACCES and #884's "could not be run" warning still applies.
+ * Missing, unsearchable and non-directory entries are passed over. Unlike
+ * execvp, a hit whose start fails with ENOENT (a shim whose interpreter is
+ * gone) is not retried with a later entry: the lint is skipped as not
+ * installed.
+ *
+ * Windows keeps the bare name: its lookup adds PATHEXT extensions, which
+ * this search does not model, and starts in the spawn's cwd (see runLinter).
+ */
+export async function resolveLinter(cmd: string): Promise<string | null> {
+  if (process.platform === "win32") return cmd;
+  let fallback: string | null = null;
+  for (const dir of absolutePathEntries()) {
+    const candidate = join(dir, cmd);
+    try {
+      if (!(await stat(candidate)).isFile()) continue;
+    } catch {
+      continue; // Missing or unsearchable entry: not here.
+    }
+    try {
+      await access(candidate, fsConstants.X_OK);
+      return candidate;
+    } catch {
+      fallback ??= candidate;
+    }
+  }
+  return fallback;
+}
+
+/**
+ * How runLinter starts a linter: in `cwd` and, off Windows, with a PATH cut
+ * down to its absolute entries (#890). A linter that looks up another
+ * program (an `env bash` shebang, a version-manager shim) would otherwise
+ * resolve an empty, `.`, relative or `..` entry against its cwd, and from a
+ * TMPDIR inside the skill a `..` entry climbs back into the skill folder.
+ * The rest of the environment is passed through unchanged.
+ */
+function linterSpawnOptions(cwd: string | undefined): RunCommandOptions {
+  return { ...(cwd === undefined ? {} : { cwd }), env: absolutePathEnv() };
+}
+
+/** Spawn failures that mean the linter is there but this user cannot run it. */
+const CANNOT_RUN = new Set(["EACCES", "EPERM", "ENOEXEC"]);
+
+/** Per-run memo of resolveLinter results, keyed by command name. */
+export type LinterPaths = Map<string, Promise<string | null>>;
+
+export interface RunLinterOptions {
+  /** Resolve each linter once per run (#890). */
+  paths?: LinterPaths;
+  /**
+   * The linter's working directory. scoreScriptLint passes its private copy
+   * folder so a linter that looks up another program (an `env bash` shebang,
+   * a version-manager shim) through a relative PATH entry never finds one the
+   * skill ships in the caller's cwd (#890). Omitted: the caller's cwd.
+   */
+  cwd?: string;
+}
+
+/**
+ * Run a linter on a single script file and return structured findings, or
+ * why it was skipped: the extension has no linter, the linter is not
+ * installed, or it could not be started for a reason that says nothing
+ * about the script (#884). The linter is spawned by the absolute path
+ * resolveLinter finds (#890), never by its bare name.
  */
 export async function runLinter(
   filePath: string,
   ext: string,
-): Promise<LintFinding[] | null> {
+  { paths = new Map(), cwd }: RunLinterOptions = {},
+): Promise<LintFinding[] | LintSkip> {
   const config = LINTER_CONFIG[ext];
-  if (!config) return null;
+  if (!config) return { skipped: `no linter for ${ext || "this file"}` };
+  const notInstalled = { skipped: `${config.command} is not installed` };
+
+  let resolved = paths.get(config.command);
+  if (!resolved) {
+    resolved = resolveLinter(config.command);
+    paths.set(config.command, resolved);
+  }
+  const linter = await resolved;
+  if (linter === null) return notInstalled;
 
   try {
     const { runCommand } = await import("./utils/spawn");
-    const result = await runCommand([config.command, ...config.args, filePath]);
+    const argv = [linter, ...config.args, filePath];
+    const result = await runCommand(argv, linterSpawnOptions(cwd));
 
+    // Not installed (#884): runCommand reports a missing binary (spawn
+    // ENOENT) as exit 127 instead of rejecting, and 127 is also the shell's
+    // "command not found". Skip it so the score does not depend on the host;
+    // any other non-zero exit is still reported below.
+    if (result.exitCode === 127) return notInstalled;
     if (result.exitCode !== 0) {
       // Parse output based on linter type
       if (ext === ".py") {
@@ -338,13 +536,57 @@ export async function runLinter(
         //     code
         //           ^
         // SyntaxError: message
+        // Any other compile error is one line at column 0 (#891), its line
+        // number in a trailing "(<file basename>, line N)" when there is one:
+        //   Sorry: TabError: inconsistent use of tabs ... (t.py, line 3)
+        //   Sorry: MemoryError: Parser stack overflowed - ...
+        // python prints one error, either form: once a "Sorry:" line or a
+        // traceback has started, a later "Sorry: …" line comes from a file
+        // name holding a newline, not a second error. The traceback's echoed
+        // source line is indented, so a skill line never matches.
+        // A traceback starts with `  File "<the path python was given>`; only
+        // that path counts, since a warning python printed anyway (3.13+
+        // echoes the source line two spaces in) can hold any other
+        // `  File "…` text, but not the private copy's random folder. Up to
+        // its first newline: a newline in the name splits the line.
         const lines = result.stderr.split("\n");
         const findings: LintFinding[] = [];
+        const lineSuffix = ` (${basename(filePath)}, line `;
+        const tracebackStart = `  File "${filePath.split("\n")[0]}`;
         let pendingLine = 0;
+        let errorStarted = false;
         for (const line of lines) {
+          if (line.startsWith(tracebackStart)) errorStarted = true;
           const fileMatch = line.match(/File "([^"]+)", line (\d+)/);
           if (fileMatch) {
             pendingLine = parseInt(fileMatch[2], 10);
+            continue;
+          }
+          const sorryMatch = errorStarted
+            ? null
+            : line.match(
+                /^Sorry: (IndentationError|TabError|MemoryError):\s*(.*)$/,
+              );
+          if (sorryMatch) {
+            errorStarted = true;
+            let message = sorryMatch[2].trim();
+            let lineNo = 0;
+            const trailer = message.match(/, line (\d+)\)$/);
+            if (trailer) {
+              lineNo = parseInt(trailer[1], 10);
+              // Drop the file name: it is the private copy's, not the skill's.
+              const tail = `${lineSuffix}${trailer[1]})`;
+              if (message.length > tail.length && message.endsWith(tail)) {
+                message = message.slice(0, -tail.length);
+              }
+            }
+            findings.push({
+              file: filePath,
+              line: lineNo,
+              severity: "error",
+              message: message ? `${sorryMatch[1]}: ${message}` : sorryMatch[1],
+            });
+            pendingLine = 0;
             continue;
           }
           const syntaxMatch = line.match(
@@ -360,7 +602,9 @@ export async function runLinter(
             pendingLine = 0;
           }
         }
-        return findings;
+        // A bad flag (exit 2), a signal (-1) or a broken interpreter prints
+        // no SyntaxError line; report it rather than call the file clean.
+        return findings.length > 0 ? findings : exitedWarning(filePath, result);
       }
 
       // Shellcheck JSON output — shellcheck --format=json1 emits the report
@@ -393,29 +637,61 @@ export async function runLinter(
         return findings;
       } catch {
         // If JSON parsing fails, fall back to stderr text
-        return [
-          {
-            file: filePath,
-            line: 0,
-            severity: "warning",
-            message: `Linter exited with code ${result.exitCode}: ${(result.stderr || result.stdout).slice(0, 200)}`,
-          },
-        ];
+        return exitedWarning(filePath, result);
       }
     }
     return [];
   } catch (err: unknown) {
-    // Linter not found — return null to signal "skipped"
-    if (
-      err &&
-      typeof err === "object" &&
-      "code" in err &&
-      (err as { code?: string }).code === "ENOENT"
-    ) {
-      return null;
+    const code = (err as NodeJS.ErrnoException | null)?.code;
+    if (code === "ENOENT") return notInstalled;
+    // Installed (resolveLinter found it) but this user cannot run it.
+    if (typeof code === "string" && CANNOT_RUN.has(code)) {
+      return [
+        {
+          file: filePath,
+          line: 0,
+          severity: "warning",
+          message: `Linter could not be run: ${code}`,
+        },
+      ];
     }
-    // Other errors — treat as skipped
-    return null;
+    // Anything else (EMFILE, ENOMEM, an asm-internal failure) is about this
+    // host or run, not the script: skip without a deduction.
+    return {
+      skipped: `could not start ${config.command}: ${clip(typeof code === "string" ? code : String(err))}`,
+    };
+  }
+}
+
+let lintCopies = 0;
+
+/**
+ * Copy `file`'s bytes, read where the walk found it, into its own folder
+ * under `dir` with the same name (linters read the name's extension and
+ * shebang only). Returns the copy's path, or null when it was not read.
+ * A script the user cannot read becomes an empty copy nobody can read, so
+ * the linter reports it as it always did.
+ */
+async function lintCopy(file: SkillFile, dir: string): Promise<string | null> {
+  const bytes = await readSkillFileBytes(file);
+  const unreadable = bytes === null && (await isUnreadable(file.fullPath));
+  if (bytes === null && !unreadable) return null;
+  const folder = join(dir, String(lintCopies++));
+  await mkdir(folder);
+  const copy = join(folder, file.name);
+  await writeFile(copy, bytes ?? "");
+  if (unreadable) await chmod(copy, 0o000);
+  return copy;
+}
+
+/** True when `path` exists but this process may not read it. */
+async function isUnreadable(path: string): Promise<boolean> {
+  try {
+    await access(path, fsConstants.R_OK);
+    return false;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    return code === "EACCES" || code === "EPERM";
   }
 }
 
@@ -426,6 +702,10 @@ export async function runLinter(
  * and an in-memory Python compile (no __pycache__) for Python scripts. When a linter is
  * unavailable the check is marked as "skipped". Only scripts inside the
  * skill folder are linted (#825); `files` is as for `scorePII`.
+ *
+ * The linter never opens the script by its path (#831): it lints a private
+ * copy of the bytes read from the folder the walk was confined to, so a
+ * folder swapped for a link after the walk is never read through.
  */
 export async function scoreScriptLint(
   skillPath: string,
@@ -435,35 +715,54 @@ export async function scoreScriptLint(
   const suggestions: string[] = [];
   let score = 10;
   let lintedCount = 0;
-  let skipped = false;
+  const skips: string[] = [];
   const allFindings: LintFinding[] = [];
+  let copies: string | null = null;
+  const linterPaths: LinterPaths = new Map();
 
-  for (const file of (files ?? (await listSkillFiles(skillPath))).files) {
-    const entry = file.name;
-    const ext = entry.includes(".") ? "." + entry.split(".").pop() : "";
-    if (!SCRIPT_EXTENSIONS.has(ext)) continue;
-    const relPath = file.relPath;
-    const linterResult = await runLinter(file.fullPath, ext);
-    if (linterResult === null) {
-      skipped = true;
-      const lang = LINTER_CONFIG[ext]?.language || ext;
-      findings.push(
-        `[${lang}] ${relPath}: lint skipped — linter not available`,
-      );
-    } else {
-      lintedCount++;
-      allFindings.push(...linterResult);
-      for (const f of linterResult) {
-        const sev = f.severity.toUpperCase();
-        findings.push(`[${sev}] ${relPath}:${f.line || "*"} — ${f.message}`);
+  try {
+    for (const file of (files ?? (await listSkillFiles(skillPath))).files) {
+      const entry = file.name;
+      const ext = entry.includes(".") ? "." + entry.split(".").pop() : "";
+      if (!SCRIPT_EXTENSIONS.has(ext)) continue;
+      const relPath = file.relPath;
+      // Absolute even under a relative TMPDIR: the linter runs with `copies`
+      // as its cwd (#890), so a relative copy path would not resolve there.
+      copies ??= await mkdtemp(join(resolve(tmpdir()), "asm-lint-"));
+      const copy = await lintCopy(file, copies);
+      // Not read (it changed, or is not a regular file): nothing to lint.
+      if (copy === null) continue;
+      const linterResult = await runLinter(copy, ext, {
+        paths: linterPaths,
+        cwd: copies,
+      });
+      if (!Array.isArray(linterResult)) {
+        skips.push(linterResult.skipped);
+        const lang = LINTER_CONFIG[ext]?.language || ext;
+        findings.push(
+          `[${lang}] ${relPath}: lint skipped — ${linterResult.skipped}`,
+        );
+      } else {
+        lintedCount++;
+        allFindings.push(...linterResult);
+        for (const f of linterResult) {
+          const sev = f.severity.toUpperCase();
+          findings.push(`[${sev}] ${relPath}:${f.line || "*"} — ${f.message}`);
+        }
       }
     }
+  } finally {
+    if (copies) await rm(copies, { recursive: true, force: true });
   }
 
-  if (lintedCount === 0 && !skipped) {
+  if (lintedCount === 0 && skips.length === 0) {
     findings.push("No bundled scripts found to lint.");
-  } else if (skipped && lintedCount === 0) {
-    findings.push("No bundled scripts found and linter is unavailable.");
+  } else if (lintedCount === 0) {
+    findings.push(
+      skips.every((r) => r.endsWith(" is not installed"))
+        ? "No script was linted: no linter is installed for these scripts."
+        : "No script was linted: see the skipped scripts above.",
+    );
   } else if (allFindings.length === 0) {
     findings.push(`Linted ${lintedCount} script(s) — no issues found.`);
   } else {

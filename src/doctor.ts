@@ -18,6 +18,7 @@ import {
   resolveProviderPath,
 } from "./config";
 import { readLock } from "./utils/lock";
+import { absolutePathEnv } from "./utils/spawn";
 import { REGISTRY_INDEX_URL } from "./registry";
 import { buildShadowingReport } from "./utils/path-shadowing";
 import type { AppConfig, LockFile } from "./utils/types";
@@ -58,6 +59,7 @@ export async function checkGitAvailable(
   try {
     const { stdout } = await exec("git", ["--version"], {
       timeout: 5_000,
+      env: absolutePathEnv(),
     });
     const version = stdout.trim().replace("git version ", "");
     return { name: "Git available", status: "pass", message: version };
@@ -78,6 +80,7 @@ export async function checkGitVersion(
   try {
     const { stdout } = await exec("git", ["--version"], {
       timeout: 5_000,
+      env: absolutePathEnv(),
     });
     const match = stdout.match(/(\d+)\.(\d+)/);
     if (!match) {
@@ -90,11 +93,22 @@ export async function checkGitVersion(
     }
     const major = parseInt(match[1], 10);
     const minor = parseInt(match[2], 10);
-    if (major > 2 || (major === 2 && minor >= 20)) {
+    if (major > 2 || (major === 2 && minor >= 28)) {
       return {
         name: "Git version",
         status: "pass",
-        message: `${major}.${minor} (>= 2.20)`,
+        message: `${major}.${minor} (>= 2.28)`,
+      };
+    }
+    if (major === 2 && minor >= 20) {
+      // `asm outdated`'s folder-level check runs
+      // `git fetch --filter=blob:none --end-of-options`, which a fresh repo
+      // rejects before git 2.28; older git falls back to commit comparison.
+      return {
+        name: "Git version",
+        status: "warn",
+        message: `${major}.${minor} — folder-level outdated checks need git >= 2.28; older git falls back to commit comparison`,
+        fix: "Upgrade git to 2.28 or newer: https://git-scm.com/downloads",
       };
     }
     return {
@@ -121,6 +135,7 @@ export async function checkGhAvailable(
   try {
     const { stdout } = await exec("gh", ["--version"], {
       timeout: 5_000,
+      env: absolutePathEnv(),
     });
     const firstLine = stdout.trim().split("\n")[0];
     const match = firstLine.match(/(\d+\.\d+\.\d+)/);
@@ -143,6 +158,7 @@ export async function checkGhAuthenticated(
   try {
     const { stdout } = await exec("gh", ["auth", "status"], {
       timeout: 10_000,
+      env: absolutePathEnv(),
     });
     // Extract username without leaking token.
     // NOTE: This regex is fragile — the `gh auth status` output format varies

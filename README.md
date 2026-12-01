@@ -37,7 +37,7 @@
 
 |                     |                                                                                |
 | ------------------- | ------------------------------------------------------------------------------ |
-| **Catalog**         | 7,267 skills from 86 repos — [browse online](https://luongnv.com/asm/#/skills) |
+| **Catalog**         | 7,298 skills from 88 repos — [browse online](https://luongnv.com/asm/#/skills) |
 | **Providers**       | 21 providers (Agents, Claude Code, Pi, OpenCode, Codex, …)                     |
 | **Agent-ready CLI** | `--json`, `--yes`, `--machine` on list, search, install, audit, eval           |
 | **Security**        | Pre-install scan for shell exec, network access, credential exposure           |
@@ -114,7 +114,7 @@ asm search "code review" --json
 
 Alternative install: `curl -sSL https://raw.githubusercontent.com/luongnv89/asm/main/install.sh | bash`
 
-Node.js 22+ required. Optional TUI: run `asm` with no arguments.
+Node.js 22+ required. git 2.20+ required; git 2.28+ for folder-level `asm outdated` checks (older git falls back to commit comparison, and `asm doctor` warns). Optional TUI: run `asm` with no arguments.
 
 ## Common tasks
 
@@ -433,6 +433,8 @@ asm audit security ./skills/   # every skill in a collection folder
 
 A local target starts with `./`, `../`, `/` or `~`, or is an existing path that contains `/`; a bare name always means an installed skill. Every scan of a skill's files (audit, `get --audit`, install and get previews, update, publish) stays inside the skill folder: a symlink out of it is a critical finding that is never read, and it makes the verdict at least WARNING. `asm eval` also never reads such a link, but it has no verdict: the link is reported and changes no score (see the eval section below). See [docs/security/symlink-rule.md](docs/security/symlink-rule.md).
 
+The audit and the install preview also list the MCP servers and hooks a skill ships, under **MCP servers and hooks**. asm looks for these files by exact name, in any case, anywhere in the skill folder: `.mcp.json` and `mcp.json`, whose servers sit under `mcpServers`, under VS Code's `servers`, or at the top level with no wrapper as Claude Code plugins write them; `plugin.json`, `gemini-extension.json`, `settings.json`, `settings.local.json` and `hooks.json` when they hold `mcpServers` or `hooks`; and a servers or hooks file such a config names by a path inside the folder. Each server is listed by name with its command line or URL, and each hook by event with its command. The config is parsed as JSON, never run, and a path it names outside the folder is never read. Any such config makes the verdict at least WARNING, and so does one asm could not read: not valid JSON (comments included), over 512 KiB, not a regular file, or a symlink out of the folder. A server or hook that fetches remote code without an exact version (`npx -y`, `uvx`, `uv run --with`, `pipx run`, `docker run`, a script URL, `@latest`, …) or passes a credential makes it DANGEROUS, which also blocks `asm update` and `asm publish`. A credential is a variable whose name has a part ending in TOKEN, KEY, SECRET, PASSWORD, PASSWD or CREDENTIAL(S), with parts split at `_`, `-` and camelCase (`GITHUB_TOKEN`, `apiKey`). It counts when passed through `env`, a header (any `Authorization` header too), a URL parameter, a `$NAME` or `${NAME}` reference, or a container's `-e` / `--env`.
+
 ```bash
 asm audit security --all
 ```
@@ -508,7 +510,7 @@ asm index ingest github:your-user/your-repo
 asm index search "your-skill" --json
 ```
 
-**Quality scoring** (`asm eval`) runs a rubric over structure, clarity, safety, and naming:
+**Quality scoring** (`asm eval`) runs a rubric over structure, clarity, safety, and naming. The score is a static rubric over the skill's text, not a behavioural test: no prompt is run. `asm eval` also counts the cases in the skill's own `evals/evals.json` (`evalCases` in `--json`; evals kept outside the skill folder, such as `meta/<n>/evals`, are not seen) and warns (`ships-mcp-config`) for each MCP server the skill ships. Neither changes the score:
 
 ```bash
 asm eval ./my-skill
@@ -529,6 +531,10 @@ Gate skills in CI with inclusive floors: `--min-score N` (0–100) fails a skill
 ```bash
 asm eval ./skills/ --min-score 86 --min-category 8
 ```
+
+`asm eval` also runs the advisory `procedure` provider, which warns when a skill's procedure lacks numbered steps, a way to check each step, or an error-recovery table with real fixes (codes such as `step-verification`, with the step and line in each warning). It is report-only: it changes no score, no gate and no index entry.
+
+The advisory `portability` provider likewise warns on a fixed `/tmp/<name>` path (`shared-temp-file`), a path under one user's home directory (`machine-specific-path`) and a script's `while true` loop that sleeps with no timeout (`polling-without-timeout`), naming the file and line of each.
 
 ```bash
 asm eval-providers list
@@ -683,8 +689,8 @@ Multiple `asm` binaries on `PATH` can shadow a fresh upgrade.
 | `asm library update --all` | Update all local library skills |
 | `asm export` | Export inventory as JSON |
 | `asm import <file>` | Import skills from exported manifest |
-| `asm outdated` | Show outdated skills, with `metadata.version` for GitHub sources; a commit outside the skill's folder does not count, and a skill whose SKILL.md is gone upstream is `removed-upstream` |
-| `asm update [name...]` | Update outdated skills; keeps the installed copy when the incoming folder has no SKILL.md (or is reached through a symlink) and reports it as failed: the table output exits 1, while `--json`/`--machine` report `"status": "failed"` and exit 0, as for every per-skill failure |
+| `asm outdated` | Show outdated skills, with `metadata.version` for GitHub sources; a commit outside the skill's folder does not count, and a skill whose SKILL.md is gone upstream is `removed-upstream`. The table output exits 1 when any skill is outdated, removed upstream, or could not be checked (`error`, e.g. an unreachable source) |
+| `asm update [name...]` | Update outdated skills; keeps the installed copy when the incoming folder has no SKILL.md (or is reached through a symlink) and reports it as failed. A skill whose source cannot be checked (e.g. unreachable) is reported as failed with the error. Any failed skill makes every output mode (table, `--json`, `--machine`) exit 1 |
 | `asm disable <target>` | Disable skill(s) without uninstalling |
 | `asm enable <target>` | Re-enable disabled skill(s) |
 | `asm index ingest <repo>` | Index a skill repo; `--exclude <name>` (repeatable or comma-separated) leaves skills out and lists any name that matched no skill |

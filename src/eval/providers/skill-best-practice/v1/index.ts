@@ -1,5 +1,5 @@
 import { stat } from "fs/promises";
-import { basename } from "path";
+import { basename, dirname, join, posix } from "path";
 import { parse as parseYaml } from "yaml";
 import type {
   ApplicableResult,
@@ -10,10 +10,16 @@ import type {
   SkillContext,
 } from "../../../types";
 import { errorMessage } from "../../../../utils/errors";
-import { readSkillMd } from "../../../../evaluator-files";
+import { listSkillFiles, readSkillMd } from "../../../../evaluator-files";
+import {
+  bodyLineCount,
+  ON_DEMAND_DIRS,
+  splitSkillMd,
+} from "../../../../evaluator-scorers";
+import { stripControlBytes } from "../../../../security-auditor-scan";
 
 const PROVIDER_ID = "skill-best-practice";
-const PROVIDER_VERSION = "1.2.0";
+const PROVIDER_VERSION = "1.3.0";
 const SCHEMA_VERSION = 1;
 
 const ALLOWED_PROPERTIES = new Set([
@@ -36,6 +42,22 @@ const VALID_EFFORT_LEVELS = new Set(["low", "medium", "high", "xhigh", "max"]);
 // tail-first, chopping the negative-trigger clause. 1024 stays as the hard
 // shape limit checked separately.
 const DESCRIPTION_RUNTIME_TARGET = 250;
+
+// Three-stage loading (Uber; the Agent Skills spec): the body stays under
+// 500 lines and detail lives in files the agent loads only when a step
+// needs them (#902).
+const BODY_LINE_TARGET = 500;
+
+// How many unresolved cited paths one finding names before "+N more".
+const MAX_LISTED_PATHS = 10;
+
+// A relative path into one of the on-demand folders. The lookbehind drops a
+// path that continues another one (`$DIR/scripts/x`, `<dir>/references/x`,
+// `skills/a/references/x`, a URL): it names some other folder.
+const CITED_PATH_RE = new RegExp(
+  `(?<![\\w$./<>{}~\\\\-])(?:\\./)?((?:${ON_DEMAND_DIRS.join("|")})/[^\\s\`'"()[\\]]*)`,
+  "g",
+);
 
 const SEMVER_RE = /^\d+\.\d+\.\d+$/;
 
@@ -104,14 +126,122 @@ function buildRaw(
   };
 }
 
+/** Drop fenced code blocks: they hold commands and examples, not citations. */
+function stripFencedBlocks(body: string): string {
+  const out: string[] = [];
+  let fence: string | null = null;
+  for (const line of body.split("\n")) {
+    const marker = /^\s{0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    if (fence === null) {
+      if (marker) fence = marker;
+      else out.push(line);
+    } else if (
+      marker &&
+      marker[0] === fence[0] &&
+      marker.length >= fence.length
+    ) {
+      fence = null;
+    }
+  }
+  return out.join("\n");
+}
+
+function isPlaceholder(path: string): boolean {
+  if (/[<>*{}…]/.test(path)) return true;
+  return path
+    .split("/")
+    .some(
+      (segment) => segment === "..." || /^x(\.[A-Za-z0-9]+)?$/i.test(segment),
+    );
+}
+
+/**
+ * The `references/`, `scripts/`, `templates/` and `assets/` file paths a
+ * SKILL.md body cites, normalized and deduplicated (#902). Read from prose,
+ * link targets and whitespace-free inline code; an inline span with
+ * whitespace is a command (`npx tsx scripts/build.ts` runs the repo's
+ * script, not the skill's) and is skipped whole. Folder mentions
+ * (`references/`) and placeholders (`<topic>`, `*`, `{name}`, `x.md`) are
+ * not citations of a file.
+ */
+export function extractCitedPaths(body: string): string[] {
+  const text = stripFencedBlocks(body).replace(
+    /`([^`\n]*)`/g,
+    (_span, code: string) => (/\s/.test(code) ? " " : ` ${code} `),
+  );
+  const cited = new Set<string>();
+  for (const match of text.matchAll(CITED_PATH_RE)) {
+    const path = (match[1] ?? "")
+      .replace(/[#?].*$/, "")
+      .replace(/[.,;:!?*]+$/, "");
+    if (path.endsWith("/") || isPlaceholder(path)) continue;
+    if (!/^[A-Za-z0-9._/-]+$/.test(path)) continue;
+    cited.add(posix.normalize(path));
+  }
+  return [...cited];
+}
+
+/**
+ * Each cited path that is not a regular file inside the skill folder, with
+ * the reason. Paths are looked up in one confined walk of the folder
+ * (#825/#831), never opened or resolved themselves: a cited path behind a
+ * link that leaves the folder is reported as not followed.
+ */
+async function unresolvedCitedPaths(
+  ctx: SkillContext,
+  cited: string[],
+): Promise<string[]> {
+  if (cited.length === 0) return [];
+  // `skillPath` is only a display label (a direct SKILL.md target shows as
+  // "SKILL.md"), so without `skillDir` walk the folder holding SKILL.md.
+  const { files, externalSymlinks } = await listSkillFiles(
+    ctx.skillDir ?? dirname(ctx.skillMdPath),
+    ctx.skillDir ? { anchored: true, shownAs: ctx.skillPath } : {},
+  );
+  const fileSet = new Set(files.map((file) => file.relPath));
+  const folders = new Set<string>();
+  for (const file of files) {
+    const parts = file.relPath.split("/");
+    for (let i = 1; i < parts.length; i++) {
+      folders.add(parts.slice(0, i).join("/"));
+    }
+  }
+  const problems: string[] = [];
+  for (const path of cited) {
+    if (path === ".." || path.startsWith("../")) {
+      problems.push(`${path} (leaves the skill folder)`);
+      continue;
+    }
+    if (fileSet.has(path) || folders.has(path)) continue;
+    const link = externalSymlinks.find(
+      (l) => path === l.path || path.startsWith(`${l.path}/`),
+    );
+    if (link) {
+      const target = link.target
+        ? stripControlBytes(link.target)
+        : "(unreadable)";
+      problems.push(
+        `${path} (symlink ${stripControlBytes(link.path)} -> ${target}, ${link.kind}, not followed)`,
+      );
+      continue;
+    }
+    problems.push(`${path} (not found)`);
+  }
+  return problems;
+}
+
 async function validate(ctx: SkillContext): Promise<{
   score: number;
   passed: boolean;
   findings: Finding[];
   raw: ValidationPayload;
 }> {
-  // Never reads a SKILL.md that links outside the skill folder (#825).
-  const content = await readSkillMd(ctx.skillMdPath);
+  // Never reads a SKILL.md that links outside the skill folder (#825), nor
+  // one outside the folder `asm eval` checked (#831).
+  const content = await readSkillMd(
+    ctx.skillDir ? join(ctx.skillDir, "SKILL.md") : ctx.skillMdPath,
+    ctx.skillDir ? { root: ctx.skillDir, shownAs: ctx.skillMdPath } : undefined,
+  );
   if (content === null) {
     throw new Error(`SKILL.md not found at ${ctx.skillMdPath}`);
   }
@@ -429,6 +559,38 @@ async function validate(ctx: SkillContext): Promise<{
       : "Description appears to lack a negative-trigger clause; consider naming adjacent cases that should not trigger the skill.",
   );
 
+  const { body } = splitSkillMd(content);
+  const bodyLines = bodyLineCount(body);
+  const withinLineBudget = bodyLines <= BODY_LINE_TARGET;
+  pushCheck(
+    checks,
+    "body-line-budget",
+    "Body fits the 500-line load budget",
+    withinLineBudget,
+    "warning",
+    withinLineBudget
+      ? `Body is ${bodyLines} lines (target ≤ ${BODY_LINE_TARGET}).`
+      : `Body is ${bodyLines} lines; target ≤ ${BODY_LINE_TARGET}. Move detail into references/ files the agent loads only in the step that needs them.`,
+  );
+
+  const cited = extractCitedPaths(body);
+  const unresolved = await unresolvedCitedPaths(ctx, cited);
+  const listed = unresolved.slice(0, MAX_LISTED_PATHS).join("; ");
+  const more =
+    unresolved.length > MAX_LISTED_PATHS
+      ? `; +${unresolved.length - MAX_LISTED_PATHS} more`
+      : "";
+  pushCheck(
+    checks,
+    "missing-referenced-file",
+    "Cited on-demand files exist inside the skill folder",
+    unresolved.length === 0,
+    "warning",
+    unresolved.length === 0
+      ? `${cited.length} cited references/, scripts/, templates/ or assets/ file path(s), all files inside the skill folder.`
+      : `${unresolved.length} of ${cited.length} cited file path(s) are not regular files inside the skill folder: ${listed}${more}. Fix the path or add the file; asm never follows a link out of the folder.`,
+  );
+
   const raw = buildRaw(ctx, checks, frontmatter);
   const score =
     raw.checkCount === 0
@@ -453,7 +615,9 @@ export const skillBestPracticeProviderV1: EvalProvider = {
 
   async applicable(ctx: SkillContext): Promise<ApplicableResult> {
     try {
-      const file = await stat(ctx.skillMdPath);
+      const file = await stat(
+        ctx.skillDir ? join(ctx.skillDir, "SKILL.md") : ctx.skillMdPath,
+      );
       if (!file.isFile()) {
         return {
           ok: false,

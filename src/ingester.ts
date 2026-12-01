@@ -25,6 +25,7 @@ import {
   findInheritedLicenseFile,
   runWithConcurrency,
 } from "./evaluator";
+import { readSkillMd } from "./evaluator-files";
 import { getEvalProviders } from "./eval/builtins";
 import { runProvider } from "./eval/runner";
 import { sortProviderReports, toSkillEvalSummary } from "./eval/summary";
@@ -70,7 +71,13 @@ export async function ingestRepo(
   sourceInput: string,
   options: IngestOptions = {},
 ): Promise<IngestResult> {
-  await checkGitAvailable();
+  // A missing git (none on an absolute PATH entry, #894) is a reported
+  // failure like a bad source, not a fatal error with a stack trace.
+  try {
+    await checkGitAvailable();
+  } catch (err) {
+    return { success: false, repoIndex: null, error: errorMessage(err) };
+  }
 
   let source: ParsedSource;
   try {
@@ -187,9 +194,16 @@ export async function ingestRepo(
           }
 
           try {
+            // Read SKILL.md the way `asm eval` does: a SKILL.md that links
+            // outside the skill folder throws here and gets no eval (#842).
+            const evalContent = await readSkillMd(skillMdPath);
+            if (evalContent === null) throw new Error("SKILL.md unreadable");
             const report = await evaluateSkillContent({
-              content: skillMdContent,
+              content: evalContent,
+              // A label for the naming check; the files are read from
+              // skillDir, never relative to the process cwd (#842).
               skillPath: skill.relPath || skill.name,
+              skillDir,
               skillMdPath,
               rootEntries,
               // A skill without its own LICENSE inherits the clone root's (#771).
@@ -219,7 +233,11 @@ export async function ingestRepo(
               skillMdPath,
             };
             const providerResults = await Promise.all(
-              sortProviderReports(getEvalProviders()).map(async (provider) => {
+              // Advisory providers only report: they never reach the
+              // committed index (#901).
+              sortProviderReports(
+                getEvalProviders().filter((provider) => !provider.advisory),
+              ).map(async (provider) => {
                 const applicable = await provider.applicable(ctx, {});
                 if (!applicable.ok) return null;
                 return runProvider(provider, ctx);

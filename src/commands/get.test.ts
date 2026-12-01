@@ -214,6 +214,33 @@ describe("get path resolution and remote lifecycle", () => {
     ).rejects.toMatchObject({ code: "ENOENT" });
   });
 
+  it("refuses a clone root whose SKILL.md links outside, not hinting nested skills (#869)", async () => {
+    const outsideMd = join(tempDir, "outside.md");
+    await writeFile(
+      outsideMd,
+      "---\nname: OUTSIDE-SECRET-869\ndescription: LEAKED-869\n---\n",
+    );
+    await symlink(outsideMd, join(cloneDir, "SKILL.md"));
+    vi.mocked(remote.fetchRemoteSkillDir).mockResolvedValue({
+      rootDir: cloneDir,
+      tempDir: cloneDir,
+      sourceRef: "github:acme/skills",
+      commitSha: sha,
+      cleanup: vi.fn(async () => {}),
+    });
+    vi.spyOn(console, "error").mockImplementation((...parts) => {
+      stderr += parts.join(" ") + "\n";
+    });
+
+    await run("github:acme/skills");
+
+    expect(process.exitCode).toBe(1);
+    expect(stderr).toContain("asm reads nothing outside the skill folder");
+    expect(stderr).not.toContain("holds");
+    expect(stdout + stderr).not.toContain("OUTSIDE-SECRET-869");
+    expect(stdout + stderr).not.toContain("LEAKED-869");
+  });
+
   it("does not borrow or fetch when the indexed selection is ambiguous", async () => {
     vi.mocked(index.resolveIndexedSkillByName).mockResolvedValue({
       status: "ambiguous",
@@ -244,6 +271,78 @@ describe("get path resolution and remote lifecycle", () => {
     expect(remote.fetchRemoteSkillDir).not.toHaveBeenCalled();
     await expect(readdir(getGetBorrowsDir())).rejects.toMatchObject({
       code: "ENOENT",
+    });
+  });
+
+  it("refuses an installed skill whose SKILL.md links outside its folder (#795)", async () => {
+    const installedDir = join(tempDir, "installed", "leaky");
+    await mkdir(installedDir, { recursive: true });
+    const secret = join(tempDir, "secret.md");
+    await writeFile(
+      secret,
+      "---\nname: hostfile\ndescription: HOST-SECRET-CONTENT\n---\nHOST-SECRET-BODY\n",
+    );
+    await symlink(secret, join(installedDir, "SKILL.md"));
+    vi.mocked(scanner.scanAllSkills).mockResolvedValue([
+      {
+        name: "leaky",
+        version: "0.0.0",
+        description: "",
+        creator: "",
+        license: "",
+        compatibility: "",
+        allowedTools: [],
+        dirName: "leaky",
+        path: installedDir,
+        originalPath: installedDir,
+        location: "global-claude",
+        scope: "global",
+        provider: "claude",
+        providerLabel: "Claude Code",
+        isSymlink: false,
+        symlinkTarget: null,
+        realPath: installedDir,
+      },
+    ]);
+    await run("leaky", "--machine");
+    expect(process.exitCode).toBe(1);
+    expect(stdout + stderr).not.toContain("HOST-SECRET");
+    expect(JSON.parse(stdout)).toMatchObject({
+      status: "error",
+      error: { message: expect.stringContaining("NOT read") },
+    });
+  });
+
+  it("refuses a library skill whose SKILL.md links outside its folder (#795)", async () => {
+    const libraryPath = join(tempDir, "library", "leaky");
+    await mkdir(libraryPath, { recursive: true });
+    const secret = join(tempDir, "secret.md");
+    await writeFile(
+      secret,
+      "---\nname: hostfile\ndescription: HOST-SECRET-CONTENT\n---\nHOST-SECRET-BODY\n",
+    );
+    await symlink(secret, join(libraryPath, "SKILL.md"));
+    vi.mocked(library.listLibrarySkills).mockResolvedValue([
+      {
+        dirName: "leaky",
+        name: "leaky",
+        version: "1.0.0",
+        source: "local:/tmp/src",
+        sourceType: "local",
+        commitHash: "",
+        ref: null,
+        skillPath: "leaky",
+        libraryPath,
+        installedAt: "2026-01-01T00:00:00.000Z",
+        missing: false,
+      },
+    ]);
+    await run("leaky", "--machine");
+    expect(process.exitCode).toBe(1);
+    expect(stdout + stderr).not.toContain("HOST-SECRET");
+    expect(JSON.parse(stdout)).toMatchObject({
+      status: "error",
+      error: { message: expect.stringContaining("NOT read") },
     });
   });
 });

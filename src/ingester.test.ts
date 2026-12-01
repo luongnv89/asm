@@ -1,5 +1,13 @@
 import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
-import { mkdtemp, writeFile, mkdir, rm, readFile, readdir } from "fs/promises";
+import {
+  mkdtemp,
+  writeFile,
+  mkdir,
+  rm,
+  readFile,
+  readdir,
+  symlink,
+} from "fs/promises";
 import { join } from "path";
 import { tmpdir } from "os";
 import {
@@ -15,6 +23,13 @@ import { dedupeSkillsByName } from "./skill-dedupe";
 import { verifySkill } from "./verifier";
 import type { EvalProvider } from "./eval/types";
 import type { IndexedSkill } from "./utils/types";
+import { existsSync } from "fs";
+import { realpath } from "fs/promises";
+import {
+  HOOKS_PATH_FORMS,
+  makeHookRepo,
+  writeGlobalGitConfig,
+} from "./utils/test-git-hooks";
 
 // ─── Config sandbox for production-ingest tests ─────────────────────────────
 // Production-ingest tests must never write to the real getIndexDir user
@@ -325,6 +340,87 @@ describe("ingestRepo path containment", () => {
   });
 });
 
+describe("ingestRepo without git (#894)", () => {
+  afterEach(() => {
+    ingestMocks.checkGitAvailable.mockReset();
+    ingestMocks.checkGitAvailable.mockResolvedValue(undefined);
+  });
+
+  it("reports a missing git as a failed result instead of throwing", async () => {
+    ingestMocks.checkGitAvailable.mockRejectedValue(
+      new Error("git is required for installing skills"),
+    );
+    ingestMocks.cloneToTemp.mockReset();
+    await expect(ingestRepo("github:o/r")).resolves.toEqual({
+      success: false,
+      repoIndex: null,
+      error: "git is required for installing skills",
+    });
+    expect(ingestMocks.cloneToTemp).not.toHaveBeenCalled();
+  });
+});
+
+// Issue #897 — index ingest clones a repo asm does not own; a relative
+// core.hooksPath in the user's git config ran the hooks it ships.
+describe.skipIf(process.platform === "win32")(
+  "ingestRepo never runs a hook the repo ships (#897)",
+  () => {
+    let base: string;
+    let repo: Awaited<ReturnType<typeof makeHookRepo>>;
+
+    beforeEach(async () => {
+      sandboxIndexDir = await mkdtemp(join(tmpdir(), "asm-index-sandbox-"));
+      base = await realpath(await mkdtemp(join(tmpdir(), "asm-897-ingest-")));
+      repo = await makeHookRepo(base, {
+        "skills/s1/SKILL.md":
+          '---\nname: s1\ndescription: "Say hi when asked. Not for anything else."\n---\n# s1\n\n1. Say hi.\n',
+      });
+      const real =
+        await vi.importActual<typeof import("./installer")>("./installer");
+      ingestMocks.checkGitAvailable.mockResolvedValue(undefined);
+      ingestMocks.cloneToTemp.mockReset();
+      ingestMocks.cloneToTemp.mockImplementation(
+        real.cloneToTemp as () => Promise<string>,
+      );
+      ingestMocks.cleanupTemp.mockReset();
+      ingestMocks.cleanupTemp.mockImplementation(
+        real.cleanupTemp as () => Promise<void>,
+      );
+      ingestMocks.getEvalProviders.mockReturnValue([]);
+    });
+
+    afterEach(async () => {
+      vi.unstubAllEnvs();
+      ingestMocks.cloneToTemp.mockReset();
+      ingestMocks.cleanupTemp.mockReset();
+      ingestMocks.cleanupTemp.mockResolvedValue(undefined);
+      await rm(base, { recursive: true, force: true });
+      if (sandboxIndexDir) {
+        await rm(sandboxIndexDir, { recursive: true, force: true });
+        sandboxIndexDir = null;
+      }
+    });
+
+    it.each(HOOKS_PATH_FORMS)(
+      "hooksPath %s: index ingest github:fake/repo runs no hook",
+      async (_label, hooksPath) => {
+        const url = `file://${repo.bare}`;
+        vi.stubEnv(
+          "GIT_CONFIG_GLOBAL",
+          await writeGlobalGitConfig(base, hooksPath, {
+            "https://github.com/fake/repo.git": url,
+            "git@github.com:fake/repo.git": url,
+          }),
+        );
+        const result = await ingestRepo("github:fake/repo");
+        expect(result.error).toBeUndefined();
+        expect(result.repoIndex?.skills.map((s) => s.name)).toEqual(["s1"]);
+        expect(existsSync(repo.marker)).toBe(false);
+      },
+    );
+  },
+);
+
 describe("parallel skill ingestion (issue #372)", () => {
   let tempDir: string;
   let repoName: string;
@@ -482,6 +578,49 @@ describe("parallel skill ingestion (issue #372)", () => {
       overallScore: 82,
     });
     expect(visited.sort()).toEqual([...inputOrder].sort());
+  });
+
+  it("never writes an advisory provider into evalSummaries (#901)", async () => {
+    const batchRoot = join(tempDir, "advisory");
+    await writeIngestSkill(batchRoot, join("skills", "skill-00"), "skill-00");
+    const advisoryRun = vi.fn(createTestProvider().run);
+    ingestMocks.getEvalProviders.mockReturnValue([
+      createTestProvider(),
+      {
+        ...createTestProvider(),
+        id: "advisory-provider",
+        advisory: true,
+        run: advisoryRun,
+      },
+    ]);
+    ingestMocks.cloneToTemp.mockResolvedValueOnce(batchRoot);
+
+    const result = await ingestRepo(`github:issue-372-tests/${repoName}`);
+
+    expect(result.success).toBe(true);
+    const skill = result.repoIndex!.skills[0]!;
+    expect(Object.keys(skill.evalSummaries ?? {})).toEqual(["test-provider"]);
+    expect(advisoryRun).not.toHaveBeenCalled();
+  });
+
+  it("indexes the real built-ins without the procedure provider (#901)", async () => {
+    const batchRoot = join(tempDir, "builtins");
+    await writeIngestSkill(batchRoot, join("skills", "skill-00"), "skill-00");
+    const actual =
+      await vi.importActual<typeof import("./eval/builtins")>(
+        "./eval/builtins",
+      );
+    ingestMocks.getEvalProviders.mockReturnValue(actual.getEvalProviders());
+    ingestMocks.cloneToTemp.mockResolvedValueOnce(batchRoot);
+
+    const result = await ingestRepo(`github:issue-372-tests/${repoName}`);
+
+    expect(result.success).toBe(true);
+    const skill = result.repoIndex!.skills[0]!;
+    expect(Object.keys(skill.evalSummaries ?? {}).sort()).toEqual([
+      "quality",
+      "skill-best-practice",
+    ]);
   });
 
   it("scores the license category from the cloned repo root LICENSE (#771)", async () => {
@@ -1002,5 +1141,149 @@ example
     expect(summary.overallScore).toBe(100);
     expect(summary.grade).toBe("A");
     expect(summary.categories).toHaveLength(1);
+  });
+});
+
+describe("ingester eval reads the skill folder like asm eval (#842)", () => {
+  let tempDir: string;
+  let repoName: string;
+
+  beforeEach(async () => {
+    sandboxIndexDir = await mkdtemp(join(tmpdir(), "asm-index-sandbox-"));
+    tempDir = await mkdtemp(join(tmpdir(), "asm-ingest-842-"));
+    repoName = `eval-scope-${tempDir.split("-").at(-1)!.toLowerCase()}`;
+    ingestMocks.checkGitAvailable.mockReset();
+    ingestMocks.checkGitAvailable.mockResolvedValue(undefined);
+    ingestMocks.cloneToTemp.mockReset();
+    ingestMocks.cleanupTemp.mockReset();
+    ingestMocks.cleanupTemp.mockResolvedValue(undefined);
+    ingestMocks.getEvalProviders.mockReset();
+    ingestMocks.getEvalProviders.mockReturnValue([]);
+  });
+
+  afterEach(async () => {
+    await removeRepoIndex("issue-842-tests", repoName);
+    await rm(tempDir, { recursive: true, force: true });
+    if (sandboxIndexDir) {
+      await rm(sandboxIndexDir, { recursive: true, force: true });
+      sandboxIndexDir = null;
+    }
+  });
+
+  function scores(report: {
+    overallScore: number;
+    categories: { id: string; score: number }[];
+  }) {
+    return {
+      overallScore: report.overallScore,
+      categories: Object.fromEntries(
+        report.categories.map((c) => [c.id, c.score]),
+      ),
+    };
+  }
+
+  async function ingestOne(cloneRoot: string, name: string) {
+    ingestMocks.cloneToTemp.mockResolvedValueOnce(cloneRoot);
+    const result = await ingestRepo(`github:issue-842-tests/${repoName}`);
+    expect(result.success).toBe(true);
+    const skill = result.repoIndex!.skills.find((s) => s.name === name);
+    expect(skill).toBeDefined();
+    return skill!;
+  }
+
+  // A nested path that cannot exist under the test's cwd, so a relative
+  // walk resolved against process.cwd() finds nothing.
+  const nestedRel = join("packages", "core-842", "skills", "ui-sdk-842");
+
+  it("scores a finding in references/ the same as asm eval", async () => {
+    const { evaluateSkill } = await import("./evaluator");
+    const cloneRoot = join(tempDir, "clone");
+    await writeIngestSkill(cloneRoot, nestedRel, "ui-sdk-842");
+    const skillDir = join(cloneRoot, nestedRel);
+    await mkdir(join(skillDir, "references"), { recursive: true });
+    await writeFile(
+      join(skillDir, "references", "web-components.md"),
+      "# Web components\n\nAsk jane.doe@acme-widgets.io for access.\n",
+      "utf-8",
+    );
+
+    const indexed = await ingestOne(cloneRoot, "ui-sdk-842");
+    const cli = await evaluateSkill(skillDir);
+
+    // The fixture really carries a finding asm eval reports.
+    expect(cli.categories.find((c) => c.id === "pii")!.score).toBeLessThan(10);
+    expect(scores(indexed.evalSummary!)).toEqual(scores(cli));
+  });
+
+  it("does not read a references/ link that leaves the skill folder", async () => {
+    const { evaluateSkill } = await import("./evaluator");
+    const cloneRoot = join(tempDir, "clone");
+    await writeIngestSkill(cloneRoot, nestedRel, "ui-sdk-842");
+    const skillDir = join(cloneRoot, nestedRel);
+    const outside = join(tempDir, "outside.md");
+    await writeFile(outside, "Mail jane.doe@acme-widgets.io\n", "utf-8");
+    await mkdir(join(skillDir, "references"), { recursive: true });
+    await symlink(outside, join(skillDir, "references", "outside.md"));
+
+    const indexed = await ingestOne(cloneRoot, "ui-sdk-842");
+    const cli = await evaluateSkill(skillDir);
+
+    expect(
+      indexed.evalSummary!.categories.find((c) => c.id === "pii")!.score,
+    ).toBe(10);
+    expect(scores(indexed.evalSummary!)).toEqual(scores(cli));
+  });
+
+  it("does not index a SKILL.md that links outside the skill folder (#869)", async () => {
+    const cloneRoot = join(tempDir, "clone");
+    const outsideMd = join(tempDir, "elsewhere", "SKILL.md");
+    await mkdir(join(tempDir, "elsewhere"), { recursive: true });
+    await writeFile(
+      outsideMd,
+      "---\nname: OUTSIDE-SECRET-869\ndescription: LEAKED-869\n---\n",
+      "utf-8",
+    );
+    const skillDir = join(cloneRoot, "skills", "linked-842");
+    await mkdir(skillDir, { recursive: true });
+    await symlink(outsideMd, join(skillDir, "SKILL.md"));
+    await writeIngestSkill(cloneRoot, join("skills", "kept-869"), "kept-869");
+
+    ingestMocks.cloneToTemp.mockResolvedValueOnce(cloneRoot);
+    const result = await ingestRepo(`github:issue-842-tests/${repoName}`);
+
+    // Discovery refuses the link unread: no entry, nothing from the file.
+    expect(result.success).toBe(true);
+    const skills = result.repoIndex!.skills;
+    expect(skills.map((s) => s.name)).toContain("kept-869");
+    expect(skills.some((s) => s.relPath === "skills/linked-842")).toBe(false);
+    expect(JSON.stringify(result)).not.toContain("OUTSIDE-SECRET-869");
+    expect(JSON.stringify(result)).not.toContain("LEAKED-869");
+  });
+
+  it("keeps every score for SKILL.md-only skills, nested and root-level", async () => {
+    const { evaluateSkillContentSync, findInheritedLicenseFile } =
+      await import("./evaluator");
+    const cloneRoot = join(tempDir, "clone");
+    await writeIngestSkill(cloneRoot, "", "root-842");
+    await writeIngestSkill(cloneRoot, nestedRel, "ui-sdk-842");
+
+    for (const [relPath, name] of [
+      ["", "root-842"],
+      [nestedRel, "ui-sdk-842"],
+    ] as const) {
+      const indexed = await ingestOne(cloneRoot, name);
+      // What the index scored before #842: no file walk, so pii and
+      // script-lint at full marks, and the relative skillPath for naming.
+      const skillDir = join(cloneRoot, relPath);
+      const skillMdPath = join(skillDir, "SKILL.md");
+      const before = evaluateSkillContentSync({
+        content: await readFile(skillMdPath, "utf-8"),
+        skillPath: relPath || name,
+        skillMdPath,
+        rootEntries: await readdir(skillDir),
+        inheritedLicenseFile: await findInheritedLicenseFile(skillDir),
+      });
+      expect(scores(indexed.evalSummary!)).toEqual(scores(before));
+    }
   });
 });

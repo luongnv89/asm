@@ -156,7 +156,7 @@ When in doubt, prefer **linking to `references/*.md`** over inlining. The evalua
 
 After every edit, check **both gates**:
 
-1. Run `python "$QV" "$SKILL_PATH"` — must exit 0 with no warnings. Re-check the manual Gate 1 requirements, including the five target checks in `human-review-audit.md`; the script alone cannot clear Gate 1
+1. Run `"$PY" "$QV" "$SKILL_PATH"` — must exit 0 with no warnings. Re-check the manual Gate 1 requirements, including the five target checks in `human-review-audit.md`; the script alone cannot clear Gate 1
 2. Run `asm eval "$SKILL_PATH" --json | jq '{overallScore, minCategory: ([.categories[].score] | min), categories: [.categories[] | {id, score}]}'` (or read the full JSON) — Gate 2 scoring. For a pass/fail exit code, run `asm eval "$SKILL_PATH" --min-score 86 --min-category 8`
 3. Compare each category against the previous iteration
 4. If anything regressed in either gate, revert that specific edit and try a different pattern from this playbook

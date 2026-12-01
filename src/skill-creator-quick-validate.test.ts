@@ -40,7 +40,32 @@ afterEach(() => {
 
 function validate(dir: string) {
   const result = spawnSync("python3", [SCRIPT, dir], { encoding: "utf8" });
-  return { status: result.status, stderr: result.stderr };
+  return {
+    status: result.status,
+    stdout: result.stdout.trim(),
+    stderr: result.stderr,
+  };
+}
+
+function validateFrontmatter(lines: string[]) {
+  const dir = mkdtempSync(join(tmpdir(), "asm-quick-validate-"));
+  tempDirs.push(dir);
+  writeFileSync(
+    join(dir, "SKILL.md"),
+    [
+      "---",
+      "name: fixture-skill",
+      "description: Fixture skill for quick_validate tests. Don't use for anything real.",
+      ...lines,
+      "---",
+      "",
+      "# Fixture",
+      "",
+      "## Self-Improve",
+      "",
+    ].join("\n"),
+  );
+  return validate(dir);
 }
 
 function validateBody(bodyLines: string[]) {
@@ -184,6 +209,119 @@ describe.skipIf(!pythonAvailable)(
       );
       expect(status).toBe(0);
       expect(stderr).not.toContain(WARNING);
+    });
+  },
+);
+
+describe.skipIf(!pythonAvailable)(
+  "quick_validate.py plugin-directory frontmatter (skipped when python3 with PyYAML is not available)",
+  () => {
+    const LEGACY_WARNING = "WARNING: top-level";
+
+    test("valid metadata.effort and metadata.dependencies: exit 0, no legacy warning", () => {
+      const { status, stdout, stderr } = validateFrontmatter([
+        "metadata:",
+        "  effort: high",
+        '  dependencies: "skill-a, skill-b"',
+        '  compatibility: "Python 3"',
+      ]);
+      expect(status).toBe(0);
+      expect(stdout).toBe("Skill is valid!");
+      expect(stderr).not.toContain(LEGACY_WARNING);
+    });
+
+    test("invalid metadata.effort: exit 1", () => {
+      const { status, stdout } = validateFrontmatter([
+        "metadata:",
+        "  effort: huge",
+      ]);
+      expect(status).toBe(1);
+      expect(stdout).toBe(
+        "metadata.effort 'huge' is not valid. Allowed values: high, low, max, medium, xhigh",
+      );
+    });
+
+    test("metadata.dependencies with no references: exit 1", () => {
+      const { status, stdout } = validateFrontmatter([
+        "metadata:",
+        '  dependencies: " , "',
+      ]);
+      expect(status).toBe(1);
+      expect(stdout).toBe(
+        "metadata.dependencies must be a non-empty comma-separated string of skill references",
+      );
+    });
+
+    test("non-string metadata.dependencies: exit 1", () => {
+      const { status, stdout } = validateFrontmatter([
+        "metadata:",
+        "  dependencies: 3",
+      ]);
+      expect(status).toBe(1);
+      expect(stdout).toBe(
+        "metadata.dependencies must be a non-empty comma-separated string of skill references",
+      );
+    });
+
+    test("non-mapping metadata: exit 1", () => {
+      const { status, stdout } = validateFrontmatter(["metadata: plain"]);
+      expect(status).toBe(1);
+      expect(stdout).toBe("Metadata must be a YAML mapping");
+    });
+
+    test("nested map under metadata: exit 1", () => {
+      const { status, stdout } = validateFrontmatter([
+        "metadata:",
+        "  extra:",
+        "    key: value",
+      ]);
+      expect(status).toBe(1);
+      expect(stdout).toBe(
+        "metadata.extra must be a plain value, not a nested dict",
+      );
+    });
+
+    test("metadata.compatibility over 500 characters: exit 1", () => {
+      const { status, stdout } = validateFrontmatter([
+        "metadata:",
+        `  compatibility: "${"x".repeat(501)}"`,
+      ]);
+      expect(status).toBe(1);
+      expect(stdout).toBe(
+        "metadata.compatibility is too long (501 characters). Maximum is 500 characters.",
+      );
+    });
+
+    test("non-string metadata.compatibility: exit 1", () => {
+      const { status, stdout } = validateFrontmatter([
+        "metadata:",
+        "  compatibility: 3",
+      ]);
+      expect(status).toBe(1);
+      expect(stdout).toBe("metadata.compatibility must be a string, got int");
+    });
+
+    test("legacy top-level effort: warning, still exit 0", () => {
+      const { status, stdout, stderr } = validateFrontmatter(["effort: high"]);
+      expect(status).toBe(0);
+      expect(stdout).toBe("Skill is valid!");
+      expect(stderr).toContain(
+        "WARNING: top-level effort in frontmatter. The Claude plugin directory",
+      );
+    });
+
+    test("legacy top-level keys are all named, sorted", () => {
+      const { status, stderr } = validateFrontmatter([
+        "effort: low",
+        "compatibility: Python 3",
+        "allowed-tools: Bash",
+        "dependencies:",
+        "  - skill-a",
+      ]);
+      expect(status).toBe(0);
+      expect(stderr).toContain(
+        "WARNING: top-level allowed-tools, compatibility, dependencies, effort in frontmatter.",
+      );
     });
   },
 );

@@ -38,7 +38,8 @@ const fsCtl = vi.hoisted(() => ({
   virtualTree: null as Record<string, string[]> | null,
 }));
 
-vi.mock("./utils/spawn", () => ({
+vi.mock("./utils/spawn", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./utils/spawn")>()),
   runCommand: runCommandMock,
 }));
 

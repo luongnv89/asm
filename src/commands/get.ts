@@ -4,7 +4,6 @@ import {
   parseFrontmatter,
   resolveSkillDependencies,
 } from "../utils/frontmatter";
-import { readFile as fsReadFile } from "fs/promises";
 import {
   formatJSON,
   ansi,
@@ -21,6 +20,8 @@ import {
   discoverSkills,
   scanForWarnings,
   classifyWarningRisk,
+  SkillMdOutsideFolderError,
+  readSourceSkillMd,
 } from "../installer";
 import { isBareOrScopedName, resolveFromRegistry } from "../registry";
 import { formatSecurityReport } from "../security-auditor";
@@ -35,6 +36,7 @@ import {
 import { resolveIndexedSkillByName } from "../skill-index";
 import { estimateTokenCount } from "../utils/token-count";
 import { findLibrarySkill, listLibrarySkills } from "../library";
+import { stripControlBytes } from "../utils/control-chars";
 import { join as joinPath } from "path";
 import type { GetResult, GetSecurityVerdict, GetTier } from "../utils/types";
 import { errorMessage } from "../utils/errors";
@@ -106,6 +108,9 @@ async function validateSkillForGet(
     const { name, description } = await validateSkill(rootDir);
     return { name, description };
   } catch (err) {
+    // A root SKILL.md that links out of the folder is refused as such, not
+    // turned into a "pick a nested skill" hint (#869).
+    if (err instanceof SkillMdOutsideFolderError) throw err;
     const nested = (await discoverSkills(rootDir)).filter((s) => s.relPath);
     if (nested.length > 0) {
       const shown = nested.slice(0, 5);
@@ -135,7 +140,9 @@ async function fetchGetFromRemote(
   // no network round-trip and stdout/stderr stay clean.
   assertNoParentSegments(parseSource(sourceInput), sourceInput);
 
-  process.stderr.write(ansi.dim(`Fetching ${sourceInput}…\n`));
+  process.stderr.write(
+    ansi.dim(`Fetching ${stripControlBytes(sourceInput)}…\n`),
+  );
   const remote = await fetchRemoteSkillDir(
     sourceInput,
     args.flags.transport,
@@ -152,10 +159,12 @@ async function fetchGetFromRemote(
       remote.rootDir,
       hintBase,
     );
-    const content = await fsReadFile(
+    const content = await readSourceSkillMd(
       joinPath(remote.rootDir, "SKILL.md"),
-      "utf-8",
     );
+    if (content === null) {
+      throw new Error(`No SKILL.md found in "${hintBase}".`);
+    }
     const dependencies = resolveSkillDependencies(parseFrontmatter(content));
 
     // Confined to the clone (#791): links out of it are warnings, not read.
@@ -241,10 +250,10 @@ export async function resolveGetTarget(
     const localPath = parseSource(
       isLocalPath(target) ? target : `./${target}`,
     ).localPath!;
-    let content: string;
-    try {
-      content = await fsReadFile(joinPath(localPath, "SKILL.md"), "utf-8");
-    } catch {
+    // Refuse a SKILL.md that links out of the folder, like rungs 1 and 2,
+    // and read it bound to the folder (#869).
+    const content = await readSourceSkillMd(joinPath(localPath, "SKILL.md"));
+    if (content === null) {
       throw new Error(`No SKILL.md found in "${localPath}".`);
     }
     return {
@@ -262,10 +271,15 @@ export async function resolveGetTarget(
     installed.find((s) => s.dirName === target) ??
     installed.find((s) => s.name === target);
   if (match) {
+    // The scanner refuses a SKILL.md that leaves the skill folder (#795); so
+    // does get, rather than reading it here instead, bound to the folder.
     const content =
       match._skillMdContent !== undefined
         ? match._skillMdContent
-        : await fsReadFile(joinPath(match.path, "SKILL.md"), "utf-8");
+        : await readSourceSkillMd(joinPath(match.path, "SKILL.md"));
+    if (content === null) {
+      throw new Error(`No SKILL.md found in "${match.path}".`);
+    }
     return {
       result: localGetResult(content, "installed", match.path, {
         name: match.name,
@@ -282,10 +296,11 @@ export async function resolveGetTarget(
   // points at the reference tier.
   const libMatch = findLibrarySkill(await listLibrarySkills(), target);
   if (libMatch && !libMatch.missing) {
-    const content = await fsReadFile(
-      joinPath(libMatch.libraryPath, "SKILL.md"),
-      "utf-8",
-    );
+    const libSkillMd = joinPath(libMatch.libraryPath, "SKILL.md");
+    const content = await readSourceSkillMd(libSkillMd);
+    if (content === null) {
+      throw new Error(`No SKILL.md found in "${libMatch.libraryPath}".`);
+    }
     return {
       result: localGetResult(content, "library", libMatch.libraryPath, {
         name: libMatch.name,
@@ -383,7 +398,7 @@ export async function cmdGet(args: ParsedArgs) {
       });
       if (report.resolvedPath) {
         process.stderr.write(
-          `Auditing ${resolution.dir} -> ${report.resolvedPath}\n`,
+          `Auditing ${stripControlBytes(resolution.dir)} -> ${stripControlBytes(report.resolvedPath)}\n`,
         );
       }
       process.stderr.write(formatSecurityReport(report) + "\n");
@@ -424,12 +439,14 @@ export async function cmdGet(args: ParsedArgs) {
       error(message);
       if (candidates) {
         for (const c of candidates) {
-          process.stderr.write(`    ${ansi.cyan("•")} ${c}\n`);
+          process.stderr.write(
+            `    ${ansi.cyan("•")} ${stripControlBytes(c)}\n`,
+          );
         }
       } else {
         process.stderr.write(
           ansi.dim(
-            `Try ${ansi.bold("asm list")} or ${ansi.bold(`asm search "${target}"`)}.\n`,
+            `Try ${ansi.bold("asm list")} or ${ansi.bold(`asm search "${stripControlBytes(target)}"`)}.\n`,
           ),
         );
       }

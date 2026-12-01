@@ -9,6 +9,9 @@ import re
 import yaml
 from pathlib import Path
 
+VALID_EFFORT_LEVELS = {'low', 'medium', 'high', 'xhigh', 'max'}
+MAX_COMPATIBILITY_LENGTH = 500
+
 def _strip_fenced_code(body):
     """Drop fenced code blocks (opener through closer) from a markdown body.
 
@@ -70,7 +73,6 @@ def validate_skill(skill_path):
     # Validate effort field if present (optional)
     effort = frontmatter.get('effort', None)
     if effort is not None:
-        VALID_EFFORT_LEVELS = {'low', 'medium', 'high', 'xhigh', 'max'}
         if not isinstance(effort, str):
             return False, f"Effort must be a string, got {type(effort).__name__}"
         if effort not in VALID_EFFORT_LEVELS:
@@ -82,6 +84,42 @@ def validate_skill(skill_path):
             return False, "Dependencies must be a non-empty YAML list"
         if any(not isinstance(dependency, str) or not dependency.strip() for dependency in dependencies):
             return False, "Each dependency must be a non-empty skill reference string"
+
+    # Same checks for the plugin-directory form: effort/dependencies/compatibility under metadata.
+    metadata = frontmatter.get('metadata', None)
+    if metadata is not None and not isinstance(metadata, dict):
+        return False, "Metadata must be a YAML mapping"
+    metadata = metadata or {}
+    meta_effort = metadata.get('effort', None)
+    if meta_effort is not None:
+        if not isinstance(meta_effort, str) or meta_effort not in VALID_EFFORT_LEVELS:
+            return False, f"metadata.effort '{meta_effort}' is not valid. Allowed values: {', '.join(sorted(VALID_EFFORT_LEVELS))}"
+    meta_dependencies = metadata.get('dependencies', None)
+    if meta_dependencies is not None:
+        if not isinstance(meta_dependencies, str) or not [d for d in meta_dependencies.split(',') if d.strip()]:
+            return False, "metadata.dependencies must be a non-empty comma-separated string of skill references"
+    meta_compatibility = metadata.get('compatibility', None)
+    if meta_compatibility is not None:
+        if not isinstance(meta_compatibility, str):
+            return False, f"metadata.compatibility must be a string, got {type(meta_compatibility).__name__}"
+        if len(meta_compatibility) > MAX_COMPATIBILITY_LENGTH:
+            return False, f"metadata.compatibility is too long ({len(meta_compatibility)} characters). Maximum is {MAX_COMPATIBILITY_LENGTH} characters."
+    for key, value in metadata.items():
+        if isinstance(value, (dict, list)):
+            return False, f"metadata.{key} must be a plain value, not a nested {type(value).__name__}"
+
+    # Legacy top-level keys still validate, but the Claude plugin directory refuses them
+    # from community plugins (LOCAL_CODE_FRONTMATTER_KEY).
+    legacy = sorted(set(frontmatter) & {'effort', 'dependencies', 'compatibility', 'allowed-tools'})
+    if legacy:
+        print(
+            f"WARNING: top-level {', '.join(legacy)} in frontmatter. The Claude plugin directory "
+            "refuses frontmatter keys outside its unpublished allow-list from community plugins; "
+            "to be safe, keep only name, description, license and metadata at the top level and "
+            "move effort, dependencies (comma-separated) and compatibility under metadata. "
+            "See skill-creator references/frontmatter-rules.md 'Plugin-directory compatibility'.",
+            file=sys.stderr,
+        )
 
     # Check for unexpected properties (excluding nested keys under metadata)
     unexpected_keys = set(frontmatter.keys()) - ALLOWED_PROPERTIES
@@ -171,8 +209,8 @@ def validate_skill(skill_path):
     if compatibility:
         if not isinstance(compatibility, str):
             return False, f"Compatibility must be a string, got {type(compatibility).__name__}"
-        if len(compatibility) > 500:
-            return False, f"Compatibility is too long ({len(compatibility)} characters). Maximum is 500 characters."
+        if len(compatibility) > MAX_COMPATIBILITY_LENGTH:
+            return False, f"Compatibility is too long ({len(compatibility)} characters). Maximum is {MAX_COMPATIBILITY_LENGTH} characters."
 
     # Warn (non-fatal) if the body lacks a "## Self-Improve" section. Every skill
     # skill-creator creates or updates carries one: an optional, propose-only

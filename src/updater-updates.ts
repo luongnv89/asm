@@ -4,9 +4,11 @@
  */
 import { execFile } from "child_process";
 import { promisify } from "util";
-import { loadConfig } from "./config";
+import { getConfigDir, loadConfig } from "./config";
 import { resolveProviderPath } from "./config";
+import { copySkillTree } from "./utils/fs";
 import { writeLockEntry } from "./utils/lock";
+import { untrustedRepoGitEnv } from "./utils/spawn";
 import type {
   LockEntry,
   SecurityAuditReport,
@@ -43,8 +45,7 @@ import type {
   UpdateSummary,
 } from "./updater-core";
 import { isAbsolute, join, relative, sep } from "path";
-import { homedir } from "os";
-import { mkdir, rm, rename, cp, access, lstat, readdir } from "fs/promises";
+import { mkdir, rm, rename, access, lstat, readdir } from "fs/promises";
 import { debug } from "./logger";
 import { ansi } from "./formatter";
 import {
@@ -289,22 +290,12 @@ export async function updateSkill(
     return { name, status: "failed", reason: "Cannot determine remote URL" };
   }
 
-  const tempDir = join(
-    homedir(),
-    ".config",
-    "agent-skill-manager",
-    ".tmp",
-    `${name}-${Date.now()}`,
-  );
+  // Under getConfigDir(), so ASM_CONFIG_DIR covers it (#819).
+  const tempParent = join(getConfigDir(), ".tmp");
+  const tempDir = join(tempParent, `${name}-${Date.now()}`);
 
   try {
     // Ensure the parent temp directory exists
-    const tempParent = join(
-      homedir(),
-      ".config",
-      "agent-skill-manager",
-      ".tmp",
-    );
     await mkdir(tempParent, { recursive: true });
 
     // Step 1: Fetch the exact commit already resolved by checkOutdated. Direct
@@ -343,7 +334,10 @@ export async function updateSkill(
       cloneArgs.push(cloneUrl, tempDir);
 
       try {
-        await execFileAsync("git", cloneArgs, { timeout: 60_000 });
+        await execFileAsync("git", cloneArgs, {
+          timeout: 60_000,
+          env: untrustedRepoGitEnv(),
+        });
       } catch (cloneErr: unknown) {
         const execErr = cloneErr as { stderr?: string; message?: string };
         return {
@@ -364,6 +358,7 @@ export async function updateSkill(
         const { stdout } = await execFileAsync("git", ["rev-parse", "HEAD"], {
           cwd: tempDir,
           timeout: 5_000,
+          env: untrustedRepoGitEnv(),
         });
         newCommit = stdout.trim().toLowerCase();
       } catch {
@@ -529,7 +524,7 @@ export async function updateSkill(
     if (!targetExists) {
       try {
         await mkdir(installedPath, { recursive: true });
-        await cp(updateSourceDir, targetDir, { recursive: true });
+        await copySkillTree(updateSourceDir, targetDir);
       } catch (copyErr: unknown) {
         await rm(targetDir, { recursive: true, force: true });
         const msg =
@@ -584,7 +579,7 @@ export async function updateSkill(
     try {
       await rename(targetDir, backupDir);
       backupCreated = true;
-      await cp(updateSourceDir, targetDir, { recursive: true });
+      await copySkillTree(updateSourceDir, targetDir);
     } catch (swapErr: unknown) {
       if (backupCreated) {
         try {
@@ -700,8 +695,13 @@ export async function updateSkills(
 
   // Outdated skills, plus those removed upstream: updateSkill checks the
   // incoming folder itself and reports why it keeps the installed copy (#814).
-  let toUpdate = outdated.entries.filter(
-    (e) => e.status === "outdated" || e.status === "removed-upstream",
+  // Entries whose check errored (e.g. an unreachable source) are reported as
+  // failed, never dropped as if they were up to date (#822).
+  let candidates = outdated.entries.filter(
+    (e) =>
+      e.status === "outdated" ||
+      e.status === "removed-upstream" ||
+      e.status === "error",
   );
 
   // Track warnings for skills requested by name but not found in lock file
@@ -710,12 +710,14 @@ export async function updateSkills(
   // If specific names given, filter further
   if (names && names.length > 0) {
     const nameSet = new Set(names.map((n) => n.toLowerCase()));
-    toUpdate = toUpdate.filter((e) => nameSet.has(e.name.toLowerCase()));
+    candidates = candidates.filter((e) => nameSet.has(e.name.toLowerCase()));
 
     // Check for names that don't exist or aren't outdated, and collect
     // not-found warnings so the caller can surface them to the user.
     for (const name of names) {
-      if (!toUpdate.find((e) => e.name.toLowerCase() === name.toLowerCase())) {
+      if (
+        !candidates.find((e) => e.name.toLowerCase() === name.toLowerCase())
+      ) {
         const exists = outdated.entries.find(
           (e) => e.name.toLowerCase() === name.toLowerCase(),
         );
@@ -729,7 +731,16 @@ export async function updateSkills(
     }
   }
 
-  if (toUpdate.length === 0) {
+  const toUpdate = candidates.filter((e) => e.status !== "error");
+  const checkFailures: UpdateResult[] = candidates
+    .filter((e) => e.status === "error")
+    .map((e) => ({
+      name: e.name,
+      status: "failed",
+      reason: e.error || "Failed to check for updates",
+    }));
+
+  if (toUpdate.length === 0 && checkFailures.length === 0) {
     return {
       results: [],
       updatedCount: 0,
@@ -774,11 +785,11 @@ export async function updateSkills(
     updateGroups.set(identity, group);
   });
 
-  const results: UpdateResult[] = new Array(updateEntries.length);
+  const updateResults: UpdateResult[] = new Array(updateEntries.length);
   await poolAll([...updateGroups.values()], 4, async (group) => {
     for (const entry of group) {
       try {
-        results[entry.index] = await updateSkillFn(
+        updateResults[entry.index] = await updateSkillFn(
           entry.name,
           entry.lockEntry,
           skipConfirm,
@@ -787,7 +798,7 @@ export async function updateSkills(
         );
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        results[entry.index] = {
+        updateResults[entry.index] = {
           name: entry.name,
           status: "failed",
           reason: `Unexpected update failure: ${message}`,
@@ -795,6 +806,8 @@ export async function updateSkills(
       }
     }
   });
+
+  const results = [...updateResults, ...checkFailures];
 
   return {
     results,

@@ -1,4 +1,4 @@
-import { describe, test, expect, beforeEach, afterEach } from "vitest";
+import { describe, test, expect, beforeEach, afterEach, vi } from "vitest";
 import {
   access,
   mkdtemp,
@@ -7,11 +7,14 @@ import {
   rm,
   readFile,
   readdir,
+  readlink,
   realpath,
   symlink,
 } from "fs/promises";
+import { existsSync } from "fs";
 import { tmpdir } from "os";
-import { join } from "path";
+import { isAbsolute, join } from "path";
+import { isPathInside } from "./utils/fs";
 import {
   shortHash,
   resolveSourceType,
@@ -33,6 +36,12 @@ import type {
   _UpdateTestOverrides,
 } from "./updater";
 import type { LockEntry } from "./utils/types";
+import {
+  git,
+  HOOKS_PATH_FORMS,
+  makeHookRepo,
+  writeGlobalGitConfig,
+} from "./utils/test-git-hooks";
 
 // ─── shortHash ──────────────────────────────────────────────────────────────
 
@@ -1101,6 +1110,104 @@ async function createBareGitRepo(
 
   return { bareRepoPath: bareDir, commitHash };
 }
+
+// Issue #897 — asm update/outdated fetch and check out a repo asm does not
+// own; a relative core.hooksPath in the user's git config resolved inside
+// that checkout and ran the hooks the repo ships. Also covers the unpinned
+// clone fallback, which #894 left without a marker test.
+describe.skipIf(process.platform === "win32")(
+  "update and outdated never run a hook the repo ships (#897)",
+  () => {
+    let base: string;
+    let repo: Awaited<ReturnType<typeof makeHookRepo>>;
+    let latest: string;
+    let skillsDir: string;
+
+    beforeEach(async () => {
+      base = await realpath(await mkdtemp(join(tmpdir(), "asm-897-update-")));
+      repo = await makeHookRepo(base, {
+        "SKILL.md": "---\nname: hooked\ndescription: d\n---\nv1\n",
+      });
+      await writeFile(
+        join(repo.repo, "SKILL.md"),
+        "---\nname: hooked\ndescription: d\n---\nv2\n",
+      );
+      git(
+        ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "v2"],
+        repo.repo,
+      );
+      git(["push", "-q", repo.bare, "HEAD:refs/heads/main"], repo.repo);
+      latest = git(["rev-parse", "HEAD"], repo.repo);
+      skillsDir = join(base, "skills");
+      await mkdir(join(skillsDir, "hooked"), { recursive: true });
+      await writeFile(join(skillsDir, "hooked", "SKILL.md"), "v1\n");
+    });
+
+    afterEach(async () => {
+      vi.unstubAllEnvs();
+      await rm(base, { recursive: true, force: true });
+    });
+
+    const entry = (): LockEntry => ({
+      source: `file://${repo.bare}`,
+      commitHash: repo.sha,
+      ref: null,
+      installedAt: "2026-01-01T00:00:00.000Z",
+      provider: "claude",
+      sourceType: "github",
+    });
+
+    const update = (known?: string) =>
+      updateSkill(
+        "hooked",
+        entry(),
+        false,
+        {
+          auditFn: async () => ({ verdict: "safe" }),
+          loadConfigFn: async () =>
+            ({ providers: [{ name: "claude", global: skillsDir }] }) as any,
+          resolveProviderPathFn: (p: string) => p,
+          writeLockEntryFn: async () => {},
+        },
+        known,
+      );
+
+    test("control: git checkout with hooksPath .githooks runs the hook", async () => {
+      vi.stubEnv(
+        "GIT_CONFIG_GLOBAL",
+        await writeGlobalGitConfig(base, ".githooks"),
+      );
+      git(["clone", "-q", `file://${repo.bare}`, join(base, "c")]);
+      expect(await readFile(repo.marker, "utf-8")).toMatch(/^post-checkout /m);
+    });
+
+    test.each(HOOKS_PATH_FORMS)(
+      "hooksPath %s: outdated, pinned update and clone update run no hook",
+      async (_label, hooksPath) => {
+        vi.stubEnv(
+          "GIT_CONFIG_GLOBAL",
+          await writeGlobalGitConfig(base, hooksPath),
+        );
+        const summary = await checkOutdated({
+          lock: { version: 1, skills: { hooked: entry() } },
+          fetchRegistryIndexFn: async () => null,
+        });
+        expect(summary.entries[0].status).toBe("outdated");
+        // `asm update` passes the commit outdated resolved (pinned path).
+        await expect(update(latest)).resolves.toMatchObject({
+          status: "updated",
+        });
+        // A direct caller without one takes the clone path.
+        await writeFile(join(skillsDir, "hooked", "SKILL.md"), "v1\n");
+        await expect(update()).resolves.toMatchObject({ status: "updated" });
+        expect(
+          await readFile(join(skillsDir, "hooked", "SKILL.md"), "utf-8"),
+        ).toContain("v2");
+        expect(existsSync(repo.marker)).toBe(false);
+      },
+    );
+  },
+);
 
 describe("updateSkill happy path", () => {
   let tempDir: string;
@@ -2273,6 +2380,91 @@ describe("updateSkills orchestrator", () => {
     expect(summary.results[0].name).toBe("skill-a");
   });
 
+  test("reports entries whose check errored as failed, never drops them (#822)", async () => {
+    const lockEntry = (name: string): LockEntry => ({
+      source: `github:user/${name}`,
+      commitHash: "aaa",
+      ref: "main",
+      installedAt: "2026-01-01T00:00:00.000Z",
+      provider: "claude",
+      sourceType: "github",
+    });
+    const overrides = {
+      readLockFn: async () => ({
+        version: 1 as const,
+        skills: {
+          "skill-a": lockEntry("skill-a"),
+          "skill-b": lockEntry("skill-b"),
+        },
+      }),
+      checkOutdatedFn: async () => ({
+        entries: [
+          {
+            name: "skill-a",
+            installedCommit: "aaa",
+            latestCommit: "unknown",
+            source: "github:user/skill-a",
+            sourceType: "github" as const,
+            status: "error" as const,
+            error: "Failed to fetch remote commit",
+          },
+          {
+            name: "skill-b",
+            installedCommit: "aaa",
+            latestCommit: "aaa2",
+            source: "github:user/skill-b",
+            sourceType: "github" as const,
+            status: "outdated" as const,
+          },
+        ],
+        outdatedCount: 1,
+        upToDateCount: 0,
+        untrackedCount: 0,
+        errorCount: 1,
+      }),
+      updateSkillFn: async (name: string) => ({
+        name,
+        status: "updated" as const,
+        oldCommit: "aaa",
+        newCommit: "aaa2",
+      }),
+    };
+
+    const all = await updateSkills(null, false, overrides);
+    expect(all).toEqual({
+      results: [
+        {
+          name: "skill-b",
+          status: "updated",
+          oldCommit: "aaa",
+          newCommit: "aaa2",
+        },
+        {
+          name: "skill-a",
+          status: "failed",
+          reason: "Failed to fetch remote commit",
+        },
+      ],
+      updatedCount: 1,
+      skippedCount: 0,
+      failedCount: 1,
+    });
+
+    const named = await updateSkills(["SKILL-A"], false, overrides);
+    expect(named).toEqual({
+      results: [
+        {
+          name: "skill-a",
+          status: "failed",
+          reason: "Failed to fetch remote commit",
+        },
+      ],
+      updatedCount: 0,
+      skippedCount: 0,
+      failedCount: 1,
+    });
+  });
+
   test("warns about missing skill names", async () => {
     const summary = await updateSkills(["nonexistent-skill"], false, {
       readLockFn: async () => ({
@@ -3237,3 +3429,118 @@ describe("removed-upstream in outdated output (#814)", () => {
     );
   });
 });
+
+// ─── updateSkill keeps a skill's internal symlinks (#819) ───────────────────
+
+describe.skipIf(process.platform === "win32")(
+  "updateSkill symlinks and temp dir (#819)",
+  () => {
+    let tempDir: string;
+
+    beforeEach(async () => {
+      tempDir = await mkdtemp(join(tmpdir(), "asm-update-links-"));
+    });
+
+    afterEach(async () => {
+      await rm(tempDir, { recursive: true, force: true });
+    });
+
+    /** A root-level skill holding `skills/s/shared -> ../../shared` and a link out of it. */
+    async function createRepoWithLinks(): Promise<string> {
+      const { execFile } = await import("child_process");
+      const { promisify } = await import("util");
+      const exec = promisify(execFile);
+      const workDir = join(tempDir, "linked-work");
+      const bareDir = join(tempDir, "linked.git");
+      await mkdir(join(workDir, "shared"), { recursive: true });
+      await mkdir(join(workDir, "skills", "s"), { recursive: true });
+      await exec("git", ["init", workDir], {
+        env: { ...process.env, GIT_DEFAULT_HASH: "sha1" },
+      });
+      await exec("git", ["-C", workDir, "config", "user.email", "t@t.com"]);
+      await exec("git", ["-C", workDir, "config", "user.name", "Test"]);
+      await writeFile(join(workDir, "SKILL.md"), "# Linked\n");
+      await writeFile(join(workDir, "shared", "notes.md"), "shared notes\n");
+      await symlink("../../shared", join(workDir, "skills", "s", "shared"));
+      await symlink("../outside", join(workDir, "escape"));
+      await exec("git", ["-C", workDir, "add", "."]);
+      await exec("git", ["-C", workDir, "commit", "-m", "init"]);
+      await exec("git", ["clone", "--bare", workDir, bareDir]);
+      return bareDir;
+    }
+
+    async function runUpdate(
+      skillsDir: string,
+      onAudit?: (boundary: string | undefined) => void,
+    ) {
+      const entry: LockEntry = {
+        source: `file://${await createRepoWithLinks()}`,
+        commitHash: "a".repeat(40),
+        ref: null,
+        installedAt: "2026-01-01T00:00:00.000Z",
+        provider: "claude",
+        sourceType: "github",
+      };
+      return updateSkill("linked", entry, false, {
+        auditFn: async (...args: any[]) => {
+          onAudit?.(args[4]?.boundary);
+          return { verdict: "safe" } as any;
+        },
+        loadConfigFn: async () =>
+          ({ providers: [{ name: "claude", global: skillsDir }] }) as any,
+        resolveProviderPathFn: (p: string) => p,
+        writeLockEntryFn: async () => {},
+      });
+    }
+
+    test.each([
+      ["replacing an installed copy", true],
+      ["into an empty target", false],
+    ])(
+      "an internal relative symlink stays relative and resolves (%s)",
+      async (_label, installed) => {
+        const skillsDir = join(tempDir, "skills-root");
+        const installedDir = join(skillsDir, "linked");
+        if (installed) {
+          await mkdir(installedDir, { recursive: true });
+          await writeFile(join(installedDir, "SKILL.md"), "# Old\n");
+        }
+
+        const result = await runUpdate(skillsDir);
+        expect(result.status).toBe("updated");
+
+        const link = join(installedDir, "skills", "s", "shared");
+        expect(await readlink(link)).toBe("../../shared");
+        expect(await readFile(join(link, "notes.md"), "utf-8")).toBe(
+          "shared notes\n",
+        );
+      },
+    );
+
+    test("a link that leaves the skill folder keeps the fs.cp rewrite", async () => {
+      const skillsDir = join(tempDir, "skills-root");
+      const result = await runUpdate(skillsDir);
+      expect(result.status).toBe("updated");
+      const target = await readlink(join(skillsDir, "linked", "escape"));
+      expect(isAbsolute(target)).toBe(true);
+      expect(target).not.toBe("../outside");
+    });
+
+    test("clones under getConfigDir(), so ASM_CONFIG_DIR covers the temp dir", async () => {
+      const previous = process.env.ASM_CONFIG_DIR;
+      const configDir = join(tempDir, "custom-config");
+      process.env.ASM_CONFIG_DIR = configDir;
+      let boundary: string | undefined;
+      try {
+        const result = await runUpdate(join(tempDir, "skills-root"), (b) => {
+          boundary = b;
+        });
+        expect(result.status).toBe("updated");
+      } finally {
+        process.env.ASM_CONFIG_DIR = previous;
+      }
+      expect(boundary).toBeDefined();
+      expect(isPathInside(join(configDir, ".tmp"), boundary!)).toBe(true);
+    });
+  },
+);

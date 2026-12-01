@@ -3,17 +3,20 @@ import {
   link,
   mkdtemp,
   mkdir,
+  readlink,
   realpath,
   rm,
   symlink,
   writeFile,
 } from "fs/promises";
-import { join, sep } from "path";
+import { isAbsolute, join, resolve, sep } from "path";
 import { tmpdir } from "os";
 import { spawnSync } from "child_process";
 import {
+  copySkillTree,
   isPathInside,
   readBoundedTextFile,
+  readdirInPlace,
   readFilesRecursive,
   walkFiles,
 } from "./fs";
@@ -149,6 +152,22 @@ describe("readFilesRecursive onExternalSymlink (#779)", () => {
     });
     // run.sh is reached directly and via the inner.sh link.
     expect(hard).toContainEqual(["scripts/run.sh", 2]);
+  });
+
+  test("names files it does not read via onUnreadFile (#886)", async () => {
+    await writeFile(join(skill, "big.json"), "x".repeat(600 * 1024));
+    const fifo = join(skill, "pipe.json");
+    const made =
+      process.platform !== "win32" && spawnSync("mkfifo", [fifo]).status === 0;
+    const unread: string[] = [];
+    const files = await readFilesRecursive(skill, {
+      onExternalSymlink: () => {},
+      onUnreadFile: (p) => unread.push(p),
+    });
+    expect(unread).toContain("big.json");
+    if (made) expect(unread).toContain("pipe.json");
+    expect(files.some((f) => f.relPath === "big.json")).toBe(false);
+    expect(unread).not.toContain("scripts/run.sh");
   });
 
   test("links that stay inside the folder are not reported", async () => {
@@ -418,3 +437,270 @@ describe("readFilesRecursive binary files (#809)", () => {
     expect(paths).toContain("scripts/legacy.pyo");
   });
 });
+
+describe.skipIf(process.platform === "win32")("copySkillTree (#819)", () => {
+  let base: string;
+  let src: string;
+  let dest: string;
+
+  beforeEach(async () => {
+    base = await mkdtemp(join(tmpdir(), "asm-fs-copy-"));
+    src = join(base, "src");
+    dest = join(base, "dest");
+    await mkdir(join(src, "a", "b"), { recursive: true });
+    await writeFile(join(src, "a", "file.md"), "a\n");
+  });
+
+  afterEach(async () => {
+    await rm(base, { recursive: true, force: true });
+  });
+
+  /**
+   * The link at `rel` kept fs.cp's absolute rewrite of `text`, not the
+   * relative text. fs.cp's exact bytes differ by platform (a trailing `/` on
+   * Linux), so compare the normalized path.
+   */
+  const expectCpRewrite = async (rel: string, text: string) => {
+    const written = await readlink(join(dest, rel));
+    expect(isAbsolute(written)).toBe(true);
+    expect(resolve(written)).toBe(resolve(src, text));
+  };
+
+  test("keeps relative links whose target stays inside the folder", async () => {
+    await symlink("../file.md", join(src, "a", "b", "up.md"));
+    await symlink("a/b", join(src, "dir-link"));
+    await symlink("./a/../a/file.md", join(src, "dotted.md"));
+    await copySkillTree(src, dest);
+    expect(await readlink(join(dest, "a", "b", "up.md"))).toBe("../file.md");
+    expect(await readlink(join(dest, "dir-link"))).toBe("a/b");
+    expect(await readlink(join(dest, "dotted.md"))).toBe("./a/../a/file.md");
+    expect(await realpath(join(dest, "dotted.md"))).toBe(
+      await realpath(join(dest, "a", "file.md")),
+    );
+  });
+
+  test("leaves links out of the folder, absolute, dangling or looping as fs.cp writes them", async () => {
+    await symlink("../outside", join(src, "escape"));
+    await symlink("a/../../outside", join(src, "dips-out"));
+    await symlink("/etc/hosts", join(src, "absolute"));
+    await symlink("missing.md", join(src, "dangling"));
+    await symlink("loop", join(src, "loop"));
+    await copySkillTree(src, dest);
+    await expectCpRewrite("escape", "../outside");
+    await expectCpRewrite("dips-out", "a/../../outside");
+    expect(await readlink(join(dest, "absolute"))).toBe("/etc/hosts");
+    await expectCpRewrite("dangling", "missing.md");
+    expect(isAbsolute(await readlink(join(dest, "loop")))).toBe(true);
+  });
+
+  test("keeps the fs.cp rewrite when a `..` follows a linked component", async () => {
+    // `a/here -> .` is `a`, so `a/here/../..` reads as the root but is its parent.
+    await symlink(".", join(src, "a", "here"));
+    await symlink("a/here/../..", join(src, "sneaky"));
+    // `r -> .`: `r/..` climbs out of the copy and `src` comes back into the
+    // source, but in the copy it would name a sibling of `dest`.
+    await symlink(".", join(src, "r"));
+    await symlink("r/../src/a/file.md", join(src, "leak"));
+    await copySkillTree(src, dest);
+    expect(await readlink(join(dest, "a", "here"))).toBe(".");
+    expect(await readlink(join(dest, "r"))).toBe(".");
+    await expectCpRewrite("sneaky", "a/here/../..");
+    await expectCpRewrite("leak", "r/../src/a/file.md");
+  });
+
+  test("keeps the fs.cp rewrite for a link that walks through another link", async () => {
+    await mkdir(join(base, "elsewhere"));
+    await writeFile(join(base, "elsewhere", "secret.md"), "secret\n");
+    await symlink("../elsewhere", join(src, "out-dir"));
+    await symlink("out-dir/secret.md", join(src, "via-out"));
+    await symlink("a", join(src, "a-link"));
+    await symlink("a-link/file.md", join(src, "via-in"));
+    await symlink("a-link", join(src, "to-link"));
+    await copySkillTree(src, dest);
+    expect(await readlink(join(dest, "a-link"))).toBe("a");
+    for (const [name, text] of [
+      ["out-dir", "../elsewhere"],
+      ["via-out", "out-dir/secret.md"],
+      ["via-in", "a-link/file.md"],
+      ["to-link", "a-link"],
+    ]) {
+      await expectCpRewrite(name, text);
+    }
+  });
+
+  test("treats a backslash as a filename character, not a separator", async () => {
+    // `a\b` is one link. In `src` it climbs from `d1/d2` back to `src`, but
+    // fs.cp rewrites it lexically to `base`. Decoys under `a/b` and `etc`
+    // made a walk that split on `\\` approve `L`, which then landed on
+    // `base/etc/hosts` in the copy — outside both `src` and `dest`.
+    await mkdir(join(src, "d1", "d2"), { recursive: true });
+    await symlink("d1/d2", join(src, "s"));
+    await symlink("s/../..", join(src, "a\\b"));
+    for (const dir of [join(src, "a", "b"), src, base]) {
+      await mkdir(join(dir, "etc"), { recursive: true });
+      await writeFile(join(dir, "etc", "hosts"), `${dir}\n`);
+    }
+    await symlink("a\\b/etc/hosts", join(src, "L"));
+    expect(await realpath(join(src, "L"))).toBe(
+      await realpath(join(src, "etc", "hosts")),
+    );
+    await copySkillTree(src, dest);
+    expect(await readlink(join(dest, "s"))).toBe("d1/d2");
+    await expectCpRewrite("L", "a\\b/etc/hosts");
+    expect(await realpath(join(dest, "L"))).not.toBe(
+      await realpath(join(base, "etc", "hosts")),
+    );
+  });
+});
+
+describe.skipIf(process.platform === "win32")(
+  "reads anchored to a checked real path (#831)",
+  () => {
+    let base: string;
+    beforeEach(async () => {
+      base = await realpath(await mkdtemp(join(tmpdir(), "anchor-831-")));
+      await mkdir(join(base, "skill", "a"), { recursive: true });
+      await writeFile(join(base, "skill", "top.txt"), "top\n");
+      await writeFile(join(base, "skill", "a", "x.txt"), "x\n");
+      await writeFile(join(base, "skill", "a", "y.txt"), "y\n");
+      await mkdir(join(base, "outside"));
+      await writeFile(join(base, "outside", "top.txt"), "SECRET\n");
+      await writeFile(join(base, "outside", "y.txt"), "SECRET\n");
+    });
+    afterEach(async () => {
+      await rm(base, { recursive: true, force: true });
+    });
+
+    /** Swap `dir` for a link to the outside folder (or to `to`). */
+    async function swap(dir: string, to = join(base, "outside")) {
+      const { rename } = await import("fs/promises");
+      await rename(dir, `${dir}-moved`);
+      await symlink(to, dir);
+    }
+
+    /**
+     * Walk `skill`, swapping `sub` for a link to `to` while the first file
+     * of `sub` is visited. Returns what was seen and reported.
+     */
+    async function walkSwapping(sub: string, to: string) {
+      const skill = join(base, "skill");
+      const prefix = `${sub}/`;
+      const seen: string[] = [];
+      const links: { path: string; target: string }[] = [];
+      let swapped = false;
+      await walkFiles(
+        skill,
+        async (f) => {
+          seen.push(f.relPath);
+          if (f.relPath.startsWith(prefix) && !swapped) {
+            swapped = true;
+            await swap(join(skill, sub), to);
+          }
+        },
+        { onExternalSymlink: (l) => links.push(l) },
+      );
+      expect(swapped).toBe(true);
+      return { seen: seen.filter((p) => p.startsWith(prefix)), links };
+    }
+
+    test("readBoundedTextFile with root reads a file inside it, and nothing once the folder is swapped", async () => {
+      const skill = join(base, "skill");
+      expect(
+        await readBoundedTextFile(join(skill, "top.txt"), undefined, skill),
+      ).toBe("top\n");
+      await swap(skill);
+      // Without the root the swapped-in file would be read.
+      expect(await readBoundedTextFile(join(skill, "top.txt"))).toBe(
+        "SECRET\n",
+      );
+      expect(
+        await readBoundedTextFile(join(skill, "top.txt"), undefined, skill),
+      ).toBeNull();
+    });
+
+    test("readdirInPlace lists a real folder, and returns null once it is swapped", async () => {
+      const skill = join(base, "skill");
+      expect((await readdirInPlace(skill))?.sort()).toEqual(["a", "top.txt"]);
+      await swap(skill);
+      expect(await readdirInPlace(skill)).toBeNull();
+    });
+
+    test("an anchored walk of a swapped folder reports where it leads and reads nothing", async () => {
+      const skill = join(base, "skill");
+      await swap(skill);
+      const seen: string[] = [];
+      const links: { path: string; target: string; kind: string }[] = [];
+      await walkFiles(skill, (f) => void seen.push(f.relPath), {
+        anchored: true,
+        onExternalSymlink: (l) => links.push(l),
+      });
+      expect(seen).toEqual([]);
+      expect(links).toEqual([
+        expect.objectContaining({
+          path: ".",
+          target: join(base, "outside"),
+          kind: "directory",
+        }),
+      ]);
+    });
+
+    test("a subfolder swapped mid-walk is reported, and the rest of it is not read", async () => {
+      const skill = join(base, "skill");
+      const sub = join(skill, "a");
+      const seen: string[] = [];
+      const links: { path: string; target: string }[] = [];
+      let swapped = false;
+      await walkFiles(
+        skill,
+        async (f) => {
+          seen.push(f.relPath);
+          if (f.relPath.startsWith("a/") && !swapped) {
+            swapped = true;
+            await swap(sub);
+          }
+        },
+        { onExternalSymlink: (l) => links.push(l) },
+      );
+      expect(swapped).toBe(true);
+      // One file of `a` was seen before the swap; its sibling never is.
+      expect(seen.filter((p) => p.startsWith("a/"))).toHaveLength(1);
+      expect(links).toEqual([
+        expect.objectContaining({ path: "a", target: join(base, "outside") }),
+      ]);
+    });
+
+    // Whatever order readdir lists `a` in, the swap is reported.
+    test("a subfolder swapped mid-walk for a folder holding none of its entries is reported", async () => {
+      const empty = join(base, "empty");
+      await mkdir(empty);
+      const { seen, links } = await walkSwapping("a", empty);
+      expect(seen).toHaveLength(1);
+      expect(links).toEqual([
+        expect.objectContaining({ path: "a", target: empty }),
+      ]);
+    });
+
+    test("a subfolder swapped mid-walk for a folder holding all of its entries is reported, not read", async () => {
+      const twin = join(base, "twin");
+      await mkdir(twin);
+      await writeFile(join(twin, "x.txt"), "SECRET\n");
+      await writeFile(join(twin, "y.txt"), "SECRET\n");
+      const { seen, links } = await walkSwapping("a", twin);
+      expect(seen).toHaveLength(1);
+      expect(links).toEqual([
+        expect.objectContaining({ path: "a", target: twin }),
+      ]);
+    });
+
+    test("a subfolder swapped while its last file is visited is reported", async () => {
+      const skill = join(base, "skill");
+      await mkdir(join(skill, "b"));
+      await writeFile(join(skill, "b", "only.txt"), "only\n");
+      const { seen, links } = await walkSwapping("b", join(base, "outside"));
+      expect(seen).toEqual(["b/only.txt"]);
+      expect(links).toEqual([
+        expect.objectContaining({ path: "b", target: join(base, "outside") }),
+      ]);
+    });
+  },
+);

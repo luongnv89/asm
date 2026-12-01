@@ -6,19 +6,31 @@ agent-skill-manager is distributed as a global CLI package.
 
 ### 1. Bump the version
 
-Update the version in both files:
-
-- `package.json` → `"version"`
-- `src/utils/version.ts` → `VERSION_STRING` constant
+Update `"version"` in `package.json`. `npm run build` injects it (and the git
+short SHA) into `dist/`, which `asm --version` prints.
 
 ### 2. Build and publish
 
 ```bash
+npm run build
 npm publish
 ```
 
-`prepublishOnly` runs `npm run build` automatically, so the published tarball
-always ships a fresh `dist/`.
+Run the build yourself: the repo `.npmrc` sets `ignore-scripts=true` (a
+supply-chain control for dependency installs), so a plain `npm publish` skips
+the `prepublishOnly` build. `package.json` `publishConfig` sets
+`ignore-scripts: false` for the pack step of `npm publish` only, so `prepack`
+still runs `scripts/verify-dist-version.cjs`: it runs the built CLI's
+`--version` and fails the publish, before any tarball is written, when that
+version differs from `package.json`'s, naming both (#883).
+`npm publish --ignore-scripts=false` runs `prepublishOnly` (the build) as well.
+The re-enabled pack step would also run `prepare` and `postpack` if either
+were ever defined in `package.json`; neither is today.
+
+`npm pack` does not read `publishConfig`; run the same check with
+`npm pack --ignore-scripts=false`, as CI's build job does. Publish from the
+repo directory, never from a tarball: `npm publish <file>.tgz` runs no
+scripts, so a tarball made by a plain `npm pack` ships unverified.
 
 ### 3. Install globally
 
@@ -65,7 +77,7 @@ GitHub Actions runs on every push to `main` and on all PRs:
 4. Run unit tests (`npx vitest run src/`)
 5. Audit production dependencies (`npx tsx scripts/ci-npm-audit.ts --omit=dev`) in a separate `audit` job (timeout 5 min, per-step 3 min) — hard-fails on high/critical advisories; skips (exit 0, not a lockfile rebuild) when the npm audit endpoint returns HTTP 400, is retired, or hangs past 90s (#608)
 6. Audit all dependencies (`npx tsx scripts/ci-npm-audit.ts`) — same skip/fail policy, including `devDependencies`
-7. Build (`npm run build`) and verify the `dist/` entry point
+7. Build (`npm run build`), verify the `dist/` entry point, and pack with `npm pack --ignore-scripts=false`, so the `prepack` guard (`scripts/verify-dist-version.cjs`) fails the job if the built CLI's version differs from `package.json` (#883)
 8. Run Node.js E2E and npm-install E2E suites against the packed tarball
 
 See `.github/workflows/ci.yml` for the full pipeline.

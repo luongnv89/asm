@@ -14,6 +14,8 @@
 import { register } from "../registry";
 import { qualityProviderV1 } from "./quality/v1";
 import { skillBestPracticeProviderV1 } from "./skill-best-practice/v1";
+import { procedureProviderV1 } from "./procedure/v1";
+import { portabilityProviderV1 } from "./portability/v1";
 
 /**
  * Register every built-in provider with the shared registry.
@@ -25,4 +27,6 @@ import { skillBestPracticeProviderV1 } from "./skill-best-practice/v1";
 export function registerBuiltins(): void {
   register(qualityProviderV1);
   register(skillBestPracticeProviderV1);
+  register(procedureProviderV1);
+  register(portabilityProviderV1);
 }

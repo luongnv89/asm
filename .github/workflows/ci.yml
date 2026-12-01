@@ -95,8 +95,18 @@ jobs:
         timeout-minutes: 3
         run: npx tsx scripts/ci-npm-audit.ts --omit=dev
 
+      # Dev-included high audit. Allowlist is exactly GHSA-fc5q-39xc-vjpf
+      # (picomatch ReDoS; dev-only via vite / vitest, no patched release)
+      # and GHSA-ghv9-86vm-4v8m (cross-spawn, Windows-only batch-file
+      # injection; dev-only via eslint). cross-spawn 7.1.x fixes it, but
+      # min-release-age=7 in .npmrc blocks it until 2026-12-06; drop the id
+      # and bump the lockfile then. Expires 2026-12-18 — #878. The
+      # production audit above stays strict.
       - name: Audit all dependencies
         timeout-minutes: 3
+        env:
+          ASM_AUDIT_ALLOWLIST: GHSA-fc5q-39xc-vjpf,GHSA-ghv9-86vm-4v8m
+          ASM_AUDIT_ALLOWLIST_EXPIRES: "2026-12-18"
         run: npx tsx scripts/ci-npm-audit.ts
 
   build:
@@ -132,7 +142,9 @@ jobs:
         run: node --check dist/agent-skill-manager.js
 
       - name: Create npm tarball
-        run: npm pack
+        # --ignore-scripts=false: the repo .npmrc sets ignore-scripts=true,
+        # which would skip the prepack guard that fails on a stale dist/ (#883).
+        run: npm pack --ignore-scripts=false
 
       - name: Upload dist artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
