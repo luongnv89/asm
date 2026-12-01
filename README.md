@@ -401,7 +401,12 @@ Select skills to install on devbox  (space toggles, a toggles all, enter confirm
   over SSH into a temp folder on the remote (removed afterwards) and installed
   from it. Either way the remote's security audit runs and its lockfile
   records the source. Edits made here to a GitHub-installed skill are not
-  carried over; the dry run shows `from github:…` for those. Results are reported per skill: installed, skipped or
+  carried over: the comparison, checklist and confirmation mark those
+  `from github:… — edits here are not carried`, and one whose only change is
+  such an edit is not ticked. Only regular files inside a skill folder are
+  copied: a skill with a link leaving its folder, a dangling or looping link,
+  or a FIFO, socket or device is reported as not copied, naming each entry.
+  Ctrl-C during a push removes the remote temp folder before exiting. Results are reported per skill: installed, skipped or
   failed with the reason.
 
 asm must already be installed on the remote (`npm install -g

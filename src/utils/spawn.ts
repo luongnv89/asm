@@ -171,6 +171,12 @@ export interface RunCommandOptions {
    * `timedOut: true` and exit code 124, the code `timeout(1)` uses.
    */
   timeoutMs?: number;
+  /**
+   * Kill the child (SIGKILL) once its stdout plus stderr pass this many
+   * bytes. The result then has `outputLimitExceeded: true`, exit code 124,
+   * and the output read so far. Omitted: no cap.
+   */
+  maxOutputBytes?: number;
 }
 
 export interface RunCommandResult {
@@ -179,9 +185,14 @@ export interface RunCommandResult {
   stderr: string;
   /** Set when `timeoutMs` elapsed and the child was killed. */
   timedOut?: boolean;
+  /** Set when `maxOutputBytes` was passed and the child was killed. */
+  outputLimitExceeded?: boolean;
 }
 
-/** The exit code runCommand reports for a child killed by `timeoutMs`. */
+/**
+ * The exit code runCommand reports for a child killed by `timeoutMs` or
+ * `maxOutputBytes`.
+ */
 export const TIMEOUT_EXIT_CODE = 124;
 
 export async function runCommand(
@@ -203,36 +214,50 @@ export async function runCommand(
     let stdout = "";
     let stderr = "";
     let settled = false;
+    let outputBytes = 0;
+    // Kill the child and settle now instead of on "close": a grandchild (a
+    // ProxyCommand, a shell script's `sleep`) can hold the pipes open after
+    // the child is gone, and "close" waits for them.
+    const stop = (flag: "timedOut" | "outputLimitExceeded") => {
+      child.kill("SIGKILL");
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolvePromise({
+        exitCode: TIMEOUT_EXIT_CODE,
+        stdout,
+        stderr,
+        [flag]: true,
+      });
+    };
     const timer =
       opts.timeoutMs === undefined
         ? undefined
-        : setTimeout(() => {
-            child.kill("SIGKILL");
-            // Settle now instead of on "close": a grandchild (a ProxyCommand,
-            // a shell script's `sleep`) can hold the pipes open after the
-            // child is gone, and "close" waits for them.
-            child.stdout?.destroy();
-            child.stderr?.destroy();
-            if (settled) return;
-            settled = true;
-            resolvePromise({
-              exitCode: TIMEOUT_EXIT_CODE,
-              stdout,
-              stderr,
-              timedOut: true,
-            });
-          }, opts.timeoutMs);
+        : setTimeout(() => stop("timedOut"), opts.timeoutMs);
+    const count = (chunk: Buffer): boolean => {
+      outputBytes += chunk.length;
+      if (
+        opts.maxOutputBytes !== undefined &&
+        outputBytes > opts.maxOutputBytes
+      ) {
+        stop("outputLimitExceeded");
+        return false;
+      }
+      return true;
+    };
     if (opts.input !== undefined && child.stdin) {
       // A child that exits without reading its stdin closes the pipe: the
       // EPIPE is not an error of the command, its exit code tells.
       child.stdin.on("error", () => {});
       child.stdin.end(opts.input);
     }
-    child.stdout?.on("data", (chunk) => {
-      stdout += chunk.toString();
+    child.stdout?.on("data", (chunk: Buffer) => {
+      if (count(chunk)) stdout += chunk.toString();
     });
-    child.stderr?.on("data", (chunk) => {
-      stderr += chunk.toString();
+    child.stderr?.on("data", (chunk: Buffer) => {
+      if (count(chunk)) stderr += chunk.toString();
     });
     child.on("error", (err) => {
       if (settled) return;

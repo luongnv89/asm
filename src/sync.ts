@@ -19,10 +19,10 @@
  *   is stripped of control bytes when printed (callers, #833/#881).
  */
 
-import { readFile, stat } from "fs/promises";
 import { compareSemver } from "./scanner";
-import { collectFiles, validateManifest } from "./importer";
-import { DIGEST_SCHEME } from "./exporter";
+import { validateManifest } from "./importer";
+import { DIGEST_SCHEME, walkSkillTree } from "./exporter";
+import { readBoundedFile } from "./utils/fs";
 import { runCommand, type RunCommandResult } from "./utils/spawn";
 import { shellCommand } from "./utils/shell-quote";
 import { buildTar, type TarEntry } from "./utils/tar";
@@ -36,20 +36,28 @@ import type {
 // ─── Host ────────────────────────────────────────────────────────────────────
 
 /**
- * `[user@]host`: an ssh_config alias, a DNS name or IPv4 address, or a
- * bracketed IPv6 address. The first character of each part is a letter,
- * digit or `_`, so the host can never read as an ssh option, and no shell or
- * ssh metacharacter (space, `;`, `$`, quotes, `%`, `/`) is accepted.
+ * `[user@]host`: an ssh_config alias, a DNS name or IPv4 address, or an IPv6
+ * literal, bare (`::1`, two colons at least) or in brackets (`[::1]`). The
+ * first character of the user and of a name is a letter, digit or `_`, so
+ * the host can never read as an ssh option, and no shell or ssh
+ * metacharacter (space, `;`, `$`, quotes, `%`, `/`) is accepted. A single
+ * colon (`host:22`) is refused: ssh would not read it as a port.
  */
 const HOST_PATTERN =
-  /^(?:[A-Za-z0-9_][A-Za-z0-9._-]{0,63}@)?(?:[A-Za-z0-9_][A-Za-z0-9._-]{0,252}|\[[0-9A-Fa-f:.]{2,45}\])$/;
+  /^(?:[A-Za-z0-9_][A-Za-z0-9._-]{0,63}@)?(?:[A-Za-z0-9_][A-Za-z0-9._-]{0,252}|\[?(?=[0-9A-Fa-f.]*:[0-9A-Fa-f.]*:)[0-9A-Fa-f:.]{2,45}\]?)$/;
+
+/** The destination ssh is given for `host`: an IPv6 literal without brackets. */
+export function sshDestination(host: string): string {
+  return host.replace(/\[([0-9A-Fa-f:.]+)\]$/, "$1");
+}
 
 /** Null when `host` is usable, else the reason it is refused. */
 export function validateHost(host: string): string | null {
   if (host.startsWith("-")) {
     return `Invalid host "${host}": a host cannot start with "-".`;
   }
-  if (!HOST_PATTERN.test(host)) {
+  const bracketed = /\[/.test(host);
+  if (!HOST_PATTERN.test(host) || bracketed !== /\]$/.test(host)) {
     return `Invalid host "${host}": use an ssh alias, host name or address, optionally as user@host (letters, digits, ".", "_", "-").`;
   }
   return null;
@@ -187,9 +195,28 @@ export function isPushable(entry: SyncEntry): boolean {
   );
 }
 
-/** The picker's default ticks, and what `--all` selects. */
-export function isDefaultSelected(entry: SyncEntry): boolean {
-  return entry.group === "only-here" || entry.group === "newer-here";
+/**
+ * True for a skill the remote would install from GitHub although its only
+ * "newer" evidence here is a local edit (same version, `basis` `modified`
+ * or `unknown`): that plan cannot carry the edit, so pushing it would not
+ * make the machines match.
+ */
+export function editNotCarried(entry: SyncEntry, lock: LockFile): boolean {
+  return (
+    entry.local !== null &&
+    entry.group === "newer-here" &&
+    entry.basis !== "version" &&
+    planInstall(entry.local, lock).method === "github"
+  );
+}
+
+/**
+ * The picker's default ticks, and what `--all` selects: only here and newer
+ * here, except a skill {@link editNotCarried} names (when `lock` is given).
+ */
+export function isDefaultSelected(entry: SyncEntry, lock?: LockFile): boolean {
+  if (entry.group !== "only-here" && entry.group !== "newer-here") return false;
+  return lock === undefined || !editNotCarried(entry, lock);
 }
 
 export interface SkillSelection {
@@ -283,33 +310,48 @@ export function planInstall(skill: ExportedSkill, lock: LockFile): InstallPlan {
 export const MAX_COPY_BYTES = 64 * 1024 * 1024;
 
 /**
- * A tar archive of the skill folder `dir`, on the file walk `asm import`
- * and the digest use (`.git` skipped, symlinks followed).
+ * A tar archive of the skill folder `dir`, on asm's confined walk
+ * (`walkSkillTree`, the walk the digest uses; docs/security/symlink-rule.md):
+ * regular files inside the folder only, an in-folder link copied as the file
+ * or folder it names. A link that leaves the folder, dangles or loops, or a
+ * FIFO, socket or device, refuses the copy for this skill: copying it would
+ * either read outside the folder or hand the remote audit a folder without
+ * the link it should have flagged.
  */
 export async function buildSkillArchive(dir: string): Promise<Buffer> {
-  const files = await collectFiles(dir);
+  const { files, unread } = await walkSkillTree(dir);
+  if (unread.length > 0) {
+    const named = unread
+      .map((u) => `${u.path} (${UNREAD_KIND[u.kind] ?? u.kind})`)
+      .join(", ");
+    throw new Error(
+      `not copied: ${named}; asm sync copies only regular files inside the skill folder`,
+    );
+  }
   const dirs = new Set<string>();
   const fileEntries: TarEntry[] = [];
   let total = 0;
-  for (const rel of [...files.keys()].sort()) {
-    const full = files.get(rel)!;
-    const st = await stat(full);
-    total += st.size;
+  for (const f of [...files].sort((a, b) =>
+    a.relPath < b.relPath ? -1 : a.relPath > b.relPath ? 1 : 0,
+  )) {
+    total += f.stats.size;
     if (total > MAX_COPY_BYTES) {
       throw new Error(
         `skill folder is larger than ${MAX_COPY_BYTES / (1024 * 1024)} MiB`,
       );
     }
-    const parts = rel.split("/");
+    const parts = f.relPath.split("/");
     for (let i = 1; i < parts.length; i++) {
       dirs.add(parts.slice(0, i).join("/"));
     }
+    const data = await readBoundedFile(f.fullPath, f.stats.size, f.root);
+    if (data === null) throw new Error(`could not read ${f.relPath}`);
     fileEntries.push({
-      path: rel,
+      path: f.relPath,
       type: "file",
-      data: await readFile(full),
-      mode: st.mode & 0o777,
-      mtimeMs: st.mtimeMs,
+      data,
+      mode: f.stats.mode & 0o777,
+      mtimeMs: f.stats.mtimeMs,
     });
   }
   const dirEntries: TarEntry[] = [...dirs]
@@ -317,6 +359,16 @@ export async function buildSkillArchive(dir: string): Promise<Buffer> {
     .map((path) => ({ path, type: "dir" }));
   return buildTar([...dirEntries, ...fileEntries]);
 }
+
+/** Reason words for each entry `walkSkillTree` does not read. */
+const UNREAD_KIND: Record<string, string> = {
+  file: "link to a file outside the folder",
+  directory: "link to a folder outside the folder",
+  special: "link to a special file outside the folder",
+  dangling: "dangling link",
+  loop: "looping link",
+  other: "not a regular file",
+};
 
 // ─── SSH ─────────────────────────────────────────────────────────────────────
 
@@ -336,8 +388,12 @@ export function connectTimeoutFromEnv(
 
 export type CommandRunner = (
   argv: string[],
-  opts: { input?: Uint8Array; timeoutMs: number },
+  opts: { input?: Uint8Array; timeoutMs: number; maxOutputBytes: number },
 ) => Promise<RunCommandResult>;
+
+/** Output cap per remote call: the inventory, and everything else. */
+export const MAX_INVENTORY_BYTES = 32 * 1024 * 1024;
+export const MAX_OUTPUT_BYTES = 1024 * 1024;
 
 /** The suggested install command for a remote without (a recent) asm. */
 export const REMOTE_INSTALL_COMMAND =
@@ -379,7 +435,7 @@ export class SshRemote {
   ) {
     const invalid = validateHost(host);
     if (invalid) throw new SyncError(invalid);
-    this.host = host;
+    this.host = sshDestination(host);
     this.connectTimeoutSec =
       opts.connectTimeoutSec ?? DEFAULT_CONNECT_TIMEOUT_SEC;
     this.run = opts.run ?? runCommand;
@@ -412,18 +468,26 @@ export class SshRemote {
   /**
    * Run `remoteCommand`; `extraSec` is added to the connect timeout for the
    * kill timer. A connection failure (ssh exit 255, the timer, no ssh
-   * client) throws {@link SshConnectionError}; any other result is
+   * client) throws {@link SshConnectionError}; output past `maxOutputBytes`
+   * kills the call and throws {@link SyncError}; any other result is
    * returned.
    */
   async exec(
     remoteCommand: string,
     extraSec: number,
     input?: Uint8Array,
+    maxOutputBytes: number = MAX_OUTPUT_BYTES,
   ): Promise<RunCommandResult> {
     const result = await this.run(this.argv(remoteCommand), {
       input,
       timeoutMs: (this.connectTimeoutSec + extraSec) * 1000,
+      maxOutputBytes,
     });
+    if (result.outputLimitExceeded) {
+      throw new SyncError(
+        `${this.host} sent more than ${maxOutputBytes / (1024 * 1024)} MiB of output; the call was stopped.`,
+      );
+    }
     if (result.timedOut) {
       throw new SshConnectionError(
         `No answer from ${this.host} within ${this.connectTimeoutSec + extraSec}s; SSH may be waiting for a prompt or the host is unreachable.`,
@@ -481,6 +545,8 @@ export class SshRemote {
     const res = await this.exec(
       shellCommand(["asm", "export", "-s", "global", "--digest", "--no-color"]),
       120,
+      undefined,
+      MAX_INVENTORY_BYTES,
     );
     if (res.exitCode === 2 && /--digest/.test(res.stderr)) throw tooOld();
     if (res.exitCode !== 0) {
@@ -638,6 +704,16 @@ export interface SyncResult {
   reason?: string;
 }
 
+/**
+ * Shared with an interrupt handler: `pushSkills` records the remote temp
+ * folder as soon as it exists and starts no further skill once `stop` is
+ * set, so a Ctrl-C handler can remove the folder and exit.
+ */
+export interface PushControl {
+  stop?: boolean;
+  tempDir?: string | null;
+}
+
 export interface PushOutcome {
   results: SyncResult[];
   /** The remote temp folder for copies; null when none was made. */
@@ -660,6 +736,7 @@ export async function pushSkills(
   entries: readonly SyncEntry[],
   lock: LockFile,
   onProgress: (result: SyncResult) => void = () => {},
+  control: PushControl = {},
 ): Promise<PushOutcome> {
   const results: SyncResult[] = [];
   let tempDir: string | null = null;
@@ -686,6 +763,10 @@ export async function pushSkills(
         done({ ...base, status: "failed", reason: aborted.message });
         continue;
       }
+      if (control.stop) {
+        done({ ...base, status: "skipped", reason: "interrupted" });
+        continue;
+      }
       // A skill already on the remote is replaced: the user picked it.
       const force = entry.remote !== null;
       try {
@@ -696,9 +777,12 @@ export async function pushSkills(
         if (plan.method === "github") {
           target = plan.source;
         } else {
+          // Refused or unreadable folders fail here, before the remote is touched.
+          const archive = await buildSkillArchive(skill.path);
           if (tempDir === null && tempDirError === null) {
             try {
               tempDir = await remote.makeTempDir();
+              control.tempDir = tempDir;
             } catch (err) {
               if (err instanceof SshConnectionError) throw err;
               tempDirError = err instanceof Error ? err.message : String(err);
@@ -707,7 +791,6 @@ export async function pushSkills(
           if (tempDir === null) {
             throw new Error(tempDirError ?? "no temp folder on the remote");
           }
-          const archive = await buildSkillArchive(skill.path);
           copies++;
           target = `${tempDir}/${copies}`;
           await remote.upload(target, archive);

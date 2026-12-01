@@ -19,6 +19,9 @@
  *   or with `FAKE_ASM_INSTALL_STDERR` and exit 1 when that is set, or (as
  *   the real asm does when the one skill fails) with a failure line on
  *   stderr, `[]` on stdout and exit 0 when `FAKE_ASM_INSTALL_EMPTY` is set.
+ *   `FAKE_ASM_INSTALL_SLEEP=<s>` makes `install` sleep first (a push to
+ *   interrupt); `FAKE_ASM_EXPORT_FLOOD=<bytes>` makes `export` print that
+ *   many bytes instead of the inventory.
  *   `remoteAsm: { script }` writes a custom `asm` instead.
  */
 
@@ -62,10 +65,15 @@ case "$1" in
       echo 'Error: Unknown option: --digest' >&2
       exit 2
     fi
+    if [ -n "$FAKE_ASM_EXPORT_FLOOD" ]; then
+      head -c "$FAKE_ASM_EXPORT_FLOOD" /dev/zero | tr '\\0' x
+      exit 0
+    fi
     cat "$FAKE_REMOTE_EXPORT"
     exit 0 ;;
   install)
     if [ -d "$2" ]; then (cd "$2" && find . -type f | sort) > "$calls/$n.files"; fi
+    if [ -n "$FAKE_ASM_INSTALL_SLEEP" ]; then sleep "$FAKE_ASM_INSTALL_SLEEP"; fi
     if [ -n "$FAKE_ASM_INSTALL_STDERR" ]; then
       printf '%s\\n' "$FAKE_ASM_INSTALL_STDERR" >&2
       exit 1

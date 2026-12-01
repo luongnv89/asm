@@ -12,6 +12,7 @@ import { readLock } from "../utils/lock";
 import { VERSION } from "../utils/version";
 import { checkboxPicker, type CheckboxItem } from "../utils/checkbox-picker";
 import {
+  clipText,
   stringifyForOutput,
   stripControlBytes,
   stripControlBytesLine,
@@ -19,6 +20,7 @@ import {
 import {
   compareInventories,
   connectTimeoutFromEnv,
+  editNotCarried,
   isDefaultSelected,
   isPushable,
   planInstall,
@@ -29,6 +31,8 @@ import {
   SyncError,
   tailText,
   validateHost,
+  type InstallPlan,
+  type PushControl,
   type SyncEntry,
   type SyncGroup,
   type SyncResult,
@@ -59,7 +63,12 @@ installed there from the same source and ref; any other skill is copied
 over SSH into a temp folder on the remote (removed afterwards) and
 installed from it. A skill already on the remote is replaced. Edits made
 here to a GitHub-installed skill are not carried: the remote gets the
-recorded source and ref (the dry run shows "from github:...").
+recorded source and ref. The comparison, the checklist and the
+confirmation mark those skills "from github:... — edits here are not
+carried", and one whose only change is such an edit is not ticked.
+Only regular files inside a skill folder are copied: a skill with a link
+leaving its folder, a dangling or looping link, or a FIFO, socket or
+device is not copied (the result names each entry).
 
 ${ansi.bold("Groups:")}
   only here          Not on the remote                    (ticked by default)
@@ -73,8 +82,11 @@ ${ansi.bold("Options:")}
   --dry-run          Show the comparison and what would be installed;
                      change nothing on either machine
   --skills <a,b>     Push these skills (name, folder name or tool/folder);
-                     repeatable
-  --all              Push every skill ticked by default (only here + newer here)
+                     repeatable. A name several skills share selects all
+                     of them; use the folder name or tool/folder for one
+  --all              Push every skill ticked by default (only here + newer
+                     here, except GitHub skills whose only change is an
+                     edit made here, which the remote would not get)
   -y, --yes          Skip the confirmation prompt
   --json             Print the comparison and results as JSON (see below)
   --no-color         Disable ANSI colors
@@ -140,16 +152,65 @@ const GROUP_STYLE: Record<
   same: { mark: "=", color: ansi.dim },
 };
 
-/** A skill's display name: stripped, plus its tool when several are present. */
-function displayName(entry: SyncEntry, showProvider: boolean): string {
-  const name = stripControlBytesLine(entry.name);
-  return showProvider
-    ? `${name} ${ansi.dim(`[${stripControlBytesLine(entry.provider)}]`)}`
-    : name;
+/** Longest remote-or-author string shown on one line (#919 N3). */
+const SHOW_MAX = 80;
+
+/** `text` for one display line: control bytes replaced, clipped with `…`. */
+function show(text: string, max = SHOW_MAX): string {
+  return clipText(stripControlBytesLine(text), max, "…");
+}
+
+/** `text` for a reason or message: control bytes replaced, clipped. */
+function showReason(text: string): string {
+  return clipText(stripControlBytes(text), 300, "…");
+}
+
+/** Keys whose `name` is shared with another skill of the same tool. */
+function collidingKeys(entries: readonly SyncEntry[]): Set<string> {
+  const byName = new Map<string, SyncEntry[]>();
+  for (const e of entries) {
+    const k = `${e.provider}\0${e.name}`;
+    byName.set(k, [...(byName.get(k) ?? []), e]);
+  }
+  const out = new Set<string>();
+  for (const group of byName.values()) {
+    if (group.length > 1) for (const e of group) out.add(e.key);
+  }
+  return out;
+}
+
+/**
+ * A skill's display name: stripped and clipped, plus its folder when that
+ * differs from the name or the name is shared (#919 N5), plus its tool when
+ * several are present.
+ */
+function displayName(
+  entry: { name: string; dirName: string; provider: string; key: string },
+  showProvider: boolean,
+  colliding: ReadonlySet<string>,
+  plain = false,
+): string {
+  let text = show(entry.name);
+  if (entry.dirName !== entry.name || colliding.has(entry.key)) {
+    const folder = `(folder ${show(entry.dirName)})`;
+    text += ` ${plain ? folder : ansi.dim(folder)}`;
+  }
+  if (showProvider) {
+    const tool = `[${show(entry.provider)}]`;
+    text += ` ${plain ? tool : ansi.dim(tool)}`;
+  }
+  return text;
 }
 
 function version(v: string | undefined): string {
-  return stripControlBytesLine(v || "-");
+  return show(v || "-", 40);
+}
+
+/** The note for a skill the remote installs from GitHub (#919 S2). */
+function githubNote(plan: InstallPlan | null): string | null {
+  return plan?.method === "github"
+    ? `from ${show(plan.source, 160)} — edits here are not carried`
+    : null;
 }
 
 function entryDetail(entry: SyncEntry, host: string): string {
@@ -182,8 +243,10 @@ export function formatComparison(
   entries: readonly SyncEntry[],
   host: string,
   verbose = false,
+  lock: LockFile = { version: 1, skills: {} },
 ): string {
   const showProvider = new Set(entries.map((e) => e.provider)).size > 1;
+  const colliding = collidingKeys(entries);
   const lines: string[] = [];
   for (const group of SYNC_GROUPS) {
     const members = entries.filter((e) => e.group === group);
@@ -193,8 +256,11 @@ export function formatComparison(
     );
     if (group === "same" && !verbose) continue;
     for (const e of members) {
+      const note = isPushable(e)
+        ? githubNote(planInstall(e.local!, lock))
+        : null;
       lines.push(
-        `    ${color(mark)} ${displayName(e, showProvider)}  ${entryDetail(e, host)}`,
+        `    ${color(mark)} ${displayName(e, showProvider, colliding)}  ${entryDetail(e, host)}${note ? `  ${ansi.yellow(note)}` : ""}`,
       );
     }
   }
@@ -205,8 +271,10 @@ export function formatComparison(
 export function pickerItems(
   entries: readonly SyncEntry[],
   host: string,
+  lock: LockFile = { version: 1, skills: {} },
 ): CheckboxItem[] {
   const showProvider = new Set(entries.map((e) => e.provider)).size > 1;
+  const colliding = collidingKeys(entries);
   return entries.map((e) => {
     const here = version(e.local?.version);
     const there = version(e.remote?.version);
@@ -216,22 +284,26 @@ export function pickerItems(
         : e.group === "newer-here"
           ? `newer here (${host}: ${there})`
           : `older than ${host}'s ${there}`;
-    const label = showProvider
-      ? `${stripControlBytesLine(e.name)} [${stripControlBytesLine(e.provider)}]`
-      : stripControlBytesLine(e.name);
+    const label = displayName(e, showProvider, colliding, true);
+    const note = githubNote(e.local ? planInstall(e.local, lock) : null);
     return {
       label,
-      hint: `${here}  ${e.group === "newer-there" && e.basis !== "version" ? `differs from ${host}` : why}`,
-      checked: isDefaultSelected(e),
+      hint: `${here}  ${e.group === "newer-there" && e.basis !== "version" ? `differs from ${host}` : why}${note ? `  ${note}` : ""}`,
+      checked: isDefaultSelected(e, lock),
     };
   });
 }
 
 function resultLine(r: SyncResult): string {
-  const name = stripControlBytesLine(r.name);
+  const dirName = r.key.slice(r.provider.length + 1);
+  const name = displayName(
+    { name: r.name, dirName, provider: r.provider, key: r.key },
+    false,
+    new Set(),
+  );
   const how =
     r.method === "github"
-      ? ansi.dim(` from ${stripControlBytes(r.source ?? "")}`)
+      ? ansi.dim(` from ${show(r.source ?? "", 160)}`)
       : r.method === "copy"
         ? ansi.dim(" (copied)")
         : "";
@@ -241,9 +313,9 @@ function resultLine(r: SyncResult): string {
     case "dry-run":
       return `  ${ansi.cyan("~")} ${name}  would install${how}`;
     case "skipped":
-      return `  ${ansi.yellow("-")} ${name}  skipped: ${stripControlBytes(r.reason ?? "")}`;
+      return `  ${ansi.yellow("-")} ${name}  skipped: ${showReason(r.reason ?? "")}`;
     case "failed":
-      return `  ${ansi.red("✗")} ${name}  failed: ${stripControlBytes(r.reason ?? "")}`;
+      return `  ${ansi.red("✗")} ${name}  failed: ${showReason(r.reason ?? "")}`;
   }
 }
 
@@ -377,12 +449,12 @@ export async function cmdSync(args: ParsedArgs) {
     if (err instanceof SyncError) reportSyncError(err, host, json);
     throw err;
   }
-  const shownRemoteVersion = stripControlBytesLine(remoteVersion);
+  const shownRemoteVersion = version(remoteVersion);
 
   say(
     `${ansi.bold(`Comparing this machine with ${host}`)} ${ansi.dim(`(asm v${VERSION} here, v${shownRemoteVersion} on ${host})`)}\n`,
   );
-  say(formatComparison(entries, host, args.flags.verbose));
+  say(formatComparison(entries, host, args.flags.verbose, lock));
   say("");
 
   // ── Selection ──
@@ -411,7 +483,7 @@ export async function cmdSync(args: ParsedArgs) {
       });
     }
   } else if (args.flags.all) {
-    selected = pushable.filter(isDefaultSelected);
+    selected = pushable.filter((e) => isDefaultSelected(e, lock));
   } else if (interactive && pushable.length > 0) {
     console.error(
       ansi.bold(
@@ -419,11 +491,11 @@ export async function cmdSync(args: ParsedArgs) {
       ),
     );
     const picked = await checkboxPicker({
-      items: pickerItems(pushable, host),
+      items: pickerItems(pushable, host, lock),
     });
     selected = picked.map((i) => pushable[i]);
   } else if (args.flags.dryRun || pushable.length === 0) {
-    selected = pushable.filter(isDefaultSelected);
+    selected = pushable.filter((e) => isDefaultSelected(e, lock));
   } else {
     usageError(
       "No terminal for the skill picker: choose skills with --skills <a,b> or --all, and add -y to install.",
@@ -488,6 +560,25 @@ export async function cmdSync(args: ParsedArgs) {
   // ── Confirmation ──
   const n = selected.length;
   const label = `${n} skill${n === 1 ? "" : "s"}`;
+  // Name every skill the remote installs from GitHub: edits made here do
+  // not reach it (#919 S2).
+  const fromGithub = selected.filter(
+    (e) => planInstall(e.local!, lock).method === "github",
+  );
+  if (!json && fromGithub.length > 0) {
+    console.error(
+      ansi.yellow(`From GitHub on ${host} (edits made here are not carried):`),
+    );
+    for (const e of fromGithub) {
+      const note = githubNote(planInstall(e.local!, lock))!;
+      const edited = editNotCarried(e, lock)
+        ? ansi.yellow("  (changed here: the remote will not get it)")
+        : "";
+      console.error(
+        `  ${displayName(e, false, new Set())}  ${ansi.dim(note)}${edited}`,
+      );
+    }
+  }
   if (!args.flags.yes) {
     if (!process.stdin.isTTY) {
       usageError(
@@ -505,9 +596,44 @@ export async function cmdSync(args: ParsedArgs) {
 
   // ── Install through the remote asm ──
   if (!json) console.error(`Installing ${label} on ${host}…`);
-  const outcome = await pushSkills(remote, selected, lock, (r) => {
-    if (!json) console.error(resultLine(r));
-  });
+  // Ctrl-C: start no further skill, remove the remote temp folder (bounded
+  // by its kill timer), exit 130. A second Ctrl-C exits at once.
+  const control: PushControl = {};
+  const onSigint = () => {
+    if (control.stop) process.exit(130);
+    control.stop = true;
+    const dir = control.tempDir;
+    console.error(
+      `\nInterrupted${dir ? `: removing the temp folder on ${host}…` : "."}`,
+    );
+    void (dir ? remote.removeDir(dir) : Promise.resolve(true)).then(
+      (removed) => {
+        if (!removed) {
+          console.error(
+            ansi.yellow(
+              `Warning: could not remove the temp folder ${show(dir ?? "", 200)} on ${host}; remove it by hand.`,
+            ),
+          );
+        }
+        process.exit(130);
+      },
+    );
+  };
+  process.on("SIGINT", onSigint);
+  let outcome;
+  try {
+    outcome = await pushSkills(
+      remote,
+      selected,
+      lock,
+      (r) => {
+        if (!json) console.error(resultLine(r));
+      },
+      control,
+    );
+  } finally {
+    process.removeListener("SIGINT", onSigint);
+  }
   const s = summarize(outcome.results);
   say(
     `\n${ansi.bold("Summary:")} ${ansi.green(`${s.installed} installed`)}, ${ansi.yellow(`${s.skipped + skipped.length} skipped`)}, ${ansi.red(`${s.failed} failed`)} on ${host} ${ansi.dim(`(installed by asm on ${host}: its security audit and lockfile apply)`)}`,
@@ -519,7 +645,7 @@ export async function cmdSync(args: ParsedArgs) {
   if (outcome.tempDir !== null && outcome.tempDirRemoved === false) {
     console.error(
       ansi.yellow(
-        `Warning: could not remove the temp folder ${stripControlBytes(outcome.tempDir)} on ${host}; remove it by hand.`,
+        `Warning: could not remove the temp folder ${show(outcome.tempDir, 200)} on ${host}; remove it by hand.`,
       ),
     );
   }

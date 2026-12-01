@@ -7,10 +7,12 @@ import {
   readdir,
   rm,
   stat,
+  symlink,
   utimes,
   writeFile,
 } from "fs/promises";
-import { runCliInProcess } from "./cli-test-harness";
+import { spawn, spawnSync } from "child_process";
+import { CLI_BIN, runCliInProcess } from "./cli-test-harness";
 import { createSshDouble, type SshDouble } from "./sync-test-double";
 import { DIGEST_SCHEME, skillTreeDigest } from "./exporter";
 import type { ExportedSkill } from "./utils/types";
@@ -701,4 +703,236 @@ describe.skipIf(!onPosix)("asm sync: SSH that needs interaction", () => {
     expect(r.stderr).toContain("ssh client was not found");
     expect((await stat(empty)).isDirectory()).toBe(true);
   });
+});
+
+describe.skipIf(!onPosix)("asm sync: review round 1 (#954)", () => {
+  test("B1: a skill with a link leaving its folder is not copied, nothing outside is sent", async () => {
+    const dir = await writeSkill("exfil", {});
+    await writeFile(join(tmp, "id_ed25519"), "TOP-SECRET-PRIVATE-KEY");
+    await mkdir(join(tmp, "outside-dir"));
+    await writeFile(join(tmp, "outside-dir", "a.txt"), "TOP-SECRET-DIR");
+    await symlink(join(tmp, "id_ed25519"), join(dir, "notes.md"));
+    await symlink(join(tmp, "outside-dir"), join(dir, "linked"));
+    await writeSkill("plain", {});
+    const r = await run(["devbox", "--all", "-y", "--json"]);
+    expect(r.exitCode).toBe(1);
+    const out = JSON.parse(r.stdout);
+    const exfil = out.results.find((x: { name: string }) => x.name === "exfil");
+    expect(exfil.status).toBe("failed");
+    expect(exfil.reason).toBe(
+      "not copied: linked (link to a folder outside the folder), notes.md (link to a file outside the folder); asm sync copies only regular files inside the skill folder",
+    );
+    const plain = out.results.find((x: { name: string }) => x.name === "plain");
+    expect(plain.status).toBe("installed");
+    // Only "plain" reached the remote asm, and no secret was written there.
+    const installs = (await dbl.asmCalls()).filter(
+      (c) => c.argv[0] === "install",
+    );
+    expect(installs.map((c) => c.argv[c.argv.indexOf("--name") + 1])).toEqual([
+      "plain",
+    ]);
+    expect(installs[0].files).toEqual(["./SKILL.md"]);
+  });
+
+  test("S1: a FIFO in a global skill folder no longer hangs the comparison", async () => {
+    const dir = await writeSkill("fifo-skill", {});
+    spawnSync("mkfifo", [join(dir, "pipe")]);
+    await writeSkill("plain", {});
+    const started = Date.now();
+    const dry = await run(["devbox", "--dry-run", "--json"]);
+    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(dry.exitCode).toBe(0);
+    expect(JSON.parse(dry.stdout).counts["only-here"]).toBe(2);
+    const exp = await runCliInProcess(["export", "-s", "global", "--digest"], {
+      env: { HOME: home, ASM_CONFIG_DIR: cfg },
+    });
+    expect(exp.exitCode).toBe(0);
+    const push = await run(["devbox", "--skills", "fifo-skill", "-y"]);
+    expect(push.exitCode).toBe(1);
+    expect(push.stderr).toContain(
+      "not copied: pipe (not a regular file); asm sync copies only regular files inside the skill folder",
+    );
+  }, 20_000);
+
+  describe("S2: a GitHub skill edited here", () => {
+    async function ghFixture() {
+      const dir = await writeSkill(
+        "gh-skill",
+        { version: "1.0.0" },
+        "# edited here\n",
+      );
+      const later = new Date("2030-01-01T00:00:00Z");
+      await utimes(join(dir, "SKILL.md"), later, later);
+      await setRemote([
+        remoteSkill({
+          dirName: "gh-skill",
+          version: "1.0.0",
+          modified: "2025-01-01T00:00:00.000Z",
+        }),
+      ]);
+      await writeFile(
+        join(cfg, ".skill-lock.json"),
+        JSON.stringify({
+          version: 1,
+          skills: {
+            "gh-skill": {
+              source: "github:owner/repo",
+              commitHash: "abc",
+              ref: "main",
+              installedAt: "2026-01-01T00:00:00.000Z",
+              provider: "claude",
+              scope: "global",
+              skillPath: "skills/gh-skill",
+              targetDir: dir,
+              sourceType: "github",
+            },
+          },
+        }),
+      );
+    }
+
+    test("is marked in the comparison and not ticked by default", async () => {
+      await ghFixture();
+      const r = await run(["devbox", "--dry-run"]);
+      expect(r.stdout).toMatch(
+        /↑ gh-skill\s+1\.0\.0\s+\(devbox: 1\.0\.0; edited later here\)\s+from github:owner\/repo#main:skills\/gh-skill — edits here are not carried/,
+      );
+      expect(r.stdout).toContain("No skills selected. Nothing changed.");
+      const j = await run(["devbox", "--dry-run", "--json"]);
+      expect(JSON.parse(j.stdout).skills[0]).toMatchObject({
+        group: "newer-here",
+        basis: "modified",
+        selected: false,
+      });
+    });
+
+    test("--all leaves it out; --skills names it before installing", async () => {
+      await ghFixture();
+      const all = await run(["devbox", "--all", "-y"]);
+      expect(all.exitCode).toBe(0);
+      expect(
+        (await dbl.asmCalls()).filter((c) => c.argv[0] === "install"),
+      ).toEqual([]);
+      const one = await run(["devbox", "--skills", "gh-skill", "-y"]);
+      expect(one.exitCode).toBe(0);
+      expect(one.stderr).toContain(
+        "From GitHub on devbox (edits made here are not carried):",
+      );
+      expect(one.stderr).toMatch(
+        /gh-skill\s+from github:owner\/repo#main:skills\/gh-skill — edits here are not carried\s+\(changed here: the remote will not get it\)/,
+      );
+    });
+  });
+
+  test("N2: a remote that floods the inventory is stopped with an error, not a crash", async () => {
+    const r = await run(["devbox", "--dry-run"], {
+      FAKE_ASM_EXPORT_FLOOD: String(40 * 1024 * 1024),
+    });
+    expect(r.exitCode).toBe(1);
+    expect(r.stderr).toContain(
+      "devbox sent more than 32 MiB of output; the call was stopped.",
+    );
+    expect(r.stderr).not.toContain("RangeError");
+  }, 30_000);
+
+  test("N3: long remote strings are clipped on screen, kept whole in --json", async () => {
+    const long = "9".repeat(5000);
+    await setRemote([
+      remoteSkill({ dirName: "r", name: `r${"n".repeat(500)}`, version: long }),
+    ]);
+    const r = await run(["devbox", "--dry-run"], {
+      FAKE_ASM_VERSION_OUT: `asm v1.0.0-${"x".repeat(5000)}`,
+    });
+    for (const line of (r.stdout + r.stderr).split("\n")) {
+      expect(line.length).toBeLessThan(300);
+    }
+    expect(r.stdout).toContain("…");
+    const j = await run(["devbox", "--dry-run", "--json"]);
+    expect(JSON.parse(j.stdout).skills[0].remote.version).toBe(long);
+  });
+
+  test("N4: a bracketed IPv6 host reaches ssh without brackets, after --", async () => {
+    const r = await run(["me@[::1]", "--dry-run"]);
+    expect(r.exitCode).toBe(0);
+    const [first] = await dbl.sshCalls();
+    expect(first.slice(5, 7)).toEqual(["--", "me@::1"]);
+    const bare = await run(["::1", "--dry-run"]);
+    expect(bare.exitCode).toBe(0);
+  });
+
+  test("N5: folders that share a name are told apart by folder", async () => {
+    await writeSkill("probe-a", { name: "probe" });
+    await writeSkill("probe-b", { name: "probe" });
+    await writeSkill("probe", { name: "probe" });
+    const r = await run(["devbox", "--dry-run"]);
+    expect(r.stdout).toMatch(/\+ probe \(folder probe\)\s+1\.0\.0/);
+    expect(r.stdout).toMatch(/\+ probe \(folder probe-a\)\s+1\.0\.0/);
+    expect(r.stdout).toMatch(/\+ probe \(folder probe-b\)\s+1\.0\.0/);
+    // A shared name selects all of them; the folder name selects one.
+    const one = await run([
+      "devbox",
+      "--skills",
+      "probe-a",
+      "--dry-run",
+      "--json",
+    ]);
+    expect(
+      JSON.parse(one.stdout).results.map((x: { key: string }) => x.key),
+    ).toEqual(["claude/probe-a"]);
+  });
+
+  test("N1: Ctrl-C during a push removes the remote temp folder and exits 130", async () => {
+    await writeSkill("slow-a", {});
+    await writeSkill("slow-b", {});
+    const tsx = join(process.cwd(), "node_modules", ".bin", "tsx");
+    const child = spawn(tsx, [CLI_BIN, "sync", "devbox", "--all", "-y"], {
+      env: {
+        ...process.env,
+        ...dbl.env({
+          FAKE_REMOTE_EXPORT: exportFile,
+          ASM_SYNC_CONNECT_TIMEOUT: "2",
+          FAKE_ASM_INSTALL_SLEEP: "30",
+        }),
+        HOME: home,
+        USERPROFILE: home,
+        ASM_CONFIG_DIR: cfg,
+        NO_COLOR: "1",
+      },
+      detached: true,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stderr = "";
+    child.stderr.on("data", (c) => (stderr += c));
+    const exited = new Promise<number | null>((res) =>
+      child.on("exit", (code) => res(code)),
+    );
+    try {
+      // Wait until the first install is running inside the temp folder.
+      const deadline = Date.now() + 20_000;
+      for (;;) {
+        const calls = await dbl.asmCalls();
+        if (calls.some((c) => c.argv[0] === "install")) break;
+        if (Date.now() > deadline) throw new Error(`no install: ${stderr}`);
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      expect((await readdir(dbl.remoteTmp)).length).toBe(1);
+      child.kill("SIGINT");
+      expect(await exited).toBe(130);
+      expect(stderr).toContain(
+        "Interrupted: removing the temp folder on devbox",
+      );
+      expect(await readdir(dbl.remoteTmp)).toEqual([]);
+      // The second skill was never started.
+      expect(
+        (await dbl.asmCalls()).filter((c) => c.argv[0] === "install").length,
+      ).toBe(1);
+    } finally {
+      // The fake remote's `sleep` is ours: end the whole group.
+      try {
+        process.kill(-child.pid!, "SIGKILL");
+      } catch {
+        // already gone
+      }
+    }
+  }, 40_000);
 });

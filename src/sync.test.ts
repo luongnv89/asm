@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, beforeEach } from "vitest";
 import { mkdtemp, mkdir, rm, writeFile, symlink } from "fs/promises";
 import { join } from "path";
 import { tmpdir } from "os";
@@ -8,8 +8,11 @@ import {
   compareInventories,
   connectTimeoutFromEnv,
   DEFAULT_CONNECT_TIMEOUT_SEC,
+  editNotCarried,
   isDefaultSelected,
   isPushable,
+  MAX_INVENTORY_BYTES,
+  MAX_OUTPUT_BYTES,
   planInstall,
   pushSkills,
   selectByNames,
@@ -17,6 +20,7 @@ import {
   SshRemote,
   SyncError,
   tailText,
+  sshDestination,
   validateHost,
   type CommandRunner,
   type SyncEntry,
@@ -519,32 +523,256 @@ describe("buildSkillArchive", () => {
   const hasTar =
     process.platform !== "win32" &&
     spawnSync("tar", ["--version"], { stdio: "ignore" }).status === 0;
+  const hasMkfifo =
+    process.platform !== "win32" &&
+    spawnSync("mkfifo", ["--version"], { stdio: "ignore" }).error === undefined;
+
+  let root: string;
+  let src: string;
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), "asm-archive-"));
+    src = join(root, "src");
+    await mkdir(join(src, "refs", "deep"), { recursive: true });
+    await writeFile(join(src, "SKILL.md"), "# s");
+    await writeFile(join(src, "refs", "deep", "r.md"), "r");
+    await mkdir(join(root, "outside-dir"));
+    await writeFile(join(root, "outside-dir", "secret.txt"), "TOP-SECRET");
+    await writeFile(join(root, "outside.md"), "TOP-SECRET-KEY");
+  });
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  const list = (tar: Buffer) =>
+    String(spawnSync("tar", ["-tf", "-"], { input: tar }).stdout)
+      .split("\n")
+      .filter(Boolean)
+      .sort();
 
   it.skipIf(!hasTar)(
-    "archives the import file walk: nested files, followed symlinks, no .git",
+    "archives regular files and in-folder links as their content, skips .git",
     async () => {
-      const root = await mkdtemp(join(tmpdir(), "asm-archive-"));
-      try {
-        const src = join(root, "src");
-        await mkdir(join(src, "refs", "deep"), { recursive: true });
-        await mkdir(join(src, ".git"), { recursive: true });
-        await writeFile(join(src, "SKILL.md"), "# s");
-        await writeFile(join(src, "refs", "deep", "r.md"), "r");
-        await writeFile(join(src, ".git", "HEAD"), "ref");
-        await writeFile(join(root, "outside.md"), "linked");
-        await symlink(join(root, "outside.md"), join(src, "link.md"));
-        const tar = await buildSkillArchive(src);
-        const list = spawnSync("tar", ["-tf", "-"], { input: tar });
-        expect(String(list.stdout).split("\n").filter(Boolean).sort()).toEqual([
-          "SKILL.md",
-          "link.md",
-          "refs/",
-          "refs/deep/",
-          "refs/deep/r.md",
-        ]);
-      } finally {
-        await rm(root, { recursive: true, force: true });
-      }
+      await mkdir(join(src, ".git"), { recursive: true });
+      await writeFile(join(src, ".git", "HEAD"), "ref");
+      await symlink("refs/deep/r.md", join(src, "alias.md"));
+      await symlink("refs", join(src, "refs-link"));
+      const tar = await buildSkillArchive(src);
+      expect(list(tar)).toEqual([
+        "SKILL.md",
+        "alias.md",
+        "refs-link/",
+        "refs-link/deep/",
+        "refs-link/deep/r.md",
+        "refs/",
+        "refs/deep/",
+        "refs/deep/r.md",
+      ]);
+      const out = spawnSync("tar", ["-xOf", "-", "alias.md"], { input: tar });
+      expect(String(out.stdout)).toBe("r");
     },
   );
+
+  it.each([
+    [
+      "a link to a file outside the folder",
+      async () => symlink(join(root, "outside.md"), join(src, "notes.md")),
+      "notes.md (link to a file outside the folder)",
+    ],
+    [
+      "a link to a folder outside the folder",
+      async () => symlink(join(root, "outside-dir"), join(src, "linked")),
+      "linked (link to a folder outside the folder)",
+    ],
+    [
+      "a dangling link",
+      async () => symlink(join(root, "gone.md"), join(src, "gone.md")),
+      "gone.md (dangling link)",
+    ],
+    [
+      "a looping link",
+      async () => symlink("loop.md", join(src, "loop.md")),
+      "loop.md (",
+    ],
+  ])("refuses to copy a skill with %s, naming it", async (_l, make, named) => {
+    await make();
+    const err = await buildSkillArchive(src).then(
+      () => null,
+      (e: Error) => e,
+    );
+    expect(err?.message).toContain("not copied: ");
+    expect(err?.message).toContain(named);
+    expect(err?.message).toContain(
+      "asm sync copies only regular files inside the skill folder",
+    );
+    expect(err?.message).not.toContain("TOP-SECRET");
+  });
+
+  it.skipIf(!hasMkfifo)(
+    "refuses a FIFO at once instead of blocking on it",
+    async () => {
+      spawnSync("mkfifo", [join(src, "pipe")]);
+      const started = Date.now();
+      await expect(buildSkillArchive(src)).rejects.toThrow(
+        "pipe (not a regular file)",
+      );
+      expect(Date.now() - started).toBeLessThan(5_000);
+    },
+    10_000,
+  );
+});
+
+describe("IPv6 hosts (#919 N4)", () => {
+  it.each(["::1", "me@::1", "fe80::1", "[::1]", "me@[fe80::1]", "2001:db8::2"])(
+    "accepts %s",
+    (host) => {
+      expect(validateHost(host)).toBeNull();
+    },
+  );
+
+  it.each(["[::1", "::1]", "devbox:22", "a:b", "[devbox]", "-::1"])(
+    "refuses %s",
+    (host) => {
+      expect(validateHost(host)).toMatch(/^Invalid host/);
+    },
+  );
+
+  it("passes ssh the literal without brackets, still after --", () => {
+    expect(sshDestination("[::1]")).toBe("::1");
+    expect(sshDestination("me@[fe80::1]")).toBe("me@fe80::1");
+    expect(sshDestination("devbox")).toBe("devbox");
+    const argv = new SshRemote("me@[fe80::1]").argv("x");
+    expect(argv.slice(-3)).toEqual(["--", "me@fe80::1", "x"]);
+  });
+});
+
+describe("output cap (#919 N2)", () => {
+  it("passes a cap on every call: 32 MiB for the inventory, 1 MiB elsewhere", async () => {
+    const caps: number[] = [];
+    const r = new SshRemote("devbox", {
+      run: async (_argv, opts) => {
+        caps.push(opts.maxOutputBytes);
+        return {
+          exitCode: 0,
+          stdout: _argv.at(-1)!.includes("export")
+            ? JSON.stringify({
+                version: 1,
+                exportedAt: "x",
+                digest: DIGEST_SCHEME,
+                skills: [],
+              })
+            : "asm v9.9.9",
+          stderr: "",
+        };
+      },
+    });
+    await r.asmVersion();
+    await r.inventory("9.9.9");
+    expect(caps).toEqual([MAX_OUTPUT_BYTES, MAX_INVENTORY_BYTES]);
+  });
+
+  it("turns a flood into a SyncError, not a crash", async () => {
+    const r = new SshRemote("devbox", {
+      run: async () => ({
+        exitCode: 124,
+        stdout: "x".repeat(10),
+        stderr: "",
+        outputLimitExceeded: true,
+      }),
+    });
+    const err = await r.inventory("9").then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(SyncError);
+    expect(err).not.toBeInstanceOf(SshConnectionError);
+    expect((err as Error).message).toContain("more than 32 MiB");
+  });
+});
+
+describe("GitHub plans and local edits (#919 S2)", () => {
+  const lock = (path: string): LockFile => ({
+    version: 1,
+    skills: {
+      gh: {
+        source: "github:o/r",
+        commitHash: "",
+        ref: "main",
+        installedAt: "",
+        provider: "claude",
+        targetDir: path,
+        sourceType: "github",
+      },
+    },
+  });
+  const entryOf = (basis: SyncEntry["basis"]): SyncEntry => {
+    const [e] = compareInventories(
+      [skill({ dirName: "gh", path: "/x/gh" })],
+      [skill({ dirName: "gh", digest: "other" })],
+    );
+    return { ...e, group: "newer-here", basis };
+  };
+
+  it("does not tick a GitHub skill whose only change is a local edit", () => {
+    for (const basis of ["modified", "unknown"] as const) {
+      const e = entryOf(basis);
+      expect(editNotCarried(e, lock("/x/gh"))).toBe(true);
+      expect(isDefaultSelected(e, lock("/x/gh"))).toBe(false);
+    }
+  });
+
+  it("still ticks a newer version from GitHub, and a copied skill", () => {
+    expect(isDefaultSelected(entryOf("version"), lock("/x/gh"))).toBe(true);
+    // Lock entry for another folder: the plan is a copy, which carries edits.
+    expect(isDefaultSelected(entryOf("modified"), lock("/x/other"))).toBe(true);
+    expect(isDefaultSelected(entryOf("modified"))).toBe(true);
+  });
+});
+
+describe("pushSkills with a refused folder", () => {
+  it("fails that skill before any remote call and still pushes the next", async () => {
+    const root = await mkdtemp(join(tmpdir(), "asm-refuse-"));
+    try {
+      const bad = join(root, "bad");
+      const good = join(root, "good");
+      await mkdir(bad);
+      await mkdir(good);
+      await writeFile(join(bad, "SKILL.md"), "x");
+      await writeFile(join(good, "SKILL.md"), "x");
+      await writeFile(join(root, "key"), "TOP-SECRET");
+      await symlink(join(root, "key"), join(bad, "notes.md"));
+      const seen: string[] = [];
+      const remote = new SshRemote("devbox", {
+        run: async (argv) => {
+          seen.push(argv.at(-1)!);
+          return argv.at(-1)!.includes("mktemp")
+            ? { exitCode: 0, stdout: "/tmp/asm-sync.Ab12\n", stderr: "" }
+            : { exitCode: 0, stdout: "{}", stderr: "" };
+        },
+      });
+      const mk = (dirName: string, path: string): SyncEntry => ({
+        key: `claude/${dirName}`,
+        name: dirName,
+        dirName,
+        provider: "claude",
+        group: "only-here",
+        basis: null,
+        local: skill({ dirName, path }),
+        remote: null,
+      });
+      const out = await pushSkills(
+        remote,
+        [mk("bad", bad), mk("good", good)],
+        EMPTY_LOCK,
+      );
+      expect(out.results.map((r) => r.status)).toEqual(["failed", "installed"]);
+      expect(out.results[0].reason).toContain(
+        "notes.md (link to a file outside the folder)",
+      );
+      // The first remote call is the temp folder for "good".
+      expect(seen[0]).toContain("mktemp");
+      expect(seen.join("\n")).not.toContain("TOP-SECRET");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 });

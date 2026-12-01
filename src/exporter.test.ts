@@ -1,5 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mkdir, mkdtemp, rm, utimes, writeFile } from "fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  rm,
+  symlink,
+  utimes,
+  writeFile,
+} from "fs/promises";
+import { spawnSync } from "child_process";
 import { join } from "path";
 import { tmpdir } from "os";
 import {
@@ -8,7 +17,6 @@ import {
   DIGEST_SCHEME,
   skillTreeDigest,
 } from "./exporter";
-import { skillDirsIdentical } from "./importer";
 import type { SkillInfo } from "./utils/types";
 
 function makeSkill(overrides: Partial<SkillInfo> = {}): SkillInfo {
@@ -116,14 +124,14 @@ describe("content digests (asm export --digest, #919)", () => {
     return dir;
   }
 
-  it("is equal exactly when the file trees are byte-identical", async () => {
+  it("is equal for byte-identical trees and differs on content or paths", async () => {
     const a = await tree("a", { "SKILL.md": "x", "refs/r.md": "r" });
     const b = await tree("b", { "refs/r.md": "r", "SKILL.md": "x" });
     const c = await tree("c", { "SKILL.md": "x", "refs/r.md": "R" });
     const d = await tree("d", { "SKILL.md": "x", "refs/s.md": "r" });
     const e = await tree("e", { "SKILL.md": "x", "refs/r.md": "r" });
     await mkdir(join(e, ".git"));
-    await writeFile(join(e, ".git", "HEAD"), "ignored like asm import");
+    await writeFile(join(e, ".git", "HEAD"), "ignored");
     const [da, db, dc, dd, de] = await Promise.all(
       [a, b, c, d, e].map(skillTreeDigest),
     );
@@ -132,15 +140,58 @@ describe("content digests (asm export --digest, #919)", () => {
     expect(de).toBe(da);
     expect(dc).not.toBe(da);
     expect(dd).not.toBe(da);
-    for (const [x, y] of [
-      [a, b],
-      [a, c],
-      [a, d],
-    ]) {
-      expect((await skillTreeDigest(x)) === (await skillTreeDigest(y))).toBe(
-        await skillDirsIdentical(x, y),
+  });
+
+  it("names a link leaving the folder without reading its target (S1)", async () => {
+    const outside = join(root, "outside.md");
+    await writeFile(outside, "first");
+    const plain = await tree("plain", { "SKILL.md": "x" });
+    const linked = await tree("linked", { "SKILL.md": "x" });
+    await symlink(outside, join(linked, "notes.md"));
+    const before = await skillTreeDigest(linked);
+    await writeFile(outside, "changed outside the folder");
+    expect(await skillTreeDigest(linked)).toBe(before);
+    expect(before).not.toBe(await skillTreeDigest(plain));
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "never blocks on a FIFO in the folder (S1)",
+    async () => {
+      const dir = await tree("fifo", { "SKILL.md": "x" });
+      spawnSync("mkfifo", [join(dir, "pipe")]);
+      const started = Date.now();
+      const digest = await skillTreeDigest(dir);
+      expect(Date.now() - started).toBeLessThan(5_000);
+      expect(digest).toMatch(/^[0-9a-f]{64}$/);
+      expect(digest).not.toBe(
+        await skillTreeDigest(await tree("nofifo", { "SKILL.md": "x" })),
       );
-    }
+    },
+    10_000,
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "hashes the owner-execute bit, not the rest of the mode (N7)",
+    async () => {
+      const a = await tree("ma", { "run.sh": "echo" });
+      const base = await skillTreeDigest(a);
+      await chmod(join(a, "run.sh"), 0o600);
+      expect(await skillTreeDigest(a)).toBe(base); // 644 -> 600: same
+      await chmod(join(a, "run.sh"), 0o700);
+      expect(await skillTreeDigest(a)).not.toBe(base); // +x: differs
+    },
+  );
+
+  it("normalises paths to NFC, so NFD and NFC names match (N7)", async () => {
+    const nfc = "caf\u00e9.md";
+    const nfd = "cafe\u0301.md";
+    const a = await tree("nfc", { [nfc]: "x" });
+    const b = await tree("nfd", { [nfd]: "x" });
+    expect(await skillTreeDigest(a)).toBe(await skillTreeDigest(b));
+  });
+
+  it("names the scheme v2", () => {
+    expect(DIGEST_SCHEME).toBe("sha256-tree-v2");
   });
 
   it("is null for a folder it cannot read", async () => {

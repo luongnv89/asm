@@ -58,7 +58,7 @@ describe("CLI integration: export", () => {
     );
     expect(exitCode).toBe(0);
     const data = JSON.parse(stdout);
-    expect(data.digest).toBe("sha256-tree-v1");
+    expect(data.digest).toBe("sha256-tree-v2");
     for (const skill of data.skills) {
       expect(skill).toHaveProperty("digest");
       expect(skill).toHaveProperty("modified");

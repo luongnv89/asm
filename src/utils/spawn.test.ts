@@ -102,6 +102,39 @@ describe("runCommand", () => {
     expect(result.timedOut).toBe(true);
   });
 
+  it("kills a child past `maxOutputBytes` and flags it, instead of buffering", async () => {
+    const started = Date.now();
+    const result = await runCommand(
+      [
+        node,
+        "-e",
+        "const b=Buffer.alloc(1<<20,120);(function w(){while(process.stdout.write(b));process.stdout.once('drain',w)})()",
+      ],
+      { maxOutputBytes: 4 * 1024 * 1024, timeoutMs: 20_000 },
+    );
+    expect(Date.now() - started).toBeLessThan(15_000);
+    expect(result.outputLimitExceeded).toBe(true);
+    expect(result.timedOut).toBeUndefined();
+    expect(result.exitCode).toBe(TIMEOUT_EXIT_CODE);
+    expect(result.stdout.length).toBeLessThanOrEqual(4 * 1024 * 1024);
+  });
+
+  it("counts stderr against `maxOutputBytes` too", async () => {
+    const result = await runCommand(
+      [node, "-e", "process.stderr.write('e'.repeat(5000))"],
+      { maxOutputBytes: 1000 },
+    );
+    expect(result.outputLimitExceeded).toBe(true);
+  });
+
+  it("leaves output under the cap alone", async () => {
+    const result = await runCommand([node, "-e", "console.log('ok')"], {
+      maxOutputBytes: 1000,
+    });
+    expect(result.outputLimitExceeded).toBeUndefined();
+    expect(result.stdout.trim()).toBe("ok");
+  });
+
   it("returns non-zero exit code on failure", async () => {
     const { exitCode } = await runCommand([node, "-e", "process.exit(1)"]);
     expect(exitCode).not.toBe(0);

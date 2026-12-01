@@ -158,7 +158,7 @@ async function isSameDir(a: string, b: string): Promise<boolean> {
  * the tree, skipping `.git`. Directory symlinks are followed; broken entries
  * are recorded so a missing counterpart still registers as a difference.
  */
-export async function collectFiles(dir: string): Promise<Map<string, string>> {
+async function collectFiles(dir: string): Promise<Map<string, string>> {
   const files = new Map<string, string>();
   const activeDirs = new Set<string>();
 
@@ -235,7 +235,7 @@ export async function skillDirsIdentical(
  * Falls back to the directory's own mtime for empty trees, and to 0 when the
  * tree cannot be read at all (callers treat 0 as "no reliable timestamp").
  */
-export async function latestMtimeMs(dir: string): Promise<number> {
+async function latestMtimeMs(dir: string): Promise<number> {
   try {
     const files = await collectFiles(dir);
     let latest = 0;

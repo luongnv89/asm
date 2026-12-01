@@ -1,7 +1,15 @@
 import { fileURLToPath } from "url";
 import { describe, test, expect, beforeEach, afterEach } from "vitest";
 import { join, resolve, dirname } from "path";
-import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from "fs/promises";
+import {
+  chmod,
+  mkdtemp,
+  mkdir,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "fs/promises";
 import { tmpdir } from "os";
 import { spawnCollect } from "../../src/utils/test-spawn";
 import { createSshDouble, type SshDouble } from "../../src/sync-test-double";
@@ -43,6 +51,9 @@ async function writeSkill(home: string, dirName: string, version: string) {
     `---\nname: ${dirName}\ndescription: Use when testing asm sync end to end.\nversion: ${version}\n---\n# ${dirName}\n`,
   );
   await writeFile(join(dir, "references", "notes.md"), `notes ${version}\n`);
+  // An executable script: the digest hashes the owner-execute bit.
+  await writeFile(join(dir, "run.sh"), "#!/bin/sh\necho ok\n");
+  await chmod(join(dir, "run.sh"), 0o755);
 }
 
 beforeEach(async () => {
