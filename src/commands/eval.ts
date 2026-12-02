@@ -71,6 +71,7 @@ import {
 } from "../evaluator-files";
 import type { ParsedArgs } from "../cli";
 import { stringifyForOutput, stripControlBytes } from "../utils/control-chars";
+import { cmdEvalTrace } from "./eval-trace";
 
 function printEvalHelp() {
   console.log(`${ansi.bold("Usage:")} asm eval <target> [options]
@@ -126,6 +127,7 @@ ${ansi.bold("Examples:")}
   asm eval ./my-skill --fix --dry-run                ${ansi.dim("Preview fixes as diff")}
   asm eval ./my-skill --machine                      ${ansi.dim("Machine-readable v1 envelope")}
   asm eval ./skills/ --min-score 86 --min-category 8 ${ansi.dim("Gate a collection in CI")}
+  asm eval trace session.jsonl                       ${ansi.dim("Routing and tool use from a transcript")}
   asm eval-providers list                            ${ansi.dim("List registered eval providers")}`);
 }
 
@@ -309,6 +311,18 @@ function evalErrorCode(err: unknown) {
 }
 
 export async function cmdEval(args: ParsedArgs) {
+  // `asm eval trace <file>` (#953); a skill folder named trace is ./trace.
+  if (args.subcommand === "trace") {
+    await cmdEvalTrace(args);
+    return;
+  }
+  if (args.flags.case !== null || args.flags.skill !== null) {
+    error(
+      `${args.flags.case !== null ? "--case" : "--skill"} applies only to asm eval trace.`,
+    );
+    console.error(`Run "asm eval trace --help" for usage.`);
+    process.exit(2);
+  }
   if (args.flags.help) {
     printEvalHelp();
     return;

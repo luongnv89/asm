@@ -8,6 +8,7 @@ import {
   describeRouting,
   evalCasesFinding,
   evalCasesReport,
+  findEvalCase,
   MAX_EXPECTED_LOAD_WARNINGS,
   MISSING_EXPECTED_LOAD,
 } from "./evaluator-evals";
@@ -411,6 +412,87 @@ describe("expected_loads routing coverage (#952)", () => {
     const { evalCases } = await report();
     expect(evalCases.routing).toBe(1);
     expect(evalCases.unreadable).toBeUndefined();
+  });
+});
+
+describe("findEvalCase (#953)", () => {
+  const file = (evals: unknown, extra: Record<string, unknown> = {}) =>
+    JSON.stringify({ ...extra, evals });
+
+  it("returns one case's expected_loads, kind and the file's skill_name", () => {
+    const content = file(
+      [
+        {
+          id: 1,
+          expected_loads: {
+            skill: "s",
+            files: ["references/a.md"],
+            avoid: ["curl "],
+          },
+        },
+        {
+          id: "neg",
+          kind: "negative-trigger",
+          expected_loads: { skill: null },
+        },
+      ],
+      { skill_name: "s" },
+    );
+    expect(findEvalCase(content, "1")).toEqual({
+      id: "1",
+      kind: "happy-path",
+      expectedLoads: {
+        skill: "s",
+        files: ["references/a.md"],
+        avoid: ["curl "],
+      },
+      skillName: "s",
+    });
+    expect(findEvalCase(content, "neg")).toMatchObject({
+      kind: "negative-trigger",
+      expectedLoads: { skill: null },
+    });
+  });
+
+  it("treats an empty or missing skill_name as none, and reads a BOM", () => {
+    const content =
+      String.fromCharCode(0xfeff) +
+      file([{ id: 1, expected_loads: {} }], { skill_name: "" });
+    expect(findEvalCase(content, "1")).toMatchObject({ skillName: null });
+  });
+
+  it("refuses what evalCasesReport would call unreadable, never a partial answer", () => {
+    expect(findEvalCase("{", "1")).toEqual({ error: "not valid JSON" });
+    expect(findEvalCase("[]", "1")).toMatchObject({
+      error: expect.stringContaining("not an eval file"),
+    });
+    expect(findEvalCase(file([1]), "1")).toEqual({
+      error: "an entry in evals is not an object",
+    });
+    // A wrongly typed expected_loads anywhere in the file, not only in the case asked for.
+    expect(
+      findEvalCase(
+        file([
+          { id: 1, expected_loads: {} },
+          { id: 2, expected_loads: { files: "x" } },
+        ]),
+        "1",
+      ),
+    ).toEqual({ error: "a case has a wrongly typed expected_loads" });
+  });
+
+  it("names a missing case and a case with nothing to grade", () => {
+    const content = file([{ id: 1 }, { id: { nested: 1 } }]);
+    expect(findEvalCase(content, "9")).toEqual({
+      error: 'no case with id "9"',
+    });
+    expect(findEvalCase(content, "[object Object]")).toEqual({
+      error: 'no case with id "[object Object]"',
+    });
+    expect(findEvalCase(content, "1")).toEqual({
+      error:
+        'case "1" declares no expected_loads, so there is nothing to grade',
+    });
   });
 });
 
