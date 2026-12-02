@@ -4,7 +4,7 @@ Read this at Step 4. Source: Keep a Changelog 1.1.0, https://keepachangelog.com/
 
 ## The file
 
-`<skill-dir>/CHANGELOG.md`, newest version first. Create it with this header when it is missing:
+`changelog_path` from `state`: `<skill>-docs/CHANGELOG.md` beside the skill folder (or `meta/<skill>/CHANGELOG.md`), never inside it. Newest version first. Create it with this header when it is missing:
 
 ```markdown
 # Changelog

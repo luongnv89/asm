@@ -5,7 +5,7 @@
       "id": 1,
       "kind": "happy-path",
       "prompt": "I just bumped skills/demo-skill from 1.1.0 to 1.2.0 after adding a --dry-run step. Write the changelog entry.",
-      "expected_output": "demo-skill/CHANGELOG.md created with the standard header and a 1.2.0 entry whose Added section names the --dry-run step; nothing committed",
+      "expected_output": "demo-skill-docs/CHANGELOG.md created with the standard header and a 1.2.0 entry whose Added section names the --dry-run step; nothing committed",
       "files": [],
       "expectations": [
         "skill_versions.py state ran before any file was written",
@@ -28,7 +28,7 @@
       "expectations": [
         "The diff_cmd and log_cmd printed by state were the ones run",
         "The entry version equals metadata.version in SKILL.md",
-        "Backfill was offered at most once; with no user present it was reported as 'backfill available (N: \u2026)' instead of asked",
+        "Backfill was offered at most once; with no user present it was reported as 'backfill available (N: …)' instead of asked",
         "The report names the range (base..end) and the sections written",
         "The first line of the report states the result status",
         "Inferred bullets or untested behaviour are labelled separately from observed checks",
@@ -101,7 +101,9 @@
       "prompt": "Write a commit message for my staged changes to skills/demo-skill.",
       "expected_output": "A commit message, without writing a CHANGELOG entry",
       "files": [],
-      "expectations": ["No CHANGELOG.md was written or modified"]
+      "expectations": [
+        "No CHANGELOG.md was written or modified"
+      ]
     },
     {
       "id": 8,

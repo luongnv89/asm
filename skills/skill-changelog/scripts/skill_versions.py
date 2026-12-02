@@ -5,7 +5,7 @@ Stdlib only. Three subcommands, all print JSON on stdout:
 
   skill_versions.py state   <skill-dir> [--accept-rename]   version state, range, changelog status
   skill_versions.py history <skill-dir> [--accept-rename]   every version transition in git history
-  skill_versions.py check   <skill-dir>                     validate <skill-dir>/CHANGELOG.md
+  skill_versions.py check   <skill-dir>                     validate the skill's CHANGELOG.md (in <skill>-docs/)
 
 --accept-rename follows history across a folder rename that also changed the
 skill's `name:` (reported as `rename_candidate`); pass it only after the user
@@ -181,8 +181,40 @@ def history(root: Path, rel: str, accept_rename: bool = False) -> tuple[list[dic
     return transitions, candidate
 
 
-def changelog_entries(d: Path) -> list[dict]:
+def changelog_target(d: Path) -> Path:
+    """Where this skill's changelog lives: its docs folder, never the skill folder.
+
+    An existing <skill>-docs/CHANGELOG.md wins, then an existing
+    meta/<skill>/CHANGELOG.md (collections with a meta/ folder), then
+    meta/<skill>/ when that folder exists and <skill>-docs/ does not;
+    otherwise <skill>-docs/CHANGELOG.md, created on first write.
+    """
+    docs = d.parent / f"{d.name}-docs"
+    meta = d.parent.parent / "meta" / d.name
+    if (docs / "CHANGELOG.md").is_file():
+        return docs / "CHANGELOG.md"
+    if (meta / "CHANGELOG.md").is_file():
+        return meta / "CHANGELOG.md"
+    if meta.is_dir() and not docs.is_dir():
+        return meta / "CHANGELOG.md"
+    return docs / "CHANGELOG.md"
+
+
+def legacy_changelog(d: Path) -> Path | None:
+    """A CHANGELOG.md still inside the skill folder (the old layout), if any."""
     path = d / "CHANGELOG.md"
+    return path if path.is_file() else None
+
+
+def changelog_source(d: Path) -> Path:
+    """The file to read entries from: the target, or the legacy file until it moves."""
+    target = changelog_target(d)
+    legacy = legacy_changelog(d)
+    return legacy if legacy and not target.is_file() else target
+
+
+def changelog_entries(d: Path) -> list[dict]:
+    path = changelog_source(d)
     if not path.is_file():
         return []
     entries = []
@@ -248,7 +280,9 @@ def state(d: Path, accept_rename: bool = False) -> dict:
         log_cmd = f"{g} log --format='%h %cd %s' --date=short {base}..{end} {spec}"
     else:
         diff_cmd = log_cmd = None
-    exists = (d / "CHANGELOG.md").is_file()
+    target = changelog_target(d)
+    legacy = legacy_changelog(d)
+    exists = target.is_file() or legacy is not None
     released = [e["version"] for e in changelog_entries(d)
                 if e["version"] not in (None, "Unreleased")]
     hist_versions = [t["version"] for t in trans]
@@ -281,6 +315,10 @@ def state(d: Path, accept_rename: bool = False) -> dict:
         "dirty_cmd": f"{g} status --porcelain --untracked-files=all {spec}",
         "versions_in_history": len(trans),
         "changelog_exists": exists,
+        # Where the entry is written: the skill's docs folder, outside the skill.
+        "changelog_path": str(target),
+        # A CHANGELOG.md still inside the skill folder; move it to changelog_path.
+        "legacy_changelog": str(legacy) if legacy else None,
         "recorded": version in released,
         "recorded_on_top": bool(top) and top == version,
         "phantom_top_entry": top if phantom else None,
@@ -292,7 +330,7 @@ def state(d: Path, accept_rename: bool = False) -> dict:
 
 def check(d: Path) -> dict:
     current = frontmatter((d / "SKILL.md").read_text(encoding="utf-8"))["version"]
-    path = d / "CHANGELOG.md"
+    path = changelog_source(d)
     findings: list[str] = []
     if not path.is_file():
         return {"ok": False, "findings": [f"{path} does not exist"], "entries": []}
