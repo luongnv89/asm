@@ -984,7 +984,8 @@ describe.skipIf(!onPosix)("asm sync: review round 1 (#954)", () => {
     await writeSkill("a", {});
     const r = await interruptPush(
       { FAKE_SSH_MODE: "prompt", ASM_SYNC_CONNECT_TIMEOUT: "20" },
-      async () => (await dbl.sshCalls()).length >= 1,
+      // The pid file is written just after the call's argv file.
+      async () => (await dbl.sshPids().catch(() => [])).length >= 1,
     );
     expect(r.code).toBe(130);
     expect(r.inFlightAlive).toBe(false);

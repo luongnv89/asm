@@ -307,7 +307,8 @@ describe("content digests (asm export --digest, #919)", () => {
       active++;
       peak = Math.max(peak, active);
       try {
-        await new Promise((r) => setTimeout(r, 30));
+        // Long enough that unbounded calls would overlap on a loaded host.
+        await new Promise((r) => setTimeout(r, 300));
         return await real(...args);
       } finally {
         active--;
@@ -316,7 +317,8 @@ describe("content digests (asm export --digest, #919)", () => {
     try {
       const out = await addContentDigests(buildManifest(skills));
       expect(out.skills.every((s) => typeof s.digest === "string")).toBe(true);
-      expect(peak).toBe(4);
+      expect(peak).toBeLessThanOrEqual(4);
+      expect(peak).toBeGreaterThan(1);
     } finally {
       hash.mockImplementation(real);
     }

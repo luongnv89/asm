@@ -735,7 +735,12 @@ export async function cmdSync(args: ParsedArgs) {
       error(outcome.aborted.message);
       if (outcome.aborted.hint) console.error(outcome.aborted.hint);
     }
-    if (outcome.tempDir !== null && outcome.tempDirRemoved === false) {
+    // After a Ctrl-C the handler removes the folder and reports on it.
+    if (
+      outcome.tempDir !== null &&
+      outcome.tempDirRemoved === false &&
+      !control.stop
+    ) {
       console.error(
         ansi.yellow(
           `Warning: could not remove the temp folder ${show(outcome.tempDir, 200)} on ${host}; remove it by hand.`,

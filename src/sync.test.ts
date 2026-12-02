@@ -581,6 +581,7 @@ describe("pushSkills", () => {
         },
       },
     };
+    const control: PushControl = {};
     const out = await pushSkills(
       remote,
       [
@@ -588,6 +589,8 @@ describe("pushSkills", () => {
         entry(skill({ dirName: "gh" }), null),
       ],
       lock,
+      () => {},
+      control,
     );
     expect(out.results.map((r) => [r.name, r.status, r.method])).toEqual([
       ["a", "failed", "copy"],
@@ -595,6 +598,8 @@ describe("pushSkills", () => {
     ]);
     expect(out.results[0].reason).toContain("temp folder");
     expect(out.tempDirRemoved).toBeNull();
+    // No folder was made: a later Ctrl-C must not try to remove one.
+    expect(control.tempSuffix).toBeUndefined();
   });
 });
 
@@ -1121,6 +1126,85 @@ describe("review round 2 (#954)", () => {
       reason: "Interrupted.",
     });
     expect(out.aborted).toBeInstanceOf(SshConnectionError);
+  });
+
+  it.each([
+    ["while its archive is built", "build"],
+    ["after its upload, before its install", "upload"],
+  ])(
+    "a Ctrl-C %s starts no further ssh call for that skill",
+    async (_label, when) => {
+      const dir = join(root, "s");
+      await mkdir(dir);
+      await writeFile(join(dir, "SKILL.md"), "x");
+      const control: PushControl = {};
+      const seen: string[] = [];
+      const remote = new SshRemote("devbox", {
+        run: async (argv) => {
+          const cmd = argv.at(-1)!;
+          seen.push(cmd);
+          const suffix = tempSuffixOf(cmd);
+          if (suffix) {
+            return {
+              exitCode: 0,
+              stdout: `/tmp/asm-sync.${suffix}`,
+              stderr: "",
+            };
+          }
+          // Ctrl-C as the second skill's upload returns.
+          if (
+            when === "upload" &&
+            cmd.includes("tar -xf") &&
+            cmd.endsWith("/2'")
+          ) {
+            control.stop = true;
+          }
+          return { exitCode: 0, stdout: ack(cmd), stderr: "" };
+        },
+      });
+      const out = await pushSkills(
+        remote,
+        [mk("a", dir), mk("b", dir)],
+        EMPTY_LOCK,
+        // Ctrl-C right after the first result: the second skill has passed
+        // the loop's own check and is building its archive.
+        (r) => {
+          if (when === "build" && r.name === "a") {
+            queueMicrotask(() => (control.stop = true));
+          }
+        },
+        control,
+      );
+      expect(out.results.map((r) => [r.name, r.status, r.reason])).toEqual([
+        ["a", "installed", undefined],
+        ["b", "skipped", "interrupted"],
+      ]);
+      const installs = seen.filter((c) => c.includes("'install'"));
+      expect(installs).toHaveLength(1);
+      expect(seen.filter((c) => c.includes("tar -xf"))).toHaveLength(
+        when === "build" ? 1 : 2,
+      );
+    },
+  );
+
+  it("takes only a 16-hex temp suffix, so rm -rf cannot leave the temp folder", async () => {
+    const seen: string[] = [];
+    const remote = new SshRemote("devbox", {
+      run: async (argv) => {
+        seen.push(argv.at(-1)!);
+        return { exitCode: 0, stdout: "", stderr: "" };
+      },
+    });
+    for (const bad of [
+      "x/../..",
+      "",
+      "0123456789ABCDEF",
+      "0123456789abcdef0",
+    ]) {
+      await expect(remote.makeTempDir(bad)).rejects.toThrow(/suffix/);
+      expect(await remote.removeTempBySuffix(bad)).toBe(false);
+    }
+    expect(seen).toEqual([]);
   });
 
   it("a Ctrl-C that aborts the call in flight skips the skills after it", async () => {

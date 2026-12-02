@@ -742,6 +742,9 @@ export class SshRemote {
    * or is relative is removed there at once and refused, so none is left.
    */
   async makeTempDir(suffix: string = newTempSuffix()): Promise<string> {
+    if (!TEMP_SUFFIX.test(suffix)) {
+      throw new SyncError(`Invalid temp folder suffix "${suffix}".`);
+    }
     // A fixed POSIX sh script; the suffix is its $1, never script text.
     const res = await this.exec(
       shellCommand(["sh", "-c", MKTEMP_SCRIPT, "sh", suffix]),
@@ -764,6 +767,7 @@ export class SshRemote {
 
   /** Remove `${TMPDIR:-/tmp}/asm-sync.<suffix>` (an interrupted mkdir). */
   async removeTempBySuffix(suffix: string): Promise<boolean> {
+    if (!TEMP_SUFFIX.test(suffix)) return false;
     try {
       const res = await this.exec(
         shellCommand([
@@ -993,7 +997,10 @@ export interface PushControl {
   tempDir?: string | null;
 }
 
-/** A random temp-folder suffix: 16 hex digits. */
+/** The only temp-folder suffix makeTempDir and removeTempBySuffix take. */
+const TEMP_SUFFIX = /^[0-9a-f]{16}$/;
+
+/** A random temp-folder suffix: 16 hex digits ({@link TEMP_SUFFIX}). */
 export function newTempSuffix(): string {
   return randomBytes(8).toString("hex");
 }
@@ -1065,6 +1072,11 @@ export async function pushSkills(
         } else {
           // Refused or unreadable folders fail here, before the remote is touched.
           const archive = await buildSkillArchive(skill.path);
+          // A Ctrl-C during the build: start no ssh call for this skill.
+          if (control.stop) {
+            done({ ...base, status: "skipped", reason: "interrupted" });
+            continue;
+          }
           if (tempDir === null && tempDirError === null) {
             try {
               control.tempSuffix = newTempSuffix();
@@ -1072,6 +1084,8 @@ export async function pushSkills(
               control.tempDir = tempDir;
             } catch (err) {
               if (err instanceof SshConnectionError) throw err;
+              // The script made no folder, or removed the one it refused.
+              control.tempSuffix = undefined;
               tempDirError = err instanceof Error ? err.message : String(err);
             }
           }
@@ -1081,6 +1095,10 @@ export async function pushSkills(
           copies++;
           target = `${tempDir}/${copies}`;
           await remote.upload(target, archive);
+        }
+        if (control.stop) {
+          done({ ...base, status: "skipped", reason: "interrupted" });
+          continue;
         }
         const reason = await remote.install(target, skill, force);
         done(
