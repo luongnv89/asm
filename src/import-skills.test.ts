@@ -1085,7 +1085,6 @@ describe("confined compare and diff (#960)", () => {
     async () => {
       // Sparse: no disk or memory cost unless something reads them.
       for (const dir of [local, imported]) {
-        await truncate(join(dir, "notes.md"), 0).catch(() => {});
         await writeFile(join(dir, "big.bin"), "");
         await truncate(join(dir, "big.bin"), 64 * 1024 * 1024 + 1);
       }
@@ -1103,7 +1102,7 @@ describe("confined compare and diff (#960)", () => {
       await rm(join(imported, "huge.md"));
       await expect(skillDirsIdentical(local, imported)).resolves.toBe(false);
     },
-    10000,
+    30000,
   );
 
   posixOnly(

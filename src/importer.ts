@@ -183,9 +183,10 @@ async function confinedTree(dir: string): Promise<ConfinedTree> {
 }
 
 /**
- * Largest file the import compares byte for byte, the limit `asm sync` copies
- * a whole skill folder under. A larger file is never read: the folders are
- * called different and the diff names it (#960).
+ * Largest single file the import compares byte for byte (per file, unlike
+ * `asm sync`'s per-folder copy limit of the same size). A larger file is
+ * never read: the folders are called different and the diff names it (#960).
+ * Must stay at or above `MAX_FILE_SIZE`: `renderConflictDiff` relies on it.
  */
 const MAX_COMPARE_BYTES = 64 * 1024 * 1024;
 
