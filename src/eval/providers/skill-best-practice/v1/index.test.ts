@@ -728,7 +728,7 @@ describe("uncited-on-demand-file (#951)", () => {
     ["a dot run inside a token", "references/a.md", ".", "a", "x"],
     ["a slash run inside a token", "references/a.md", "/", "a", "x"],
     [
-      "a cited path ending in a dot run",
+      "a dot run before the end of a cited path",
       "references/a.md",
       ".",
       "references/",
