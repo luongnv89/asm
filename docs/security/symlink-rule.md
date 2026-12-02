@@ -250,8 +250,11 @@ a regular file`, `it is over 512 KiB`). Such an entry still counts as the
 - **Paths in `expected_loads.files` resolve against the skill folder**, not
   the folder the `evals.json` came from, and must lie inside it, as before.
 
-The content read is only counted (cases, negative triggers, routing cases)
-and never printed, and it changes no score.
+The file is counted (cases, negative triggers, routing cases), not printed.
+The only text from it that can reach the report is an `expected_loads.files`
+path that is missing from the skill folder or points outside it, echoed in a
+`missing-expected-load` warning with control bytes stripped, cut to 120
+characters, at most 20 listed. None of it changes a score.
 
 ## Linked folders
 

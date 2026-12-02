@@ -25,6 +25,7 @@ import type { EvalProvider } from "./eval/types";
 import type { IndexedSkill } from "./utils/types";
 import { existsSync } from "fs";
 import { realpath } from "fs/promises";
+import * as evaluator from "./evaluator";
 import {
   HOOKS_PATH_FORMS,
   makeHookRepo,
@@ -61,6 +62,21 @@ vi.mock("./installer", async (importOriginal) => {
     checkGitAvailable: ingestMocks.checkGitAvailable,
     cloneToTemp: ingestMocks.cloneToTemp,
     cleanupTemp: ingestMocks.cleanupTemp,
+  };
+});
+
+// #980: record what the index build passes to the evaluator.
+const evalCalls = vi.hoisted(() => [] as { evalsWithin?: string }[]);
+vi.mock("./evaluator", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./evaluator")>();
+  return {
+    ...actual,
+    evaluateSkillContent: (
+      args: Parameters<typeof actual.evaluateSkillContent>[0],
+    ) => {
+      evalCalls.push(args);
+      return actual.evaluateSkillContent(args);
+    },
   };
 });
 
@@ -637,6 +653,55 @@ describe("parallel skill ingestion (issue #372)", () => {
       (c) => c.id === "license",
     )!;
     expect(license.score).toBeGreaterThanOrEqual(8);
+  });
+});
+
+// #980: eval cases beside a skill are read only inside the clone, so a
+// skill at the clone's root never reads `<clone>-docs/` next to it.
+describe("ingestRepo bounds the outside eval lookup by the clone (#980)", () => {
+  let outer: string;
+  let clone: string;
+
+  beforeEach(async () => {
+    sandboxIndexDir = await mkdtemp(join(tmpdir(), "asm-index-sandbox-"));
+    outer = await mkdtemp(join(tmpdir(), "asm-ingest-980-"));
+    clone = join(outer, "clone");
+    await writeIngestSkill(clone, "", "rooted");
+    await mkdir(join(outer, "clone-docs", "evals"), { recursive: true });
+    await writeFile(
+      join(outer, "clone-docs", "evals", "evals.json"),
+      JSON.stringify({ evals: [{ id: 1 }] }),
+    );
+    ingestMocks.checkGitAvailable.mockReset();
+    ingestMocks.checkGitAvailable.mockResolvedValue(undefined);
+    ingestMocks.cloneToTemp.mockReset();
+    ingestMocks.cloneToTemp.mockResolvedValue(clone);
+    ingestMocks.cleanupTemp.mockReset();
+    ingestMocks.cleanupTemp.mockResolvedValue(undefined);
+    ingestMocks.getEvalProviders.mockReset();
+    ingestMocks.getEvalProviders.mockReturnValue([]);
+    evalCalls.length = 0;
+  });
+
+  afterEach(async () => {
+    await removeRepoIndex("bound-tests", "rooted");
+    await rm(outer, { recursive: true, force: true });
+    if (sandboxIndexDir) {
+      await rm(sandboxIndexDir, { recursive: true, force: true });
+      sandboxIndexDir = null;
+    }
+  });
+
+  it("passes the clone as evalsWithin, so the root skill's docs folder is not read", async () => {
+    const result = await ingestRepo("github:bound-tests/rooted");
+    expect(result.success).toBe(true);
+    expect(evalCalls).toHaveLength(1);
+    expect(evalCalls[0]!.evalsWithin).toBe(clone);
+    const report = await evaluator.evaluateSkillContent(
+      evalCalls[0] as Parameters<typeof evaluator.evaluateSkillContent>[0],
+    );
+    expect(report.evalCases).toMatchObject({ count: 0 });
+    expect(report.evalCases).not.toHaveProperty("location");
   });
 });
 
