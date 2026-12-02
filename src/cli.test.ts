@@ -64,6 +64,26 @@ describe("parseArgs", () => {
     expect(parse("papercut", "list", "--by-skill").flags.bySkill).toBe(true);
   });
 
+  test("eval trace takes --skill and --case values (#953)", () => {
+    const result = parse(
+      "eval",
+      "trace",
+      "s.jsonl",
+      "--skill",
+      "pdf",
+      "--case",
+      "evals.json#1",
+    );
+    expect(result.subcommand).toBe("trace");
+    expect(result.positional).toEqual(["s.jsonl"]);
+    expect(result.flags.skill).toBe("pdf");
+    expect(result.flags.case).toBe("evals.json#1");
+    expect(result.flags.path).toBeNull();
+    // Outside eval, --skill keeps its install meaning (--path).
+    expect(parse("install", "x", "--skill", "y").flags.path).toBe("y");
+    expect(parse("install", "x", "--skill", "y").flags.skill).toBeNull();
+  });
+
   test("eval --fix stays a boolean flag (#909)", () => {
     const result = parse("eval", "./skill", "--fix", "--dry-run");
     expect(result.flags.fix).toBe(true);

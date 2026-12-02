@@ -17,6 +17,8 @@ import {
 } from "../../../../evaluator-files";
 import {
   bodyLineCount,
+  isNeverCited,
+  isOnDemandFile,
   ON_DEMAND_DIRS,
   splitSkillMd,
 } from "../../../../evaluator-scorers";
@@ -66,18 +68,6 @@ const CITED_PATH_RE = new RegExp(
 
 // A relative Markdown link target, `[text](target)` or `[text](<target>)`.
 const MD_LINK_RE = /\]\(\s*<?([^)\s>\]]+)>?(?:\s+["'][^)\]]*)?\)/g;
-
-// Files a skill ships without citing them: licences, eval data, Python
-// package markers and tool litter. Matched per path segment.
-const NEVER_CITED_SEGMENT_RE =
-  /^(?:licen[cs]e|copying)(?:[.\-_](?:txt|md|rst|mit|apache|bsd|gpl|lgpl|mpl|ofl|cc0|[0-9]+))*$|^evals$|^__init__\.py$|^__pycache__$|^\./i;
-
-/** True for a file no skill needs to cite (`evals/x`, `LICENSE`, …). */
-function isNeverCited(path: string): boolean {
-  return path
-    .split("/")
-    .some((segment) => NEVER_CITED_SEGMENT_RE.test(segment));
-}
 
 const SEMVER_RE = /^\d+\.\d+\.\d+$/;
 
@@ -391,17 +381,9 @@ async function uncitedOnDemandFiles(
   walk: SkillFiles,
   body: string,
 ): Promise<{ onDemand: string[]; uncited: string[] }> {
-  const dirs: readonly string[] = ON_DEMAND_DIRS;
   const onDemand = walk.files
     .map((file) => file.relPath)
-    .filter((path) => {
-      const segments = path.split("/");
-      return (
-        segments.length > 1 &&
-        dirs.includes(segments[0] ?? "") &&
-        !isNeverCited(path)
-      );
-    })
+    .filter(isOnDemandFile)
     .sort();
   if (onDemand.length === 0) return { onDemand, uncited: [] };
 

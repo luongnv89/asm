@@ -33,6 +33,7 @@ const COMMANDS = [
   "asm audit residency",
   "asm publish [path]",
   "asm eval <skill-path>",
+  "asm eval trace <file.jsonl>",
   "asm eval-providers list",
   "asm bundle <subcommand>",
   "asm index <subcommand>",

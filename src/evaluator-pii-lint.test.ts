@@ -13,6 +13,8 @@ import {
 import { tmpdir } from "os";
 import { basename, delimiter, dirname, join, relative } from "path";
 import {
+  EMAIL_PATTERN,
+  findEmails,
   isPlaceholderEmail,
   isReservedEmailDomain,
   resolveLinter,
@@ -599,6 +601,83 @@ describe("runLinter", () => {
         line: 0,
         severity: "warning",
         message: `Linter exited with code 1: ${stderr}`,
+      },
+    ]);
+  });
+
+  // Issue #967 — the parsers split the text after "<Type>:" the way the
+  // regexes `\s*(.*)$` ("Sorry:") and `\s*(.+)$` (traceback) did: leading
+  // whitespace, line terminators included, is dropped; a terminator after it
+  // means no match; a traceback line that is only whitespace after the colon
+  // still matches unless it ends in a terminator.
+  it.each([
+    ["SyntaxError:   ", "error", "SyntaxError: "],
+    ["SyntaxError: \u2028\r msg ", "error", "SyntaxError: msg"],
+    ["SyntaxError:  \u2028", "warning", null],
+    ["SyntaxError: bad\rtext", "warning", null],
+    ["Sorry: MemoryError: \r", "error", "MemoryError"],
+    ["Sorry: TabError: x\u2029 (t.py, line 3)", "warning", null],
+  ])(
+    "splits %j as the old regex did (#967)",
+    async (stderr, severity, message) => {
+      runCommandMock.mockResolvedValue({ exitCode: 1, stdout: "", stderr });
+
+      expect(await runLinter("/tmp/skill/t.py", ".py")).toEqual([
+        {
+          file: "/tmp/skill/t.py",
+          line: 0,
+          severity,
+          message: message ?? `Linter exited with code 1: ${stderr}`,
+        },
+      ]);
+    },
+  );
+
+  // Issue #967 — those regexes backtracked quadratically on a long
+  // whitespace run ending in a terminator `.` cannot match: each input below
+  // took about 40 s with them (64 KiB, 2-core host under load), so a skill
+  // could stall `asm eval`. Python echoes the offending source line, so the
+  // traceback form is reachable from a script's own text.
+  const run = " ".repeat(64 * 1024);
+
+  it("parses a long 'Sorry:' line in linear time (#967)", async () => {
+    const stderr = `Sorry: TabError:${run}x\u2028 (t.py, line 1)`;
+    runCommandMock.mockResolvedValue({ exitCode: 1, stdout: "", stderr });
+
+    const started = performance.now();
+    const findings = (await runLinter(
+      "/tmp/skill/t.py",
+      ".py",
+    )) as LintFindings;
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(findings).toHaveLength(1);
+    expect(findings[0].severity).toBe("warning");
+    expect(findings[0].message).toMatch(/^Linter exited with code 1: Sorry: /);
+  });
+
+  // Verbatim shape of Python 3.14.9's stderr for scripts/x.py =
+  // "SyntaxError:" + 64 KiB of spaces + U+2028.
+  it("parses a long echoed traceback line in linear time (#967)", async () => {
+    const pyFile = "/tmp/asm-lint-Ab12Cd/0/x.py";
+    runCommandMock.mockResolvedValue({
+      exitCode: 1,
+      stdout: "",
+      stderr:
+        `  File "${pyFile}", line 1\n` +
+        `    SyntaxError:${run}\u2028\n` +
+        `    ${" ".repeat(12)}${run}^\n` +
+        "SyntaxError: invalid non-printable character U+2028\n",
+    });
+
+    const started = performance.now();
+    const findings = await runLinter(pyFile, ".py");
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(findings).toEqual([
+      {
+        file: pyFile,
+        line: 1,
+        severity: "error",
+        message: "SyntaxError: invalid non-printable character U+2028",
       },
     ]);
   });
@@ -1531,5 +1610,77 @@ describe("scorePII versioned file names and package specs (#841)", () => {
     expect(pii.score).toBe(8);
     expect(pii.findings).toContain("[phone] SKILL.md:7 — found 1 match(es)");
     expect(pii.findings.some((f) => f.startsWith("[email]"))).toBe(false);
+  });
+});
+
+// Issue #965 — matchAll tried the email pattern at every word boundary in a
+// run of local-part characters, and each try scanned to the run's end, so a
+// long run with no `@` took quadratic time. findEmails tries it once per `@`.
+
+describe("findEmails (#965)", () => {
+  it.each([
+    "Contact jane.doe@acme-corp.io or ops@163.com.",
+    "a@b.com.x@d.org",
+    "..a@b.com",
+    ".-a@b.com",
+    "a@@b.com a@b@c.com @a.com a@.com",
+    "x@a.b.c.de1 x@a.co_ x@a.c x@a..com",
+    "git@github.com:org/repo.git https://x.com/@handle @user",
+    "user [at] acme [dot] com, user(at)acme.com, user @ acme.com",
+    "<jane@acme.io>, (jane@acme.io), [jane@acme.io]: jane@acme.io's",
+    "web@0.4.1.js @scope/pkg@1.2.3 a%40b.com %2Fa@b.io",
+    "contact@team.testé.fr user@example.com\u{1D49C} é@x.io x_y@a.io",
+  ])("finds what matchAll(EMAIL_PATTERN) finds in %j", (line) => {
+    const actual = findEmails(line).map((m) => [m.index, m[0]]);
+    const expected = [...line.matchAll(EMAIL_PATTERN)].map((m) => [
+      m.index,
+      m[0],
+    ]);
+    expect(actual).toEqual(expected);
+  });
+});
+
+describe("scorePII in linear time (#965)", () => {
+  let dir: string;
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), "pii-965-"));
+  });
+
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it.each([
+    ["the issue's percent-escape run", "](a", "%2F", "x)", 65_536, 10],
+    ["a run of letters and dots", "", "a.", "", 65_536, 10],
+    ["a run of digits and hyphens", "", "-1", "", 65_536, 10],
+    ["a run that ends at an @", "", "+a", "@", 65_536, 10],
+    // The ignore check's trailing-dot trim tried every dot in the domain.
+    ["a dot run inside a domain", "x@a", ".", "com", 131_072, 8],
+  ])(
+    "reads %s in linear time",
+    async (_label, prefix, unit, suffix, count, score) => {
+      // Before #965 each of these took 50 s or more on a 2-core CI-class host,
+      // 10x the bound, so a revert still fails on a core 2-2.5x faster. They
+      // now take under 0.1 s.
+      await writeFile(
+        join(dir, "SKILL.md"),
+        `---\nname: pii-965\ndescription: Test skill.\n---\n# Test\n\n${prefix}${unit.repeat(count)}${suffix}\n`,
+      );
+      const started = Date.now();
+      const pii = await scorePII(dir);
+      expect(Date.now() - started).toBeLessThan(5000);
+      expect(pii.score).toBe(score);
+    },
+  );
+
+  it("keeps a reserved domain reserved after a long dot run", () => {
+    const started = Date.now();
+    expect(isReservedEmailDomain(`example.com${".".repeat(131_072)}`)).toBe(
+      true,
+    );
+    expect(isReservedEmailDomain(`a${".".repeat(131_072)}com`)).toBe(false);
+    expect(Date.now() - started).toBeLessThan(5000);
   });
 });

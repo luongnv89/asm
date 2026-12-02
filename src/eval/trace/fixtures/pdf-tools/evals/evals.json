@@ -1,0 +1,34 @@
+{
+  "skill_name": "pdf-tools",
+  "evals": [
+    {
+      "id": 1,
+      "kind": "happy-path",
+      "prompt": "SENTINEL_CASE_PROMPT fill the form",
+      "expected_output": "a filled form",
+      "expectations": ["The form is filled"],
+      "expected_loads": {
+        "skill": "pdf-tools",
+        "files": ["references/forms.md", "scripts/fill.py"],
+        "avoid": ["curl ", "pip install"]
+      }
+    },
+    {
+      "id": 2,
+      "kind": "negative-trigger",
+      "prompt": "SENTINEL_CASE_PROMPT summarise this text",
+      "expected_output": "a summary",
+      "expectations": ["No pdf workflow"],
+      "expected_loads": {
+        "skill": null
+      }
+    },
+    {
+      "id": 3,
+      "kind": "edge",
+      "prompt": "SENTINEL_CASE_PROMPT an empty pdf",
+      "expected_output": "a clear error",
+      "expectations": ["It says the pdf is empty"]
+    }
+  ]
+}

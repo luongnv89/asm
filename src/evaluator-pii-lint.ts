@@ -80,7 +80,8 @@ const RESERVED_EMAIL_TLDS = new Set([
  * `example.com.evil.io`, `notexample.com` and `example.co` are not reserved.
  */
 export function isReservedEmailDomain(domain: string): boolean {
-  const d = domain.toLowerCase().replace(/\.+$/, "");
+  // (?<!\.): one attempt per run of dots, not one per dot (#965).
+  const d = domain.toLowerCase().replace(/(?<!\.)\.+$/, "");
   if (d === "localhost") return true;
   const tld = d.slice(d.lastIndexOf(".") + 1);
   if (RESERVED_EMAIL_TLDS.has(tld)) return true;
@@ -165,9 +166,86 @@ function codePointAt(line: string, i: number): string {
   return cp === undefined ? "" : String.fromCodePoint(cp);
 }
 
+/** What the email check matches. findEmails runs it; see there. */
+export const EMAIL_PATTERN =
+  /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/gi;
+
+/** EMAIL_PATTERN tried at one position only (sticky). */
+const EMAIL_AT = new RegExp(EMAIL_PATTERN.source, "iy");
+
+/** A character of EMAIL_PATTERN's local-part class `[A-Za-z0-9._%+-]`. */
+function isEmailLocalChar(c: number): boolean {
+  return (
+    (c >= 0x61 && c <= 0x7a) || // a-z
+    (c >= 0x41 && c <= 0x5a) || // A-Z
+    (c >= 0x30 && c <= 0x39) || // 0-9
+    c === 0x2e || // .
+    c === 0x5f || // _
+    c === 0x25 || // %
+    c === 0x2b || // +
+    c === 0x2d // -
+  );
+}
+
+/** A `\b` word character without the `u` flag: `[A-Za-z0-9_]`. */
+function isWordChar(c: number): boolean {
+  return (
+    (c >= 0x61 && c <= 0x7a) ||
+    (c >= 0x41 && c <= 0x5a) ||
+    (c >= 0x30 && c <= 0x39) ||
+    c === 0x5f
+  );
+}
+
+/**
+ * The matches `line.matchAll(EMAIL_PATTERN)` returns, in time linear in the
+ * line's length (#965).
+ *
+ * matchAll tries EMAIL_PATTERN at every position, and every try at a word
+ * boundary in a run of local-part characters scans to the run's end, so a
+ * long run with no `@`
+ * (`%2F` repeated) took quadratic time. Only a run that ends at an `@` can
+ * match, and every start in that run reaches the same `@` and domain, so the
+ * leftmost start where `\b` holds is the only one matchAll could report.
+ * This tries EMAIL_PATTERN there, once per `@`, and resumes after each
+ * match as matchAll does. Each `@` scans only back to the previous `@` and
+ * ahead to the end of its domain run, which `@` also ends.
+ */
+export function findEmails(line: string): RegExpExecArray[] {
+  const found: RegExpExecArray[] = [];
+  let from = 0; // matchAll's lastIndex: where the next match may start
+  for (
+    let at = line.indexOf("@");
+    at !== -1;
+    at = line.indexOf("@", Math.max(at + 1, from))
+  ) {
+    let start = at;
+    while (start > from && isEmailLocalChar(line.charCodeAt(start - 1))) {
+      start--;
+    }
+    // charCodeAt(-1) is NaN, not a word character: `\b` at the line start.
+    while (
+      start < at &&
+      isWordChar(line.charCodeAt(start - 1)) ===
+        isWordChar(line.charCodeAt(start))
+    ) {
+      start++;
+    }
+    if (start === at) continue;
+    EMAIL_AT.lastIndex = start;
+    const m = EMAIL_AT.exec(line);
+    if (!m) continue;
+    found.push(m);
+    from = start + m[0].length;
+  }
+  return found;
+}
+
 const PII_PATTERNS: {
   category: string;
   pattern: RegExp;
+  /** Finds what `line.matchAll(pattern)` would, when that is too slow. */
+  find?: (line: string) => RegExpExecArray[];
   /**
    * Matches for which this returns true are not reported. `nextChar` is the
    * code point right after the match ("" at end of line).
@@ -176,7 +254,8 @@ const PII_PATTERNS: {
 }[] = [
   {
     category: "email",
-    pattern: /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/gi,
+    pattern: EMAIL_PATTERN,
+    find: findEmails,
     ignore: isIgnorableEmailMatch,
   },
   {
@@ -262,7 +341,7 @@ export async function scorePII(
         }
         // Skip lines inside frontmatter or code fences
         if (inFrontmatter || inCodeFence) continue;
-        const matches = [...line.matchAll(pii.pattern)]
+        const matches = [...(pii.find?.(line) ?? line.matchAll(pii.pattern))]
           .filter(
             (m) =>
               !pii.ignore?.(m[0], codePointAt(line, m.index + m[0].length)),
@@ -476,6 +555,46 @@ function linterSpawnOptions(cwd: string | undefined): RunCommandOptions {
   return { ...(cwd === undefined ? {} : { cwd }), env: absolutePathEnv() };
 }
 
+/** python3's one-line "Sorry: <Type>: …" compile error, up to its colon. */
+const PY_SORRY_PREFIX = /^Sorry: (IndentationError|TabError|MemoryError):/;
+
+/** A traceback's last line, "<Type>: …", up to its colon. */
+const PY_ERROR_PREFIX =
+  /^\s*(SyntaxError|IndentationError|ImportError|AttributeError|TypeError|ValueError):/;
+
+/** The characters `.` does not match without the `s` flag. */
+const LINE_TERMINATOR = /[\n\r\u2028\u2029]/;
+
+/**
+ * What `new RegExp(prefix.source + String.raw`\s*(.+)$`)` returns for
+ * `line` (`\s*(.*)$` when `nonEmpty` is false), as [match, type, text]:
+ * the prefix's first group, then the rest of the line after its leading
+ * whitespace. Split here rather than by that regex, which backtracks
+ * quadratically on a long whitespace run ending in a terminator `.` cannot
+ * match, such as U+2028 in a source line python echoes (#967).
+ *
+ * `trimStart` drops exactly the characters `\s` matches. The text after them
+ * must hold no line terminator. With `.+`, a line that is only whitespace
+ * after the prefix gives back its last character, unless that is a
+ * terminator.
+ */
+function matchErrorLine(
+  line: string,
+  prefix: RegExp,
+  nonEmpty: boolean,
+): [string, string, string] | null {
+  const head = prefix.exec(line);
+  if (!head) return null;
+  const rest = line.slice(head[0].length);
+  let text = rest.trimStart();
+  if (LINE_TERMINATOR.test(text)) return null;
+  if (!text && nonEmpty) {
+    text = rest.slice(-1);
+    if (!text || LINE_TERMINATOR.test(text)) return null;
+  }
+  return [line, head[1], text];
+}
+
 /** Spawn failures that mean the linter is there but this user cannot run it. */
 const CANNOT_RUN = new Set(["EACCES", "EPERM", "ENOEXEC"]);
 
@@ -564,9 +683,7 @@ export async function runLinter(
           }
           const sorryMatch = errorStarted
             ? null
-            : line.match(
-                /^Sorry: (IndentationError|TabError|MemoryError):\s*(.*)$/,
-              );
+            : matchErrorLine(line, PY_SORRY_PREFIX, false);
           if (sorryMatch) {
             errorStarted = true;
             let message = sorryMatch[2].trim();
@@ -589,9 +706,7 @@ export async function runLinter(
             pendingLine = 0;
             continue;
           }
-          const syntaxMatch = line.match(
-            /^\s*(SyntaxError|IndentationError|ImportError|AttributeError|TypeError|ValueError):\s*(.+)$/,
-          );
+          const syntaxMatch = matchErrorLine(line, PY_ERROR_PREFIX, true);
           if (syntaxMatch) {
             findings.push({
               file: filePath,

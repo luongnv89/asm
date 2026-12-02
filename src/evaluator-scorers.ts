@@ -191,6 +191,33 @@ export const ON_DEMAND_DIRS = [
   "assets",
 ] as const;
 
+// Files a skill ships without citing them: licences, eval data, Python
+// package markers and tool litter. Matched per path segment (#951).
+const NEVER_CITED_SEGMENT_RE =
+  /^(?:licen[cs]e|copying)(?:[.\-_](?:txt|md|rst|mit|apache|bsd|gpl|lgpl|mpl|ofl|cc0|[0-9]+))*$|^evals$|^__init__\.py$|^__pycache__$|^\./i;
+
+/** True for a file no skill needs to cite (`evals/x`, `LICENSE`, …). */
+export function isNeverCited(path: string): boolean {
+  return path
+    .split("/")
+    .some((segment) => NEVER_CITED_SEGMENT_RE.test(segment));
+}
+
+/**
+ * True for an on-demand file: a `/`-separated path under one of
+ * {@link ON_DEMAND_DIRS}, one level down or more, that a skill is expected to
+ * cite (not {@link isNeverCited}). Shared by the uncited-file check (#951)
+ * and routing coverage (#952).
+ */
+export function isOnDemandFile(relPath: string): boolean {
+  const segments = relPath.split("/");
+  return (
+    segments.length > 1 &&
+    (ON_DEMAND_DIRS as readonly string[]).includes(segments[0] ?? "") &&
+    !isNeverCited(relPath)
+  );
+}
+
 /** Files under {@link ON_DEMAND_DIRS}, as one confined walk measured them. */
 export interface OnDemandLoadCost {
   files: number;

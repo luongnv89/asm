@@ -582,7 +582,7 @@ asm index ingest github:your-user/your-repo
 asm index search "your-skill" --json
 ```
 
-**Quality scoring** (`asm eval`) runs a rubric over structure, clarity, safety, and naming. The score is a static rubric over the skill's text, not a behavioural test: no prompt is run. `asm eval` also counts the cases in the skill's own `evals/evals.json` (`evalCases` in `--json`; evals kept outside the skill folder, such as `meta/<n>/evals`, are not seen) and warns (`ships-mcp-config`) for each MCP server the skill ships. Neither changes the score:
+**Quality scoring** (`asm eval`) runs a rubric over structure, clarity, safety, and naming. The score is a static rubric over the skill's text, not a behavioural test: no prompt is run. `asm eval` also counts the cases in the skill's own `evals/evals.json` (`evalCases` in `--json`; evals kept outside the skill folder, such as `meta/<n>/evals`, are not seen), how many cases declare the optional `expected_loads` and how many of the skill's on-demand files they name (`evalCases.routing`, `filesCovered`, `filesTotal`), and warns (`missing-expected-load`) for an `expected_loads` file that is not in the folder, and (`ships-mcp-config`) for each MCP server the skill ships. None of this changes the score:
 
 ```bash
 asm eval ./my-skill
@@ -612,7 +612,13 @@ The advisory `portability` provider likewise warns on a fixed `/tmp/<name>` path
 asm eval-providers list
 ```
 
-See [`docs/eval-providers.md`](./docs/eval-providers.md) for the provider model.
+`asm eval trace` reads what one agent run actually did from its local transcript (Claude Code today): the skills it loaded, the files it read inside each skill's folder, tool calls and errors, turns, tokens and duration. With `--case <evals.json>#<id>` it grades the run against that case's `expected_loads`, one PASS/FAIL line per constraint (right skill loaded, no other skill, each file read, each `avoid` fragment absent; a negative-trigger case passes only when the skill did not load). It prints only counts, names and paths, never transcript text, reads only the files named, and writes nothing. It measures routing; whether the skill improves the output (lift) is measured by skill-creator's eval loop:
+
+```bash
+asm eval trace ~/.claude/projects/<dir>/<session>.jsonl --case skills/my-skill/evals/evals.json#3
+```
+
+See [`docs/eval-providers.md`](./docs/eval-providers.md) for the provider model and for routing versus lift.
 
 </details>
 
@@ -749,6 +755,7 @@ Multiple `asm` binaries on `PATH` can shadow a fresh upgrade.
 | `asm audit security <name\|path\|source>` | Security audit (installed, local folder, or GitHub) |
 | `asm audit residency` | Rank skills that do not earn residency |
 | `asm eval <skill>` | Score skill quality |
+| `asm eval trace <file.jsonl>` | Skill routing and tool use from an agent transcript |
 | `asm eval-providers list` | List eval providers |
 | `asm stats` | Aggregate installed skill metrics |
 | `asm stats repo <repo>` | Per-repo indexed skill stats |

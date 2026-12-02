@@ -27,6 +27,9 @@ import {
 import { tmpdir } from "os";
 import { runCLI, runCliInProcess } from "./cli-test-harness";
 
+/** Routing counts of a case set with no `expected_loads` (#952). */
+const ZERO_ROUTING = { routing: 0, filesCovered: 0, filesTotal: 0 };
+
 // `asm eval` CLI tests — split from cli.test.ts (issue #678).
 
 // Pass-through runner mock: a skill whose path contains "asm-eval-error"
@@ -1309,11 +1312,20 @@ describe("CLI integration: eval reports eval cases and shipped MCP configs", () 
       const a = await json(withEvals);
       const b = await json(without);
       const c = await json(malformed);
-      expect(a.evalCases).toEqual({ count: 5, negativeTrigger: 1 });
-      expect(b.evalCases).toEqual({ count: 0, negativeTrigger: 0 });
+      expect(a.evalCases).toEqual({
+        count: 5,
+        negativeTrigger: 1,
+        ...ZERO_ROUTING,
+      });
+      expect(b.evalCases).toEqual({
+        count: 0,
+        negativeTrigger: 0,
+        ...ZERO_ROUTING,
+      });
       expect(c.evalCases).toEqual({
         count: 0,
         negativeTrigger: 0,
+        ...ZERO_ROUTING,
         unreadable: true,
       });
       // Eval cases earn nothing: same scores with and without them.
@@ -1344,6 +1356,89 @@ describe("CLI integration: eval reports eval cases and shipped MCP configs", () 
       expect(
         coll.stdout.match(/static rubric — not a behavioural test/g),
       ).toHaveLength(2);
+    }));
+
+  test("--json reports routing coverage and warns on missing expected_loads paths (#952)", () =>
+    withBase(async () => {
+      const routed = await skill("r/with/s", {
+        "references/a.md": "a",
+        "references/b.md": "b",
+        "scripts/run.py": "print()",
+        "evals/evals.json": JSON.stringify({
+          skill_name: "s",
+          evals: [
+            {
+              id: 1,
+              prompt: "a",
+              expected_loads: { skill: "s", files: ["references/a.md"] },
+            },
+            {
+              id: 2,
+              prompt: "b",
+              expected_loads: {
+                skill: "s",
+                files: ["references/gone.md", "../x.md"],
+              },
+            },
+            {
+              id: 3,
+              kind: "negative-trigger",
+              prompt: "c",
+              expected_loads: { skill: null },
+            },
+          ],
+        }),
+      });
+      const plain = await skill("r/without/s", {
+        "references/a.md": "a",
+        "evals/evals.json": EVALS,
+      });
+
+      const json = async (dir: string) =>
+        JSON.parse((await runCLI("eval", dir, "--json")).stdout);
+      const a = await json(routed);
+      const b = await json(plain);
+      expect(a.evalCases).toEqual({
+        count: 3,
+        negativeTrigger: 1,
+        routing: 3,
+        filesCovered: 1,
+        filesTotal: 3,
+      });
+      expect(a.warnings).toEqual([
+        {
+          code: "missing-expected-load",
+          message:
+            'evals/evals.json: expected_loads names "references/gone.md", which is not in this folder',
+          file: "evals/evals.json",
+        },
+        {
+          code: "missing-expected-load",
+          message:
+            'evals/evals.json: expected_loads names "../x.md", which points outside this folder',
+          file: "evals/evals.json",
+        },
+      ]);
+      expect(b.evalCases).toEqual({
+        count: 5,
+        negativeTrigger: 1,
+        ...ZERO_ROUTING,
+      });
+      expect(b).not.toHaveProperty("warnings");
+      // Routing earns nothing: same scores with and without it.
+      expect(a.overallScore).toBe(b.overallScore);
+      expect(a.categories.map((x: { score: number }) => x.score)).toEqual(
+        b.categories.map((x: { score: number }) => x.score),
+      );
+
+      const text = await runCLI("eval", routed);
+      expect(text.exitCode).toBe(0);
+      expect(text.stdout).toContain(
+        "                  routing cases: 3 · on-demand files with a routing case: 1 of 3 (advisory, not scored)",
+      );
+      expect(text.stdout).toContain("[missing-expected-load]");
+      const plainText = await runCLI("eval", plain);
+      expect(plainText.stdout).not.toContain("routing cases:");
     }));
 
   test.skipIf(process.platform === "win32")(
