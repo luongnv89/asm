@@ -390,7 +390,7 @@ export async function renderConflictDiff(
       );
       continue;
     }
-    if (sizeLocal > MAX_COMPARE_BYTES) {
+    if (Math.max(sizeLocal, sizeImported) > MAX_COMPARE_BYTES) {
       sections.push(`not compared (larger than 64 MiB): ${name(rel)}`);
       continue;
     }
