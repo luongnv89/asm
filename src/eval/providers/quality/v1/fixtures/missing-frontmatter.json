@@ -224,7 +224,10 @@
     "frontmatter": {},
     "evalCases": {
       "count": 0,
-      "negativeTrigger": 0
+      "negativeTrigger": 0,
+      "routing": 0,
+      "filesCovered": 0,
+      "filesTotal": 0
     }
   }
 }

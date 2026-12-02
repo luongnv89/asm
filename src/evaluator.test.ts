@@ -25,6 +25,9 @@ import { mkdtemp, rm, readFile, writeFile, access, chmod } from "fs/promises";
 import { basename, join } from "path";
 import { tmpdir } from "os";
 
+/** Routing counts of a case set with no `expected_loads` (#952). */
+const ZERO_ROUTING = { routing: 0, filesCovered: 0, filesTotal: 0 };
+
 let tempDir: string;
 
 function skillDir(name = "sample-skill") {
@@ -1936,9 +1939,17 @@ describe("report-only eval cases and warnings (#900, #903)", () => {
     const a = await evaluateSkill(plain);
     const b = await evaluateSkill(rich);
     expect(scores(b)).toEqual(scores(a));
-    expect(a.evalCases).toEqual({ count: 0, negativeTrigger: 0 });
+    expect(a.evalCases).toEqual({
+      count: 0,
+      negativeTrigger: 0,
+      ...ZERO_ROUTING,
+    });
     expect(a).not.toHaveProperty("warnings");
-    expect(b.evalCases).toEqual({ count: 5, negativeTrigger: 1 });
+    expect(b.evalCases).toEqual({
+      count: 5,
+      negativeTrigger: 1,
+      ...ZERO_ROUTING,
+    });
     expect(b.warnings).toEqual([
       expect.objectContaining({
         code: "ships-mcp-config",
@@ -1969,7 +1980,11 @@ describe("report-only eval cases and warnings (#900, #903)", () => {
     );
     const folder = await evaluateSkill(dir);
     const report = await evaluateSkill(p);
-    expect(report.evalCases).toEqual({ count: 2, negativeTrigger: 1 });
+    expect(report.evalCases).toEqual({
+      count: 2,
+      negativeTrigger: 1,
+      ...ZERO_ROUTING,
+    });
     expect(report.evalCases).toEqual(folder.evalCases);
     expect(report.warnings).toEqual(folder.warnings);
     const testability = report.categories.find((c) => c.id === "testability")!;
@@ -1996,7 +2011,12 @@ describe("report-only eval cases and warnings (#900, #903)", () => {
   it("formatReport shows eval cases, the outside-folder caveat and warnings", () => {
     const text = formatReport({
       ...virtual(),
-      evalCases: { count: 0, negativeTrigger: 0, unreadable: true },
+      evalCases: {
+        count: 0,
+        negativeTrigger: 0,
+        ...ZERO_ROUTING,
+        unreadable: true,
+      },
       warnings: [
         {
           code: "ships-mcp-config",

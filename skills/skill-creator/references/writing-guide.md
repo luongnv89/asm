@@ -257,6 +257,33 @@ Save test cases to `evals/evals.json` with a `kind` per eval (`happy-path` | `ed
 
 See `references/schemas.md` for the full schema; drafted assertions go in each eval's `expectations` list.
 
+**Routing expectation (optional).** A case may also say what should load with `expected_loads`: the skill that should fire (`null` for a `negative-trigger` case), the on-demand files the agent should open, and `avoid`, command fragments that mark a workaround. Add it when the skill routes to reference files or scripts, so a missing route shows up as a gap; skip it otherwise. Paths are relative to the skill root and must exist in the folder:
+
+```json
+{
+  "evals": [
+    {
+      "id": 1,
+      "kind": "happy-path",
+      "prompt": "Fill this PDF form",
+      "expected_loads": {
+        "skill": "pdf",
+        "files": ["references/forms.md"],
+        "avoid": ["curl "]
+      }
+    },
+    {
+      "id": 5,
+      "kind": "negative-trigger",
+      "prompt": "Summarise this Word file",
+      "expected_loads": { "skill": null }
+    }
+  ]
+}
+```
+
+`asm eval` then reports `routing cases: N · on-demand files with a routing case: X of Y` and warns for a listed file that is missing or outside the folder. It never changes the score.
+
 Read `references/subagent-patterns.md` when the skill involves heavy exploration, parallel tasks, review loops, or large artifact generation.
 
 ## Pre-eval LLM validation

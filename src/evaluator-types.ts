@@ -58,6 +58,16 @@ export interface EvalCases {
   count: number;
   /** Cases whose `kind` is `negative-trigger`. */
   negativeTrigger: number;
+  /** Cases that declare `expected_loads`: routing cases (#952). */
+  routing: number;
+  /**
+   * On-demand files (`references/`, `scripts/`, `templates/`, `assets/`)
+   * named by at least one case's `expected_loads.files`; 0 when `routing`
+   * is 0 (#952).
+   */
+  filesCovered: number;
+  /** On-demand files in the folder; 0 when `routing` is 0 (#952). */
+  filesTotal: number;
   /** The file exists but was not counted: malformed, too large, linked out. */
   unreadable?: true;
 }
