@@ -44,9 +44,10 @@ import {
 import { ON_DEMAND_DIRS, type OnDemandLoadCost } from "./evaluator-scorers";
 import { scorePII, scoreScriptLint } from "./evaluator-pii-lint";
 import {
-  countEvalCases,
   describeEvalCases,
+  describeRouting,
   evalCasesFinding,
+  evalCasesReport,
   OUTSIDE_NOT_SEEN,
 } from "./evaluator-evals";
 import { shipsMcpConfigWarnings } from "./evaluator-agent-configs";
@@ -159,16 +160,19 @@ export async function evaluateSkillContent(args: {
     structure.suggestions.push(UNREAD_LINK_SUGGESTION);
   }
 
-  // Report only (#900, #903): the eval cases and MCP servers the skill
-  // ships move no score. A walk root that is not a folder says nothing
-  // about either; a direct SKILL.md target walks its folder (#925).
+  // Report only (#900, #903, #952): the eval cases, their routing coverage
+  // and the MCP servers the skill ships move no score. A walk root that is
+  // not a folder says nothing about either; a direct SKILL.md target walks
+  // its folder (#925).
   const isFolder = (await stat(skillDir).catch(() => null))?.isDirectory();
-  const [evalCases, warnings] = isFolder
+  const [cases, mcpWarnings] = isFolder
     ? await Promise.all([
-        countEvalCases(files),
+        evalCasesReport(files),
         shipsMcpConfigWarnings(skillDir, { anchored: args.anchored }),
       ])
     : [undefined, []];
+  const evalCases = cases?.evalCases;
+  const warnings = [...mcpWarnings, ...(cases?.warnings ?? [])];
   if (evalCases) {
     syncCategories
       .find((c) => c.id === "testability")!
@@ -1032,6 +1036,9 @@ export function formatReport(
 
   if (report.evalCases) {
     lines.push(`Eval cases:       ${describeEvalCases(report.evalCases)}`);
+    const routing = describeRouting(report.evalCases);
+    if (routing)
+      lines.push(`                  ${routing} (advisory, not scored)`);
     lines.push(`                  ${OUTSIDE_NOT_SEEN}`);
   }
 
