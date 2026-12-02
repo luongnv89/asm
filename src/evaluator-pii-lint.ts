@@ -201,8 +201,9 @@ function isWordChar(c: number): boolean {
  * The matches `line.matchAll(EMAIL_PATTERN)` returns, in time linear in the
  * line's length (#965).
  *
- * matchAll tries EMAIL_PATTERN at every position, and every try inside a run
- * of local-part characters scans to the run's end, so a long run with no `@`
+ * matchAll tries EMAIL_PATTERN at every position, and every try at a word
+ * boundary in a run of local-part characters scans to the run's end, so a
+ * long run with no `@`
  * (`%2F` repeated) took quadratic time. Only a run that ends at an `@` can
  * match, and every start in that run reaches the same `@` and domain, so the
  * leftmost start where `\b` holds is the only one matchAll could report.
