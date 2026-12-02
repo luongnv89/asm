@@ -1017,14 +1017,16 @@ describe("confined compare and diff (#960)", () => {
   );
 
   posixOnly(
-    "never blocks an import whose target holds a FIFO",
+    "never blocks an import when both folders hold a FIFO",
     async () => {
       globalSkillsDir = join(tempDir, "global-skills");
       projectSkillsDir = join(tempDir, "project-skills");
       const target = join(globalSkillsDir, "test-skill");
       await mkdir(target, { recursive: true });
+      // Same file list on both sides, so an unconfined compare opens the FIFO.
       await writeFile(join(target, "SKILL.md"), "# demo\n");
       expect(spawnSync("mkfifo", [join(target, "pipe")]).status).toBe(0);
+      expect(spawnSync("mkfifo", [join(imported, "pipe")]).status).toBe(0);
       const seen: string[] = [];
 
       const summary = await importSkills(
