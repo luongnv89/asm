@@ -691,30 +691,30 @@ export async function cmdSync(args: ParsedArgs) {
 
     // ── Re-check the remote ──
     // A skill installed or changed there since the comparison is skipped:
-    // installing would replace a revision the user never saw.
-    if (selected.some((e) => e.remote !== null)) {
-      let fresh;
-      try {
-        fresh = await remote.inventory(remoteVersion);
-      } catch (err) {
-        if (err instanceof SyncError) reportSyncError(err, host, json);
-        throw err;
-      }
-      const changed = changedOnRemote(selected, fresh.skills, host);
-      for (const [e, reason] of changed) {
-        const r: SyncResult = {
-          key: e.key,
-          name: e.name,
-          provider: e.provider,
-          status: "skipped",
-          method: null,
-          reason,
-        };
-        skipped.push(r);
-        if (!json) console.error(resultLine(r));
-      }
-      selected = selected.filter((e) => !changed.has(e));
+    // installing would replace a revision the user never saw. Always, even
+    // when every pick is "only here": the remote asm install replaces a
+    // skill that appeared meanwhile (#975 M1).
+    let fresh;
+    try {
+      fresh = await remote.inventory(remoteVersion);
+    } catch (err) {
+      if (err instanceof SyncError) reportSyncError(err, host, json);
+      throw err;
     }
+    const changed = changedOnRemote(selected, fresh.skills, host);
+    for (const [e, reason] of changed) {
+      const r: SyncResult = {
+        key: e.key,
+        name: e.name,
+        provider: e.provider,
+        status: "skipped",
+        method: null,
+        reason,
+      };
+      skipped.push(r);
+      if (!json) console.error(resultLine(r));
+    }
+    selected = selected.filter((e) => !changed.has(e));
 
     // ── Install through the remote asm ──
     const m = selected.length;

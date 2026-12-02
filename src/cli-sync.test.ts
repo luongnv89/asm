@@ -1101,6 +1101,40 @@ describe.skipIf(!onPosix)("asm sync: review round 2 (#954)", () => {
     expect(out.summary).toMatchObject({ installed: 2, skipped: 1, failed: 0 });
   });
 
+  test("#975 M1: an only-here skill installed on the remote since the comparison is skipped", async () => {
+    // Every pick is "only here": the re-read must still run.
+    await writeSkill("alpha", {});
+    await writeSkill("bravo", {});
+    const next = join(tmp, "remote-export-next.json");
+    await writeFile(
+      next,
+      JSON.stringify({
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        digest: DIGEST_SCHEME,
+        skills: [remoteSkill({ dirName: "alpha", version: "9.9.9" })],
+      }),
+    );
+    const r = await run(["devbox", "--all", "-y", "--json"], {
+      FAKE_REMOTE_EXPORT_NEXT: next,
+    });
+    expect(r.exitCode, r.stderr).toBe(0);
+    const out = JSON.parse(r.stdout);
+    expect(
+      out.results.find((x: { name: string }) => x.name === "alpha"),
+    ).toMatchObject({
+      status: "skipped",
+      reason: "installed on devbox since the comparison; run asm sync again",
+    });
+    const calls = await dbl.asmCalls();
+    expect(calls.filter((c) => c.argv[0] === "export")).toHaveLength(2);
+    const installs = calls.filter((c) => c.argv[0] === "install");
+    expect(installs.map((c) => c.argv[c.argv.indexOf("--name") + 1])).toEqual([
+      "bravo",
+    ]);
+    expect(out.summary).toMatchObject({ installed: 1, skipped: 1, failed: 0 });
+  });
+
   test.each([
     ["with a space", () => join(tmp, "remote tmp")],
     ["relative", () => "rel-tmp"],
