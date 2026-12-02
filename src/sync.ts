@@ -1043,12 +1043,14 @@ export async function pushSkills(
         method: plan.method,
         ...(plan.method === "github" ? { source: plan.source } : {}),
       };
-      if (aborted) {
-        done({ ...base, status: "failed", reason: aborted.message });
-        continue;
-      }
+      // Interrupted first: a Ctrl-C also aborts the call in flight, and the
+      // skills after it were never started, not failed.
       if (control.stop) {
         done({ ...base, status: "skipped", reason: "interrupted" });
+        continue;
+      }
+      if (aborted) {
+        done({ ...base, status: "failed", reason: aborted.message });
         continue;
       }
       // A skill already on the remote is replaced: the user picked it.

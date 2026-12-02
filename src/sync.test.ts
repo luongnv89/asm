@@ -1123,6 +1123,51 @@ describe("review round 2 (#954)", () => {
     expect(out.aborted).toBeInstanceOf(SshConnectionError);
   });
 
+  it("a Ctrl-C that aborts the call in flight skips the skills after it", async () => {
+    const dir = join(root, "s");
+    await mkdir(dir);
+    await writeFile(join(dir, "SKILL.md"), "x");
+    const control: PushControl = {};
+    // Ctrl-C while the first install runs: the handler sets stop, then
+    // aborts the call in flight.
+    const run: CommandRunner = (argv, opts) =>
+      new Promise((resolve) => {
+        const cmd = argv.at(-1)!;
+        const suffix = tempSuffixOf(cmd);
+        if (suffix) {
+          resolve({
+            exitCode: 0,
+            stdout: `/tmp/asm-sync.${suffix}`,
+            stderr: "",
+          });
+          return;
+        }
+        if (cmd.includes("'install'")) {
+          opts.signal?.addEventListener("abort", () =>
+            resolve({ exitCode: 130, stdout: "", stderr: "", aborted: true }),
+          );
+          queueMicrotask(() => {
+            control.stop = true;
+            remote.abortAll();
+          });
+          return;
+        }
+        resolve({ exitCode: 0, stdout: "", stderr: "" });
+      });
+    const remote = new SshRemote("devbox", { run });
+    const out = await pushSkills(
+      remote,
+      [mk("a", dir), mk("b", dir)],
+      EMPTY_LOCK,
+      () => {},
+      control,
+    );
+    expect(out.results.map((r) => [r.name, r.status, r.reason])).toEqual([
+      ["a", "failed", "Interrupted."],
+      ["b", "skipped", "interrupted"],
+    ]);
+  });
+
   it.each(["[.:.:]", ":::::::", "abc:def:1", "me@1:2:3", "[1:2]", "::g"])(
     "nit 7: refuses %s, which is not an IPv6 address",
     (host) => {
