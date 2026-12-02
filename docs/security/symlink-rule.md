@@ -22,6 +22,7 @@ symlink that leaves the folder is a finding and is never followed
 | `asm eval <collection>`                                    | each child skill's folder; a child that is a link is its own real folder        |
 | `asm eval github:…`                                        | each skill's folder, and the skill must sit inside the temporary clone          |
 | `asm inspect <path>`                                       | the folder you name                                                             |
+| `asm import`: conflict check, `--diff`, interactive diff   | the local skill folder and the imported source folder, each on its own          |
 | Finding skills: `asm list`, `inspect`, `search`, the TUI   | each skill's `SKILL.md` must resolve inside the skill's real folder             |
 
 The boundary of a remote source is the whole checkout for `audit`, `get`,
@@ -35,6 +36,18 @@ content and reports no finding: it counts regular files only (folders add 0),
 a link inside the folder counts as its target (each real folder once), and a
 link that leaves the folder, dangles or loops adds 0
 ([#826](https://github.com/luongnv89/asm/issues/826)).
+`asm import` compares an existing skill with the copy it would import, and
+`asm import --diff` and the interactive "view diff" print what differs, on
+the same confined walk `asm sync` uses
+([#960](https://github.com/luongnv89/asm/issues/960)). A link that leaves
+either folder, dangles or loops, a FIFO, socket or device, and a folder or
+entry that cannot be read are named on a `not read in local|imported (…)`
+line and never opened, and a folder holding one is never called identical
+to the other, so the import reports a conflict instead of "Already
+installed". Every file compared is read through a bounded, non-blocking
+descriptor, and a file over 64 MiB is not read at all: the folders are
+called different, so two copies sharing an identical file that large also
+report a conflict. An in-folder link is compared as the file it names.
 `asm inspect <path>` (a folder that is not installed,
 [#829](https://github.com/luongnv89/asm/issues/829)) reads only that folder's
 `SKILL.md`, and refuses one that links outside the folder as `asm eval` does
