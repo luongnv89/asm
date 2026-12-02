@@ -316,6 +316,40 @@ describe("expected_loads routing coverage (#952)", () => {
     expect(warnings[1]!.message).toContain("…");
   });
 
+  it("never cuts a surrogate pair when it clips a path", async () => {
+    const path = "references/" + "x".repeat(108) + "😀tail.md";
+    await put(
+      "evals/evals.json",
+      evals([{ id: 1, expected_loads: { files: [path] } }]),
+    );
+    const { warnings } = await report();
+    expect(warnings[0]!.message).toBe(
+      `evals/evals.json: expected_loads names "references/${"x".repeat(108)}…", which is not in this folder`,
+    );
+  });
+
+  it("warns once for spellings of the same missing path", async () => {
+    await put(
+      "evals/evals.json",
+      evals([
+        {
+          id: 1,
+          expected_loads: {
+            files: [
+              "references/gone.md",
+              "./references/gone.md",
+              "references//gone.md",
+            ],
+          },
+        },
+      ]),
+    );
+    const { warnings } = await report();
+    expect(warnings.map((w) => w.message)).toEqual([
+      'evals/evals.json: expected_loads names "references/gone.md", which is not in this folder',
+    ]);
+  });
+
   it("caps the listed warnings and sums the rest", async () => {
     const files = Array.from(
       { length: 5000 },

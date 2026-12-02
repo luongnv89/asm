@@ -13,7 +13,7 @@
 import { readSkillFile, type SkillFiles } from "./evaluator-files";
 import { isOnDemandFile } from "./evaluator-scorers";
 import type { EvalCases, EvalWarning } from "./evaluator-types";
-import { stripControlBytes } from "./utils/control-chars";
+import { clipText, stripControlBytes } from "./utils/control-chars";
 import { MAX_FILE_SIZE } from "./utils/fs";
 
 /** Where the skill-creator schema keeps a skill's eval cases. */
@@ -98,10 +98,7 @@ function normalizeLoadPath(path: string): string | typeof OUTSIDE {
 }
 
 function shown(path: string): string {
-  const clean = stripControlBytes(path);
-  return clean.length > MAX_PATH_CHARS
-    ? `${clean.slice(0, MAX_PATH_CHARS)}…`
-    : clean;
+  return clipText(stripControlBytes(path), MAX_PATH_CHARS + 1, "…");
 }
 
 /**
@@ -174,9 +171,11 @@ export async function evalCasesReport(
   const seen = new Set<string>();
   for (const load of loads) {
     for (const raw of (load.files as string[] | undefined) ?? []) {
-      if (seen.has(raw)) continue;
-      seen.add(raw);
       const rel = normalizeLoadPath(raw);
+      // `./references/x.md` and `references/x.md` are one path.
+      const key = rel === OUTSIDE ? raw : rel;
+      if (seen.has(key)) continue;
+      seen.add(key);
       if (rel === OUTSIDE || viaLink(rel)) outside.push(raw);
       else if (rel === "" || !present.has(rel)) missing.push(raw);
       else if (fileSet.has(rel) && isOnDemandFile(rel)) covered.add(rel);
