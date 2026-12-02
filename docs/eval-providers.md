@@ -340,7 +340,7 @@ A constraint the case leaves out prints no line, and a case without `expected_lo
 **How a Claude Code transcript is read.**
 
 - Only `user` and `assistant` lines count. Other line types (request logs, attachments, snapshots) are skipped, so a tool call copied into a request log is not counted twice. Subagent (`isSidechain`) lines are part of the run and count.
-- A skill load is a `Skill` tool call (`input.skill`), or the "Base directory for this skill:" line Claude Code adds when a skill loads, which also names the skill's folder. A marker with no `Skill` call before it is a skill started by a slash command, named after its folder. Without a marker, the folder is taken from a read path that contains `skills/<name>/`.
+- A skill load is a `Skill` tool call (`input.skill`), or the "Base directory for this skill:" line Claude Code adds when a skill loads, which also names the skill's folder. A marker with no `Skill` call before it is a skill started by a slash command, named after its folder. A `Skill` call whose result is an error (unknown skill, permission denied) is not a load; it still counts as a tool call with an error. Without a marker, the folder is taken from a read path that contains `skills/<name>/`.
 - A skill name with a plugin namespace (`plugin:pdf-tools`) matches the bare name (`pdf-tools`); two namespaced names must match exactly.
 - Files read are `Read` calls whose path is inside a loaded skill's folder.
 - A tool error is a `tool_result` with `is_error: true`.

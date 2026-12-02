@@ -231,6 +231,51 @@ describe("Claude Code adapter", () => {
     ]);
   });
 
+  it("does not count a Skill call whose result is an error as a load", () => {
+    const e = claudeCodeAdapter.parse(
+      records(
+        assistant("m1", [toolUse("t1", "Skill", { skill: "pdf-tools" })]),
+        user([
+          {
+            type: "tool_result",
+            tool_use_id: "t1",
+            is_error: true,
+            content: "Unknown skill: pdf-tools",
+          },
+        ]),
+      ),
+    );
+    expect(e.skillLoads).toEqual([]);
+    expect(e.toolCalls).toEqual([{ name: "Skill", isError: true }]);
+    expect(gradeTrace(e, { skill: null }, "pdf-tools").constraints).toEqual([
+      { check: "skill-not-loaded", target: "pdf-tools", passed: true },
+    ]);
+    expect(
+      gradeTrace(e, { skill: "pdf-tools" }, "pdf-tools").constraints[0],
+    ).toEqual({ check: "skill-loaded", target: "pdf-tools", passed: false });
+  });
+
+  it("keeps a Skill load whose result succeeds, beside one that failed", () => {
+    const e = claudeCodeAdapter.parse(
+      records(
+        assistant("m1", [
+          toolUse("t1", "Skill", { skill: "pdf-tools" }),
+          toolUse("t2", "Skill", { skill: "pdf-tools" }),
+        ]),
+        user([
+          { type: "tool_result", tool_use_id: "t1", is_error: true },
+          { type: "tool_result", tool_use_id: "t2", is_error: false },
+        ]),
+        user("Base directory for this skill: /x/skills/pdf-tools", {
+          isMeta: true,
+        }),
+      ),
+    );
+    expect(e.skillLoads).toEqual([
+      { name: "pdf-tools", dir: "/x/skills/pdf-tools" },
+    ]);
+  });
+
   it("counts an assistant line with no id as its own turn", () => {
     const e = claudeCodeAdapter.parse(
       records(

@@ -15,7 +15,9 @@
  *   "Base directory for this skill:" line Claude Code adds to a meta user
  *   message when a skill loads, which names the skill's folder. A marker
  *   with no `Skill` call before it is a skill the user started with a slash
- *   command, named after its folder.
+ *   command, named after its folder. A `Skill` call whose result is an
+ *   error (unknown skill, permission denied) is not a load: it stays a
+ *   tool call with an error.
  * - Turns and tokens: one streamed response is written as several lines
  *   that repeat the same `message.id` and `usage`, so both are counted once
  *   per message id.
@@ -110,6 +112,7 @@ export const claudeCodeAdapter: TranscriptAdapter = {
     const callsById = new Map<string, TraceToolCall>();
     const skillLoads: TraceSkillLoad[] = [];
     const awaitingDir: TraceSkillLoad[] = [];
+    const loadsById = new Map<string, TraceSkillLoad>();
     const usageById = new Map<string, TraceTokens>();
     let startedMs: number | null = null;
     let endedMs: number | null = null;
@@ -164,6 +167,7 @@ export const claudeCodeAdapter: TranscriptAdapter = {
             const load: TraceSkillLoad = { name: input.skill, dir: null };
             skillLoads.push(load);
             awaitingDir.push(load);
+            if (typeof block.id === "string") loadsById.set(block.id, load);
           }
           if (typeof block.id === "string") callsById.set(block.id, call);
           toolCalls.push(call);
@@ -182,6 +186,14 @@ export const claudeCodeAdapter: TranscriptAdapter = {
         if (block.is_error === true && typeof block.tool_use_id === "string") {
           const call = callsById.get(block.tool_use_id);
           if (call) call.isError = true;
+          // A Skill call that failed loaded nothing.
+          const load = loadsById.get(block.tool_use_id);
+          if (load) {
+            loadsById.delete(block.tool_use_id);
+            skillLoads.splice(skillLoads.indexOf(load), 1);
+            const i = awaitingDir.indexOf(load);
+            if (i !== -1) awaitingDir.splice(i, 1);
+          }
         }
       }
 
