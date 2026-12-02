@@ -938,7 +938,7 @@ describe.skipIf(!onPosix)("asm sync: review round 1 (#954)", () => {
       child.on("exit", (code) => res(code)),
     );
     try {
-      const deadline = Date.now() + 20_000;
+      const deadline = Date.now() + 90_000; // tsx starts slowly on a loaded host
       while (!(await ready())) {
         if (Date.now() > deadline) throw new Error(`not ready: ${stderr}`);
         await new Promise((r) => setTimeout(r, 100));
@@ -978,7 +978,18 @@ describe.skipIf(!onPosix)("asm sync: review round 1 (#954)", () => {
     expect(
       (await dbl.asmCalls()).filter((c) => c.argv[0] === "install").length,
     ).toBe(1);
-  }, 40_000);
+  }, 150_000);
+
+  test("nit 4: Ctrl-C before any push (ssh waiting on the inventory) kills that ssh", async () => {
+    await writeSkill("a", {});
+    const r = await interruptPush(
+      { FAKE_SSH_MODE: "prompt", ASM_SYNC_CONNECT_TIMEOUT: "20" },
+      async () => (await dbl.sshCalls()).length >= 1,
+    );
+    expect(r.code).toBe(130);
+    expect(r.inFlightAlive).toBe(false);
+    expect(await readdir(dbl.remoteTmp)).toEqual([]);
+  }, 150_000);
 
   test("nit 4: Ctrl-C while the temp folder is being made still removes it", async () => {
     await writeSkill("slow-a", {});
@@ -994,7 +1005,7 @@ describe.skipIf(!onPosix)("asm sync: review round 1 (#954)", () => {
     expect(
       (await dbl.asmCalls()).filter((c) => c.argv[0] === "install"),
     ).toEqual([]);
-  }, 40_000);
+  }, 150_000);
 });
 
 describe.skipIf(!onPosix)("asm sync: review round 2 (#954)", () => {
