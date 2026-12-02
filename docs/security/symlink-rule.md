@@ -45,7 +45,8 @@ entry that cannot be read are named on a `not read in local|imported (…)`
 line and never opened, and a folder holding one is never called identical
 to the other, so the import reports a conflict instead of "Already
 installed". Every file compared is read through a bounded, non-blocking
-descriptor; an in-folder link is compared as the file it names.
+descriptor, and a file over 64 MiB is not read at all (the folders are
+called different); an in-folder link is compared as the file it names.
 `asm inspect <path>` (a folder that is not installed,
 [#829](https://github.com/luongnv89/asm/issues/829)) reads only that folder's
 `SKILL.md`, and refuses one that links outside the folder as `asm eval` does

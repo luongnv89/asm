@@ -11,6 +11,7 @@ import {
   utimes,
   symlink,
   chmod,
+  truncate,
 } from "fs/promises";
 import { spawnSync } from "child_process";
 import { join } from "path";
@@ -1079,22 +1080,51 @@ describe("confined compare and diff (#960)", () => {
     5000,
   );
 
-  it("still compares and diffs an in-folder link by content", async () => {
-    await writeFile(join(imported, "notes.md"), "local notes\n");
-    await writeFile(join(local, "real.md"), "shared\n");
-    await writeFile(join(local, "link.md"), "shared\n");
-    await writeFile(join(imported, "real.md"), "shared\n");
-    await symlink("real.md", join(imported, "link.md"));
+  posixOnly(
+    "never reads a file over 64 MiB to compare it",
+    async () => {
+      // Sparse: no disk or memory cost unless something reads them.
+      for (const dir of [local, imported]) {
+        await truncate(join(dir, "notes.md"), 0).catch(() => {});
+        await writeFile(join(dir, "big.bin"), "");
+        await truncate(join(dir, "big.bin"), 64 * 1024 * 1024 + 1);
+      }
+      await writeFile(join(imported, "notes.md"), "local notes\n");
+      await writeFile(join(local, "notes.md"), "local notes\n");
+      await writeFile(join(local, "huge.md"), "small\n");
+      await writeFile(join(imported, "huge.md"), "");
+      await truncate(join(imported, "huge.md"), 3 * 1024 * 1024 * 1024);
 
-    await expect(skillDirsIdentical(local, imported)).resolves.toBe(true);
+      const diff = await renderConflictDiff(conflictFor(local, imported));
+      expect(diff).toContain("not compared (larger than 64 MiB): big.bin");
+      expect(diff).toContain("differs (too large to diff): huge.md");
 
-    await writeFile(join(imported, "real.md"), "imported\n");
-    const diff = await renderConflictDiff(conflictFor(local, imported));
-    expect(diff).toContain("+++ b/link.md");
-    expect(diff).toContain("-shared");
-    expect(diff).toContain("+imported");
-    expect(diff).not.toContain("not read");
-  });
+      await rm(join(local, "huge.md"));
+      await rm(join(imported, "huge.md"));
+      await expect(skillDirsIdentical(local, imported)).resolves.toBe(false);
+    },
+    10000,
+  );
+
+  posixOnly(
+    "still compares and diffs an in-folder link by content",
+    async () => {
+      await writeFile(join(imported, "notes.md"), "local notes\n");
+      await writeFile(join(local, "real.md"), "shared\n");
+      await writeFile(join(local, "link.md"), "shared\n");
+      await writeFile(join(imported, "real.md"), "shared\n");
+      await symlink("real.md", join(imported, "link.md"));
+
+      await expect(skillDirsIdentical(local, imported)).resolves.toBe(true);
+
+      await writeFile(join(imported, "real.md"), "imported\n");
+      const diff = await renderConflictDiff(conflictFor(local, imported));
+      expect(diff).toContain("+++ b/link.md");
+      expect(diff).toContain("-shared");
+      expect(diff).toContain("+imported");
+      expect(diff).not.toContain("not read");
+    },
+  );
 
   posixOnly("replaces control bytes in entry names", async () => {
     await writeFile(join(imported, "evil\x1b[31m\n--- forged.md"), "x\n");

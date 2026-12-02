@@ -183,9 +183,17 @@ async function confinedTree(dir: string): Promise<ConfinedTree> {
 }
 
 /**
+ * Largest file the import compares byte for byte, the limit `asm sync` copies
+ * a whole skill folder under. A larger file is never read: the folders are
+ * called different and the diff names it (#960).
+ */
+const MAX_COMPARE_BYTES = 64 * 1024 * 1024;
+
+/**
  * A file the confined walk found, read through a descriptor that must still
- * be the regular file inside the folder, and at most the size the walk saw;
- * null when it is not (#960).
+ * be the regular file inside the folder, and at most the size the walk saw
+ * (callers keep that under {@link MAX_COMPARE_BYTES}); null when it is not
+ * (#960).
  */
 function readConfined(file: WalkedFile): Promise<Buffer | null> {
   return readBoundedFile(file.fullPath, file.stats.size, file.root);
@@ -211,6 +219,7 @@ export async function skillDirsIdentical(
     for (const [rel, fileA] of a.files) {
       const fileB = b.files.get(rel);
       if (!fileB || fileA.stats.size !== fileB.stats.size) return false;
+      if (fileA.stats.size > MAX_COMPARE_BYTES) return false;
       const [bufA, bufB] = await Promise.all([
         readConfined(fileA),
         readConfined(fileB),
@@ -365,6 +374,25 @@ export async function renderConflictDiff(
     const ext = rel.includes(".")
       ? `.${rel.split(".").pop()!.toLowerCase()}`
       : "";
+    const sizeLocal = localFile.stats.size;
+    const sizeImported = importedFile.stats.size;
+    const tooLarge = sizeLocal > MAX_FILE_SIZE || sizeImported > MAX_FILE_SIZE;
+    // Decided from the sizes the walk saw, so a large file is never read.
+    if (
+      sizeLocal !== sizeImported &&
+      (tooLarge || BINARY_EXTENSIONS.has(ext))
+    ) {
+      sections.push(
+        BINARY_EXTENSIONS.has(ext)
+          ? `differs (binary): ${name(rel)}`
+          : `differs (too large to diff): ${name(rel)}`,
+      );
+      continue;
+    }
+    if (sizeLocal > MAX_COMPARE_BYTES) {
+      sections.push(`not compared (larger than 64 MiB): ${name(rel)}`);
+      continue;
+    }
     try {
       const [bufLocal, bufImported] = await Promise.all([
         readConfined(localFile),
