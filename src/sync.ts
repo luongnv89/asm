@@ -6,9 +6,11 @@
  * - SSH is the system `ssh` client, started through `runCommand`
  *   (`utils/spawn.ts`, absolute PATH entries only) with `BatchMode=yes` and a
  *   connect timeout, stdin closed, and a kill timer, so it can never wait on
- *   a prompt. Everything else (aliases, `ProxyJump`, keys, agent,
- *   `known_hosts`) comes from the user's own ssh configuration; asm reads and
- *   writes no SSH file and handles no credential.
+ *   a prompt for the destination. Everything else (aliases, `ProxyJump`,
+ *   keys, agent, `known_hosts`) comes from the user's own ssh configuration;
+ *   asm reads and writes no SSH file and handles no credential. The `-o`
+ *   options reach the destination only: a `ProxyJump` hop runs with the
+ *   user's config alone (ssh(1)), so the help says so (#975 M5).
  * - The host is checked by {@link validateHost} and passed after `--`.
  * - Every word of a remote command line goes through `shellQuote`
  *   (`utils/shell-quote.ts`), so the login shell (sh, bash, zsh, fish or
@@ -570,7 +572,9 @@ export class SshRemote {
    * prompt: an unknown host key, a password or a passphrase without an
    * agent fails at once), `StrictHostKeyChecking=yes` and
    * `UpdateHostKeys=no` (ssh never adds to `known_hosts`, even under a
-   * user's `accept-new`: an unknown host is refused with the hint),
+   * user's `accept-new`: an unknown host is refused with the hint; being on
+   * the command line, they also win over a user's `StrictHostKeyChecking
+   * no`, #975 M4),
    * `ConnectTimeout`, then `--` and the host.
    */
   argv(remoteCommand: string): string[] {
@@ -593,7 +597,7 @@ export class SshRemote {
 
   /** The hint every connection failure prints. */
   sshHint(): string {
-    return `Run "ssh ${this.host}" once in a terminal (accept the host key, load your key into ssh-agent), then retry. asm never answers SSH prompts.`;
+    return `Run "ssh ${this.host}" once in a terminal (accept the host key, load your key into ssh-agent), then retry. asm never answers SSH prompts and always checks the host key, even where ~/.ssh/config says "StrictHostKeyChecking no": a host whose key is not kept in known_hosts (UserKnownHostsFile /dev/null) cannot be synced.`;
   }
 
   /**

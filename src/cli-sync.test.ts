@@ -143,6 +143,11 @@ describe.skipIf(!onPosix)("asm sync: usage and host safety", () => {
     expect(r.exitCode).toBe(0);
     expect(r.stdout).toContain("asm sync <host>");
     expect(r.stdout).toContain("BatchMode=yes");
+    // #975 M4/M5: what the forced options override, and where they stop.
+    expect(r.stdout).toContain('"UserKnownHostsFile /dev/null"');
+    expect(r.stdout).toMatch(
+      /a ProxyJump hop follows your\s+~\/\.ssh\/config alone/,
+    );
     expect(r.stdout).toContain('"counts"');
     expect(await dbl.sshCalls()).toEqual([]);
   });
@@ -668,6 +673,10 @@ describe.skipIf(!onPosix)("asm sync: SSH that needs interaction", () => {
     const out = JSON.parse(r.stdout);
     expect(out.error).toContain("Could not connect to devbox");
     expect(out.hint).toContain('Run "ssh devbox" once');
+    // #975 M4: the hint names the case "accept the host key" cannot fix.
+    expect(out.hint).toContain(
+      'even where ~/.ssh/config says "StrictHostKeyChecking no"',
+    );
     expect(r.stderr).toContain("devbox: Host key verification failed.");
   });
 

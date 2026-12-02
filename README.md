@@ -386,7 +386,12 @@ Select skills to install on devbox  (space toggles, a toggles all, enter confirm
   `ProxyJump`), a host name, or `user@host`. asm runs the system `ssh`
   non-interactively (`BatchMode=yes`, `StrictHostKeyChecking=yes`,
   `UpdateHostKeys=no`, a connect timeout); it never asks for, stores or
-  generates a password or key and never writes to `~/.ssh`. If SSH
+  generates a password or key, and for `<host>` itself ssh never writes to
+  `~/.ssh`. These options win over your `~/.ssh/config`, so a host whose
+  key is not kept in `known_hosts` (`StrictHostKeyChecking no` with
+  `UserKnownHostsFile /dev/null`, as Vagrant and dev containers set up)
+  cannot be synced. They reach `<host>` only: a `ProxyJump` hop follows
+  your `~/.ssh/config` alone, so it may prompt or add its key there. If SSH
   would need a prompt (unknown host key, password), the command stops and
   tells you to run `ssh <host>` once first.
 - **Compare first.** Every global skill lands in one group: only here, newer

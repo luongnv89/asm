@@ -54,9 +54,14 @@ changes, and nothing is removed on the remote.
 ~/.ssh/config (User, Port, IdentityFile, ProxyJump all apply), a host name,
 or user@host. asm runs the system ssh client non-interactively
 (BatchMode=yes, ConnectTimeout); it never asks for, stores or generates a
-password or key and never writes to ~/.ssh (StrictHostKeyChecking=yes,
-UpdateHostKeys=no: ssh adds no host key, even under accept-new). If SSH
-would need a prompt (unknown host key, password), the command stops: run
+password or key. For <host> itself ssh also never writes to ~/.ssh
+(StrictHostKeyChecking=yes, UpdateHostKeys=no: ssh adds no host key, even
+under accept-new). These options win over your ~/.ssh/config, so a host
+whose key is not kept in known_hosts ("StrictHostKeyChecking no" with
+"UserKnownHostsFile /dev/null", as Vagrant and dev containers set up)
+cannot be synced. They reach <host> only: a ProxyJump hop follows your
+~/.ssh/config alone, so it may prompt or add its key there. If SSH would
+need a prompt (unknown host key, password), the command stops: run
 "ssh <host>" once in a terminal, then retry.
 
 asm must already be installed on the remote. Each skill is installed by
