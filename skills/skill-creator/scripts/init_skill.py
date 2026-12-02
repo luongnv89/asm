@@ -272,7 +272,7 @@ def init_skill(skill_name, path):
     skill_dir = Path(path).resolve() / skill_name
 
     # Names ending in -docs are reserved for docs folders (<skill>-docs/).
-    if skill_name.endswith('-docs'):
+    if skill_name.lower().endswith('-docs'):
         print(f"❌ Error: '{skill_name}' ends in '-docs', which names a skill's docs "
               "folder. Choose another name.")
         return None
@@ -284,6 +284,11 @@ def init_skill(skill_name, path):
 
     # The docs folder must not be another skill (a sibling named <skill>-docs).
     docs_kind, docs_dir = docs_layout(skill_dir)
+    for blocker in (docs_dir, readme_path(skill_dir).parent, docs_dir / 'evals'):
+        if blocker.exists() and not blocker.is_dir():
+            print(f"❌ Error: {blocker} exists and is not a folder; the docs folder "
+                  "needs it. Move it, then run init again.")
+            return None
     if (docs_dir / 'SKILL.md').exists():
         print(f"❌ Error: {docs_dir} holds a SKILL.md, so it is another skill, not "
               f"this skill's docs folder. Choose another name.")

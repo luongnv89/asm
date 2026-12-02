@@ -103,22 +103,23 @@ This skill does not reimplement the improvement loop, and it reads that loop onl
 Three adaptations, because the target is a throwaway copy:
 
 - Skip its "Repo Sync Before Edits" step. Log `— repo sync skipped (throwaway copy)` and continue.
-- `.asm-improver/` is written **relative to the current working directory**. Run the loop with cwd inside `$SKILL_PATH`, or Phase 2 has nothing to harvest.
+- Set `ART="$WORK/asm-improver"` before the loop's Phase 0. The loop then writes its artifacts there, inside the throwaway folder and outside the skill.
 - If the loop asks how to handle a target with no frontmatter, answer "abort" (see Edge Cases). If it offers a Subpath B3 delegation conversion, decline: this run installs, it does not restructure.
 
 If the baseline already clears both gates, the retrofit loop stops without editing — a valid outcome, see Edge Cases.
 
 ### Phase 2 — Harvest artifacts, then clean up
 
-**Harvest before any cleanup.** Read the files under `$SKILL_PATH/.asm-improver/` that `references/install-and-report.md` lists, and extract its fields. An early-exit baseline writes no `iter-N.json`; then the baseline is also the final state.
+**Harvest before any cleanup.** Read the files under `$ART/` that `references/install-and-report.md` lists, and extract its fields. An early-exit baseline writes no `iter-N.json`; then the baseline is also the final state.
 
-Then remove the artifacts that must not ship (`asm install` copies the source recursively). The guard stops the block unless `$SKILL_PATH` is inside `$WORK`:
+Then remove the artifacts that must not ship (`asm install` copies the source recursively). The guard stops the block unless `$SKILL_PATH` and `$ART` are inside `$WORK`:
 
 ```bash
 : "${WORK:?}" "${SKILL_PATH:?}"
 case "$SKILL_PATH" in "$WORK"/?*) ;; *) echo "SKILL_PATH is not inside WORK" >&2; exit 1 ;; esac
+case "${ART:?}" in "$WORK"/?*) ;; *) echo "ART is not inside WORK" >&2; exit 1 ;; esac
 rm -f "$SKILL_PATH/SKILL.md.bak"
-rm -rf "$SKILL_PATH/.asm-improver" "$SKILL_PATH/.git"
+rm -rf "$ART" "$SKILL_PATH/.asm-improver" "$SKILL_PATH/.git"
 ```
 
 Never point either command at a user-supplied path.

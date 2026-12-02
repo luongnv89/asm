@@ -12,7 +12,7 @@ metadata:
 
 # Skill Changelog
 
-Record what changed in a skill each time its version goes up, from that skill's own git diff, in the skill's docs folder (`<skill>-docs/CHANGELOG.md`), never inside the skill folder. Writes files; never commits.
+Record what changed in a skill at each version bump, from its own git diff, in its docs folder (`<skill>-docs/CHANGELOG.md`), never the skill folder. Writes files; never commits.
 
 ## When to Use
 
@@ -26,7 +26,7 @@ Terms: **bump** = a `metadata.version` change; **range** = the skill folder's ch
 ## Prerequisites
 
 1. Run `git --version && python3 --version`. If either fails, stop and report the missing tool.
-2. Set `SV=<this-skill-dir>/scripts/skill_versions.py` (absolute path). Run it with a subcommand (`state`, `history`, `check`); do not read it. It prints JSON; its git commands run from any directory.
+2. Set `SV=<this-skill-dir>/scripts/skill_versions.py` (absolute path). Run it with a subcommand (`state`, `history`, `check`, `move`); do not read it. It prints JSON.
 
 ## Repo Sync Before Edits (mandatory)
 
@@ -53,7 +53,7 @@ If the block exits 1, stop and ask the user. Never resolve a conflict yourself.
 1. If the user named skill folders, use those.
 2. In automatic mode, use the folders whose version was bumped in this conversation.
 3. Otherwise, from the repo root, list `git ls-files --others --exclude-standard -- '*SKILL.md'` and, if HEAD exists, `git diff --name-only HEAD -- '*SKILL.md'`. Keep each folder whose `state` prints `"uncommitted_bump": true`.
-4. Still empty: ask the user for the folder; do not guess.
+4. Still empty: ask the user which folder.
 
 Process each selected skill through Steps 2–6.
 
@@ -70,7 +70,8 @@ Run `python3 "$SV" state <skill-dir>`. Apply the first row that matches:
 | `downgrade` is true                             | **blocked**: ask which version is right.                                                                                                                                                                                                                                                                                           |
 | `unpaired_deletions` is not empty               | **blocked**: "`<paths>` deleted while this skill is new; if it was renamed, stage both (`git add -A <old> <new>`)".                                                                                                                                                                                                                |
 | `rename_candidate` is set                       | Ask once: "Is `<candidate.name>` (`<candidate.path>`) an earlier name of this skill?" Yes → re-run `state` with `--accept-rename`. No → continue; the boundary version counts as a first version. No user → **blocked** if `base` is null; otherwise continue with "history stops at `<candidate.path>`" in Notes and no backfill. |
-| `skill_at_repo_root` is true                    | **blocked**: ask where its changelog goes (the docs folder would leave the repository).                                                                                                                                                                                                                                           |
+| `skill_at_repo_root` is true                    | **blocked**: ask whether `<repo>/CHANGELOG.md` is its changelog.                                                                                                                                                                                                                                                                   |
+| `changelog_conflict` is set                     | **blocked**: quote it; leave both files as they are.                                                                                                                                                                                                                                                                               |
 | `recorded` is true                              | Write nothing. **already recorded** (add "not on top" when `recorded_on_top` is false). If `dirty_cmd` prints anything, add "edits pending without a version bump". Go to Step 6.                                                                                                                                                  |
 | Anything else                                   | Continue to Step 3.                                                                                                                                                                                                                                                                                                                |
 
@@ -91,7 +92,7 @@ Verify: you can name one user-visible change, or the range is maintenance only.
 ### Step 4: Write the entry
 
 1. Read `references/entry-format.md`.
-2. Write to `changelog_path`. Move any `legacy_changelog` there first (`mv`); else create it with that file's header.
+2. Write to `changelog_path`. If `legacy_changelog` is set, first run `python3 "$SV" move <skill-dir>`; else create it with that file's header.
 3. If `phantom_top_entry` is set (an uncommitted version that never shipped), replace that entry with the new one, keeping bullets that still apply.
 4. Otherwise insert the entry as `entry-format.md` places it. Leave every older entry unchanged.
 

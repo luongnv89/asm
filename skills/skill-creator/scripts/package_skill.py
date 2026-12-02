@@ -14,7 +14,7 @@ import fnmatch
 import sys
 import zipfile
 from pathlib import Path
-from scripts.quick_validate import is_human_entry, validate_skill
+from scripts.quick_validate import cited_human_entries, is_human_entry, validate_skill
 
 # Patterns to exclude when packaging skills.
 EXCLUDE_DIRS = {"__pycache__", "node_modules"}
@@ -76,6 +76,15 @@ def package_skill(skill_path, output_dir=None):
         print("   Please fix the validation errors before packaging.")
         return None
     print(f"✅ {message}\n")
+
+    # A root entry with a human name that SKILL.md cites is an agent file:
+    # packaging would drop it, so stop instead of shipping a broken skill.
+    cited = cited_human_entries(skill_path)
+    if cited:
+        print(f"❌ Error: SKILL.md cites {', '.join(cited)}, which packaging leaves out "
+              "as human material. Move it under references/ or assets/ and update "
+              "the paths in SKILL.md.")
+        return None
 
     # Determine output location
     skill_name = skill_path.name

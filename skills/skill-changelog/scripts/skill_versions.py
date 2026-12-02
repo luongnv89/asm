@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Read a skill's version history from git and check its CHANGELOG.md.
 
-Stdlib only. Three subcommands, all print JSON on stdout:
+Stdlib only. Four subcommands, all print JSON on stdout:
 
   skill_versions.py state   <skill-dir> [--accept-rename]   version state, range, changelog status
   skill_versions.py history <skill-dir> [--accept-rename]   every version transition in git history
   skill_versions.py check   <skill-dir>                     validate the skill's CHANGELOG.md (in <skill>-docs/)
+  skill_versions.py move    <skill-dir>                     move a legacy CHANGELOG.md to changelog_path (never overwrites)
 
 --accept-rename follows history across a folder rename that also changed the
 skill's `name:` (reported as `rename_candidate`); pass it only after the user
@@ -20,6 +21,7 @@ from any working directory.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shlex
 import subprocess
@@ -181,36 +183,97 @@ def history(root: Path, rel: str, accept_rename: bool = False) -> tuple[list[dic
     return transitions, candidate
 
 
-def changelog_target(d: Path) -> Path:
-    """Where this skill's changelog lives: its docs folder, never the skill folder.
+# How many meta/ entries to inspect when deciding whether meta/ is a collection.
+META_SCAN_LIMIT = 500
 
-    An existing <skill>-docs/CHANGELOG.md wins, then an existing
-    meta/<skill>/CHANGELOG.md (collections with a meta/ folder), then
-    meta/<skill>/ when that folder exists and <skill>-docs/ does not;
-    otherwise <skill>-docs/CHANGELOG.md, created on first write.
+
+def docs_folder(d: Path) -> Path:
+    """The skill's docs folder. Same rules as skill-creator scripts/docs_folder.py
+    (keep the two in step): meta/<n>/ when it exists, or when <n>-docs/ does not
+    and meta/ already holds a docs folder (meta/*/docs/README.md or meta/*/evals/);
+    otherwise the sibling <n>-docs/. A repo-root skill is blocked in Step 2."""
+    sibling = d.parent / f"{d.name}-docs"
+    meta_root = d.parent.parent / "meta"
+    meta = meta_root / d.name
+    if meta.is_dir() or (not sibling.exists() and is_collection_meta(meta_root)):
+        return meta
+    return sibling
+
+
+def is_collection_meta(meta_root: Path) -> bool:
+    if not meta_root.is_dir() or meta_root.is_symlink():
+        return False
+    try:
+        for n, entry in enumerate(meta_root.iterdir()):
+            if n >= META_SCAN_LIMIT:
+                break
+            if entry.is_dir() and not entry.is_symlink() and (
+                    (entry / "docs" / "README.md").is_file() or (entry / "evals").is_dir()):
+                return True
+    except OSError:
+        return False
+    return False
+
+
+def changelog_target(d: Path) -> Path:
+    """Where this skill's changelog lives: its docs folder, never the skill folder."""
+    return docs_folder(d) / "CHANGELOG.md"
+
+
+def changelog_layout(d: Path) -> tuple[Path, Path | None, str | None]:
+    """(target, legacy, conflict).
+
+    legacy: the one other changelog to move to target (inside the skill folder,
+    or in the docs folder of the other layout). conflict: a reason the run must
+    stop and let a person merge files by hand, never overwrite one.
     """
-    docs = d.parent / f"{d.name}-docs"
-    meta = d.parent.parent / "meta" / d.name
-    if (docs / "CHANGELOG.md").is_file():
-        return docs / "CHANGELOG.md"
-    if (meta / "CHANGELOG.md").is_file():
-        return meta / "CHANGELOG.md"
-    if meta.is_dir() and not docs.is_dir():
-        return meta / "CHANGELOG.md"
-    return docs / "CHANGELOG.md"
+    target = changelog_target(d)
+    docs = target.parent
+    others = [d / "CHANGELOG.md", d.parent / f"{d.name}-docs" / "CHANGELOG.md",
+              d.parent.parent / "meta" / d.name / "CHANGELOG.md"]
+    found = [o for o in dict.fromkeys(others)
+             if o != target and (o.is_file() or o.is_symlink())]
+    if docs.is_symlink():
+        return target, None, f"{docs} is a symlink; use a real folder"
+    if any(o.is_symlink() for o in found) or target.is_symlink():
+        return target, None, "a CHANGELOG.md is a symlink; replace it with the file"
+    if target.is_file() and found:
+        names = ", ".join(str(o) for o in found)
+        return target, None, f"{target} and {names} both exist; merge them by hand into {target}"
+    if len(found) > 1:
+        names = ", ".join(str(o) for o in found)
+        return target, None, f"{names} all exist; merge them by hand into {target}"
+    return target, (found[0] if found else None), None
 
 
 def legacy_changelog(d: Path) -> Path | None:
-    """A CHANGELOG.md still inside the skill folder (the old layout), if any."""
-    path = d / "CHANGELOG.md"
-    return path if path.is_file() else None
+    """The one changelog outside the target that the run moves first, if any."""
+    return changelog_layout(d)[1]
 
 
 def changelog_source(d: Path) -> Path:
     """The file to read entries from: the target, or the legacy file until it moves."""
-    target = changelog_target(d)
-    legacy = legacy_changelog(d)
+    target, legacy, _ = changelog_layout(d)
     return legacy if legacy and not target.is_file() else target
+
+
+def move_legacy(d: Path) -> dict:
+    """Move the legacy changelog to the target. Never overwrites."""
+    target, legacy, conflict = changelog_layout(d)
+    if conflict:
+        fail("changelog conflict", conflict, "merge the files by hand, then re-run")
+    if legacy is None:
+        return {"moved": False, "changelog_path": str(target)}
+    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.link(legacy, target)          # fails if target exists: no overwrite
+    except FileExistsError:
+        fail("changelog conflict", f"{target} appeared", "merge the files by hand, then re-run")
+    except OSError:
+        with open(legacy, "rb") as src, open(target, "xb") as dst:
+            dst.write(src.read())
+    legacy.unlink()
+    return {"moved": True, "from": str(legacy), "changelog_path": str(target)}
 
 
 def changelog_entries(d: Path) -> list[dict]:
@@ -280,8 +343,7 @@ def state(d: Path, accept_rename: bool = False) -> dict:
         log_cmd = f"{g} log --format='%h %cd %s' --date=short {base}..{end} {spec}"
     else:
         diff_cmd = log_cmd = None
-    target = changelog_target(d)
-    legacy = legacy_changelog(d)
+    target, legacy, conflict = changelog_layout(d)
     exists = target.is_file() or legacy is not None
     released = [e["version"] for e in changelog_entries(d)
                 if e["version"] not in (None, "Unreleased")]
@@ -317,8 +379,11 @@ def state(d: Path, accept_rename: bool = False) -> dict:
         "changelog_exists": exists,
         # Where the entry is written: the skill's docs folder, outside the skill.
         "changelog_path": str(target),
-        # A CHANGELOG.md still inside the skill folder; move it to changelog_path.
+        # One changelog elsewhere (inside the skill folder, or the other layout's
+        # docs folder); `move` puts it at changelog_path.
         "legacy_changelog": str(legacy) if legacy else None,
+        # Set when the files can't be reconciled automatically: block the run.
+        "changelog_conflict": conflict,
         "recorded": version in released,
         "recorded_on_top": bool(top) and top == version,
         "phantom_top_entry": top if phantom else None,
@@ -365,13 +430,16 @@ def check(d: Path) -> dict:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) < 2 or argv[1] not in {"state", "history", "check"}:
+    if len(argv) < 2 or argv[1] not in {"state", "history", "check", "move"}:
         fail("unknown or missing subcommand", " ".join(argv[1:]) or "none",
-             "use: skill_versions.py state|history|check <skill-dir>")
+             "use: skill_versions.py state|history|check|move <skill-dir>")
     d = skill_dir_arg(argv)
     accept = len(argv) == 4
     if argv[1] == "state":
         print(json.dumps(state(d, accept), indent=2))
+        return 0
+    if argv[1] == "move":
+        print(json.dumps(move_legacy(d), indent=2))
         return 0
     if argv[1] == "history":
         root = Path(git(d, "rev-parse", "--show-toplevel").strip())

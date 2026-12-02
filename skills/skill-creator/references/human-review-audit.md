@@ -2,7 +2,7 @@
 
 Apply this audit to every target as part of Gate 1: inspect before edits in Phase 0, fix in Phase 2, and re-check after each iteration or Subpath B3 conversion. This is the operational detect/repair/re-check checklist; `human-review.md` is the authoring guide it applies.
 
-Record five rows: check, target evidence (`path:line`), status (`pass`, `fail`, or `not applicable`), edit made, and re-check evidence. Save the baseline to `<skill>-docs/.asm-improver/baseline-human-review.md` and the latest state to `.asm-improver/human-review-audit.md`. On a no-edit exit, copy the baseline as the latest state. A missing or uninspected requirement cannot pass. Only check 4 may be not applicable, with a reason tied to the target's output.
+Record five rows: check, target evidence (`path:line`), status (`pass`, `fail`, or `not applicable`), edit made, and re-check evidence. Save the baseline to `<skill>-docs/.asm-improver/baseline-human-review.md` and the latest state to `<skill>-docs/.asm-improver/human-review-audit.md`. On a no-edit exit, copy the baseline as the latest state. A missing or uninspected requirement cannot pass. Only check 4 may be not applicable, with a reason tied to the target's output.
 
 These are required **target instruction checks**, not optional recommendations or a third gate. Repair every failure in the target's SKILL.md, references, templates, or eval guidance. Keep the target self-contained: do not point it at skill-creator's installed files. If a repair needs missing information or unauthorized scope, record a Gate 1 blocker with the specific decision needed. Do not claim full completion while an applicable check remains failed.
 

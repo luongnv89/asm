@@ -220,7 +220,7 @@ Optional and propose-only. Before the Run stats block, check how skill-creator i
 | `category-playbook.md`        | Per-category Gate 2 fix patterns                                        |
 | `cross-gate-tradeoffs.md`     | Body length across the two gates; link out, don't inline                |
 | `delegation-conversion.md`    | Subpath B3 procedure                                                    |
-| `report-template.md`          | `$ART/report.md` layouts: PASS, BLOCKER, B3                    |
+| `report-template.md`          | `$ART/report.md` layouts: PASS, BLOCKER, B3                             |
 | `intent-interview.md`         | Path A opening: the gate, the 7 questions, branch mapping               |
 | `description-guide.md`        | Pushy + negative-trigger descriptions, length budget                    |
 | `exemplars.md`                | Three annotated exemplar skills to imitate                              |

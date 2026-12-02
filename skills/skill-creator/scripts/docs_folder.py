@@ -14,7 +14,10 @@ Layouts, checked in this order:
              them out of the .skill package.
   meta       a collection with a meta/ folder beside its skills folder
              (repo/skills/<n>/ + repo/meta/): meta/<n>/ is used when it already
-             exists, or when <n>-docs/ does not. README: meta/<n>/docs/README.md.
+             exists, or when <n>-docs/ does not and meta/ already holds a docs
+             folder (a meta/*/docs/README.md or meta/*/evals/), so an unrelated
+             folder named meta (a skills category) is never taken for one.
+             README: meta/<n>/docs/README.md.
   sibling    <n>-docs/ next to the skill folder. README: <n>-docs/README.md.
 
 evals/, tests/, CHANGELOG.md and .asm-improver/ sit directly in the docs folder
@@ -24,19 +27,41 @@ in every layout.
 import sys
 from pathlib import Path
 
+# How many meta/ entries to inspect when deciding whether meta/ is a collection.
+META_SCAN_LIMIT = 500
+
 
 def docs_layout(skill_path):
     """Return (kind, docs_dir) for a skill folder. The path is resolved first,
     so `.` and `./` give the real folder name."""
+    if not str(skill_path).strip():
+        raise ValueError("empty skill path")
     skill = Path(skill_path).resolve()
     if (skill / ".git").exists():
         return "repo-root", skill
     sibling = skill.parent / f"{skill.name}-docs"
     meta_root = skill.parent.parent / "meta"
     meta = meta_root / skill.name
-    if meta.is_dir() or (meta_root.is_dir() and not sibling.exists()):
+    if meta.is_dir() or (not sibling.exists() and is_collection_meta(meta_root)):
         return "meta", meta
     return "sibling", sibling
+
+
+def is_collection_meta(meta_root):
+    """True when meta_root already holds at least one docs folder."""
+    if not meta_root.is_dir() or meta_root.is_symlink():
+        return False
+    try:
+        for n, entry in enumerate(meta_root.iterdir()):
+            if n >= META_SCAN_LIMIT:
+                break
+            if entry.is_dir() and not entry.is_symlink() and (
+                (entry / "docs" / "README.md").is_file() or (entry / "evals").is_dir()
+            ):
+                return True
+    except OSError:
+        return False
+    return False
 
 
 def readme_path(skill_path):
@@ -61,7 +86,7 @@ if __name__ == "__main__":
     if len(args) not in (1, 2) or (len(args) == 2 and args[1] != "--kind"):
         print("Usage: docs_folder.py <skill-dir> [--kind]", file=sys.stderr)
         sys.exit(2)
-    if not Path(args[0]).is_dir():
+    if not args[0].strip() or not Path(args[0]).is_dir():
         print(f"Error: not a directory: {args[0]}", file=sys.stderr)
         sys.exit(2)
     kind, docs = docs_layout(args[0])

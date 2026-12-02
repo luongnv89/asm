@@ -4,15 +4,15 @@ Phases 2–4 in detail: what to harvest, how to install, and what the user must 
 
 ## Harvest before cleanup
 
-skill-creator's retrofit loop writes `.asm-improver/` **relative to the current working directory**, so the loop must run with cwd inside `$SKILL_PATH`. Everything below lives in a temp directory and is gone the moment `$WORK` is removed — read it first.
+skill-creator's retrofit loop writes its artifacts to `$ART`, which SKILL.md Phase 1 sets to `$WORK/asm-improver` before the loop starts. Everything below lives in a temp directory and is gone the moment `$WORK` is removed — read it first.
 
-| File                                                 | What to take from it                                                 |
-| ---------------------------------------------------- | -------------------------------------------------------------------- |
-| `.asm-improver/baseline.json`                        | `overallScore`, `grade`, every `categories[].score`                  |
-| `.asm-improver/iter-N.json` (highest N, if any)      | the same fields, after; absent on an early exit — reuse the baseline |
-| `.asm-improver/baseline-quickvalidate.txt`           | the validator verdict before                                         |
-| `.asm-improver/iter-N-gates.txt` (highest N, if any) | the gate summary after, including the validator result               |
-| `.asm-improver/report.md`                            | PASS or BLOCKER, files changed, key fixes, blocker list if any       |
+| File                                        | What to take from it                                                 |
+| ------------------------------------------- | -------------------------------------------------------------------- |
+| `$ART/baseline.json`                        | `overallScore`, `grade`, every `categories[].score`                  |
+| `$ART/iter-N.json` (highest N, if any)      | the same fields, after; absent on an early exit — reuse the baseline |
+| `$ART/baseline-quickvalidate.txt`           | the validator verdict before                                         |
+| `$ART/iter-N-gates.txt` (highest N, if any) | the gate summary after, including the validator result               |
+| `$ART/report.md`                            | PASS or BLOCKER, files changed, key fixes, blocker list if any       |
 
 Derived fields:
 
@@ -20,7 +20,7 @@ Derived fields:
 - `iterations` — N of 8
 - `versionBefore` → `versionAfter` — the target's frontmatter `metadata.version`
 
-Then run the cleanup in SKILL.md → Phase 2, which confirms `$SKILL_PATH` is still inside `$WORK` before deleting `SKILL.md.bak` (left behind by `asm eval --fix`) and `.asm-improver/` (iteration artifacts). `asm install` copies the source directory recursively; anything still in `$SKILL_PATH` lands in the installed skill.
+Then run the cleanup in SKILL.md → Phase 2, which confirms `$SKILL_PATH` and `$ART` are still inside `$WORK` before deleting `SKILL.md.bak` (left behind by `asm eval --fix`) and `$ART` plus any in-folder `.asm-improver/` (iteration artifacts). `asm install` copies the source directory recursively; anything still in `$SKILL_PATH` lands in the installed skill.
 
 ## Install flags
 
