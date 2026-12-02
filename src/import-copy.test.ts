@@ -88,6 +88,8 @@ describe("confined import copy (#973)", () => {
   posixOnly(
     "does not follow a file swapped for an outside link after the plan",
     async () => {
+      // Larger than the outside file, so the size bound alone cannot catch it.
+      await writeFile(join(src, "SKILL.md"), `# demo\n${"x".repeat(256)}\n`);
       const plan = await planImportCopy(src);
       await rm(join(src, "SKILL.md"));
       await symlink(join(outside, "id_key"), join(src, "SKILL.md"));
