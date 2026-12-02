@@ -734,7 +734,7 @@ export async function cmdSync(args: ParsedArgs) {
     say(
       `\n${ansi.bold("Summary:")} ${ansi.green(`${s.installed} installed`)}, ${ansi.yellow(`${s.skipped + skipped.length} skipped`)}, ${ansi.red(`${s.failed} failed`)} on ${host} ${ansi.dim(`(installed by asm on ${host}: its security audit and lockfile apply)`)}`,
     );
-    if (outcome.aborted) {
+    if (outcome.aborted && !control.stop) {
       error(outcome.aborted.message);
       if (outcome.aborted.hint) console.error(outcome.aborted.hint);
     }

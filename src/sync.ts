@@ -1107,6 +1107,12 @@ export async function pushSkills(
             : { ...base, status: "failed", reason },
         );
       } catch (err) {
+        // The call a Ctrl-C aborted: interrupted, like the skills after it,
+        // not failed.
+        if (err instanceof SshConnectionError && control.stop) {
+          done({ ...base, status: "skipped", reason: "interrupted" });
+          continue;
+        }
         if (err instanceof SshConnectionError) aborted = err;
         done({
           ...base,

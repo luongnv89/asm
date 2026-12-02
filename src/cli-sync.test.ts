@@ -934,7 +934,9 @@ describe.skipIf(!onPosix)("asm sync: review round 1 (#954)", () => {
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stderr = "";
+    let stdout = "";
     child.stderr.on("data", (c) => (stderr += c));
+    child.stdout.on("data", (c) => (stdout += c));
     const exited = new Promise<number | null>((res) =>
       child.on("exit", (code) => res(code)),
     );
@@ -953,7 +955,7 @@ describe.skipIf(!onPosix)("asm sync: review round 1 (#954)", () => {
       const inFlightAlive = isAlive(inFlight);
       // Any ssh call asm started, including after the Ctrl-C, still running.
       const leftAlive = (await dbl.sshPids()).filter(isAlive);
-      return { code, stderr, inFlightAlive, leftAlive };
+      return { code, stdout, stderr, inFlightAlive, leftAlive };
     } finally {
       // The fake remote's `sleep` is ours: end the whole group.
       try {
@@ -981,6 +983,12 @@ describe.skipIf(!onPosix)("asm sync: review round 1 (#954)", () => {
     expect(
       (await dbl.asmCalls()).filter((c) => c.argv[0] === "install").length,
     ).toBe(1);
+    // Review nit 2: the skill in flight reads as interrupted, like the
+    // skills after it; nothing reports a failure.
+    expect(r.stderr).toMatch(/slow-a\s+skipped: interrupted/);
+    expect(r.stderr).toMatch(/slow-b\s+skipped: interrupted/);
+    expect(r.stderr).not.toMatch(/failed|Error: Interrupted/);
+    expect(r.stdout).not.toMatch(/[1-9] failed/);
   }, 150_000);
 
   test("nit 4: Ctrl-C before any push (ssh waiting on the inventory) kills that ssh", async () => {

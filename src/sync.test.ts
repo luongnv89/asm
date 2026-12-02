@@ -1252,10 +1252,12 @@ describe("review round 2 (#954)", () => {
       () => {},
       control,
     );
+    // Review nit 2: the skill in flight is interrupted, not failed.
     expect(out.results.map((r) => [r.name, r.status, r.reason])).toEqual([
-      ["a", "failed", "Interrupted."],
+      ["a", "skipped", "interrupted"],
       ["b", "skipped", "interrupted"],
     ]);
+    expect(out.aborted).toBeNull();
   });
 
   it.each(["[.:.:]", ":::::::", "abc:def:1", "me@1:2:3", "[1:2]", "::g"])(
