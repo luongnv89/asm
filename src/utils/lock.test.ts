@@ -25,6 +25,7 @@ import { join } from "path";
 import { tmpdir } from "os";
 import {
   readLock,
+  readLockReadOnly,
   writeLockEntry,
   removeLockEntry,
   setLockEntryProvider,
@@ -128,6 +129,51 @@ describe("readLock", () => {
     const lock = await readLock();
     expect(lock.version).toBe(1);
     expect(lock.skills).toEqual({});
+  });
+});
+
+describe("readLockReadOnly (#975 M2)", () => {
+  test("reads a valid lock like readLock", async () => {
+    const data = {
+      version: 1,
+      skills: {
+        s: {
+          source: "github:o/r",
+          commitHash: "abc",
+          ref: "main",
+          installedAt: "2026-03-20T12:00:00Z",
+          provider: "claude",
+        },
+      },
+    };
+    await writeFile(mockState.lockPath, JSON.stringify(data), "utf-8");
+    expect(await readLockReadOnly()).toEqual(data);
+    await rm(mockState.lockPath);
+    expect(await readLockReadOnly()).toEqual({ version: 1, skills: {} });
+  });
+
+  test("reads a corrupt lock as empty and writes nothing, keeping the backup", async () => {
+    await writeFile(mockState.lockPath, "not-valid-json{{{", "utf-8");
+    await writeFile(`${mockState.lockPath}.bak`, "earlier backup", "utf-8");
+    const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(await readLockReadOnly()).toEqual({ version: 1, skills: {} });
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining("left unchanged"),
+      );
+    } finally {
+      warn.mockRestore();
+    }
+    expect(await readFile(`${mockState.lockPath}.bak`, "utf-8")).toBe(
+      "earlier backup",
+    );
+    expect(await readFile(mockState.lockPath, "utf-8")).toBe(
+      "not-valid-json{{{",
+    );
+    expect((await readdir(tempDir)).sort()).toEqual([
+      ".skill-lock.json",
+      ".skill-lock.json.bak",
+    ]);
   });
 });
 

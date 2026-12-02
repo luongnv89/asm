@@ -8,7 +8,7 @@ import { readConfigReadOnly } from "../config";
 import { scanAllSkills } from "../scanner";
 import { ansi } from "../formatter";
 import { addContentDigests, buildManifest } from "../exporter";
-import { readLock } from "../utils/lock";
+import { readLockReadOnly } from "../utils/lock";
 import { VERSION } from "../utils/version";
 import { checkboxPicker, type CheckboxItem } from "../utils/checkbox-picker";
 import {
@@ -54,9 +54,14 @@ changes, and nothing is removed on the remote.
 ~/.ssh/config (User, Port, IdentityFile, ProxyJump all apply), a host name,
 or user@host. asm runs the system ssh client non-interactively
 (BatchMode=yes, ConnectTimeout); it never asks for, stores or generates a
-password or key and never writes to ~/.ssh (StrictHostKeyChecking=yes,
-UpdateHostKeys=no: ssh adds no host key, even under accept-new). If SSH
-would need a prompt (unknown host key, password), the command stops: run
+password or key. For <host> itself ssh also never writes to ~/.ssh
+(StrictHostKeyChecking=yes, UpdateHostKeys=no: ssh adds no host key, even
+under accept-new). These options win over your ~/.ssh/config, so a host
+whose key is not kept in known_hosts ("StrictHostKeyChecking no" with
+"UserKnownHostsFile /dev/null", as Vagrant and dev containers set up)
+cannot be synced. They reach <host> only: a ProxyJump hop follows your
+~/.ssh/config alone, so it may prompt or add its key there. If SSH would
+need a prompt (unknown host key, password), the command stops: run
 "ssh <host>" once in a terminal, then retry.
 
 asm must already be installed on the remote. Each skill is installed by
@@ -68,12 +73,14 @@ installed from it. A skill already on the remote is replaced, unless it
 changed there since the comparison (then it is skipped). Edits made
 here to a GitHub-installed skill are not carried: the remote gets the
 recorded source and ref. The comparison, the checklist and the
-confirmation mark those skills "from github:... — edits here are not
-carried", and one whose only change is such an edit is not ticked.
+confirmation show "from github:..." for those skills and add "edits here
+are not carried" to one whose difference is such an edit, which is not
+ticked.
 Only regular files inside a skill folder are copied: a skill with a link
 leaving its folder, a dangling or looping link, a FIFO, socket or device,
 a folder or file asm cannot read, or more than 64 MiB of files is not
-copied (the result names the reason).
+copied (the result names the reason; --dry-run names it too). Ctrl-C at
+any point stops the ssh call in flight and removes the remote temp folder.
 
 ${ansi.bold("Groups:")}
   only here          Not on the remote                    (ticked by default)
@@ -213,12 +220,27 @@ function version(v: string | undefined): string {
   return show(v || "-", 40);
 }
 
-/** The note for a skill the remote installs from GitHub (#919 S2). */
-function githubNote(plan: InstallPlan | null): string | null {
-  return plan?.method === "github"
-    ? `from ${show(plan.source, 160)} — edits here are not carried`
-    : null;
+/** What a skill's GitHub plan means for it (#919 S2, review nit 6). */
+interface GithubNote {
+  /** `from <source>`, for every skill the remote installs from GitHub. */
+  from: string;
+  /** Only when its difference here is an edit the plan cannot carry. */
+  edited: boolean;
 }
+
+function githubNote(
+  entry: SyncEntry,
+  plan: InstallPlan | null,
+  lock: LockFile,
+): GithubNote | null {
+  if (plan?.method !== "github") return null;
+  return {
+    from: `from ${show(plan.source, 160)}`,
+    edited: editNotCarried(entry, lock),
+  };
+}
+
+const NOT_CARRIED = "edits here are not carried";
 
 function entryDetail(entry: SyncEntry, host: string): string {
   const here = entry.local ? version(entry.local.version) : "";
@@ -264,10 +286,15 @@ export function formatComparison(
     if (group === "same" && !verbose) continue;
     for (const e of members) {
       const note = isPushable(e)
-        ? githubNote(planInstall(e.local!, lock))
+        ? githubNote(e, planInstall(e.local!, lock), lock)
         : null;
+      const shown = !note
+        ? ""
+        : note.edited
+          ? `  ${ansi.yellow(`${note.from} — ${NOT_CARRIED}`)}`
+          : `  ${ansi.dim(note.from)}`;
       lines.push(
-        `    ${color(mark)} ${displayName(e, showProvider, colliding)}  ${entryDetail(e, host)}${note ? `  ${ansi.yellow(note)}` : ""}`,
+        `    ${color(mark)} ${displayName(e, showProvider, colliding)}  ${entryDetail(e, host)}${shown}`,
       );
     }
   }
@@ -292,15 +319,17 @@ export function pickerItems(
           ? `newer here (${host}: ${there})`
           : `older than ${host}'s ${there}`;
     const label = displayName(e, showProvider, colliding, true);
-    const plan = e.local ? planInstall(e.local, lock) : null;
+    const note = githubNote(
+      e,
+      e.local ? planInstall(e.local, lock) : null,
+      lock,
+    );
     // The picker cuts a row at the terminal width: the warning goes first.
-    const note =
-      plan?.method === "github"
-        ? `edits here are not carried — from ${show(plan.source, 160)}  `
-        : "";
+    const warning = note?.edited ? `${NOT_CARRIED} — ${note.from}  ` : "";
+    const from = note && !note.edited ? `  ${note.from}` : "";
     return {
       label,
-      hint: `${here}  ${note}${e.group === "newer-there" && e.basis !== "version" ? `differs from ${host}` : why}`,
+      hint: `${here}  ${warning}${e.group === "newer-there" && e.basis !== "version" ? `differs from ${host}` : why}${from}`,
       checked: isDefaultSelected(e, lock),
     };
   });
@@ -448,177 +477,228 @@ export async function cmdSync(args: ParsedArgs) {
   const localManifest = await addContentDigests(
     buildManifest(await scanAllSkills(config, "global")),
   );
-  const lock: LockFile = await readLock();
+  const lock: LockFile = await readLockReadOnly();
 
   const remote = new SshRemote(host, {
     connectTimeoutSec: connectTimeoutFromEnv(),
   });
-  if (!json) console.error(ansi.dim(`Connecting to ${host}…`));
-  let remoteVersion: string;
-  let entries: SyncEntry[];
-  try {
-    remoteVersion = await remote.asmVersion();
-    const remoteManifest = await remote.inventory(remoteVersion);
-    entries = compareInventories(localManifest.skills, remoteManifest.skills);
-  } catch (err) {
-    if (err instanceof SyncError) reportSyncError(err, host, json);
-    throw err;
-  }
-  const shownRemoteVersion = version(remoteVersion);
-
-  say(
-    `${ansi.bold(`Comparing this machine with ${host}`)} ${ansi.dim(`(asm v${VERSION} here, v${shownRemoteVersion} on ${host})`)}\n`,
-  );
-  say(formatComparison(entries, host, args.flags.verbose, lock));
-  say("");
-
-  // ── Selection ──
-  const pushable = entries.filter(isPushable);
-  let selected: SyncEntry[];
-  const skipped: SyncResult[] = [];
-  if (args.flags.skills.length > 0) {
-    const pick = selectByNames(entries, args.flags.skills);
-    if (pick.unknown.length > 0) {
-      usageError(
-        `No skill named ${pick.unknown.map((n) => `"${n}"`).join(", ")} on this machine or ${host}.`,
-      );
-    }
-    selected = pick.selected;
-    for (const e of pick.notPushable) {
-      skipped.push({
-        key: e.key,
-        name: e.name,
-        provider: e.provider,
-        status: "skipped",
-        method: null,
-        reason:
-          e.group === "same"
-            ? `already the same on ${host}`
-            : "not installed on this machine",
-      });
-    }
-  } else if (args.flags.all) {
-    selected = pushable.filter((e) => isDefaultSelected(e, lock));
-  } else if (args.flags.dryRun || pushable.length === 0) {
-    // A dry run compares only: no picker, the default picks are shown.
-    selected = pushable.filter((e) => isDefaultSelected(e, lock));
-  } else if (interactive) {
+  // Ctrl-C at any point after this: kill the ssh call in flight, start no
+  // further skill, remove the remote temp folder (bounded by its kill
+  // timer), exit 130. A second Ctrl-C exits at once.
+  const control: PushControl = {};
+  const onSigint = () => {
+    if (control.stop) process.exit(130);
+    control.stop = true;
+    // Kill the ssh call in flight (an install, an upload, the mkdir).
+    remote.abortAll();
+    const dir = control.tempDir;
+    const suffix = control.tempSuffix;
     console.error(
-      ansi.bold(
-        `Select skills to install on ${host}  ${ansi.dim("(space toggles, a toggles all, enter confirms)")}`,
-      ),
+      `\nInterrupted${dir || suffix ? `: removing the temp folder on ${host}…` : "."}`,
     );
-    const picked = await checkboxPicker({
-      items: pickerItems(pushable, host, lock),
+    // The folder's name is known before it exists, so a Ctrl-C during its
+    // mkdir still removes it.
+    void (
+      dir
+        ? remote.removeDir(dir)
+        : suffix
+          ? remote.removeTempBySuffix(suffix)
+          : Promise.resolve(true)
+    ).then((removed) => {
+      // Kill any ssh call started since the first abort (pushSkills' own
+      // cleanup) so none outlives asm.
+      remote.abortAll();
+      if (!removed) {
+        console.error(
+          ansi.yellow(
+            `Warning: could not remove the temp folder ${show(dir ?? `asm-sync.${suffix}`, 200)} on ${host}; remove it by hand.`,
+          ),
+        );
+      }
+      process.exit(130);
     });
-    selected = picked.map((i) => pushable[i]);
-  } else {
-    usageError(
-      "No terminal for the skill picker: choose skills with --skills <a,b> or --all, and add -y to install.",
-    );
+  };
+  process.on("SIGINT", onSigint);
+  try {
+    await syncWith(host, remote, control);
+  } finally {
+    process.removeListener("SIGINT", onSigint);
   }
-  const selectedSet = new Set(selected);
 
-  const finish = (results: SyncResult[]) => {
-    const all = [...skipped, ...results];
-    if (json) {
-      console.log(
-        stringifyForOutput(
-          buildJson({
-            host,
-            dryRun: args.flags.dryRun,
-            remoteVersion,
-            entries,
-            selected: selectedSet,
-            results: all,
-          }),
-          null,
-          2,
+  async function syncWith(
+    host: string,
+    remote: SshRemote,
+    control: PushControl,
+  ) {
+    if (!json) console.error(ansi.dim(`Connecting to ${host}…`));
+    let remoteVersion: string;
+    let entries: SyncEntry[];
+    try {
+      remoteVersion = await remote.asmVersion();
+      const remoteManifest = await remote.inventory(remoteVersion);
+      entries = compareInventories(localManifest.skills, remoteManifest.skills);
+    } catch (err) {
+      if (err instanceof SyncError) reportSyncError(err, host, json);
+      throw err;
+    }
+    const shownRemoteVersion = version(remoteVersion);
+
+    say(
+      `${ansi.bold(`Comparing this machine with ${host}`)} ${ansi.dim(`(asm v${VERSION} here, v${shownRemoteVersion} on ${host})`)}\n`,
+    );
+    say(formatComparison(entries, host, args.flags.verbose, lock));
+    say("");
+
+    // ── Selection ──
+    const pushable = entries.filter(isPushable);
+    let selected: SyncEntry[];
+    const skipped: SyncResult[] = [];
+    if (args.flags.skills.length > 0) {
+      const pick = selectByNames(entries, args.flags.skills);
+      if (pick.unknown.length > 0) {
+        usageError(
+          `No skill named ${pick.unknown.map((n) => `"${n}"`).join(", ")} on this machine or ${host}.`,
+        );
+      }
+      selected = pick.selected;
+      for (const e of pick.notPushable) {
+        skipped.push({
+          key: e.key,
+          name: e.name,
+          provider: e.provider,
+          status: "skipped",
+          method: null,
+          reason:
+            e.group === "same"
+              ? `already the same on ${host}`
+              : "not installed on this machine",
+        });
+      }
+    } else if (args.flags.all) {
+      selected = pushable.filter((e) => isDefaultSelected(e, lock));
+    } else if (args.flags.dryRun || pushable.length === 0) {
+      // A dry run compares only: no picker, the default picks are shown.
+      selected = pushable.filter((e) => isDefaultSelected(e, lock));
+    } else if (interactive) {
+      console.error(
+        ansi.bold(
+          `Select skills to install on ${host}  ${ansi.dim("(space toggles, a toggles all, enter confirms)")}`,
         ),
       );
-    }
-    if (all.some((r) => r.status === "failed")) process.exitCode = 1;
-  };
-
-  for (const r of skipped) say(resultLine(r));
-  if (selected.length === 0) {
-    say(
-      pushable.length === 0
-        ? `Nothing to push: ${host} already has every skill from this machine.`
-        : "No skills selected. Nothing changed.",
-    );
-    finish([]);
-    return;
-  }
-
-  if (args.flags.dryRun) {
-    const results: SyncResult[] = [];
-    for (const e of selected) {
-      const plan = planInstall(e.local!, lock);
-      // A folder the copy would refuse is named now, not at push time.
-      const refusal =
-        plan.method === "copy" ? await copyRefusal(e.local!.path) : null;
-      results.push({
-        key: e.key,
-        name: e.name,
-        provider: e.provider,
-        status: "dry-run",
-        method: plan.method,
-        ...(plan.method === "github" ? { source: plan.source } : {}),
-        ...(refusal ? { reason: `would fail: ${refusal}` } : {}),
+      const picked = await checkboxPicker({
+        items: pickerItems(pushable, host, lock),
       });
-    }
-    say(
-      ansi.bold(
-        `Dry run: would install ${results.length} skill${results.length === 1 ? "" : "s"} on ${host}; nothing was changed.`,
-      ),
-    );
-    for (const r of results) say(resultLine(r));
-    finish(results);
-    return;
-  }
-
-  // ── Confirmation ──
-  const n = selected.length;
-  const label = `${n} skill${n === 1 ? "" : "s"}`;
-  // Name every skill the remote installs from GitHub: edits made here do
-  // not reach it (#919 S2).
-  const fromGithub = selected.filter(
-    (e) => planInstall(e.local!, lock).method === "github",
-  );
-  if (!json && fromGithub.length > 0) {
-    console.error(
-      ansi.yellow(`From GitHub on ${host} (edits made here are not carried):`),
-    );
-    for (const e of fromGithub) {
-      const note = githubNote(planInstall(e.local!, lock))!;
-      const edited = editNotCarried(e, lock)
-        ? ansi.yellow("  (changed here: the remote will not get it)")
-        : "";
-      console.error(
-        `  ${displayName(e, false, new Set())}  ${ansi.dim(note)}${edited}`,
-      );
-    }
-  }
-  if (!args.flags.yes) {
-    if (!process.stdin.isTTY) {
+      selected = picked.map((i) => pushable[i]);
+    } else {
       usageError(
-        `Not installing ${label} on ${host} without confirmation: add -y.`,
+        "No terminal for the skill picker: choose skills with --skills <a,b> or --all, and add -y to install.",
       );
     }
-    process.stderr.write(`${ansi.bold(`Install ${label} on ${host}?`)} [y/N] `);
-    const answer = (await readLine()).toLowerCase();
-    if (answer !== "y" && answer !== "yes") {
-      console.error("Aborted. Nothing changed.");
+    const selectedSet = new Set(selected);
+
+    const finish = (results: SyncResult[]) => {
+      const all = [...skipped, ...results];
+      if (json) {
+        console.log(
+          stringifyForOutput(
+            buildJson({
+              host,
+              dryRun: args.flags.dryRun,
+              remoteVersion,
+              entries,
+              selected: selectedSet,
+              results: all,
+            }),
+            null,
+            2,
+          ),
+        );
+      }
+      if (all.some((r) => r.status === "failed")) process.exitCode = 1;
+    };
+
+    for (const r of skipped) say(resultLine(r));
+    if (selected.length === 0) {
+      say(
+        pushable.length === 0
+          ? `Nothing to push: ${host} already has every skill from this machine.`
+          : "No skills selected. Nothing changed.",
+      );
       finish([]);
       return;
     }
-  }
 
-  // ── Re-check the remote ──
-  // A skill installed or changed there since the comparison is skipped:
-  // installing would replace a revision the user never saw.
-  if (selected.some((e) => e.remote !== null)) {
+    if (args.flags.dryRun) {
+      const results: SyncResult[] = [];
+      for (const e of selected) {
+        const plan = planInstall(e.local!, lock);
+        // A folder the copy would refuse is named now, not at push time.
+        const refusal =
+          plan.method === "copy" ? await copyRefusal(e.local!.path) : null;
+        results.push({
+          key: e.key,
+          name: e.name,
+          provider: e.provider,
+          status: "dry-run",
+          method: plan.method,
+          ...(plan.method === "github" ? { source: plan.source } : {}),
+          ...(refusal ? { reason: `would fail: ${refusal}` } : {}),
+        });
+      }
+      say(
+        ansi.bold(
+          `Dry run: would install ${results.length} skill${results.length === 1 ? "" : "s"} on ${host}; nothing was changed.`,
+        ),
+      );
+      for (const r of results) say(resultLine(r));
+      finish(results);
+      return;
+    }
+
+    // ── Confirmation ──
+    const n = selected.length;
+    const label = `${n} skill${n === 1 ? "" : "s"}`;
+    // Name every skill the remote installs from GitHub: edits made here do
+    // not reach it (#919 S2).
+    const fromGithub = selected.filter(
+      (e) => planInstall(e.local!, lock).method === "github",
+    );
+    if (!json && fromGithub.length > 0) {
+      console.error(ansi.bold(`From GitHub on ${host}:`));
+      for (const e of fromGithub) {
+        const note = githubNote(e, planInstall(e.local!, lock), lock)!;
+        const edited = note.edited
+          ? ansi.yellow(
+              `  — ${NOT_CARRIED} (changed here: the remote will not get it)`,
+            )
+          : "";
+        console.error(
+          `  ${displayName(e, false, new Set())}  ${ansi.dim(note.from)}${edited}`,
+        );
+      }
+    }
+    if (!args.flags.yes) {
+      if (!process.stdin.isTTY) {
+        usageError(
+          `Not installing ${label} on ${host} without confirmation: add -y.`,
+        );
+      }
+      process.stderr.write(
+        `${ansi.bold(`Install ${label} on ${host}?`)} [y/N] `,
+      );
+      const answer = (await readLine()).toLowerCase();
+      if (answer !== "y" && answer !== "yes") {
+        console.error("Aborted. Nothing changed.");
+        finish([]);
+        return;
+      }
+    }
+
+    // ── Re-check the remote ──
+    // A skill installed or changed there since the comparison is skipped:
+    // installing would replace a revision the user never saw. Always, even
+    // when every pick is "only here": the remote asm install replaces a
+    // skill that appeared meanwhile (#975 M1).
     let fresh;
     try {
       fresh = await remote.inventory(remoteVersion);
@@ -640,40 +720,13 @@ export async function cmdSync(args: ParsedArgs) {
       if (!json) console.error(resultLine(r));
     }
     selected = selected.filter((e) => !changed.has(e));
-  }
 
-  // ── Install through the remote asm ──
-  const m = selected.length;
-  if (!json && m > 0) {
-    console.error(`Installing ${m} skill${m === 1 ? "" : "s"} on ${host}…`);
-  }
-  // Ctrl-C: start no further skill, remove the remote temp folder (bounded
-  // by its kill timer), exit 130. A second Ctrl-C exits at once.
-  const control: PushControl = {};
-  const onSigint = () => {
-    if (control.stop) process.exit(130);
-    control.stop = true;
-    const dir = control.tempDir;
-    console.error(
-      `\nInterrupted${dir ? `: removing the temp folder on ${host}…` : "."}`,
-    );
-    void (dir ? remote.removeDir(dir) : Promise.resolve(true)).then(
-      (removed) => {
-        if (!removed) {
-          console.error(
-            ansi.yellow(
-              `Warning: could not remove the temp folder ${show(dir ?? "", 200)} on ${host}; remove it by hand.`,
-            ),
-          );
-        }
-        process.exit(130);
-      },
-    );
-  };
-  process.on("SIGINT", onSigint);
-  let outcome;
-  try {
-    outcome = await pushSkills(
+    // ── Install through the remote asm ──
+    const m = selected.length;
+    if (!json && m > 0) {
+      console.error(`Installing ${m} skill${m === 1 ? "" : "s"} on ${host}…`);
+    }
+    const outcome = await pushSkills(
       remote,
       selected,
       lock,
@@ -682,23 +735,26 @@ export async function cmdSync(args: ParsedArgs) {
       },
       control,
     );
-  } finally {
-    process.removeListener("SIGINT", onSigint);
-  }
-  const s = summarize(outcome.results);
-  say(
-    `\n${ansi.bold("Summary:")} ${ansi.green(`${s.installed} installed`)}, ${ansi.yellow(`${s.skipped + skipped.length} skipped`)}, ${ansi.red(`${s.failed} failed`)} on ${host} ${ansi.dim(`(installed by asm on ${host}: its security audit and lockfile apply)`)}`,
-  );
-  if (outcome.aborted) {
-    error(outcome.aborted.message);
-    if (outcome.aborted.hint) console.error(outcome.aborted.hint);
-  }
-  if (outcome.tempDir !== null && outcome.tempDirRemoved === false) {
-    console.error(
-      ansi.yellow(
-        `Warning: could not remove the temp folder ${show(outcome.tempDir, 200)} on ${host}; remove it by hand.`,
-      ),
+    const s = summarize(outcome.results);
+    say(
+      `\n${ansi.bold("Summary:")} ${ansi.green(`${s.installed} installed`)}, ${ansi.yellow(`${s.skipped + skipped.length} skipped`)}, ${ansi.red(`${s.failed} failed`)} on ${host} ${ansi.dim(`(installed by asm on ${host}: its security audit and lockfile apply)`)}`,
     );
+    if (outcome.aborted && !control.stop) {
+      error(outcome.aborted.message);
+      if (outcome.aborted.hint) console.error(outcome.aborted.hint);
+    }
+    // After a Ctrl-C the handler removes the folder and reports on it.
+    if (
+      outcome.tempDir !== null &&
+      outcome.tempDirRemoved === false &&
+      !control.stop
+    ) {
+      console.error(
+        ansi.yellow(
+          `Warning: could not remove the temp folder ${show(outcome.tempDir, 200)} on ${host}; remove it by hand.`,
+        ),
+      );
+    }
+    finish(outcome.results);
   }
-  finish(outcome.results);
 }

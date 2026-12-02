@@ -19,6 +19,7 @@ import {
   noHooksGitParameters,
   noHooksPath,
   NO_PROGRAM_PATH,
+  ABORT_EXIT_CODE,
   runCommand,
   TIMEOUT_EXIT_CODE,
   untrustedRepoGitEnv,
@@ -148,6 +149,100 @@ describe("runCommand", () => {
     });
     expect(result.outputLimitExceeded).toBeUndefined();
     expect(result.stdout.trim()).toBe("ok");
+  });
+
+  it("joins a multi-byte character split across two chunks (nit 3)", async () => {
+    // 0xC3 then, after a pause, 0xA9: "é" arrives in two chunks.
+    const { stdout, stderr } = await runCommand([
+      node,
+      "-e",
+      "process.stdout.write(Buffer.from([0xc3]));process.stderr.write(Buffer.from([0xe2,0x80]));setTimeout(()=>{process.stdout.write(Buffer.from([0xa9]));process.stderr.write(Buffer.from([0xa6]))},200)",
+    ]);
+    expect(stdout).toBe("é");
+    expect(stderr).toBe("…");
+  });
+
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const waitDead = async (pid: number) => {
+    for (let i = 0; i < 50 && alive(pid); i++) {
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    return !alive(pid);
+  };
+
+  it("kills the child when the output cap is passed (N2d)", async () => {
+    const result = await runCommand(
+      [
+        node,
+        "-e",
+        // Ignores EPIPE once its stdout is gone: only a kill ends it.
+        "process.stdout.on('error',()=>{});console.log(process.pid);const b=Buffer.alloc(1<<16,120);setInterval(()=>{try{process.stdout.write(b)}catch{}},1)",
+      ],
+      { maxOutputBytes: 1 << 20, timeoutMs: 20_000 },
+    );
+    expect(result.outputLimitExceeded).toBe(true);
+    const pid = Number(result.stdout.split("\n")[0]);
+    expect(pid).toBeGreaterThan(0);
+    expect(await waitDead(pid)).toBe(true);
+  });
+
+  it("an aborted signal kills the child at once and reports exit 130 (nit 4)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "asm-abort-"));
+    try {
+      const pidFile = join(dir, "pid");
+      const controller = new AbortController();
+      const pending = runCommand(
+        [
+          node,
+          "-e",
+          `require("fs").writeFileSync(${JSON.stringify(pidFile)},String(process.pid));setTimeout(()=>{},60000)`,
+        ],
+        { signal: controller.signal, timeoutMs: 120_000 },
+      );
+      // Abort once the child runs, however slow its start (a loaded host).
+      let pid = 0;
+      for (let i = 0; i < 600 && !pid; i++) {
+        await new Promise((r) => setTimeout(r, 100));
+        pid = Number(await readFile(pidFile, "utf-8").catch(() => "0"));
+      }
+      expect(pid).toBeGreaterThan(0);
+      const aborted = Date.now();
+      controller.abort();
+      const result = await pending;
+      expect(Date.now() - aborted).toBeLessThan(5_000);
+      expect(result.aborted).toBe(true);
+      expect(result.exitCode).toBe(ABORT_EXIT_CODE);
+      expect(await waitDead(pid)).toBe(true);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 90_000);
+
+  it("an already-aborted signal stops the child too", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const result = await runCommand([node, "-e", "setTimeout(()=>{},60000)"], {
+      signal: controller.signal,
+      timeoutMs: 30_000,
+    });
+    expect(result.aborted).toBe(true);
+  });
+
+  it("names the signal that ended the child (nit 8)", async () => {
+    const result = await runCommand([
+      node,
+      "-e",
+      "process.kill(process.pid,'SIGTERM');setTimeout(()=>{},5000)",
+    ]);
+    expect(result.exitCode).toBe(-1);
+    expect(result.signal).toBe("SIGTERM");
   });
 
   it("returns non-zero exit code on failure", async () => {
