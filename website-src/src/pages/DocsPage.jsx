@@ -1083,6 +1083,21 @@ asm eval-providers list`}</CodeBlock>
             ]}
           />
 
+          <h3>Eval cases</h3>
+          <p>
+            <code>asm eval</code> counts the cases in a skill&apos;s{" "}
+            <code>evals.json</code> without changing the score. It looks in
+            three places and uses the first that exists:{" "}
+            <code>&lt;skill&gt;/evals/evals.json</code>, then{" "}
+            <code>&lt;name&gt;-docs/evals/evals.json</code> beside the skill
+            folder, then <code>meta/&lt;name&gt;/evals/evals.json</code> beside
+            its parent folder. The report says which one it used, and names all
+            three when there is none. The two outside paths are read only
+            through real folders, never through a link, and paths in{" "}
+            <code>expected_loads.files</code> still resolve against the skill
+            folder.
+          </p>
+
           <h3>Pluggable provider framework</h3>
           <p>
             Every evaluator implements a common <code>EvalProvider</code>{" "}

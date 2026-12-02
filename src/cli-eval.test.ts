@@ -29,6 +29,8 @@ import { runCLI, runCliInProcess } from "./cli-test-harness";
 
 /** Routing counts of a case set with no `expected_loads` (#952). */
 const ZERO_ROUTING = { routing: 0, filesCovered: 0, filesTotal: 0 };
+/** Eval cases found in the skill folder itself (#980). */
+const IN_SKILL = { location: "skill", file: "evals/evals.json" } as const;
 
 // `asm eval` CLI tests — split from cli.test.ts (issue #678).
 
@@ -419,6 +421,62 @@ describe("CLI integration: eval", () => {
     } finally {
       remoteClone.dir = null;
       await rm(clone, { recursive: true, force: true });
+    }
+  });
+
+  // #980: a remote skill's evals beside it are read only inside the clone.
+  test("eval github: reads meta/<name>/ in the clone, never a docs folder above it", async () => {
+    const outer = await mkdtemp(join(tmpdir(), "eval-cli-980-"));
+    const clone = join(outer, "clone");
+    const evals = (n: number) =>
+      JSON.stringify({ evals: Array.from({ length: n }, (_, id) => ({ id })) });
+    const skillMd = (name: string) =>
+      `---\nname: ${name}\ndescription: "Use when testing."\n---\n\n# ${name}\n`;
+    try {
+      await mkdir(join(clone, "skills", "inside"), { recursive: true });
+      await writeFile(
+        join(clone, "skills", "inside", "SKILL.md"),
+        skillMd("inside"),
+      );
+      await mkdir(join(clone, "meta", "inside", "evals"), { recursive: true });
+      await writeFile(
+        join(clone, "meta", "inside", "evals", "evals.json"),
+        evals(2),
+      );
+      // The clone itself is the skill `clone`: its docs folder sits outside.
+      await writeFile(join(clone, "SKILL.md"), skillMd("clone"));
+      await mkdir(join(outer, "clone-docs", "evals"), { recursive: true });
+      await writeFile(
+        join(outer, "clone-docs", "evals", "evals.json"),
+        evals(3),
+      );
+      remoteClone.dir = clone;
+      const nested = JSON.parse(
+        (
+          await runCLI(
+            "eval",
+            "github:acme/meta:skills/inside",
+            "--json",
+            "--keep",
+          )
+        ).stdout,
+      );
+      expect(nested.evalCases).toMatchObject({ location: "meta", count: 2 });
+      const atRoot = JSON.parse(
+        (await runCLI("eval", "github:acme/meta", "--json", "--keep")).stdout,
+      );
+      expect(atRoot.evalCases).toMatchObject({
+        count: 0,
+        searched: [
+          "evals/evals.json",
+          "../clone-docs/evals/evals.json",
+          "../../meta/clone/evals/evals.json",
+        ],
+      });
+      expect(atRoot.evalCases).not.toHaveProperty("location");
+    } finally {
+      remoteClone.dir = null;
+      await rm(outer, { recursive: true, force: true });
     }
   });
 
@@ -1313,6 +1371,7 @@ describe("CLI integration: eval reports eval cases and shipped MCP configs", () 
       const b = await json(without);
       const c = await json(malformed);
       expect(a.evalCases).toEqual({
+        ...IN_SKILL,
         count: 5,
         negativeTrigger: 1,
         ...ZERO_ROUTING,
@@ -1321,8 +1380,14 @@ describe("CLI integration: eval reports eval cases and shipped MCP configs", () 
         count: 0,
         negativeTrigger: 0,
         ...ZERO_ROUTING,
+        searched: [
+          "evals/evals.json",
+          "../s-docs/evals/evals.json",
+          "../../meta/s/evals/evals.json",
+        ],
       });
       expect(c.evalCases).toEqual({
+        ...IN_SKILL,
         count: 0,
         negativeTrigger: 0,
         ...ZERO_ROUTING,
@@ -1343,9 +1408,7 @@ describe("CLI integration: eval reports eval cases and shipped MCP configs", () 
       expect(text.stdout).toContain(
         "Eval cases:       5 eval cases found in evals/evals.json in this folder (1 negative-trigger)",
       );
-      expect(text.stdout).toContain(
-        "evals kept outside this skill folder (e.g. meta/<n>/evals) are not seen",
-      );
+      expect(text.stdout).not.toContain("are not seen");
       expect(text.stdout).not.toContain("Warnings (");
 
       // Every report in a collection carries the label.
@@ -1399,6 +1462,7 @@ describe("CLI integration: eval reports eval cases and shipped MCP configs", () 
       const a = await json(routed);
       const b = await json(plain);
       expect(a.evalCases).toEqual({
+        ...IN_SKILL,
         count: 3,
         negativeTrigger: 1,
         routing: 3,
@@ -1420,6 +1484,7 @@ describe("CLI integration: eval reports eval cases and shipped MCP configs", () 
         },
       ]);
       expect(b.evalCases).toEqual({
+        ...IN_SKILL,
         count: 5,
         negativeTrigger: 1,
         ...ZERO_ROUTING,
@@ -1439,6 +1504,64 @@ describe("CLI integration: eval reports eval cases and shipped MCP configs", () 
       expect(text.stdout).toContain("[missing-expected-load]");
       const plainText = await runCLI("eval", plain);
       expect(plainText.stdout).not.toContain("routing cases:");
+    }));
+
+  // #980: evals kept beside the skill, in `<name>-docs/` or `meta/<name>/`.
+  test("finds evals in <name>-docs/ and meta/<name>/, in a single eval and a collection", () =>
+    withBase(async () => {
+      const docsSkill = await skill("repo/skills/d", {
+        "../d-docs/evals/evals.json": EVALS,
+      });
+      const metaSkill = await skill("repo/skills/m", {
+        "../../meta/m/evals/evals.json": JSON.stringify({
+          evals: [{ id: 1, expected_loads: { files: ["references/gone.md"] } }],
+        }),
+      });
+      const json = async (dir: string) =>
+        JSON.parse((await runCLI("eval", dir, "--json")).stdout);
+      expect((await json(docsSkill)).evalCases).toEqual({
+        location: "docs",
+        file: "../d-docs/evals/evals.json",
+        count: 5,
+        negativeTrigger: 1,
+        ...ZERO_ROUTING,
+      });
+      const m = await json(metaSkill);
+      expect(m.evalCases).toMatchObject({
+        location: "meta",
+        file: "../../meta/m/evals/evals.json",
+        count: 1,
+        routing: 1,
+      });
+      // expected_loads paths resolve against the skill folder.
+      expect(m.warnings).toEqual([
+        {
+          code: "missing-expected-load",
+          message:
+            '../../meta/m/evals/evals.json: expected_loads names "references/gone.md", which is not in this folder',
+          file: "../../meta/m/evals/evals.json",
+        },
+      ]);
+
+      const text = await runCLI("eval", docsSkill);
+      expect(text.stdout).toContain(
+        "Eval cases:       5 eval cases found in ../d-docs/evals/evals.json in the docs folder (1 negative-trigger)",
+      );
+      // A collection of the skills folder: d-docs is not a skill, and each
+      // skill still finds its own evals beside the collection.
+      const coll = JSON.parse(
+        (await runCLI("eval", join(base, "repo", "skills"), "--json")).stdout,
+      );
+      const rows = coll.results as {
+        label: string;
+        report: { evalCases: { location?: string } };
+      }[];
+      expect(
+        rows.map((r) => [r.label, r.report.evalCases.location]).sort(),
+      ).toEqual([
+        ["d", "docs"],
+        ["m", "meta"],
+      ]);
     }));
 
   test.skipIf(process.platform === "win32")(

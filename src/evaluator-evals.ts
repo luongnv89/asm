@@ -1,20 +1,35 @@
 /**
- * Eval cases a skill ships in `evals/evals.json` (#900).
+ * Eval cases a skill ships in an `evals.json` (#900, #980).
  *
  * `asm eval` scores SKILL.md text against a static rubric; it never runs a
  * prompt. This module only counts the cases the skill keeps for a real
  * behavioural run, so the report can say how many exist, and how many of
- * them declare what should load (`expected_loads`, #952). The count is read
- * from the confined `listSkillFiles` walk, so a file outside the skill
- * folder (`meta/<n>/evals`, or a link out of it) is never seen. It changes
- * no score.
+ * them declare what should load (`expected_loads`, #952). It changes no
+ * score.
+ *
+ * The file is looked for in three places, and the first that exists wins
+ * (#980): `<skill>/evals/evals.json`, read from the confined
+ * `listSkillFiles` walk; then `<parent>/<name>-docs/evals/evals.json`; then
+ * `<parent of parent>/meta/<name>/evals/evals.json`. The last two are the one
+ * exception to the symlink rule (docs/security/symlink-rule.md): only these
+ * fixed paths, each folder on the way a real folder, the file a regular
+ * file opened without following a link and read bounded. Nothing else
+ * outside the skill folder is read, and the walk is not widened.
  */
 
+import { constants as fsConstants, type Stats } from "fs";
+import { lstat, open, realpath, stat } from "fs/promises";
+import { basename, dirname, join } from "path";
 import { readSkillFile, type SkillFiles } from "./evaluator-files";
 import { isOnDemandFile } from "./evaluator-scorers";
-import type { EvalCases, EvalWarning, ExpectedLoads } from "./evaluator-types";
+import type {
+  EvalCases,
+  EvalsLocation,
+  EvalWarning,
+  ExpectedLoads,
+} from "./evaluator-types";
 import { clipText, stripControlBytes } from "./utils/control-chars";
-import { MAX_FILE_SIZE } from "./utils/fs";
+import { isPathInside, MAX_FILE_SIZE } from "./utils/fs";
 
 /** Where the skill-creator schema keeps a skill's eval cases. */
 export const EVALS_FILE = "evals/evals.json";
@@ -101,47 +116,299 @@ function shown(path: string): string {
   return clipText(stripControlBytes(path), MAX_PATH_CHARS + 1, "…");
 }
 
+/** Where to look outside the skill folder (#980). */
+export interface EvalsLookup {
+  /**
+   * The skill folder. Its real path's parent holds `<name>-docs/`, and that
+   * parent's parent holds `meta/<name>/`; `<name>` is its real name.
+   */
+  skillDir: string;
+  /** `skillDir` is the real path checked earlier (#831): not resolved again. */
+  anchored?: boolean;
+  /**
+   * Read an outside location only when it lies inside this folder: the clone
+   * of a remote source, which a skill at its root must not climb out of.
+   */
+  within?: string;
+}
+
+/** One place an `evals.json` may be, outside the skill folder. */
+interface EvalsCandidate {
+  location: Exclude<EvalsLocation, "skill">;
+  /** How many folders above the skill folder the path starts. */
+  up: number;
+  /** The real folders under that start, then `evals.json`. */
+  folders: string[];
+}
+
+/** The two outside locations, in lookup order (#980). */
+function outsideCandidates(name: string): EvalsCandidate[] {
+  return [
+    { location: "docs", up: 1, folders: [`${name}-docs`, "evals"] },
+    { location: "meta", up: 2, folders: ["meta", name, "evals"] },
+  ];
+}
+
+/** A path as the report shows it: from the skill folder, `/`-separated. */
+function shownPath(up: number, parts: string[]): string {
+  return [...Array<string>(up).fill(".."), ...parts]
+    .map((part) => stripControlBytes(part))
+    .join("/");
+}
+
+/** What looking at one location found. */
+type Located =
+  | { kind: "absent" }
+  | { kind: "notRead"; reason: string }
+  | { kind: "read"; content: string };
+
+const ABSENT: Located = { kind: "absent" };
+const CHANGED: Located = {
+  kind: "notRead",
+  reason: "it changed while it was read",
+};
+const TOO_LARGE_REASON = "it is over 512 KiB";
+const TOO_LARGE: Located = { kind: "notRead", reason: TOO_LARGE_REASON };
+
+const isMissing = (err: unknown) => {
+  const code = (err as NodeJS.ErrnoException | null)?.code;
+  return code === "ENOENT" || code === "ENOTDIR";
+};
+
+const sameFile = (a: Stats, b: Stats) => a.dev === b.dev && a.ino === b.ino;
+
 /**
- * Count the cases in `evals/evals.json` (schema:
- * skills/skill-creator/references/schemas.md) and the routing cases among
- * them. A missing file is all 0. A file that is a link out of the folder,
- * over the read cap, not valid JSON, not `{ evals: [ {…}, … ] }`, or with
- * a malformed `expected_loads` is `unreadable` with all 0: never a
- * partial count. Each `expected_loads.files` path that is not in the
- * folder, or points outside it, is a `missing-expected-load` warning.
- * Never throws.
+ * Read `<start>/<folders…>/evals.json`, outside the skill folder, under the
+ * one exception to the symlink rule (#980). Each folder on the way must be a
+ * real folder by `lstat`: a link is reported and not followed, and a
+ * missing folder, or a file where a folder belongs, means the location is
+ * absent. The file must be a regular file by `lstat`: a link, FIFO, socket
+ * or device is reported and never opened, and one over `MAX_FILE_SIZE` is
+ * not read. It is opened `O_NOFOLLOW | O_NONBLOCK`, its descriptor must be
+ * the inode `lstat` saw, at most `MAX_FILE_SIZE + 1` bytes are read, and
+ * afterwards the path must still resolve to itself and name that inode, so
+ * a folder swapped for a link around the open reads nothing. `start` is a
+ * real path. Never throws.
  */
-export async function evalCasesReport(
+export async function readOutsideEvals(
+  start: string,
+  up: number,
+  folders: string[],
+): Promise<Located> {
+  let dir = start;
+  for (let i = 0; i < folders.length; i++) {
+    dir = join(dir, folders[i]);
+    const shown = shownPath(up, folders.slice(0, i + 1));
+    let st: Stats;
+    try {
+      st = await lstat(dir);
+    } catch (err) {
+      if (isMissing(err)) return ABSENT;
+      return { kind: "notRead", reason: `${shown} cannot be read` };
+    }
+    if (st.isSymbolicLink()) {
+      return { kind: "notRead", reason: `${shown} is a link` };
+    }
+    if (!st.isDirectory()) return ABSENT;
+  }
+  const path = join(dir, "evals.json");
+  let seen: Stats;
+  try {
+    seen = await lstat(path);
+  } catch (err) {
+    if (isMissing(err)) return ABSENT;
+    return { kind: "notRead", reason: "it cannot be read" };
+  }
+  if (seen.isSymbolicLink()) return { kind: "notRead", reason: "it is a link" };
+  if (seen.isDirectory()) return ABSENT;
+  if (!seen.isFile()) {
+    return {
+      kind: "notRead",
+      reason: "it is a FIFO, socket or device, not a regular file",
+    };
+  }
+  if (seen.size > MAX_FILE_SIZE) return TOO_LARGE;
+  let handle;
+  try {
+    handle = await open(
+      path,
+      fsConstants.O_RDONLY |
+        (fsConstants.O_NOFOLLOW ?? 0) |
+        (fsConstants.O_NONBLOCK ?? 0),
+    );
+  } catch {
+    return CHANGED;
+  }
+  try {
+    const opened = await handle.stat();
+    if (!opened.isFile() || !sameFile(opened, seen)) return CHANGED;
+    const buf = Buffer.alloc(MAX_FILE_SIZE + 1);
+    let total = 0;
+    while (total < buf.length) {
+      const { bytesRead } = await handle.read(buf, total, buf.length - total);
+      if (bytesRead === 0) break;
+      total += bytesRead;
+    }
+    if (total > MAX_FILE_SIZE) return TOO_LARGE;
+    // Every folder on the way is still real and the path still names this
+    // file: nothing was read through a folder swapped for a link.
+    if ((await realpath(path)) !== path) return CHANGED;
+    if (!sameFile(await stat(path), opened)) return CHANGED;
+    return { kind: "read", content: buf.subarray(0, total).toString("utf-8") };
+  } catch {
+    return CHANGED;
+  } finally {
+    await handle.close().catch(() => {});
+  }
+}
+
+/** The file found for a skill, before it is parsed. */
+interface FoundEvals {
+  location: EvalsLocation;
+  file: string;
+  /** null when it was not read or could not be read. */
+  content: string | null;
+  notRead?: string;
+}
+
+/** `levels` folders above `path`, or null when that climbs past the root. */
+function ancestor(path: string, levels: number): string | null {
+  let out = path;
+  for (let i = 0; i < levels; i++) {
+    const up = dirname(out);
+    if (up === out) return null;
+    out = up;
+  }
+  return out;
+}
+
+/**
+ * The first location that exists (#980), or the paths looked at when none
+ * does. Location 1 comes from the confined walk; the other two are looked
+ * at only when `lookup` names the skill folder.
+ */
+async function findEvals(
   files: SkillFiles,
-): Promise<EvalCasesReport> {
-  const none = { evalCases: { ...NONE }, warnings: [] };
-  const unreadable = { evalCases: { ...UNREADABLE }, warnings: [] };
+  lookup: EvalsLookup | undefined,
+): Promise<FoundEvals | { searched: string[] }> {
+  const inSkill = (fields: Omit<FoundEvals, "location" | "file">) => ({
+    location: "skill" as const,
+    file: EVALS_FILE,
+    ...fields,
+  });
   const linkedOut = files.externalSymlinks.some(
     (link) => link.path === EVALS_FILE || link.path === "evals",
   );
-  if (linkedOut) return unreadable;
+  if (linkedOut) {
+    return inSkill({
+      content: null,
+      notRead: "it is a link out of the folder",
+    });
+  }
   const file = files.files.find((f) => f.relPath === EVALS_FILE);
-  if (!file) return none;
-  if (file.size > MAX_FILE_SIZE) return unreadable;
+  if (file) {
+    if (file.size > MAX_FILE_SIZE) {
+      return inSkill({ content: null, notRead: TOO_LARGE_REASON });
+    }
+    const content = await readSkillFile(file).catch(() => null);
+    return inSkill({ content });
+  }
+  if (!lookup) return { searched: [EVALS_FILE] };
+
+  let real: string;
+  try {
+    real = lookup.anchored ? lookup.skillDir : await realpath(lookup.skillDir);
+  } catch {
+    return { searched: [EVALS_FILE] };
+  }
+  const within =
+    lookup.within === undefined
+      ? undefined
+      : await realpath(lookup.within).catch(() => null);
+  const candidates = outsideCandidates(basename(real));
+  const searched = [
+    EVALS_FILE,
+    ...candidates.map((c) => shownPath(c.up, [...c.folders, "evals.json"])),
+  ];
+  for (const c of candidates) {
+    const start = ancestor(real, c.up);
+    if (start === null) continue;
+    if (
+      within !== undefined &&
+      (within === null ||
+        !isPathInside(within, join(start, ...c.folders, "evals.json")))
+    ) {
+      continue;
+    }
+    const found = await readOutsideEvals(start, c.up, c.folders);
+    if (found.kind === "absent") continue;
+    const file = shownPath(c.up, [...c.folders, "evals.json"]);
+    return found.kind === "read"
+      ? { location: c.location, file, content: found.content }
+      : { location: c.location, file, content: null, notRead: found.reason };
+  }
+  return { searched };
+}
+
+/** The cases in an `evals.json`'s content, or null when it is malformed. */
+function parseEvals(
+  content: string,
+): { cases: Record<string, unknown>[]; loads: ExpectedLoads[] } | null {
   let data: unknown;
   try {
-    const content = await readSkillFile(file);
-    if (content === null) return unreadable;
     data = JSON.parse(content.replace(/^\uFEFF/, ""));
   } catch {
-    return unreadable;
+    return null;
   }
-  if (!isPlainObject(data) || !Array.isArray(data.evals)) return unreadable;
+  if (!isPlainObject(data) || !Array.isArray(data.evals)) return null;
   const cases: unknown[] = data.evals;
-  if (!cases.every(isPlainObject)) return unreadable;
+  if (!cases.every(isPlainObject)) return null;
   const loads: ExpectedLoads[] = [];
   for (const c of cases as Record<string, unknown>[]) {
     if (!has(c, "expected_loads")) continue;
-    if (!isExpectedLoads(c.expected_loads)) return unreadable;
+    if (!isExpectedLoads(c.expected_loads)) return null;
     loads.push(c.expected_loads);
   }
+  return { cases: cases as Record<string, unknown>[], loads };
+}
 
+/**
+ * Count the cases in the skill's `evals.json` (schema:
+ * skills/skill-creator/references/schemas.md) and the routing cases among
+ * them. The file is the first of `evals/evals.json`,
+ * `../<name>-docs/evals/evals.json` and `../../meta/<name>/evals/evals.json`
+ * that exists (#980); without `lookup` only the first is looked for. No
+ * file is all 0, with `searched`. A file that is a link (out of the folder,
+ * or anywhere on an outside path), a FIFO or device, over the read cap, not
+ * valid JSON, not `{ evals: [ {…}, … ] }`, or with a malformed
+ * `expected_loads` is `unreadable` with all 0: never a partial count. Each
+ * `expected_loads.files` path resolves against the skill folder, wherever
+ * the file was found; one that is not in the folder, or points outside it,
+ * is a `missing-expected-load` warning. Never throws.
+ */
+export async function evalCasesReport(
+  files: SkillFiles,
+  lookup?: EvalsLookup,
+): Promise<EvalCasesReport> {
+  const found = await findEvals(files, lookup);
+  if (!("location" in found)) {
+    return { evalCases: { ...NONE, searched: found.searched }, warnings: [] };
+  }
+  const where = { location: found.location, file: found.file };
+  const parsed = found.content === null ? null : parseEvals(found.content);
+  if (parsed === null) {
+    return {
+      evalCases: {
+        ...UNREADABLE,
+        ...where,
+        ...(found.notRead ? { notRead: found.notRead } : {}),
+      },
+      warnings: [],
+    };
+  }
+  const { cases, loads } = parsed;
   const evalCases: EvalCases = {
+    ...where,
     count: cases.length,
     negativeTrigger: cases.filter(
       (c) => (c as Record<string, unknown>).kind === "negative-trigger",
@@ -199,15 +466,15 @@ export async function evalCasesReport(
     .slice(0, MAX_EXPECTED_LOAD_WARNINGS)
     .map((message) => ({
       code: MISSING_EXPECTED_LOAD,
-      message: `${EVALS_FILE}: ${message}`,
-      file: EVALS_FILE,
+      message: `${found.file}: ${message}`,
+      file: found.file,
     }));
   const rest = all.length - MAX_EXPECTED_LOAD_WARNINGS;
   if (rest > 0) {
     warnings.push({
       code: MISSING_EXPECTED_LOAD,
-      message: `${EVALS_FILE}: ${rest} more expected_loads path(s) missing from or outside this folder, not listed`,
-      file: EVALS_FILE,
+      message: `${found.file}: ${rest} more expected_loads path(s) missing from or outside this folder, not listed`,
+      file: found.file,
     });
   }
   return { evalCases, warnings };
@@ -279,20 +546,28 @@ export async function countEvalCases(files: SkillFiles): Promise<EvalCases> {
   return (await evalCasesReport(files)).evalCases;
 }
 
-/** Where evals outside the confined walk stand: never seen. */
-export const OUTSIDE_NOT_SEEN =
-  "evals kept outside this skill folder (e.g. meta/<n>/evals) are not seen";
+/** How the report names each location (#980). */
+const WHERE: Record<EvalsLocation, string> = {
+  skill: "in this folder",
+  docs: "in the docs folder",
+  meta: "in the meta folder",
+};
 
-/** What was found, for the finding and the human report. */
+/** What was found, and where, for the finding and the human report. */
 export function describeEvalCases(cases: EvalCases): string {
+  const file = cases.file ?? EVALS_FILE;
+  const where = WHERE[cases.location ?? "skill"];
   if (cases.unreadable) {
-    return `${EVALS_FILE} in this folder is unreadable and was not counted`;
+    return cases.notRead
+      ? `${file} ${where} was not read (${cases.notRead}) and was not counted`
+      : `${file} ${where} is unreadable and was not counted`;
   }
-  if (cases.count === 0) {
-    return `no eval cases found in this folder (${EVALS_FILE})`;
+  if (cases.count === 0 && !cases.location) {
+    const searched = cases.searched ?? [EVALS_FILE];
+    return `no eval cases found (looked for ${searched.join(", then ")})`;
   }
   const noun = cases.count === 1 ? "eval case" : "eval cases";
-  return `${cases.count} ${noun} found in ${EVALS_FILE} in this folder (${cases.negativeTrigger} negative-trigger)`;
+  return `${cases.count} ${noun} found in ${file} ${where} (${cases.negativeTrigger} negative-trigger)`;
 }
 
 /**
@@ -306,5 +581,5 @@ export function describeRouting(cases: EvalCases): string | null {
 
 /** The fixed testability finding for `cases`; it never moves the score. */
 export function evalCasesFinding(cases: EvalCases): string {
-  return `Static text cues only; ${describeEvalCases(cases)}. The score is not a behavioural test; ${OUTSIDE_NOT_SEEN}.`;
+  return `Static text cues only; ${describeEvalCases(cases)}. The score is not a behavioural test.`;
 }

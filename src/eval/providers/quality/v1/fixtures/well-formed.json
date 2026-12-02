@@ -151,7 +151,7 @@
         "findings": [
           "Some testability cues: acceptance criteria, edge case, edge cases.",
           "Mentions edge cases or limitations.",
-          "Static text cues only; no eval cases found in this folder (evals/evals.json). The score is not a behavioural test; evals kept outside this skill folder (e.g. meta/<n>/evals) are not seen."
+          "Static text cues only; no eval cases found (looked for evals/evals.json, then ../well-formed-docs/evals/evals.json, then ../../meta/well-formed/evals/evals.json). The score is not a behavioural test."
         ],
         "suggestions": [
           "Add an \"## Acceptance Criteria\" block listing verifiable outputs or checklist items.",
@@ -221,7 +221,12 @@
       "negativeTrigger": 0,
       "routing": 0,
       "filesCovered": 0,
-      "filesTotal": 0
+      "filesTotal": 0,
+      "searched": [
+        "evals/evals.json",
+        "../well-formed-docs/evals/evals.json",
+        "../../meta/well-formed/evals/evals.json"
+      ]
     }
   }
 }

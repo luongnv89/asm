@@ -5,7 +5,10 @@ Every asm command that reads a skill's files to scan or score them follows one r
 symlink that leaves the folder is a finding and is never followed
 ([#779](https://github.com/luongnv89/asm/issues/779),
 [#791](https://github.com/luongnv89/asm/issues/791),
-[#825](https://github.com/luongnv89/asm/issues/825)).
+[#825](https://github.com/luongnv89/asm/issues/825)). There is one
+deliberate, narrow exception: `asm eval` reads a skill's `evals.json` from
+two fixed paths beside the skill folder (see
+[Eval cases beside the skill folder](#eval-cases-beside-the-skill-folder)).
 
 ## Where it applies
 
@@ -207,6 +210,48 @@ each child's checked real path the same way.
 A `github:` source is untrusted content, so there a skill folder or subpath
 that links outside the clone is not evaluated: its result is an error
 `Symlink not read: name -> target (directory, NOT read)`.
+
+## Eval cases beside the skill folder
+
+Agent skills ship only what an agent needs; human docs, evals and tests live
+outside the skill folder so they are never installed or loaded. `asm eval`
+therefore looks for a skill's eval cases in three places, the first that
+exists winning ([#980](https://github.com/luongnv89/asm/issues/980)):
+
+1. `<skill>/evals/evals.json`, read from the confined walk like every other
+   file in the folder;
+2. `<parent>/<name>-docs/evals/evals.json`;
+3. `<parent of parent>/meta/<name>/evals/evals.json`.
+
+`<name>` is the skill folder's name and `<parent>` the folder holding it,
+both taken from the skill folder's real path. Locations 2 and 3 are the
+exception to the rule above, and it is kept narrow:
+
+- **Only these fixed relative paths.** Nothing else in `<name>-docs/` or
+  `meta/<name>/` is listed, walked or read, and the skill's walk is not
+  widened: the docs folder adds no file to any check.
+- **Every folder on the way must be a real folder** by `lstat`
+  (`<name>-docs`, `evals`; `meta`, `<name>`, `evals`). A link at any of them
+  is not followed. A missing folder, or a file where a folder belongs, means
+  the location does not exist and the next one is tried.
+- **The file must be a regular file**, by `lstat`, opened with `O_NOFOLLOW`
+  and `O_NONBLOCK`; its descriptor's `fstat` must be the inode `lstat` saw,
+  and at most `MAX_FILE_SIZE` (512 KiB) is read. After the read the path
+  must still resolve to itself and name that same inode, so a folder on the
+  way swapped for a link around the open reads nothing.
+- **A link, FIFO, socket or device is ignored and reported as not read**:
+  `evalCases` is `unreadable` with every count `0` and a `notRead` reason
+  (`../my-skill-docs/evals is a link`, `it is a FIFO, socket or device, not
+a regular file`, `it is over 512 KiB`). Such an entry still counts as the
+  location that exists, so it never makes a later location count.
+- **A remote source stays in its clone.** For `asm eval github:…` and the
+  index build, an outside location is read only when it lies inside the
+  clone; a skill at the clone's root therefore uses location 1 only.
+- **Paths in `expected_loads.files` resolve against the skill folder**, not
+  the folder the `evals.json` came from, and must lie inside it, as before.
+
+The content read is only counted (cases, negative triggers, routing cases)
+and never printed, and it changes no score.
 
 ## Linked folders
 

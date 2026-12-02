@@ -165,6 +165,38 @@ describe("resolveEvalInput — error branches", () => {
     expect(cleanup).toHaveBeenCalledTimes(1);
   });
 
+  // #980: eval cases beside a remote skill are read only inside its clone.
+  it("bounds a remote target's outside eval lookup by the clone, not a local one", async () => {
+    const clone = join(tempDir, "clone-980");
+    await writeSkillMd(join(clone, "skills", "a"));
+    await writeSkillMd(join(clone, "skills", "b"));
+    const remote = await resolveEvalInput("github:test/repo:skills", {
+      fetchRemote: async () => ({
+        rootDir: join(clone, "skills"),
+        tempDir: clone,
+        cleanup: async () => {},
+        sourceRef: "github:test/repo:skills",
+        commitSha: null,
+      }),
+    });
+    expect(remote.targets.map((t) => t.evalsWithin)).toEqual([clone, clone]);
+    const single = await resolveEvalInput("github:test/repo:skills/a", {
+      fetchRemote: async () => ({
+        rootDir: join(clone, "skills", "a"),
+        tempDir: clone,
+        cleanup: async () => {},
+        sourceRef: "github:test/repo:skills/a",
+        commitSha: null,
+      }),
+    });
+    expect(single.targets.map((t) => t.evalsWithin)).toEqual([clone]);
+    const local = await resolveEvalInput(join(clone, "skills"));
+    expect(local.targets.map((t) => t.evalsWithin)).toEqual([
+      undefined,
+      undefined,
+    ]);
+  });
+
   it("resolves a relative local path against the cwd", async () => {
     await writeSkillMd(join(tempDir, "rel-skill"));
     const prevCwd = process.cwd();

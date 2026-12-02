@@ -209,6 +209,8 @@ export async function ingestRepo(
               rootEntries,
               // A skill without its own LICENSE inherits the clone root's (#771).
               inheritedLicenseFile: await findInheritedLicenseFile(skillDir),
+              // Eval cases outside the skill folder stay inside the clone (#980).
+              evalsWithin: skillRoot,
             });
             evalSummary = {
               overallScore: report.overallScore,
