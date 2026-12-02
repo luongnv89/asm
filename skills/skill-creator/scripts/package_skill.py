@@ -20,8 +20,10 @@ from scripts.quick_validate import validate_skill
 EXCLUDE_DIRS = {"__pycache__", "node_modules"}
 EXCLUDE_GLOBS = {"*.pyc"}
 EXCLUDE_FILES = {".DS_Store"}
-# Directories excluded only at the skill root (not when nested deeper).
-ROOT_EXCLUDE_DIRS = {"evals"}
+# Legacy human and test material, excluded only at the skill root (not when
+# nested deeper). It belongs in the sibling <skill>-docs/ folder.
+ROOT_EXCLUDE_DIRS = {"evals", "docs", "tests", ".asm-improver"}
+ROOT_EXCLUDE_FILES = {"README.md", "CHANGELOG.md"}
 
 
 def should_exclude(rel_path: Path) -> bool:
@@ -31,7 +33,9 @@ def should_exclude(rel_path: Path) -> bool:
         return True
     # rel_path is relative to skill_path.parent, so parts[0] is the skill
     # folder name and parts[1] (if present) is the first subdir.
-    if len(parts) > 1 and parts[1] in ROOT_EXCLUDE_DIRS:
+    if len(parts) > 2 and parts[1] in ROOT_EXCLUDE_DIRS:
+        return True
+    if len(parts) == 2 and (parts[1] in ROOT_EXCLUDE_DIRS or parts[1] in ROOT_EXCLUDE_FILES):
         return True
     name = rel_path.name
     if name in EXCLUDE_FILES:

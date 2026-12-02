@@ -1,12 +1,12 @@
 # README.md template for skills
 
-This file is loaded only when SKILL.md tells you to consult it — i.e., when authoring or revising a skill's `docs/README.md`. It does not need to be in main context the rest of the time.
+This file is loaded only when SKILL.md tells you to consult it — i.e., when authoring or revising a skill's `<skill>-docs/README.md`. It does not need to be in main context the rest of the time.
 
 ## What README.md is for
 
-If the skill ships a README.md, place it in a dedicated `docs/` directory. **README.md is for human catalog browsing. It ships inside the `.skill` package but is never auto-loaded into agent context.** The runtime loader only pulls in `name` + `description` from frontmatter (always), `SKILL.md` body (on trigger), and files under `scripts/` / `references/` / `assets/` (only when SKILL.md tells the agent to read them). `docs/` sits outside all four, so a README parked there costs zero runtime tokens.
+If the skill has a README.md, place it in the sibling docs folder: `<skill>-docs/README.md` (or `meta/<skill>/README.md` in a collection with a `meta/` folder). **README.md is for human catalog browsing. It is never installed with the skill and never auto-loaded into agent context.** The runtime loader only pulls in `name` + `description` from frontmatter (always), `SKILL.md` body (on trigger), and files under `scripts/` / `references/` / `assets/` (only when SKILL.md tells the agent to read them). The docs folder sits outside the skill folder, so the README costs zero runtime tokens and never ships with an install. A legacy `docs/README.md` inside the skill folder moves to the docs folder on the next update.
 
-Keep the file focused on what humans need when deciding whether to install a skill — capabilities, triggers, workflow diagram, usage. The "don't dump human prose that wastes tokens" rule applies to `SKILL.md` and `references/`, not to `docs/README.md`.
+Keep the file focused on what humans need when deciding whether to install a skill — capabilities, triggers, workflow diagram, usage. The "don't dump human prose that wastes tokens" rule applies to `SKILL.md` and `references/`, not to the docs-folder `README.md`.
 
 ## AI-skip notice (required)
 

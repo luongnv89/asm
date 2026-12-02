@@ -8,7 +8,7 @@ effort: high
 dependencies:
   - skill-creator
 metadata:
-  version: 1.2.1
+  version: 1.2.2
   author: luongnv89
 ---
 

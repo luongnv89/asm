@@ -11,17 +11,23 @@ skill-name/
 ├── SKILL.md (required)
 │   ├── YAML frontmatter (name, description required)
 │   └── Markdown instructions (workflow ends with ## Self-Improve)
-├── docs/ (optional — human-only, never auto-loaded)
-│   └── README.md (optional — catalog-browsing docs with AI-skip notice)
 ├── references/ (optional — loaded into agent context when SKILL.md points to them)
 │   └── *.md (optional — additional docs loaded as needed)
 ├── agents/ (optional — subagent prompt files)
 │   ├── explorer.md   - Codebase analysis subagent
 │   ├── executor.md   - Implementation subagent
 │   └── reviewer.md   - Quality review subagent
+├── LICENSE.txt (travels with every copy)
 └── Bundled Resources (optional)
     ├── scripts/    - Executable code for deterministic/repetitive tasks
     └── assets/     - Files used in output (templates, icons, fonts)
+
+skill-name-docs/ (sibling — human and test material, never installed or loaded)
+├── README.md       - catalog-browsing docs with the AI-skip notice
+├── evals/          - evals.json, misfires.jsonl, eval input files
+├── tests/          - tests for bundled scripts
+├── CHANGELOG.md
+└── .asm-improver/  - retrofit-loop artifacts
 ```
 
 The `agents/` directory is for skills that use the Agent tool to delegate work to subagents. Each file contains a complete prompt template for a specific subagent role (what it does, what it receives, what it returns). The SKILL.md references these files — e.g., "Read `agents/explorer.md` for the full explorer prompt" — so the main skill stays lean while subagents get detailed instructions. See `references/subagent-patterns.md` for when and how to use this pattern.
@@ -237,11 +243,15 @@ Per-phase checks:
 
 Explain to the model _why_ things are important in lieu of heavy-handed musty MUSTs. Use theory of mind, and make the skill general rather than narrow to the examples you tested with. Start with a draft, then look at it with fresh eyes and improve it.
 
+## Skill layout
+
+The skill folder is what gets installed, copied and loaded, so it holds agent files only (tree above). Human and test material lives in the sibling `<skill>-docs/` folder: a collection that keeps a `meta/` folder may use `meta/<skill>/` instead, and `asm eval` reads either. A skill that still keeps `docs/`, `evals/`, `tests/`, `README.md` or `CHANGELOG.md` inside its folder uses the legacy layout: move each one to the docs folder (`docs/README.md` becomes `<skill>-docs/README.md`) and bump the version. `scripts/quick_validate.py` warns on each legacy entry.
+
 ## Generate README.md
 
-If the skill ships a README.md, place it in `docs/README.md`. **README.md is for human catalog browsing only — it ships inside the `.skill` package but is never auto-loaded into agent context**, so it costs zero runtime tokens. Every README.md must carry an AI-skip HTML comment at the top so agents don't accidentally read it.
+If the skill has a README, place it at `<skill>-docs/README.md`. **README.md is for human catalog browsing only — it is never installed with the skill and never loaded into agent context**, so it costs zero runtime tokens. Every README.md still carries an AI-skip HTML comment at the top, for agents that browse the repository.
 
-Read `references/readme-template.md` when authoring or updating a `docs/README.md` — it contains the AI-skip notice, the full template (title, highlights, when-to-use table, mermaid `How It Works` diagram, usage, resources, output), and the rules for each section.
+Read `references/readme-template.md` when authoring or updating the docs-folder `README.md` — it contains the AI-skip notice, the full template (title, highlights, when-to-use table, mermaid `How It Works` diagram, usage, resources, output), and the rules for each section.
 
 ## Test Cases
 
@@ -253,7 +263,7 @@ After writing the skill draft, build a test set of **at least 5 prompts**:
 
 Two or three happy-path prompts alone verify only the demo path — they will not catch the failures users actually hit. Share the set with the user and ask whether to add more, then run them.
 
-Save test cases to `evals/evals.json` with a `kind` per eval (`happy-path` | `edge` | `negative-trigger`). Don't write assertions yet — just the prompts. Draft assertions in the next step while runs are in progress; include at least one **process assertion** per happy-path eval (did the run follow the skill's mandated sequence, use its scripts, emit its report?) — output-only assertions let a run pass while ignoring the skill entirely.
+Save test cases to `<skill>-docs/evals/evals.json` with a `kind` per eval (`happy-path` | `edge` | `negative-trigger`). Don't write assertions yet — just the prompts. Draft assertions in the next step while runs are in progress; include at least one **process assertion** per happy-path eval (did the run follow the skill's mandated sequence, use its scripts, emit its report?) — output-only assertions let a run pass while ignoring the skill entirely.
 
 See `references/schemas.md` for the full schema; drafted assertions go in each eval's `expectations` list.
 

@@ -70,7 +70,7 @@ Whenever this skill is used to **review, evaluate, improve, or iterate on an exi
 - **`metadata.author`** is present when the skill is published/shared. Normalize alternate keys (`creator`, `owner`, `maintainer`) to `author` under `metadata:`.
 - **`metadata.effort`** (if set) is one of `low | medium | high | xhigh | max`.
 - **YAML safety**: any string value containing the special characters listed above is wrapped in double quotes.
-- **Consistency with `docs/README.md`**: skill name, description summary, and author shown to humans should match the frontmatter.
+- **Consistency with the docs-folder `README.md`** (`<skill>-docs/README.md`): skill name, description summary, and author shown to humans should match the frontmatter.
 
 **How to apply the findings:**
 

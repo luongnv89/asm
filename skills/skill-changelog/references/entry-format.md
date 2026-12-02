@@ -46,7 +46,7 @@ Insert the new entry directly above the current top version entry. With no versi
 | Corrected wrong command, path, logic or validation; typo that changed meaning                     | Fixed      |
 | Removed a credential, tightened a permission, closed an injection path, blocked an unsafe command | Security   |
 
-Skip changes a skill user cannot notice: whitespace, prettier reflow, the version bump itself, `docs/README.md` wording, eval fixtures. When the diff holds only such changes, write one `Changed` bullet: "Maintenance only; no behaviour change."
+Skip changes a skill user cannot notice: whitespace, prettier reflow, the version bump itself, docs-folder `README.md` wording, eval fixtures. When the diff holds only such changes, write one `Changed` bullet: "Maintenance only; no behaviour change."
 
 A major bump (`X.0.0`) needs at least one bullet that says what breaks and what the user must do, prefixed `**Breaking:**`.
 

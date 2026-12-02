@@ -56,9 +56,9 @@ Or simply paste GitHub URLs and the skill triggers automatically.
 
 | Path                                                                      | Description                                                                                 |
 | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| [SKILL.md](../SKILL.md)                                                   | The orchestrator pipeline                                                                   |
-| [references/discovery-contract.md](../references/discovery-contract.md)   | Step 2 worker slice — clone, discover every SKILL.md, return fixed JSON with the clone path |
-| [references/audit-eval-contract.md](../references/audit-eval-contract.md) | Step 3 worker slice — lightweight audit + `asm eval`, returned as fixed JSON rows           |
+| [SKILL.md](../skill-index-updater/SKILL.md)                                                   | The orchestrator pipeline                                                                   |
+| [references/discovery-contract.md](../skill-index-updater/references/discovery-contract.md)   | Step 2 worker slice — clone, discover every SKILL.md, return fixed JSON with the clone path |
+| [references/audit-eval-contract.md](../skill-index-updater/references/audit-eval-contract.md) | Step 3 worker slice — lightweight audit + `asm eval`, returned as fixed JSON rows           |
 
 Without the Agent tool the skill degrades gracefully: the main agent reads both contracts itself and runs Steps 2 and 3 inline, in order.
 

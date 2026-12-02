@@ -45,7 +45,7 @@ Good assertions are objectively verifiable and have descriptive names — they s
 
 Include at least one **process assertion** per happy-path eval — one that checks the run followed the skill's mandated path (used its script, respected its step order, emitted its report format), not just that the output looks right. Output-only assertions can pass while the agent ignored the skill entirely, which hides triggering and adherence failures from the benchmark.
 
-Update the `eval_metadata.json` files and `evals/evals.json` with the assertions once drafted. Also explain to the user what they'll see in the viewer — both the qualitative outputs and the quantitative benchmark.
+Update the `eval_metadata.json` files and `<skill>-docs/evals/evals.json` with the assertions once drafted. Also explain to the user what they'll see in the viewer — both the qualitative outputs and the quantitative benchmark.
 
 Apply `human-review.md` → _Evaluate understanding alongside correctness_ when drafting assertions for runs that apply the skill. Include its four review criteria alongside correctness and process checks. Retain the existing assertion schema. Include interaction checks when the output is an interactive report.
 

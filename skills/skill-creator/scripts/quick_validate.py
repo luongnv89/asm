@@ -11,6 +11,8 @@ from pathlib import Path
 
 VALID_EFFORT_LEVELS = {'low', 'medium', 'high', 'xhigh', 'max'}
 MAX_COMPATIBILITY_LENGTH = 500
+# Human and test material that belongs in <skill>-docs/, not the skill folder.
+LEGACY_HUMAN_ENTRIES = ('docs', 'evals', 'tests', '.asm-improver', 'README.md', 'CHANGELOG.md')
 
 def _strip_fenced_code(body):
     """Drop fenced code blocks (opener through closer) from a markdown body.
@@ -228,7 +230,28 @@ def validate_skill(skill_path):
             file=sys.stderr,
         )
 
+    # Warn (non-fatal) on human or test material kept inside the skill folder.
+    # The skill folder is what gets installed and loaded; README, evals, tests,
+    # CHANGELOG and retrofit artifacts belong in the sibling <skill>-docs/ folder.
+    for entry in LEGACY_HUMAN_ENTRIES:
+        candidate = skill_path / entry
+        if candidate.is_symlink() or candidate.exists():
+            print(
+                f"WARNING: {candidate} is human or test material inside the skill "
+                f"folder. Move it to {_docs_target(skill_path.name, entry)} so it "
+                "is never installed or loaded. See skill-creator SKILL.md "
+                "'Agent Files Only'.",
+                file=sys.stderr,
+            )
+
     return True, "Skill is valid!"
+
+
+def _docs_target(name, entry):
+    """Where a legacy in-folder entry goes in the sibling docs folder."""
+    if entry == "docs":
+        return f"the sibling {name}-docs/ (docs/README.md becomes {name}-docs/README.md)"
+    return f"the sibling {name}-docs/{entry}"
 
 if __name__ == "__main__":
     if len(sys.argv) != 2:

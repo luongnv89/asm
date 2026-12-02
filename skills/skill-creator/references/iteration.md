@@ -4,7 +4,7 @@ This is the heart of the loop. You've run the test cases, the user has reviewed 
 
 ## Start with the misfire log
 
-Before anything else, check `evals/misfires.jsonl` in the skill directory (schema in `references/schemas.md`). Each line is a failure a real user already hit — strictly better signal than any synthetic test case. Convert misfires into eval cases and let them drive this iteration's priorities; a skill that fixes its logged misfires improves where it actually hurts, not where the author guessed. If the file is missing or empty, proceed on user feedback alone — and remember to append to it whenever a misfire surfaces during your own sessions.
+Before anything else, check `evals/misfires.jsonl` in the skill's docs folder (`<skill>-docs/`; legacy: inside the skill folder) (schema in `references/schemas.md`). Each line is a failure a real user already hit — strictly better signal than any synthetic test case. Convert misfires into eval cases and let them drive this iteration's priorities; a skill that fixes its logged misfires improves where it actually hurts, not where the author guessed. If the file is missing or empty, proceed on user feedback alone — and remember to append to it whenever a misfire surfaces during your own sessions.
 
 ## How to think about improvements
 

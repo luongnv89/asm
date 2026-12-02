@@ -101,4 +101,4 @@ Python 3 for `scripts/quick_validate.py`; `asm` on PATH for the Gate 2 score che
 
 ## Output
 
-Produces complete skill packages (SKILL.md + docs/README.md + agents/), eval results with benchmark reports, subagent restructuring recommendations, and optimized skill descriptions for accurate triggering. A retrofit or closing check writes `.asm-improver/` (baseline and per-iteration `asm eval` JSON, gate summaries, human-review and predictability audits, and `report.md`); `asm eval --fix` may leave `SKILL.md.bak` until you remove it.
+Produces complete skill packages (SKILL.md, references/, scripts/ and agents/ in the skill folder; README and evals in the sibling `<skill>-docs/`), eval results with benchmark reports, subagent restructuring recommendations, and optimized skill descriptions for accurate triggering. A retrofit or closing check writes `.asm-improver/` (baseline and per-iteration `asm eval` JSON, gate summaries, human-review and predictability audits, and `report.md`); `asm eval --fix` may leave `SKILL.md.bak` until you remove it.

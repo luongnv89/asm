@@ -79,7 +79,7 @@ Per converted step:
    agent reads the named slices itself and runs the steps inline, in order, and says
    so (`subagent-patterns.md` → _Graceful degradation pattern_).
 4. Confirm `Agent` is in the target's `allowed-tools`; add it if not.
-5. Re-point `docs/README.md` at the new reference files.
+5. Re-point the docs-folder `README.md` at the new reference files.
 
 SKILL.md should **net shrink**. A conversion that grows the body has moved nothing —
 it has documented the delegation on top of the procedure it was meant to replace.

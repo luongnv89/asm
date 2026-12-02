@@ -307,15 +307,19 @@ def init_skill(skill_name, path):
         example_script.chmod(0o755)
         print("✅ Created scripts/example.py")
 
-        # Create docs/ directory with human-catalog README.md (never auto-loaded)
-        docs_dir = skill_dir / 'docs'
-        docs_dir.mkdir(exist_ok=True)
+        # Human and test material lives in the sibling docs folder, never inside
+        # the skill folder: <skill>-docs/README.md and <skill>-docs/evals/.
+        docs_dir = skill_dir.parent / f'{skill_name}-docs'
+        (docs_dir / 'evals').mkdir(parents=True, exist_ok=True)
         readme_path = docs_dir / 'README.md'
-        readme_path.write_text(README_TEMPLATE.format(
-            skill_name=skill_name,
-            skill_title=skill_title
-        ))
-        print("✅ Created docs/README.md")
+        if readme_path.exists():
+            print(f"ℹ️  Kept existing {readme_path}")
+        else:
+            readme_path.write_text(README_TEMPLATE.format(
+                skill_name=skill_name,
+                skill_title=skill_title
+            ))
+            print(f"✅ Created {docs_dir.name}/README.md and {docs_dir.name}/evals/ (docs folder, never installed)")
 
         # Create references/ directory with example reference doc (loaded on demand)
         references_dir = skill_dir / 'references'
@@ -339,6 +343,7 @@ def init_skill(skill_name, path):
     print("\nNext steps:")
     print("1. Edit SKILL.md to complete the TODO items and update the description")
     print("2. Customize or delete the example files in scripts/, references/, and assets/")
+    print(f"   Keep README, evals, tests and CHANGELOG in {skill_name}-docs/, never in the skill folder")
     print("3. Run the validator when ready to check the skill structure")
 
     return skill_dir

@@ -3,7 +3,7 @@ name: "skill-creator"
 description: "Create a skill or bring an existing one up to the same standard (validate + asm eval fix loop); run evals, tune triggering. Use when authoring, fixing, or retrofitting a skill. Don't use for invoking skills, writing prose, or Python scaffolds."
 license: MIT
 metadata:
-  version: 2.4.0
+  version: 2.5.0
   author: "Luong NGUYEN <luongnv89@gmail.com>"
   effort: "max"
   compatibility: "Python 3 for scripts/quick_validate.py; `asm` on PATH for the Gate 2 score check"
@@ -33,7 +33,7 @@ The skill supports two distinct workflows. **Identify which one the user is on b
 
 If the request is ambiguous ("can you look at this skill?"), assume **Path B** and confirm before interviewing as if it were new. Path B also fires when `/skill-creator` is invoked on a skill directory or file.
 
-Both paths share the mandatory rules below: **Repo Sync Before Edits**, **Dependency Preflight**, **Self-Improve**, **Version Management**, **YAML Frontmatter Safety**, and **Frontmatter Audit on Review/Evaluation**. Both close with the **Run stats** block.
+Both paths share the mandatory rules below: **Agent Files Only**, **Repo Sync Before Edits**, **Dependency Preflight**, **Self-Improve**, **Version Management**, **YAML Frontmatter Safety**, and **Frontmatter Audit on Review/Evaluation**. Both close with the **Run stats** block.
 
 ## The skill standard (both paths)
 
@@ -74,6 +74,10 @@ Users span a wide range of technical familiarity. Match jargon to context cues �
 
 ---
 
+## Mandatory Rule for Every Skill: Agent Files Only
+
+Ship only agent files in the skill folder (`SKILL.md`, `references/`, `scripts/`, `assets/`, `agents/`, `LICENSE.txt`); README, evals, tests and CHANGELOG go in the sibling `<skill>-docs/` (`references/writing-guide.md` → _Skill layout_).
+
 ## Mandatory Rule for Repo-Mutating Skills
 
 When creating or updating any skill that changes files in a git repository (code, docs, config, commits, publishing), include this rule in that skill's SKILL.md:
@@ -103,7 +107,7 @@ Read `references/frontmatter-rules.md` for the full mandatory rules:
 
 - **Version Management** — set `metadata.version: 1.0.0` on creation; bump patch/minor/major on every edit.
 - **YAML Frontmatter Safety** — double-quote any string value containing YAML-special characters (full list in the reference).
-- **Frontmatter Audit on Review/Evaluation** — required-field check, name/dir match, allowed top-level keys, `metadata.version`, `metadata.author`, YAML safety, and consistency with `docs/README.md`. Run `python scripts/quick_validate.py <skill-path>` first; it catches mechanical issues without LLM reasoning.
+- **Frontmatter Audit on Review/Evaluation** — required-field check, name/dir match, allowed top-level keys, `metadata.version`, `metadata.author`, YAML safety, and README consistency. Run `python scripts/quick_validate.py <skill-path>` first; it catches mechanical issues without LLM reasoning.
 
 These rules apply on every write. Always confirm them before saving.
 
@@ -136,7 +140,7 @@ Read `references/description-guide.md` for the full guide: the pushy + negative-
 
 ### Skill Writing Guide
 
-Read `references/writing-guide.md`: anatomy, progressive disclosure, the Principle of Lack of Surprise, writing and workflow patterns, bundled-script errors, Step Completion Reports, writing style, `docs/README.md` generation (`references/readme-template.md`), the 5-prompt test floor in `evals/evals.json` (`references/schemas.md`), and the pre-eval validation phases (`references/validation-prompts.md`).
+Read `references/writing-guide.md`: anatomy, progressive disclosure, the Principle of Lack of Surprise, writing and workflow patterns, bundled-script errors, Step Completion Reports, writing style, the docs-folder `README.md` (`references/readme-template.md`), the 5-prompt test floor in `<skill>-docs/evals/evals.json` (`references/schemas.md`), and the pre-eval validation phases (`references/validation-prompts.md`).
 
 ### Write for execution and human review
 
@@ -173,25 +177,17 @@ Run tests with the flow in `references/eval-loop.md`, not another testing skill:
 
 This is **Path B**. Read `references/improving-existing.md` and choose the subpath before Phase 0 — they don't share an opening move. Every subpath ends at `references/skill-standard.md`.
 
-- **Subpath B1 — retrofit to the standard (default).** "Fix this skill," "improve," "bring up to standard," any ambiguous request. Follow `references/retrofit-loop.md`: Phases 0–7 measure both gates, apply `asm eval --fix`, repair Gate 1, then lift the lowest categories, capped at 8 iterations, 3 with no movement, or 2 regressions. Artifacts land in `.asm-improver/` (`baseline.json`, `iter-N.json`, `report.md`). **Do not interview the user** — purpose and triggers are already encoded. Review-only: run Phase 0 and report, no edits.
-- **Subpath B2 — iterate on eval feedback.** The user has eval results or wants to run them. The opening move is the **eval loop**, not interviewing: `evals/misfires.jsonl` first, then results and `feedback.json`, revise per `references/iteration.md`, audit frontmatter alongside, bump the version, re-run evals into a new `iteration-<N+1>/` directory.
+- **Subpath B1 — retrofit to the standard (default).** "Fix this skill," "improve," "bring up to standard," any ambiguous request. Follow `references/retrofit-loop.md`: Phases 0–7 measure both gates, apply `asm eval --fix`, repair Gate 1, then lift the lowest categories, capped at 8 iterations, 3 with no movement, or 2 regressions. Artifacts land in `<skill>-docs/.asm-improver/` (`baseline.json`, `iter-N.json`, `report.md`). **Do not interview the user** — purpose and triggers are already encoded. Review-only: run Phase 0 and report, no edits.
+- **Subpath B2 — iterate on eval feedback.** The user has eval results or wants to run them. The opening move is the **eval loop**, not interviewing: `<skill>-docs/evals/misfires.jsonl` first, then results and `feedback.json`, revise per `references/iteration.md`, audit frontmatter alongside, bump the version, re-run evals into a new `iteration-<N+1>/` directory.
 - **Subpath B3 — delegation conversion (opt-in).** Restructure heavy steps onto per-step context delegation via `references/delegation-conversion.md` — only on a target that clears Gate 1, after user confirmation, outside the Phase 6 loop.
 
 ## Description Optimization
 
 After creating or improving a skill, offer to optimize the description for better triggering accuracy. Read `references/description-optimization.md` for the full 4-step flow: generate trigger eval queries, review with the user via the HTML template, run the optimization loop with `run_loop.py`, apply the best description.
 
-### Package and Present (only if `present_files` tool is available)
-
-Package the skill and present the resulting `.skill` file path so the user can install it:
-
-```bash
-python -m scripts.package_skill <path/to/skill-folder>
-```
-
 ## Environment-specific notes
 
-If you're on Claude.ai (no subagents) or in Cowork (subagents but no browser), some mechanics change. Read `references/environment-modes.md` for the adapted flow.
+On Claude.ai (no subagents) or in Cowork (subagents but no browser), or to package a `.skill` file when a `present_files` tool exists, read `references/environment-modes.md`.
 
 ## Self-Improve
 
@@ -236,7 +232,7 @@ Optional and propose-only. Before the Run stats block, check how skill-creator i
 | `iteration.md`                | Revising from feedback; blind comparison                                |
 | `description-optimization.md` | 4-step description-tuning workflow                                      |
 | `environment-modes.md`        | Claude.ai and Cowork adaptations                                        |
-| `readme-template.md`          | AI-skip notice and template for `docs/README.md`                        |
+| `readme-template.md`          | AI-skip notice and template for `<skill>-docs/README.md`                |
 | `run-stats.md`                | Run-stats field definitions and the start-epoch capture                 |
 
 ---
