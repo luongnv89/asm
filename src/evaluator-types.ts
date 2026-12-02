@@ -58,8 +58,29 @@ export interface EvalCases {
   count: number;
   /** Cases whose `kind` is `negative-trigger`. */
   negativeTrigger: number;
+  /** Cases that declare `expected_loads`: routing cases (#952). */
+  routing: number;
+  /**
+   * On-demand files (`references/`, `scripts/`, `templates/`, `assets/`)
+   * named by at least one case's `expected_loads.files`; 0 when `routing`
+   * is 0 (#952).
+   */
+  filesCovered: number;
+  /** On-demand files in the folder; 0 when `routing` is 0 (#952). */
+  filesTotal: number;
   /** The file exists but was not counted: malformed, too large, linked out. */
   unreadable?: true;
+}
+
+/**
+ * An eval case's `expected_loads` (#952): the skill that should fire
+ * (`null` when none should), the on-demand files it should read, and command
+ * fragments that mark a workaround. Every key is optional.
+ */
+export interface ExpectedLoads {
+  skill?: string | null;
+  files?: string[];
+  avoid?: string[];
 }
 
 /** A report-only warning: shown and serialised, never scored. */

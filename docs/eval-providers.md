@@ -182,12 +182,14 @@ written (use LicenseRef-… …) — SPDX licence rule applied: …`.
 These change no score, grade or gate:
 
 - **Static rubric label.** Every human report prints `static rubric — not a behavioural test` under `Overall score:`.
-- **Eval cases** (`evalCases` in `--json`). `asm eval` counts the cases in `evals/evals.json` inside the skill folder (the [skill-creator schema](../skills/skill-creator/references/schemas.md)): `{ "count": 5, "negativeTrigger": 1 }`, or `{ "count": 0, "negativeTrigger": 0 }` when there is no file. A file that is not valid JSON, is not `{ "evals": [ {…}, … ] }`, is over 512 KiB, or is a link out of the folder is `"unreadable": true` and never counted. The count comes from the same confined walk as the other file checks, so evals kept outside the skill folder (for example `meta/<n>/evals`) are not seen. The testability category gets a matching finding (`Static text cues only; …`) and the human report an `Eval cases:` line. A direct `SKILL.md` target (`asm eval <skill>/SKILL.md`) is read from its own folder, so it reports the same `evalCases`, warnings and file checks as the folder.
+- **Eval cases** (`evalCases` in `--json`). `asm eval` counts the cases in `evals/evals.json` inside the skill folder (the [skill-creator schema](../skills/skill-creator/references/schemas.md)): `{ "count": 5, "negativeTrigger": 1, "routing": 2, "filesCovered": 3, "filesTotal": 7 }`, or all `0` when there is no file. A file that is not valid JSON, is not `{ "evals": [ {…}, … ] }`, has a wrongly typed `expected_loads` (not an object, `skill` neither a string nor `null`, `files` or `avoid` not a list of strings), is over 512 KiB, or is a link out of the folder is `"unreadable": true` with every count `0`, never a partial count. The count comes from the same confined walk as the other file checks, so evals kept outside the skill folder (for example `meta/<n>/evals`) are not seen. The testability category gets a matching finding (`Static text cues only; …`) and the human report an `Eval cases:` line. A direct `SKILL.md` target (`asm eval <skill>/SKILL.md`) is read from its own folder, so it reports the same `evalCases`, warnings and file checks as the folder.
+- **Routing coverage** (`evalCases.routing`, `filesCovered`, `filesTotal`). `routing` counts the cases that declare the optional `expected_loads` (the skill that should fire and the files it should load, [schema](../skills/skill-creator/references/schemas.md)). `filesTotal` counts the folder's on-demand files: files under `references/`, `scripts/`, `templates/` or `assets/`, excluding `evals/`, licence files, `__init__.py`, `__pycache__` and dotfiles (the same set the skill-best-practice `uncited-on-demand-file` check uses). `filesCovered` counts the distinct ones named by at least one case's `expected_loads.files`. Both are `0` when `routing` is `0`. When `routing` is above `0` the human report adds `routing cases: N · on-demand files with a routing case: X of Y (advisory, not scored)` under `Eval cases:`.
 - **Warnings** (`warnings` in `--json` and `--machine`, a `Warnings (N):` block in text). Each is `{ code, message, file?, line? }`; the field is absent from `--json` when there are none and `[]` in `--machine`. Codes:
 
-| Code               | When                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ships-mcp-config` | The skill ships an MCP server: one warning per server, from the detector `asm audit security` uses, over the same confined walk (hidden folders such as `.claude-plugin` included). A server preloads its tool definitions into every call; prefer a script that calls the tool. An MCP config or manifest asm did not read (a link out, a path outside the folder, invalid JSON, over the size cap) is a warning too. |
+| Code                    | When                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `missing-expected-load` | An `expected_loads.files` path in `evals/evals.json` is not in the skill folder, or points outside it (an absolute or drive path, a `..` that leaves the folder, or a path through a symlink out of it). One warning per distinct path, up to 20, then one warning that counts the rest; the path is printed with control bytes stripped and cut to 120 characters.                                                    |
+| `ships-mcp-config`      | The skill ships an MCP server: one warning per server, from the detector `asm audit security` uses, over the same confined walk (hidden folders such as `.claude-plugin` included). A server preloads its tool definitions into every call; prefer a script that calls the tool. An MCP config or manifest asm did not read (a link out, a path outside the folder, invalid JSON, over the size cap) is a warning too. |
 
 ## Checklist: add a new provider
 
@@ -308,9 +310,51 @@ file name is printed as the author wrote it, with control bytes escaped at
 render like every other author string. The `score` is the share of the checks
 that applied and passed; it is informational only.
 
+## Routing versus lift: `asm eval trace`
+
+A skill can fail in two separate ways, and they are measured in two separate places:
+
+- **Routing**: did the agent load the right skill (and leave it alone when it should), open the files the skill routes to, and stay on the skill's path instead of working around it? That is visible in what one run did, so `asm eval trace` reads it from a local agent transcript.
+- **Lift**: does loading the skill make the output better than not loading it? That needs paired runs with and without the skill, graded against expectations, and is measured by skill-creator's eval loop (the `evals/evals.json` cases run with and without the skill, then graded and benchmarked). `asm eval trace` does not measure lift, and neither does the static `quality` score.
+
+```bash
+asm eval trace ~/.claude/projects/<dir>/<session>.jsonl
+asm eval trace session.jsonl --json
+asm eval trace session.jsonl --case skills/pdf-tools/evals/evals.json#3
+asm eval trace session.jsonl --case cases.json#neg --skill pdf-tools
+```
+
+**Report.** From one transcript: the skills loaded and how often, the files read inside each loaded skill's folder (folder-relative), tool calls and tool errors per tool, turns, tokens (input, output, cache write, cache read) and duration. `--json` carries the same fields (`turns`, `durationMs`, `startedAt`, `endedAt`, `tokens`, `toolCalls`, `skills`). `--skill <name>` reports only that skill, listed with `loads: 0` when it never loaded.
+
+**Grading (`--case <evals.json>#<id>`).** The case's `expected_loads` ([schema](../skills/skill-creator/references/schemas.md)) gives one PASS/FAIL line per constraint, never one number:
+
+| `expected_loads`                 | Lines                                                                                                                                                                                  |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `skill: "<name>"`                | the skill was loaded; no other skill was loaded                                                                                                                                        |
+| `skill: null` (negative trigger) | the case's skill was not loaded. Its skill is `--skill`, else the file's `skill_name`, else the folder that holds `evals/`; with none of them the command stops and asks for `--skill` |
+| `files: [...]`                   | each file was read inside the skill's folder, one line per file                                                                                                                        |
+| `avoid: [...]`                   | no tool call ran a command containing the fragment, one line per fragment (with how many did). The fragments come only from the case; none is built in                                 |
+
+A constraint the case leaves out prints no line, and a case without `expected_loads` is an error. Token cost, turns and duration count only on passing runs, because a run that skipped the work looks cheap: when any line fails, the report says so. Every line is advisory: a failed constraint does not change the exit code, the quality score, Gate 2 (`--min-score` / `--min-category`) or the committed index.
+
+**How a Claude Code transcript is read.**
+
+- Only `user` and `assistant` lines count. Other line types (request logs, attachments, snapshots) are skipped, so a tool call copied into a request log is not counted twice. Subagent (`isSidechain`) lines are part of the run and count.
+- A skill load is a `Skill` tool call (`input.skill`), or the "Base directory for this skill:" line Claude Code adds when a skill loads, which also names the skill's folder. A marker with no `Skill` call before it is a skill started by a slash command, named after its folder. A `Skill` call whose result is an error (unknown skill, permission denied) is not a load; it still counts as a tool call with an error. Without a marker, the folder is taken from a read path that contains `skills/<name>/`.
+- A skill name with a plugin namespace (`plugin:pdf-tools`) matches the bare name (`pdf-tools`); two namespaced names must match exactly.
+- Files read are `Read` calls whose path is inside a loaded skill's folder.
+- A tool error is a `tool_result` with `is_error: true`.
+- One streamed response is written as several lines that repeat its `message.id` and `usage`, so turns (model responses) and tokens count once per message id.
+- Duration runs from the first to the last timestamp on those lines.
+
+**Safety.** The command prints only counts, tool names, skill names and file paths, with control characters stripped (escaped in `--json`): never prompts, tool output, file contents or commands. An `avoid` fragment is matched in memory and only the fragment and a count are shown. It reads only the files named: the transcript up to 64 MiB and the eval file up to 512 KiB, each a regular file, and never through a symlink that leaves its folder. Every line is parsed before anything prints, so a line that is not JSON, a record that is not shaped like the format, or a file no reader recognises exits `1` with a message naming the line, and no partial report. Invalid arguments exit `2`. Nothing is written, and there is no network access and no model call. A local skill folder named `trace` is evaluated as `asm eval ./trace`.
+
+**Other agents.** Each format is a `TranscriptAdapter` (`src/eval/trace/types.ts`): `detect(records)` recognises it from structure alone and `parse(records)` returns the counts, or throws on the first malformed record. Claude Code is the only adapter today; a new one is added to `TRANSCRIPT_ADAPTERS` in `src/eval/trace/trace.ts`.
+
 ## See also
 
 - [`src/eval/types.ts`](../src/eval/types.ts) — contract definitions
 - [`src/eval/registry.ts`](../src/eval/registry.ts) — semver range matching
 - [`src/eval/runner.ts`](../src/eval/runner.ts) — timing + error normalization
+- [`src/eval/trace/`](../src/eval/trace/) — `asm eval trace` reader, adapters and grader
 - [`docs/ARCHITECTURE.md`](./ARCHITECTURE.md) — `src/eval/` module overview

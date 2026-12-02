@@ -143,6 +143,7 @@ Each view is an ink/React component:
 | `eval/providers/skill-best-practice/v1/` | SKILL.md best-practice checks (allowed properties, effort values, 500-line body, cited files, uncited on-demand files (advisory), …)         |
 | `eval/providers/procedure/v1/`           | Advisory procedure lint (numbered steps, per-step checks, error-recovery table); `advisory: true`, so never scored, gated or indexed         |
 | `eval/providers/portability/v1/`         | Advisory portability lint (fixed `/tmp` names, author home paths, unbounded polling loops); `advisory: true`, never scored/indexed           |
+| `eval/trace/`                            | `asm eval trace`: `TranscriptAdapter` registry (Claude Code adapter), bounded transcript reader, routing report and `expected_loads` grader  |
 | `eval-threshold.ts`                      | `--min-score` / `--min-category` gates: parses the flags, judges a finished report PASS/FAIL, renders the verdict and batch counts           |
 
 ### Provider contract
