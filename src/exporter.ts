@@ -111,7 +111,7 @@ export async function skillTreeDigest(dir: string): Promise<string | null> {
     if (unread.some((u) => PARTIAL_KINDS.has(u.kind))) return null;
     const lines: string[] = [];
     for (const f of files) {
-      // Hashed in 64 KiB chunks: memory does not grow with the file.
+      // Hashed in 1 MiB chunks: memory does not grow with the file.
       const hash = await hashBoundedFile(f.fullPath, f.stats.size, f.root);
       if (hash === null) return null;
       const exec = f.stats.mode & 0o100 ? "x" : "-";

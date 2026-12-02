@@ -803,7 +803,7 @@ describe("hashBoundedFile (#919 nit 2)", () => {
     createHash("sha256").update(data).digest("hex");
 
   test("hashes a file larger than one chunk the same as a whole read", async () => {
-    const data = Buffer.alloc(300 * 1024 + 7, 7);
+    const data = Buffer.alloc(2 * 1024 * 1024 + 7, 7);
     await writeFile(join(base, "big.bin"), data);
     expect(await hashBoundedFile(join(base, "big.bin"), data.length)).toBe(
       sha(data),
@@ -836,6 +836,26 @@ describe("hashBoundedFile (#919 nit 2)", () => {
     const got = await readBoundedFile(join(base, "r"), 10 * 1024 * 1024);
     expect(got?.equals(data)).toBe(true);
     expect(await readBoundedFile(join(base, "r"), data.length - 1)).toBeNull();
+  });
+
+  test("nit 1: hashes through one 1 MiB buffer, whatever the file size", async () => {
+    const data = Buffer.alloc(5 * 1024 * 1024 + 1, 9);
+    await writeFile(join(base, "big"), data);
+    await writeFile(join(base, "small"), "abc");
+    const alloc = vi.spyOn(Buffer, "alloc");
+    try {
+      expect(await hashBoundedFile(join(base, "big"), data.length)).toBe(
+        sha(data),
+      );
+      // One chunk buffer: 1 MiB (16x fewer reads than 64 KiB), never the file.
+      expect(alloc.mock.calls.map(([n]) => n)).toEqual([1024 * 1024]);
+      alloc.mockClear();
+      expect(await hashBoundedFile(join(base, "small"), 3)).toBe(sha("abc"));
+      // A small file costs only its size + 1, not a whole chunk.
+      expect(alloc.mock.calls.map(([n]) => n)).toEqual([4]);
+    } finally {
+      alloc.mockRestore();
+    }
   });
 
   test("readBoundedFile holds one result buffer, never a grown copy", async () => {
