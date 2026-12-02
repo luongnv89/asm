@@ -1,4 +1,4 @@
-import { describe, test, expect, beforeEach, afterEach } from "vitest";
+import { describe, test, expect, beforeEach, afterEach, vi } from "vitest";
 import {
   chmod,
   link,
@@ -836,5 +836,21 @@ describe("hashBoundedFile (#919 nit 2)", () => {
     const got = await readBoundedFile(join(base, "r"), 10 * 1024 * 1024);
     expect(got?.equals(data)).toBe(true);
     expect(await readBoundedFile(join(base, "r"), data.length - 1)).toBeNull();
+  });
+
+  test("readBoundedFile holds one result buffer, never a grown copy", async () => {
+    const data = Buffer.alloc(1024 * 1024 + 3, 5);
+    await writeFile(join(base, "big"), data);
+    const alloc = vi.spyOn(Buffer, "alloc");
+    try {
+      const got = await readBoundedFile(join(base, "big"), data.length);
+      expect(got?.equals(data)).toBe(true);
+      // The 64 KiB read buffer aside, one allocation: the result.
+      expect(alloc.mock.calls.filter(([n]) => n > 64 * 1024)).toEqual([
+        [data.length + 1],
+      ]);
+    } finally {
+      alloc.mockRestore();
+    }
   });
 });

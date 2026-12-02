@@ -232,15 +232,9 @@ export async function readBoundedFile(
   let buf: Buffer | null = null;
   let total = 0;
   const ok = await readBoundedChunks(path, maxBytes, root, (chunk) => {
-    // Sized on the first chunk: a small file never costs `maxBytes`.
-    buf ??= Buffer.alloc(Math.min(maxBytes + 1, Math.max(chunk.length, 1)));
-    if (total + chunk.length > buf.length) {
-      const grown = Buffer.alloc(
-        Math.min(maxBytes + 1, Math.max(buf.length * 2, total + chunk.length)),
-      );
-      buf.copy(grown, 0, 0, total);
-      buf = grown;
-    }
+    // One buffer, as before: callers pass the size they saw (or 512 KiB),
+    // so growing it would only add copies and a second live buffer.
+    buf ??= Buffer.alloc(maxBytes + 1);
     chunk.copy(buf, total);
     total += chunk.length;
   });
