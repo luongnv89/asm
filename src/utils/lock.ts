@@ -17,6 +17,15 @@ export async function readLock(): Promise<LockFile> {
   return readLockFile(getLockPath());
 }
 
+/**
+ * {@link readLock} without any write: a corrupt lockfile reads as empty and
+ * no `.bak` copy is made, so an existing backup is never overwritten. For
+ * commands that promise not to change this machine (`asm sync`, #975 M2).
+ */
+export async function readLockReadOnly(): Promise<LockFile> {
+  return readLockFile(getLockPath(), { backup: false });
+}
+
 export async function writeLockEntry(
   name: string,
   entry: LockEntry,
@@ -80,7 +89,10 @@ export async function setLockEntryProvider(
   debug(`lock: updated provider for "${name}" -> "${provider}"`);
 }
 
-async function readLockFile(lockPath: string): Promise<LockFile> {
+async function readLockFile(
+  lockPath: string,
+  { backup = true }: { backup?: boolean } = {},
+): Promise<LockFile> {
   let raw: string;
   try {
     raw = await readFile(lockPath, "utf-8");
@@ -104,6 +116,12 @@ async function readLockFile(lockPath: string): Promise<LockFile> {
     debug(`lock: loaded ${Object.keys(parsed.skills).length} entries`);
     return parsed as LockFile;
   } catch {
+    if (!backup) {
+      console.error(
+        "Warning: .skill-lock.json is corrupted; reading it as empty (left unchanged).",
+      );
+      return createEmptyLock();
+    }
     const backupPath = lockPath + ".bak";
     debug(`lock: parse error, backing up to ${backupPath}`);
     try {

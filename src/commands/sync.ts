@@ -8,7 +8,7 @@ import { readConfigReadOnly } from "../config";
 import { scanAllSkills } from "../scanner";
 import { ansi } from "../formatter";
 import { addContentDigests, buildManifest } from "../exporter";
-import { readLock } from "../utils/lock";
+import { readLockReadOnly } from "../utils/lock";
 import { VERSION } from "../utils/version";
 import { checkboxPicker, type CheckboxItem } from "../utils/checkbox-picker";
 import {
@@ -472,7 +472,7 @@ export async function cmdSync(args: ParsedArgs) {
   const localManifest = await addContentDigests(
     buildManifest(await scanAllSkills(config, "global")),
   );
-  const lock: LockFile = await readLock();
+  const lock: LockFile = await readLockReadOnly();
 
   const remote = new SshRemote(host, {
     connectTimeoutSec: connectTimeoutFromEnv(),

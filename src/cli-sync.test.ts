@@ -1043,6 +1043,22 @@ describe.skipIf(!onPosix)("asm sync: review round 2 (#954)", () => {
     expect(await readdir(cfg)).toEqual([]);
   });
 
+  test("#975 M2: a corrupt lockfile is read, not backed up over an earlier backup", async () => {
+    await writeSkill("alpha", {});
+    const lockPath = join(cfg, ".skill-lock.json");
+    await writeFile(lockPath, "not-valid-json{{{");
+    await writeFile(`${lockPath}.bak`, "earlier backup");
+    const r = await run(["devbox", "--all", "-y", "--json"]);
+    expect(r.exitCode, r.stderr).toBe(0);
+    expect(JSON.parse(r.stdout).summary).toMatchObject({ installed: 1 });
+    expect(await readFile(`${lockPath}.bak`, "utf-8")).toBe("earlier backup");
+    expect(await readFile(lockPath, "utf-8")).toBe("not-valid-json{{{");
+    expect((await readdir(cfg)).sort()).toEqual([
+      ".skill-lock.json",
+      ".skill-lock.json.bak",
+    ]);
+  });
+
   test("--dry-run in a terminal compares only: no checklist", async () => {
     await writeSkill("alpha", {});
     const tty = (stream: NodeJS.ReadStream | NodeJS.WriteStream) =>
