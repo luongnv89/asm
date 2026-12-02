@@ -219,6 +219,32 @@ describe("confined import copy (#973)", () => {
     },
   );
 
+  posixOnly(
+    "clears world write under umask 0 and applies a strict umask",
+    async () => {
+      await writeFile(join(src, "w.sh"), "#!/bin/sh\n");
+      await chmod(join(src, "w.sh"), 0o777);
+      await chmod(join(src, "docs"), 0o777);
+      await chmod(src, 0o777);
+      const modes = (d: string) =>
+        Promise.all(
+          [d, join(d, "docs"), join(d, "w.sh")].map(
+            async (p) => (await stat(p)).mode & 0o777,
+          ),
+        );
+      const old = process.umask(0o000);
+      try {
+        await applyImportCopy(await planImportCopy(src), dest);
+        process.umask(0o077);
+        await applyImportCopy(await planImportCopy(src), `${dest}-strict`);
+      } finally {
+        process.umask(old);
+      }
+      expect(await modes(dest)).toEqual([0o775, 0o775, 0o775]);
+      expect(await modes(`${dest}-strict`)).toEqual([0o700, 0o700, 0o700]);
+    },
+  );
+
   nonRoot("names a file it cannot read, not one that changed", async () => {
     await chmod(join(src, "docs", "a.md"), 0o000);
     try {

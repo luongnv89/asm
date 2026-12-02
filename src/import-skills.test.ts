@@ -1517,7 +1517,7 @@ describe("importSkills installs only what stays inside the skill folder (#973)",
         expect(summary.results[0].reason).toContain(
           `Refused link to ${text}: it does not lead to`,
         );
-        expect(summary.results[0].reason).not.toContain("Copy failed");
+        expect(summary.results[0].reason).toMatch(/^Refused link to /);
         await expect(lstat(targetDir)).rejects.toThrow();
         expect(await readdir(globalSkillsDir)).toEqual([]);
       },
@@ -1622,6 +1622,55 @@ describe("importSkills installs only what stays inside the skill folder (#973)",
         ]) {
           await chmod(join(d, "ro"), 0o755).catch(() => {});
         }
+      }
+    },
+  );
+
+  (process.platform === "win32" || process.getuid?.() === 0 ? it.skip : it)(
+    "--force does not chmod through a link in the old install (#978)",
+    async () => {
+      await mkdir(join(outside, "ro"));
+      await chmod(join(outside, "ro"), 0o555);
+      try {
+        expect((await runImport(true)).results[0].status).toBe("installed");
+        await symlink(join(outside, "ro"), join(targetDir, "out"));
+        expect((await runImport(true)).results[0].status).toBe("installed");
+        expect((await stat(join(outside, "ro"))).mode & 0o777).toBe(0o555);
+        expect(await readdir(globalSkillsDir)).toEqual(["test-skill"]);
+      } finally {
+        await chmod(join(outside, "ro"), 0o755);
+      }
+    },
+  );
+
+  (process.platform === "win32" ? it.skip : it)(
+    "--force keeps the new install when the old one cannot be removed (#978)",
+    async () => {
+      expect((await runImport(true)).results[0].status).toBe("installed");
+      try {
+        // A path longer than PATH_MAX, built by wrapping one short folder in
+        // a new parent 25 times: lstat and rm cannot reach its end.
+        const deep = spawnSync("sh", [
+          "-c",
+          'cd "$1" && mkdir c && echo deep > c/f && i=0 && while [ $i -lt 25 ]; do mkdir p && mv c "p/$(printf "%0200d" 0)" && mv p c || exit 1; i=$((i+1)); done',
+          "sh",
+          targetDir,
+        ]);
+        expect(deep.status).toBe(0);
+        await writeFile(join(srcDir, "new.md"), "new\n");
+        const second = await runImport(true);
+        expect(second.results[0].status).toBe("installed");
+        expect((await readdir(targetDir)).sort()).toEqual([
+          "SKILL.md",
+          "docs",
+          "new.md",
+        ]);
+        const left = (await readdir(globalSkillsDir)).filter((n) =>
+          n.startsWith("test-skill.import-backup-"),
+        );
+        expect(left).toHaveLength(1);
+      } finally {
+        spawnSync("rm", ["-rf", globalSkillsDir]);
       }
     },
   );
