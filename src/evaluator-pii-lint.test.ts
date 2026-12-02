@@ -1575,16 +1575,18 @@ describe("scorePII in linear time (#965)", () => {
   });
 
   it.each([
-    ["the issue's percent-escape run", "](a", "%2F", "x)", 32_768, 10],
-    ["a run of letters and dots", "", "a.", "", 32_768, 10],
-    ["a run of digits and hyphens", "", "-1", "", 32_768, 10],
-    ["a run that ends at an @", "", "+a", "@", 32_768, 10],
+    ["the issue's percent-escape run", "](a", "%2F", "x)", 65_536, 10],
+    ["a run of letters and dots", "", "a.", "", 65_536, 10],
+    ["a run of digits and hyphens", "", "-1", "", 65_536, 10],
+    ["a run that ends at an @", "", "+a", "@", 65_536, 10],
     // The ignore check's trailing-dot trim tried every dot in the domain.
-    ["a dot run inside a domain", "x@a", ".", "com", 65_536, 8],
+    ["a dot run inside a domain", "x@a", ".", "com", 131_072, 8],
   ])(
     "reads %s in linear time",
     async (_label, prefix, unit, suffix, count, score) => {
-      // Each of these took 15-30 s before #965; they now take milliseconds.
+      // Before #965 each of these took 50 s or more on a 2-core CI-class host,
+      // 10x the bound, so a revert still fails on a core 2-2.5x faster. They
+      // now take under 0.1 s.
       await writeFile(
         join(dir, "SKILL.md"),
         `---\nname: pii-965\ndescription: Test skill.\n---\n# Test\n\n${prefix}${unit.repeat(count)}${suffix}\n`,
@@ -1598,10 +1600,10 @@ describe("scorePII in linear time (#965)", () => {
 
   it("keeps a reserved domain reserved after a long dot run", () => {
     const started = Date.now();
-    expect(isReservedEmailDomain(`example.com${".".repeat(65_536)}`)).toBe(
+    expect(isReservedEmailDomain(`example.com${".".repeat(131_072)}`)).toBe(
       true,
     );
-    expect(isReservedEmailDomain(`a${".".repeat(65_536)}com`)).toBe(false);
+    expect(isReservedEmailDomain(`a${".".repeat(131_072)}com`)).toBe(false);
     expect(Date.now() - started).toBeLessThan(5000);
   });
 });
