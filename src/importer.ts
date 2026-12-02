@@ -1,6 +1,5 @@
 import {
   readFile,
-  readdir,
   access,
   mkdir,
   cp,
@@ -13,7 +12,14 @@ import { join, basename, resolve } from "path";
 import { resolveProviderPath, loadConfig } from "./config";
 import { scanAllSkills } from "./scanner";
 import { unifiedDiff } from "./evaluator";
-import { BINARY_EXTENSIONS, MAX_FILE_SIZE, createDirSymlink } from "./utils/fs";
+import { walkSkillTree, type UnreadEntry } from "./exporter";
+import {
+  BINARY_EXTENSIONS,
+  MAX_FILE_SIZE,
+  createDirSymlink,
+  readBoundedFile,
+  type WalkedFile,
+} from "./utils/fs";
 import { debug } from "./logger";
 import { errorMessage } from "./utils/errors";
 import type {
@@ -26,7 +32,11 @@ import type {
   AppConfig,
   SkillInfo,
 } from "./utils/types";
-import { stringifyForOutput, stripControlBytes } from "./utils/control-chars";
+import {
+  stringifyForOutput,
+  stripControlBytes,
+  stripControlBytesLine,
+} from "./utils/control-chars";
 
 // ─── Manifest Validation ────────────────────────────────────────────────────
 
@@ -154,54 +164,48 @@ async function isSameDir(a: string, b: string): Promise<boolean> {
 }
 
 /**
- * Map of relative path (posix separators) -> absolute path for every file in
- * the tree, skipping `.git`. Directory symlinks are followed; broken entries
- * are recorded so a missing counterpart still registers as a difference.
+ * A skill folder on asm's confined walk (`walkSkillTree`, the walk `asm sync`
+ * and the skill digest use; docs/security/symlink-rule.md): its regular files
+ * by `/`-separated relative path (an in-folder link counts as the file it
+ * names), and, by name only, every entry that is not read — a link that
+ * leaves the folder, dangles or loops, a FIFO, socket or device, a folder or
+ * entry that could not be read. Nothing outside the folder is opened, read
+ * or walked, and `.git` is passed over (#960).
  */
-async function collectFiles(dir: string): Promise<Map<string, string>> {
-  const files = new Map<string, string>();
-  const activeDirs = new Set<string>();
+interface ConfinedTree {
+  files: Map<string, WalkedFile>;
+  unread: UnreadEntry[];
+}
 
-  async function walk(currentDir: string, prefix: string): Promise<void> {
-    const resolvedDir = await realpath(currentDir);
-    const visitKey =
-      process.platform === "win32" ? resolvedDir.toLowerCase() : resolvedDir;
-    if (activeDirs.has(visitKey)) return;
-    activeDirs.add(visitKey);
-
-    const entries = await readdir(currentDir, { withFileTypes: true });
-    for (const entry of entries) {
-      if (entry.name === ".git") continue;
-      const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
-      const full = join(currentDir, entry.name);
-      if (entry.isDirectory()) {
-        await walk(full, rel);
-      } else if (entry.isFile()) {
-        files.set(rel, full);
-      } else {
-        // Symlink or other: classify via stat (follows links).
-        try {
-          const s = await stat(full);
-          if (s.isDirectory()) {
-            await walk(full, rel);
-          } else {
-            files.set(rel, full);
-          }
-        } catch {
-          files.set(rel, full);
-        }
-      }
-    }
-    activeDirs.delete(visitKey);
-  }
-
-  await walk(dir, "");
-  return files;
+async function confinedTree(dir: string): Promise<ConfinedTree> {
+  const { files, unread } = await walkSkillTree(dir);
+  return { files: new Map(files.map((f) => [f.relPath, f])), unread };
 }
 
 /**
- * Compare two skill directories file-by-file. Returns true only when both
- * trees contain the same relative paths with byte-identical contents. Any
+ * Largest single file the import compares byte for byte (per file, unlike
+ * `asm sync`'s per-folder copy limit of the same size). A larger file is
+ * never read: the folders are called different and the diff names it (#960).
+ * Must stay at or above `MAX_FILE_SIZE`: `renderConflictDiff` relies on it.
+ */
+const MAX_COMPARE_BYTES = 64 * 1024 * 1024;
+
+/**
+ * A file the confined walk found, read through a descriptor that must still
+ * be the regular file inside the folder, and at most the size the walk saw
+ * (callers keep that under {@link MAX_COMPARE_BYTES}); null when it is not
+ * (#960).
+ */
+function readConfined(file: WalkedFile): Promise<Buffer | null> {
+  return readBoundedFile(file.fullPath, file.stats.size, file.root);
+}
+
+/**
+ * Compare two skill directories file-by-file on the confined walk. Returns
+ * true only when both trees contain the same relative paths with
+ * byte-identical contents and neither holds an entry the walk does not read
+ * (a link leaving the folder, a dangling or looping link, a FIFO or device,
+ * an unreadable entry): such a folder is never called identical (#960). Any
  * read error is treated as "different" — the conservative answer, since a
  * difference only surfaces a conflict rather than touching data.
  */
@@ -210,19 +214,18 @@ export async function skillDirsIdentical(
   dirB: string,
 ): Promise<boolean> {
   try {
-    const [filesA, filesB] = await Promise.all([
-      collectFiles(dirA),
-      collectFiles(dirB),
-    ]);
-    if (filesA.size !== filesB.size) return false;
-    for (const [rel, fullA] of filesA) {
-      const fullB = filesB.get(rel);
-      if (!fullB) return false;
+    const [a, b] = await Promise.all([confinedTree(dirA), confinedTree(dirB)]);
+    if (a.unread.length > 0 || b.unread.length > 0) return false;
+    if (a.files.size !== b.files.size) return false;
+    for (const [rel, fileA] of a.files) {
+      const fileB = b.files.get(rel);
+      if (!fileB || fileA.stats.size !== fileB.stats.size) return false;
+      if (fileA.stats.size > MAX_COMPARE_BYTES) return false;
       const [bufA, bufB] = await Promise.all([
-        readFile(fullA),
-        readFile(fullB),
+        readConfined(fileA),
+        readConfined(fileB),
       ]);
-      if (!bufA.equals(bufB)) return false;
+      if (bufA === null || bufB === null || !bufA.equals(bufB)) return false;
     }
     return true;
   } catch {
@@ -231,21 +234,17 @@ export async function skillDirsIdentical(
 }
 
 /**
- * Latest file mtime (ms) in a tree — the timestamp of the most recent edit.
+ * Latest file mtime (ms) in a tree — the timestamp of the most recent edit,
+ * from regular files inside the folder on the confined walk only (#960).
  * Falls back to the directory's own mtime for empty trees, and to 0 when the
  * tree cannot be read at all (callers treat 0 as "no reliable timestamp").
  */
 async function latestMtimeMs(dir: string): Promise<number> {
   try {
-    const files = await collectFiles(dir);
+    const { files } = await confinedTree(dir);
     let latest = 0;
-    for (const full of files.values()) {
-      try {
-        const s = await stat(full);
-        if (s.mtimeMs > latest) latest = s.mtimeMs;
-      } catch {
-        // unreadable entry — ignore for timestamp purposes
-      }
+    for (const f of files.values()) {
+      if (f.stats.mtimeMs > latest) latest = f.stats.mtimeMs;
     }
     if (latest === 0) {
       const s = await stat(dir);
@@ -294,64 +293,136 @@ export async function buildImportConflict(
   };
 }
 
+/** Reason words for each kind of entry `walkSkillTree` names but does not read. */
+const UNREAD_KIND: Record<string, string> = {
+  file: "link to a file outside the skill folder",
+  directory: "link to a folder outside the skill folder",
+  special: "link to a special file outside the skill folder",
+  dangling: "dangling link",
+  loop: "looping link",
+  other: "not a regular file",
+  unreadable: "could not be read",
+  limit: "folder reached through too many in-folder links",
+};
+
+/** True when `rel` is `unreadPath` or lies under it (`.` covers everything). */
+function isUnder(rel: string, unreadPath: string): boolean {
+  return (
+    unreadPath === "." || rel === unreadPath || rel.startsWith(`${unreadPath}/`)
+  );
+}
+
 /**
  * Render a unified diff between the local and imported versions of a
  * conflicting skill: per-file hunks for changed text files, one-line notes
  * for added/removed/binary/oversized files. Direction is local -> imported,
  * i.e. the change that choosing "use imported" would apply.
+ *
+ * Both folders are read on the confined walk (#960): an entry it does not
+ * read (a link that leaves the folder, dangles or loops, a FIFO or device,
+ * an unreadable entry) is named on a `not read` line and its content is
+ * never opened or printed. Every file read is bounded. Entry names have
+ * their control bytes replaced, so a name cannot drive the terminal or
+ * forge a diff line.
  */
 export async function renderConflictDiff(
   conflict: ImportConflict,
 ): Promise<string> {
-  const [localFiles, importedFiles] = await Promise.all([
-    collectFiles(conflict.targetDir),
-    collectFiles(conflict.sourcePath),
+  const [local, imported] = await Promise.all([
+    confinedTree(conflict.targetDir),
+    confinedTree(conflict.sourcePath),
   ]);
+  const localFiles = local.files;
+  const importedFiles = imported.files;
   const allPaths = Array.from(
     new Set([...localFiles.keys(), ...importedFiles.keys()]),
   ).sort();
+  const name = (rel: string) => stripControlBytesLine(rel);
 
   const sections: string[] = [];
+  for (const [side, tree] of [
+    ["local", local],
+    ["imported", imported],
+  ] as const) {
+    for (const u of [...tree.unread].sort((x, y) =>
+      x.path < y.path ? -1 : x.path > y.path ? 1 : 0,
+    )) {
+      sections.push(
+        `not read in ${side} (${UNREAD_KIND[u.kind] ?? u.kind}): ${name(u.path)}`,
+      );
+    }
+  }
+  const unreadIn = (tree: ConfinedTree, rel: string) =>
+    tree.unread.some((u) => isUnder(rel, u.path));
+
   for (const rel of allPaths) {
-    const localPath = localFiles.get(rel);
-    const importedPath = importedFiles.get(rel);
-    if (!importedPath) {
-      sections.push(`only in local: ${rel}`);
+    const localFile = localFiles.get(rel);
+    const importedFile = importedFiles.get(rel);
+    if (!importedFile) {
+      // Named above when the imported side holds it as an unread entry.
+      if (!unreadIn(imported, rel)) {
+        sections.push(`only in local: ${name(rel)}`);
+      }
       continue;
     }
-    if (!localPath) {
-      sections.push(`only in imported: ${rel}`);
+    if (!localFile) {
+      if (!unreadIn(local, rel)) {
+        sections.push(`only in imported: ${name(rel)}`);
+      }
       continue;
     }
 
     const ext = rel.includes(".")
       ? `.${rel.split(".").pop()!.toLowerCase()}`
       : "";
+    const sizeLocal = localFile.stats.size;
+    const sizeImported = importedFile.stats.size;
+    const tooLarge = sizeLocal > MAX_FILE_SIZE || sizeImported > MAX_FILE_SIZE;
+    // Decided from the sizes the walk saw, so a large file is never read.
+    if (
+      sizeLocal !== sizeImported &&
+      (tooLarge || BINARY_EXTENSIONS.has(ext))
+    ) {
+      sections.push(
+        BINARY_EXTENSIONS.has(ext)
+          ? `differs (binary): ${name(rel)}`
+          : `differs (too large to diff): ${name(rel)}`,
+      );
+      continue;
+    }
+    if (Math.max(sizeLocal, sizeImported) > MAX_COMPARE_BYTES) {
+      sections.push(`not compared (larger than 64 MiB): ${name(rel)}`);
+      continue;
+    }
     try {
       const [bufLocal, bufImported] = await Promise.all([
-        readFile(localPath),
-        readFile(importedPath),
+        readConfined(localFile),
+        readConfined(importedFile),
       ]);
+      if (bufLocal === null || bufImported === null) {
+        sections.push(`differs (unreadable): ${name(rel)}`);
+        continue;
+      }
       if (bufLocal.equals(bufImported)) continue;
       if (BINARY_EXTENSIONS.has(ext)) {
-        sections.push(`differs (binary): ${rel}`);
+        sections.push(`differs (binary): ${name(rel)}`);
         continue;
       }
       if (
         bufLocal.length > MAX_FILE_SIZE ||
         bufImported.length > MAX_FILE_SIZE
       ) {
-        sections.push(`differs (too large to diff): ${rel}`);
+        sections.push(`differs (too large to diff): ${name(rel)}`);
         continue;
       }
       const diff = unifiedDiff(
         bufLocal.toString("utf-8"),
         bufImported.toString("utf-8"),
-        rel,
+        name(rel),
       );
       if (diff) sections.push(diff);
     } catch {
-      sections.push(`differs (unreadable): ${rel}`);
+      sections.push(`differs (unreadable): ${name(rel)}`);
     }
   }
   // The diff shows file contents, which an author controls: each line has its

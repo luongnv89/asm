@@ -9,7 +9,11 @@ import {
   readFile,
   lstat,
   utimes,
+  symlink,
+  chmod,
+  truncate,
 } from "fs/promises";
+import { spawnSync } from "child_process";
 import { join } from "path";
 import { tmpdir } from "os";
 import {
@@ -730,7 +734,7 @@ describe("skillDirsIdentical", () => {
     await expect(skillDirsIdentical(a, b)).resolves.toBe(true);
   });
 
-  it("terminates when identical trees contain self-referential symlinks", async () => {
+  it("terminates on self-referential symlinks and never calls such trees identical (#960)", async () => {
     const a = join(tempDir, "a");
     const b = join(tempDir, "b");
     await mkdir(a, { recursive: true });
@@ -740,7 +744,8 @@ describe("skillDirsIdentical", () => {
     await createDirSymlink(".", join(a, "self"));
     await createDirSymlink(".", join(b, "self"));
 
-    await expect(skillDirsIdentical(a, b)).resolves.toBe(true);
+    // A looping link is named, never followed, so the folders differ.
+    await expect(skillDirsIdentical(a, b)).resolves.toBe(false);
   });
 
   it("compares each non-cyclic symlink path when targets are shared", async () => {
@@ -847,5 +852,285 @@ describe("buildImportConflict / renderConflictDiff", () => {
     expect(diff).toContain("+imported line");
     expect(diff).toContain("only in local: only-local.md");
     expect(diff).toContain("only in imported: only-imported.md");
+  });
+});
+
+// ─── Confined compare and diff (#960) ───────────────────────────────────────
+
+describe("confined compare and diff (#960)", () => {
+  const SECRET = "TOP-SECRET-PRIVATE-KEY-abc123";
+  const posixOnly = process.platform === "win32" ? it.skip : it;
+  let local: string;
+  let imported: string;
+  let outside: string;
+
+  function conflictFor(targetDir: string, sourcePath: string): ImportConflict {
+    return {
+      skillName: "demo",
+      provider: "claude",
+      scope: "global",
+      targetDir,
+      sourcePath,
+      localModified: new Date().toISOString(),
+      importedModified: new Date().toISOString(),
+      newer: "same",
+    };
+  }
+
+  beforeEach(async () => {
+    tempDir = await mkdtemp(join(tmpdir(), "confined-diff-"));
+    local = join(tempDir, "local");
+    imported = join(tempDir, "imported");
+    outside = join(tempDir, "outside");
+    await mkdir(local, { recursive: true });
+    await mkdir(imported, { recursive: true });
+    await mkdir(join(outside, "keys"), { recursive: true });
+    await writeFile(join(outside, "id_key"), SECRET);
+    await writeFile(join(outside, "keys", "id_key"), SECRET);
+    for (const dir of [local, imported]) {
+      await writeFile(join(dir, "SKILL.md"), "# demo\n");
+    }
+    await writeFile(join(local, "notes.md"), "local notes\n");
+  });
+
+  afterEach(async () => {
+    await chmod(join(imported, "private"), 0o755).catch(() => {});
+    await rm(tempDir, { recursive: true, force: true });
+  });
+
+  posixOnly(
+    "names a link to a file outside the folder and never prints it",
+    async () => {
+      await symlink(
+        join("..", "outside", "id_key"),
+        join(imported, "notes.md"),
+      );
+
+      const diff = await renderConflictDiff(conflictFor(local, imported));
+      expect(diff).not.toContain(SECRET);
+      expect(diff).toContain(
+        "not read in imported (link to a file outside the skill folder): notes.md",
+      );
+      // The unread entry is named once, not also as "only in local".
+      expect(diff).not.toContain("only in local: notes.md");
+      await expect(skillDirsIdentical(local, imported)).resolves.toBe(false);
+    },
+  );
+
+  posixOnly(
+    "names a link to a folder outside the folder and never walks it",
+    async () => {
+      await mkdir(join(local, "keys"));
+      await writeFile(join(local, "keys", "id_key"), "local key\n");
+      await symlink(join("..", "outside", "keys"), join(imported, "keys"));
+
+      const diff = await renderConflictDiff(conflictFor(local, imported));
+      expect(diff).not.toContain(SECRET);
+      expect(diff).toContain(
+        "not read in imported (link to a folder outside the skill folder): keys",
+      );
+      expect(diff).not.toContain("only in local: keys/id_key");
+    },
+  );
+
+  posixOnly("names a link on the local side too", async () => {
+    await rm(join(local, "notes.md"));
+    await symlink(join("..", "outside", "id_key"), join(local, "notes.md"));
+    await writeFile(join(imported, "notes.md"), "imported notes\n");
+
+    const diff = await renderConflictDiff(conflictFor(local, imported));
+    expect(diff).not.toContain(SECRET);
+    expect(diff).toContain(
+      "not read in local (link to a file outside the skill folder): notes.md",
+    );
+  });
+
+  posixOnly("names a dangling link", async () => {
+    await symlink(join("..", "outside", "gone"), join(imported, "notes.md"));
+
+    const diff = await renderConflictDiff(conflictFor(local, imported));
+    expect(diff).toContain("not read in imported (dangling link): notes.md");
+    await expect(skillDirsIdentical(local, imported)).resolves.toBe(false);
+  });
+
+  posixOnly(
+    "names a looping link and calls the folders different",
+    async () => {
+      // Same content on both sides; only the loop differs from a plain folder.
+      await writeFile(join(imported, "notes.md"), "local notes\n");
+      await createDirSymlink(".", join(local, "self"));
+      await createDirSymlink(".", join(imported, "self"));
+      await symlink("b", join(imported, "a"));
+      await symlink("a", join(imported, "b"));
+
+      const diff = await renderConflictDiff(conflictFor(local, imported));
+      expect(diff).toContain("not read in local (looping link): self");
+      expect(diff).toContain("not read in imported (looping link): self");
+      expect(diff).toContain("not read in imported (looping link): a");
+      await expect(skillDirsIdentical(local, imported)).resolves.toBe(false);
+    },
+  );
+
+  posixOnly(
+    "calls folders different when an outside link holds the same bytes",
+    async () => {
+      await writeFile(join(outside, "notes.md"), "local notes\n");
+      await symlink(
+        join("..", "outside", "notes.md"),
+        join(imported, "notes.md"),
+      );
+
+      await expect(skillDirsIdentical(local, imported)).resolves.toBe(false);
+    },
+  );
+
+  posixOnly(
+    "names a link to a device outside the folder and never reads it",
+    async () => {
+      await symlink("/dev/null", join(imported, "notes.md"));
+
+      const diff = await renderConflictDiff(conflictFor(local, imported));
+      expect(diff).toContain(
+        "not read in imported (link to a special file outside the skill folder): notes.md",
+      );
+      expect(diff).not.toContain("-local notes");
+    },
+  );
+
+  posixOnly(
+    "never blocks on a FIFO in either folder",
+    async () => {
+      await writeFile(join(imported, "notes.md"), "local notes\n");
+      expect(spawnSync("mkfifo", [join(imported, "pipe")]).status).toBe(0);
+      expect(spawnSync("mkfifo", [join(local, "pipe")]).status).toBe(0);
+
+      await expect(skillDirsIdentical(local, imported)).resolves.toBe(false);
+      const conflict = await buildImportConflict(
+        makeExportedSkill(),
+        imported,
+        local,
+      );
+      const diff = await renderConflictDiff(conflict);
+      expect(diff).toContain("not read in local (not a regular file): pipe");
+      expect(diff).toContain("not read in imported (not a regular file): pipe");
+    },
+    5000,
+  );
+
+  posixOnly(
+    "never blocks an import when both folders hold a FIFO",
+    async () => {
+      globalSkillsDir = join(tempDir, "global-skills");
+      projectSkillsDir = join(tempDir, "project-skills");
+      const target = join(globalSkillsDir, "test-skill");
+      await mkdir(target, { recursive: true });
+      // Same file list on both sides, so an unconfined compare opens the FIFO.
+      await writeFile(join(target, "SKILL.md"), "# demo\n");
+      expect(spawnSync("mkfifo", [join(target, "pipe")]).status).toBe(0);
+      expect(spawnSync("mkfifo", [join(imported, "pipe")]).status).toBe(0);
+      const seen: string[] = [];
+
+      const summary = await importSkills(
+        makeManifest(),
+        {
+          force: false,
+          dryRun: false,
+          scopeFilter: "both",
+          onConflict: async (c) => {
+            seen.push(await renderConflictDiff(c));
+            return "skip";
+          },
+        },
+        makeDeps({
+          installedSkills: [makeSkillInfo({ realPath: imported })],
+        }),
+      );
+
+      expect(summary.conflicts).toBe(1);
+      expect(seen[0]).toContain("not read in local (not a regular file): pipe");
+    },
+    5000,
+  );
+
+  const isRoot = process.getuid?.() === 0;
+  (process.platform === "win32" || isRoot ? it.skip : it)(
+    "names a folder it cannot read instead of failing",
+    async () => {
+      await mkdir(join(imported, "private"));
+      await writeFile(join(imported, "private", "key"), SECRET);
+      await chmod(join(imported, "private"), 0o000);
+
+      const diff = await renderConflictDiff(conflictFor(local, imported));
+      expect(diff).not.toContain(SECRET);
+      expect(diff).toContain(
+        "not read in imported (could not be read): private",
+      );
+    },
+  );
+
+  (isRoot ? it : it.skip)(
+    "names a device inside the folder (root only: mknod)",
+    async () => {
+      expect(
+        spawnSync("mknod", [join(imported, "zero"), "c", "1", "5"]).status,
+      ).toBe(0);
+      const diff = await renderConflictDiff(conflictFor(local, imported));
+      expect(diff).toContain("not read in imported (not a regular file): zero");
+    },
+    5000,
+  );
+
+  posixOnly(
+    "never reads a file over 64 MiB to compare it",
+    async () => {
+      // Sparse: no disk or memory cost unless something reads them.
+      for (const dir of [local, imported]) {
+        await writeFile(join(dir, "big.bin"), "");
+        await truncate(join(dir, "big.bin"), 64 * 1024 * 1024 + 1);
+      }
+      await writeFile(join(imported, "notes.md"), "local notes\n");
+      await writeFile(join(local, "notes.md"), "local notes\n");
+      await writeFile(join(local, "huge.md"), "small\n");
+      await writeFile(join(imported, "huge.md"), "");
+      await truncate(join(imported, "huge.md"), 3 * 1024 * 1024 * 1024);
+
+      const diff = await renderConflictDiff(conflictFor(local, imported));
+      expect(diff).toContain("not compared (larger than 64 MiB): big.bin");
+      expect(diff).toContain("differs (too large to diff): huge.md");
+
+      await rm(join(local, "huge.md"));
+      await rm(join(imported, "huge.md"));
+      await expect(skillDirsIdentical(local, imported)).resolves.toBe(false);
+    },
+    30000,
+  );
+
+  posixOnly(
+    "still compares and diffs an in-folder link by content",
+    async () => {
+      await writeFile(join(imported, "notes.md"), "local notes\n");
+      await writeFile(join(local, "real.md"), "shared\n");
+      await writeFile(join(local, "link.md"), "shared\n");
+      await writeFile(join(imported, "real.md"), "shared\n");
+      await symlink("real.md", join(imported, "link.md"));
+
+      await expect(skillDirsIdentical(local, imported)).resolves.toBe(true);
+
+      await writeFile(join(imported, "real.md"), "imported\n");
+      const diff = await renderConflictDiff(conflictFor(local, imported));
+      expect(diff).toContain("+++ b/link.md");
+      expect(diff).toContain("-shared");
+      expect(diff).toContain("+imported");
+      expect(diff).not.toContain("not read");
+    },
+  );
+
+  posixOnly("replaces control bytes in entry names", async () => {
+    await writeFile(join(imported, "evil\x1b[31m\n--- forged.md"), "x\n");
+
+    const diff = await renderConflictDiff(conflictFor(local, imported));
+    expect(diff).toContain("only in imported: evil?[31m?--- forged.md");
+    expect(diff).not.toContain("\x1b");
+    expect(diff.split("\n")).not.toContain("--- forged.md");
   });
 });
