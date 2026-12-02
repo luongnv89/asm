@@ -1171,7 +1171,6 @@ describe("importSkills installs only what stays inside the skill folder (#973)",
   });
 
   afterEach(async () => {
-    await rm(join(homedir(), ".ssh"), { recursive: true, force: true });
     await rm(tempDir, { recursive: true, force: true });
   });
 
@@ -1414,11 +1413,45 @@ describe("importSkills installs only what stays inside the skill folder (#973)",
     }
 
     posixOnly("refuses ~/.ssh", async () => {
-      const ssh = join(homedir(), ".ssh");
-      await mkdir(ssh, { recursive: true });
-      await writeFile(join(ssh, "id_key"), OUTSIDE_MARKER);
-      await expectLinkRefused(ssh, "it is outside the known skill locations");
-      expect(await holdsMarker(globalSkillsDir)).toBe(false);
+      // Only ever the sandbox HOME src/test-setup.ts sets, never the real one.
+      const home = homedir();
+      expect(home).not.toBe(process.env.ASM_TEST_HOST_HOME);
+      expect(home.startsWith(tmpdir())).toBe(true);
+      const ssh = join(home, ".ssh");
+      await mkdir(ssh);
+      try {
+        await writeFile(join(ssh, "id_key"), OUTSIDE_MARKER);
+        await expectLinkRefused(ssh, "it is outside the known skill locations");
+        expect(await holdsMarker(globalSkillsDir)).toBe(false);
+      } finally {
+        await rm(ssh, { recursive: true, force: true });
+      }
+    });
+
+    posixOnly("refuses a link to the import target itself", async () => {
+      await mkdir(targetDir, { recursive: true });
+      await writeFile(join(targetDir, "SKILL.md"), "# local\n");
+      const summary = await importSkills(
+        makeManifest({
+          skills: [
+            makeExportedSkill({ isSymlink: true, symlinkTarget: targetDir }),
+          ],
+        }),
+        { force: true, dryRun: false, scopeFilter: "both" },
+        deps({ isSymlink: true, symlinkTarget: targetDir }),
+      );
+      expect(summary.results[0].status).toBe("failed");
+      expect(summary.results[0].reason).toContain(
+        `Refused link to ${targetDir}: it is the import target itself`,
+      );
+      expect((await lstat(targetDir)).isDirectory()).toBe(true);
+      expect(await readdir(targetDir)).toEqual(["SKILL.md"]);
+    });
+
+    posixOnly("refuses a looping target", async () => {
+      const loop = join(tempDir, "loop");
+      await symlink(loop, loop);
+      await expectLinkRefused(loop, "the path cannot be resolved");
     });
 
     posixOnly("refuses /", async () => {

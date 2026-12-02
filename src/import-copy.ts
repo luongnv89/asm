@@ -6,6 +6,7 @@ import {
   open,
   readlink,
   realpath,
+  rm,
   stat,
   symlink,
 } from "fs/promises";
@@ -84,6 +85,7 @@ const UNREAD_REASON: Record<string, string> = {
 const ABSOLUTE_LINK = "absolute link";
 const STEPPING_LINK =
   "link that steps above the skill folder or through another link";
+const GIT_LINK = "link into .git, which is not copied";
 
 /** Passed over by name at every level, as `walkSkillTree` does. */
 const IGNORED = (name: string) => name === ".git";
@@ -198,6 +200,8 @@ async function linkRefusal(root: string, rel: string): Promise<string | null> {
       current = posix.dirname(current);
       continue;
     }
+    // `.git` is passed over, so a link into it would dangle in the copy.
+    if (IGNORED(part)) return GIT_LINK;
     current = current === "." ? part : `${current}/${part}`;
     const last = i === parts.length - 1;
     try {
@@ -231,8 +235,9 @@ const CHUNK = 64 * 1024;
  * Every source entry must still be what the plan saw: a file is opened
  * without following a link and must be the same regular file, inside the
  * folder, and no larger than planned; a folder must still be a real folder.
- * Anything else throws, and the caller's backup-and-swap restores the
- * previous install. Each created link is checked to resolve inside `dest`.
+ * Anything else throws: `dest` is removed again, and the caller's
+ * backup-and-swap restores the previous install. Each created link is
+ * checked to resolve inside `dest`.
  */
 export async function applyImportCopy(
   plan: ImportCopyPlan,
@@ -240,10 +245,19 @@ export async function applyImportCopy(
 ): Promise<void> {
   if (plan.notCopied.length > 0)
     throw new Error(notCopiedReason(plan.notCopied));
+  await mkdir(dest);
+  try {
+    await writeCopy(plan, dest);
+  } catch (err) {
+    // `dest` did not exist before the `mkdir` above, so it is ours to remove.
+    await rm(dest, { recursive: true, force: true }).catch(() => {});
+    throw err;
+  }
+}
+
+async function writeCopy(plan: ImportCopyPlan, dest: string): Promise<void> {
   const src = (rel: string) => join(plan.root, ...rel.split("/"));
   const out = (rel: string) => join(dest, ...rel.split("/"));
-
-  await mkdir(dest);
   const dirs = plan.entries.filter((e): e is PlannedDir => e.type === "dir");
   for (const d of dirs) {
     const now = await lstat(src(d.rel));

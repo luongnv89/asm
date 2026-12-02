@@ -1,12 +1,15 @@
 import { describe, expect, it, beforeEach, afterEach } from "vitest";
 import {
+  chmod,
   lstat,
   mkdir,
   mkdtemp,
   readdir,
   readFile,
+  readlink,
   rename,
   rm,
+  stat,
   symlink,
   writeFile,
 } from "fs/promises";
@@ -134,4 +137,48 @@ describe("confined import copy (#973)", () => {
       "docs/a.md changed during import",
     );
   });
+
+  posixOnly("removes its own target when a copy fails part-way", async () => {
+    const plan = await planImportCopy(src);
+    await rm(join(src, "docs", "a.md"));
+    await expect(applyImportCopy(plan, dest)).rejects.toThrow(
+      "docs/a.md changed during import",
+    );
+    await expect(lstat(dest)).rejects.toThrow();
+  });
+
+  posixOnly("refuses a link into .git, which is not copied", async () => {
+    await mkdir(join(src, ".git"));
+    await writeFile(join(src, ".git", "HEAD"), "ref\n");
+    await symlink(".git/HEAD", join(src, "head.txt"));
+    const plan = await planImportCopy(src);
+    expect(plan.notCopied).toEqual([
+      { path: "head.txt", reason: "link into .git, which is not copied" },
+    ]);
+  });
+
+  posixOnly("keeps a chain of in-folder links relative", async () => {
+    await symlink("docs/a.md", join(src, "b.md"));
+    await symlink("b.md", join(src, "c.md"));
+    const plan = await planImportCopy(src);
+    expect(plan.notCopied).toEqual([]);
+    await applyImportCopy(plan, dest);
+    expect(await readlink(join(dest, "c.md"))).toBe("b.md");
+    expect(await readFile(join(dest, "c.md"), "utf-8")).toBe("a\n");
+  });
+
+  (process.platform === "win32" || process.getuid?.() === 0 ? it.skip : it)(
+    "fills a read-only folder and keeps its mode",
+    async () => {
+      await chmod(join(src, "docs"), 0o555);
+      try {
+        await applyImportCopy(await planImportCopy(src), dest);
+        expect((await stat(join(dest, "docs"))).mode & 0o777).toBe(0o555);
+        expect(await readFile(join(dest, "docs", "a.md"), "utf-8")).toBe("a\n");
+      } finally {
+        await chmod(join(src, "docs"), 0o755);
+        await chmod(join(dest, "docs"), 0o755).catch(() => {});
+      }
+    },
+  );
 });
