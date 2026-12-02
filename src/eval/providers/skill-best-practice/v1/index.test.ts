@@ -723,6 +723,40 @@ describe("uncited-on-demand-file (#951)", () => {
     expect(finding(result, "uncited-on-demand-file")).toBeUndefined();
   });
 
+  it.each([
+    ["a link opener run in a cited page", "references/a.md", "](", ""],
+    ["a dot run inside a token", "references/a.md", ".", "a", "x"],
+    ["a slash run inside a token", "references/a.md", "/", "a", "x"],
+    [
+      "a cited path ending in a dot run",
+      "references/a.md",
+      ".",
+      "references/",
+      "x",
+    ],
+    [
+      "a dot run after `from` in a cited script",
+      "scripts/a.py",
+      ".",
+      "from ",
+      "x",
+    ],
+  ])(
+    "reads %s in linear time",
+    async (_label, page, unit, prefix, suffix = "") => {
+      // Each of these backtracked quadratically: 64 KiB took 15-40 s.
+      const started = Date.now();
+      const result = await runWithFiles(`Read \`${page}\`.\n`, {
+        [page]: `${prefix}${unit.repeat(65_536)}${suffix}\n`,
+        "references/b.md": "# B\n",
+      });
+      expect(Date.now() - started).toBeLessThan(5000);
+      expect(finding(result, "uncited-on-demand-file")?.message).toContain(
+        ": references/b.md.",
+      );
+    },
+  );
+
   it("counts a bare name in SKILL.md or in a page it cites", async () => {
     const result = await runWithFiles(
       [

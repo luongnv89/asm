@@ -65,7 +65,7 @@ const CITED_PATH_RE = new RegExp(
 );
 
 // A relative Markdown link target, `[text](target)` or `[text](<target>)`.
-const MD_LINK_RE = /\]\(\s*<?([^)\s>]+)>?(?:\s+["'][^)]*)?\)/g;
+const MD_LINK_RE = /\]\(\s*<?([^)\s>\]]+)>?(?:\s+["'][^)\]]*)?\)/g;
 
 // Files a skill ships without citing them: licences, eval data, Python
 // package markers and tool litter. Matched per path segment.
@@ -202,7 +202,7 @@ export function extractCitedPaths(body: string): string[] {
   for (const match of text.matchAll(CITED_PATH_RE)) {
     const path = (match[1] ?? "")
       .replace(/[#?].*$/, "")
-      .replace(/[.,;:!?*]+$/, "");
+      .replace(/(?<![.,;:!?*])[.,;:!?*]+$/, "");
     if (path.endsWith("/") || isPlaceholder(path)) continue;
     if (!/^[A-Za-z0-9._/-]+$/.test(path)) continue;
     cited.add(posix.normalize(path));
@@ -285,7 +285,7 @@ function linkedFromPage(pagePath: string, text: string): string[] {
 
 // `from x.y import z`, `from .x import z`, `import x, y`.
 const PY_IMPORT_RE =
-  /^[ \t]*(?:from[ \t]+(\.*[\w.]+)[ \t]+import\b|import[ \t]+([\w.]+(?:[ \t]*,[ \t]*[\w.]+)*))/gm;
+  /^[ \t]*(?:from[ \t]+([\w.]+)[ \t]+import\b|import[ \t]+([\w.]+(?:[ \t]*,[ \t]*[\w.]+)*))/gm;
 
 /**
  * The modules a Python script imports, as paths beside the script and from
@@ -340,7 +340,7 @@ function addPathTokens(
   targets: PathTargets,
 ): void {
   for (const match of text.matchAll(PATH_TOKEN_RE)) {
-    let token = match[0].replace(/\.+$/, "");
+    let token = match[0].replace(/(?<!\.)\.+$/, "");
     // `https://host/references/a.md` names a page on the web.
     if (token.startsWith("//") && text[match.index - 1] === ":") continue;
     // `../other/references/b.md` resolves from the text's own folder; one
@@ -357,7 +357,7 @@ function addPathTokens(
     }
     for (const variant of variants) {
       const folder = variant.endsWith("/");
-      const segments = variant.replace(/\/+$/, "").split("/");
+      const segments = variant.replace(/(?<!\/)\/+$/, "").split("/");
       const last = segments.length;
       for (let k = 1; k <= Math.min(last, targets.depth); k++) {
         const suffix = segments.slice(last - k).join("/");
