@@ -24,6 +24,8 @@ import {
 
 const OUTSIDE_MARKER = "outside-content-973-copy";
 const posixOnly = process.platform === "win32" ? it.skip : it;
+const nonRoot =
+  process.platform === "win32" || process.getuid?.() === 0 ? it.skip : it;
 
 describe("confined import copy (#973)", () => {
   let tmp: string;
@@ -183,4 +185,51 @@ describe("confined import copy (#973)", () => {
       }
     },
   );
+
+  posixOnly("drops setuid, setgid and sticky bits", async () => {
+    await writeFile(join(src, "s.sh"), "#!/bin/sh\n");
+    await chmod(join(src, "s.sh"), 0o4755);
+    await writeFile(join(src, "g.sh"), "#!/bin/sh\n");
+    await chmod(join(src, "g.sh"), 0o2755);
+    await mkdir(join(src, "t"));
+    await chmod(join(src, "t"), 0o1777);
+    const special = async (p: string) => (await stat(p)).mode & 0o7000;
+    // The source really holds each bit, so the test cannot pass vacuously.
+    expect(await special(join(src, "s.sh"))).toBe(0o4000);
+    expect(await special(join(src, "g.sh"))).toBe(0o2000);
+    expect(await special(join(src, "t"))).toBe(0o1000);
+    await applyImportCopy(await planImportCopy(src), dest);
+    expect(await special(join(dest, "s.sh"))).toBe(0);
+    expect(await special(join(dest, "g.sh"))).toBe(0);
+    expect(await special(join(dest, "t"))).toBe(0);
+  });
+
+  posixOnly(
+    "installs nothing world-writable, and applies the umask",
+    async () => {
+      await writeFile(join(src, "w.md"), "w\n");
+      await chmod(join(src, "w.md"), 0o777);
+      await chmod(join(src, "docs"), 0o777);
+      await chmod(src, 0o777);
+      await applyImportCopy(await planImportCopy(src), dest);
+      const expected = 0o777 & ~(process.umask() | 0o002);
+      for (const p of [dest, join(dest, "docs"), join(dest, "w.md")]) {
+        expect((await stat(p)).mode & 0o777).toBe(expected);
+      }
+    },
+  );
+
+  nonRoot("names a file it cannot read, not one that changed", async () => {
+    await chmod(join(src, "docs", "a.md"), 0o000);
+    try {
+      const plan = await planImportCopy(src);
+      expect(plan.notCopied).toEqual([]);
+      await expect(applyImportCopy(plan, dest)).rejects.toThrow(
+        "docs/a.md could not be read (EACCES)",
+      );
+      await expect(lstat(dest)).rejects.toThrow();
+    } finally {
+      await chmod(join(src, "docs", "a.md"), 0o644);
+    }
+  });
 });

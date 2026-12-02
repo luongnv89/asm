@@ -55,7 +55,14 @@ source folder on the same confined walk instead of `fs.cp`, which copied
 every link as a link and rewrote relative links into absolute links into
 the source. It copies folders, regular files and in-folder relative links.
 A regular file is opened without following a link, must be the same file
-the walk saw and no larger, and keeps its mode. An in-folder link keeps its
+the walk saw and no larger, and keeps its permission bits less the umask;
+setuid, setgid and sticky bits are dropped, and no file or folder is
+installed world-writable. A file the user cannot read fails the import with
+`could not be read (EACCES)`. A hard link is a regular file to the walk, so
+a file hard-linked to one outside the folder is copied with that content,
+as `asm sync` copies it (see the hard-link bullet below). There is no size
+cap on the copy, and a sparse file is written out in full: the source is a
+skill already installed on this machine. An in-folder link keeps its
 relative text, and only when that text never climbs above the folder or
 passes through another link, so it resolves the same in the copy. `.git` is
 passed over. A source folder holding anything else is refused as a whole,
@@ -71,6 +78,11 @@ wrote, and an existing install is restored. A manifest entry with
 resolved against the link's own folder, is a folder holding a `SKILL.md`
 inside a known skill location: a configured provider's global or project
 skills folder, a custom path, or the asm library (not the location itself).
+A project skills folder, resolved from the current folder, counts only while
+its real path stays inside the current folder, so a cloned repo that commits
+`.agents/skills -> /` does not make every folder a known location. The
+target is resolved again after the link is made, and a link that leads
+anywhere else (a `..` after a link in the path) is removed and refused.
 Anything else (`~/.ssh`, `/`, a file, a folder with no `SKILL.md`, a folder
 outside those locations) is refused with a reason. There is no override
 flag: to link a folder elsewhere, run `asm link <path>` yourself. A target

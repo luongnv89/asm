@@ -20,7 +20,8 @@ import { isPathInside, readdirInPlace } from "./utils/fs";
  * ones into absolute links into the source) and so installed links to
  * anything the source folder pointed at.
  *
- * It copies folders, regular files (bounded, mode kept, never through a
+ * It copies folders, regular files (bounded, mode kept less the umask and
+ * world write, never through a
  * link swapped in after the plan) and in-folder relative links (kept
  * relative). Like `asm sync`, a folder holding anything else is refused as
  * a whole and nothing is written: a link that leaves the folder, dangles or
@@ -235,7 +236,8 @@ const CHUNK = 64 * 1024;
  * Every source entry must still be what the plan saw: a file is opened
  * without following a link and must be the same regular file, inside the
  * folder, and no larger than planned; a folder must still be a real folder.
- * Anything else throws: `dest` is removed again, and the caller's
+ * Modes are the source's permission bits less the umask, never world
+ * writable. Anything else throws: `dest` is removed again, and the caller's
  * backup-and-swap restores the previous install. Each created link is
  * checked to resolve inside `dest`.
  */
@@ -258,6 +260,10 @@ export async function applyImportCopy(
 async function writeCopy(plan: ImportCopyPlan, dest: string): Promise<void> {
   const src = (rel: string) => join(plan.root, ...rel.split("/"));
   const out = (rel: string) => join(dest, ...rel.split("/"));
+  // The bits the umask withheld from the folder `mkdir` just made (read
+  // there, not with `process.umask()`, which sets the umask to read it).
+  const umask = 0o777 & ~(await lstat(dest)).mode;
+  const installed = (mode: number) => mode & ~(umask | 0o002);
   const dirs = plan.entries.filter((e): e is PlannedDir => e.type === "dir");
   for (const d of dirs) {
     const now = await lstat(src(d.rel));
@@ -265,7 +271,9 @@ async function writeCopy(plan: ImportCopyPlan, dest: string): Promise<void> {
     await mkdir(out(d.rel));
   }
   for (const e of plan.entries) {
-    if (e.type === "file") await copyFile(src(e.rel), out(e.rel), e, plan.root);
+    if (e.type === "file") {
+      await copyFile(src(e.rel), out(e.rel), e, plan.root, installed(e.mode));
+    }
   }
   for (const e of plan.entries) {
     if (e.type !== "link") continue;
@@ -284,9 +292,11 @@ async function writeCopy(plan: ImportCopyPlan, dest: string): Promise<void> {
     }
   }
   // Folder modes last, deepest first, so a read-only folder is filled first.
-  for (const d of [...dirs].reverse()) await chmod(out(d.rel), d.mode);
+  for (const d of [...dirs].reverse()) {
+    await chmod(out(d.rel), installed(d.mode));
+  }
   const top = await stat(plan.root);
-  await chmod(dest, top.mode & 0o777);
+  await chmod(dest, installed(top.mode & 0o777));
 }
 
 async function copyFile(
@@ -294,12 +304,17 @@ async function copyFile(
   to: string,
   planned: PlannedFile,
   root: string,
+  mode: number,
 ): Promise<void> {
   const changed = () => new Error(`${planned.rel} changed during import`);
   const input = await open(
     from,
     fsConstants.O_RDONLY | O_NOFOLLOW | O_NONBLOCK,
-  ).catch(() => {
+  ).catch((err: NodeJS.ErrnoException) => {
+    // A file the user cannot read is not a file that changed.
+    if (err?.code === "EACCES" || err?.code === "EPERM") {
+      throw new Error(`${planned.rel} could not be read (${err.code})`);
+    }
     throw changed();
   });
   try {
@@ -321,7 +336,7 @@ async function copyFile(
         fsConstants.O_CREAT |
         fsConstants.O_EXCL |
         O_NOFOLLOW,
-      planned.mode,
+      mode,
     );
     try {
       const buf = Buffer.alloc(CHUNK);
@@ -333,7 +348,7 @@ async function copyFile(
         if (total > planned.size) throw changed();
         await output.write(buf, 0, bytesRead);
       }
-      await output.chmod(planned.mode);
+      await output.chmod(mode);
     } finally {
       await output.close();
     }

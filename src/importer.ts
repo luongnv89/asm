@@ -8,7 +8,7 @@ import {
   stat,
   unlink,
 } from "fs/promises";
-import { join, basename, dirname, resolve } from "path";
+import { join, basename, dirname, isAbsolute, resolve } from "path";
 import { resolveProviderPath, loadConfig, getLibraryDir } from "./config";
 import { scanAllSkills } from "./scanner";
 import { unifiedDiff } from "./evaluator";
@@ -529,15 +529,27 @@ function findInstalledSkill(
  * asm library. Real paths of those that exist.
  */
 async function knownSkillRoots(config: AppConfig): Promise<string[]> {
-  const paths = [
+  const templates = [
     ...config.providers.flatMap((p) => [p.global, p.project]),
     ...config.customPaths.map((c) => c.path),
-  ].map(resolveProviderPath);
-  paths.push(getLibraryDir());
-  const reals = await Promise.all(
-    paths.map((p) => realpath(p).catch(() => null)),
+  ];
+  // A folder resolved from the cwd (a project's `.agents/skills`) counts only
+  // while its real path stays inside the project: a cloned repo can commit
+  // `.agents/skills -> /`, which would make every folder a known location.
+  const cwdReal = await realpath(process.cwd()).catch(() => null);
+  const roots = await Promise.all(
+    templates.map(async (t) => {
+      const real = await realpath(resolveProviderPath(t)).catch(() => null);
+      if (real === null) return null;
+      const fromCwd = !t.startsWith("~/") && !isAbsolute(t);
+      if (fromCwd && (cwdReal === null || !isPathInside(cwdReal, real))) {
+        return null;
+      }
+      return real;
+    }),
   );
-  return reals.filter((r): r is string => r !== null);
+  roots.push(await realpath(getLibraryDir()).catch(() => null));
+  return roots.filter((r): r is string => r !== null);
 }
 
 /**
@@ -597,6 +609,9 @@ async function checkLinkedInstall(
   }
   return { kind: "link", real };
 }
+
+/** A linked install whose created link does not lead to the checked folder. */
+class RefusedLinkError extends Error {}
 
 /** The failed result for a skill whose folder holds entries not copied. */
 function refusedCopy(
@@ -871,11 +886,12 @@ export async function importSkills(
       const apply = async () => {
         if (linked !== null) {
           await createDirSymlink(linked.text, targetDir);
-          // The link must lead where it was checked to lead.
+          // The link must lead where it was checked to lead: the check
+          // resolves `..` in the text lexically, the kernel after a link.
           if ((await realpath(targetDir).catch(() => null)) !== linked.real) {
             await unlink(targetDir);
-            throw new Error(
-              `link to ${linked.text} no longer leads to ${linked.real}`,
+            throw new RefusedLinkError(
+              `Refused link to ${linked.text}: it does not lead to ${linked.real}, the skill folder that was checked (a ".." after a link in the path, or a change during import)`,
             );
           }
           debug(
@@ -910,7 +926,10 @@ export async function importSkills(
         provider: skill.provider,
         scope: skill.scope,
         status: "failed",
-        reason: `Copy failed: ${errorMessage(err)}`,
+        reason:
+          err instanceof RefusedLinkError
+            ? err.message
+            : `${linked !== null ? "Link failed" : "Copy failed"}: ${errorMessage(err)}`,
       });
     }
   }

@@ -1384,14 +1384,18 @@ describe("importSkills installs only what stays inside the skill folder (#973)",
   );
 
   describe("manifest symlinkTarget", () => {
-    async function importLinked(symlinkTarget: string) {
+    async function importLinked(
+      symlinkTarget: string,
+      { force = false, providers = [] as ProviderConfig[] } = {},
+    ) {
       return importSkills(
         makeManifest({
           skills: [makeExportedSkill({ isSymlink: true, symlinkTarget })],
         }),
-        { force: false, dryRun: false, scopeFilter: "both" },
+        { force, dryRun: false, scopeFilter: "both" },
         makeDeps({
           config: {
+            providers: [makeProvider(), ...providers],
             customPaths: [
               { path: sourceSkillsDir, label: "Source", scope: "global" },
             ],
@@ -1490,5 +1494,102 @@ describe("importSkills installs only what stays inside the skill folder (#973)",
         expect(await realpath(targetDir)).toBe(await realpath(srcDir));
       },
     );
+
+    /** `known/L -> outside/a/b`: the text `known/L/../good` is lexically a
+     * skill in the known location, physically `outside/a/good`. */
+    async function dotDotThroughLink(): Promise<string> {
+      await mkdir(join(sourceSkillsDir, "good"));
+      await writeFile(join(sourceSkillsDir, "good", "SKILL.md"), "# good\n");
+      await mkdir(join(outside, "a", "b"), { recursive: true });
+      await mkdir(join(outside, "a", "good"));
+      await writeFile(join(outside, "a", "good", "SKILL.md"), "# other\n");
+      await writeFile(join(outside, "a", "good", "id_key"), OUTSIDE_MARKER);
+      await symlink(join(outside, "a", "b"), join(sourceSkillsDir, "L"));
+      return `${join(sourceSkillsDir, "L")}/../good`;
+    }
+
+    posixOnly(
+      "a target whose text passes L/.. through an outside link is refused",
+      async () => {
+        const text = await dotDotThroughLink();
+        const summary = await importLinked(text);
+        expect(summary.results[0].status).toBe("failed");
+        expect(summary.results[0].reason).toContain(
+          `Refused link to ${text}: it does not lead to`,
+        );
+        expect(summary.results[0].reason).not.toContain("Copy failed");
+        await expect(lstat(targetDir)).rejects.toThrow();
+        expect(await readdir(globalSkillsDir)).toEqual([]);
+      },
+    );
+
+    posixOnly(
+      "the same L/.. target over an existing install restores it",
+      async () => {
+        const text = await dotDotThroughLink();
+        await mkdir(targetDir);
+        await writeFile(join(targetDir, "SKILL.md"), "# local\n");
+        const summary = await importLinked(text, { force: true });
+        expect(summary.results[0].status).toBe("failed");
+        expect(summary.results[0].reason).toContain(
+          `Refused link to ${text}: it does not lead to`,
+        );
+        expect((await lstat(targetDir)).isDirectory()).toBe(true);
+        expect(await readFile(join(targetDir, "SKILL.md"), "utf-8")).toBe(
+          "# local\n",
+        );
+        expect(await readdir(globalSkillsDir)).toEqual(["test-skill"]);
+      },
+    );
+
+    describe("a project skills folder resolved from the cwd", () => {
+      const agents = (): ProviderConfig =>
+        makeProvider({
+          name: "agents",
+          label: "Agents",
+          global: join(tempDir, "agents-global"),
+          project: ".agents/skills",
+        });
+      let cwd: string;
+      let proj: string;
+
+      beforeEach(async () => {
+        cwd = process.cwd();
+        proj = join(tempDir, "proj");
+        await mkdir(join(proj, ".agents"), { recursive: true });
+        process.chdir(proj);
+      });
+
+      afterEach(() => {
+        process.chdir(cwd);
+      });
+
+      posixOnly(
+        "is not a known location when it is itself a link out of the project",
+        async () => {
+          // A cloned repo can commit `.agents/skills -> /` (or any folder).
+          await symlink("/", join(proj, ".agents", "skills"));
+          const fake = join(outside, "fake");
+          await mkdir(fake);
+          await writeFile(join(fake, "SKILL.md"), "# fake\n");
+          await writeFile(join(fake, "id_key"), OUTSIDE_MARKER);
+          const summary = await importLinked(fake, { providers: [agents()] });
+          expect(summary.results[0].status).toBe("failed");
+          expect(summary.results[0].reason).toContain(
+            `Refused link to ${fake}: it is outside the known skill locations`,
+          );
+          await expect(lstat(targetDir)).rejects.toThrow();
+        },
+      );
+
+      posixOnly("still links a skill folder inside it", async () => {
+        const x = join(proj, ".agents", "skills", "x");
+        await mkdir(x, { recursive: true });
+        await writeFile(join(x, "SKILL.md"), "# x\n");
+        const summary = await importLinked(x, { providers: [agents()] });
+        expect(summary.results[0].status).toBe("installed");
+        expect(await readlink(targetDir)).toBe(x);
+      });
+    });
   });
 });
