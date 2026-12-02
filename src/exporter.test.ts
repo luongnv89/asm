@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   chmod,
   mkdir,
@@ -19,7 +19,18 @@ import {
   walkSkillTree,
 } from "./exporter";
 import { buildSkillArchive, copyRefusal } from "./sync";
+import * as fsUtils from "./utils/fs";
 import type { SkillInfo } from "./utils/types";
+
+// Pass-through spies: the digest tests below check which reader it uses.
+vi.mock("./utils/fs", async (importOriginal) => {
+  const orig = await importOriginal<typeof import("./utils/fs")>();
+  return {
+    ...orig,
+    readBoundedFile: vi.fn(orig.readBoundedFile),
+    hashBoundedFile: vi.fn(orig.hashBoundedFile),
+  };
+});
 
 function makeSkill(overrides: Partial<SkillInfo> = {}): SkillInfo {
   const path = overrides.path ?? "/home/user/.claude/skills/test-skill";
@@ -271,5 +282,43 @@ describe("content digests (asm export --digest, #919)", () => {
     expect(out.digest).toBe(DIGEST_SCHEME);
     expect(out.skills[0].digest).toBe(await skillTreeDigest(dir));
     expect(out.skills[0].modified).toBe(when.toISOString());
+  });
+
+  it("hashes files in chunks, never reading one whole (#962 item 2)", async () => {
+    const dir = await tree("chunks", { "SKILL.md": "x", "big.bin": "y" });
+    vi.mocked(fsUtils.readBoundedFile).mockClear();
+    vi.mocked(fsUtils.hashBoundedFile).mockClear();
+    expect(await skillTreeDigest(dir)).toMatch(/^[0-9a-f]{64}$/);
+    expect(fsUtils.readBoundedFile).not.toHaveBeenCalled();
+    expect(fsUtils.hashBoundedFile).toHaveBeenCalledTimes(2);
+  });
+
+  it("hashes at most 4 skills at once (#962 item 2)", async () => {
+    const skills = [];
+    for (let i = 0; i < 10; i++) {
+      const dir = await tree(`p${i}`, { "SKILL.md": String(i) });
+      skills.push(makeSkill({ path: dir, dirName: `p${i}`, name: `p${i}` }));
+    }
+    const hash = vi.mocked(fsUtils.hashBoundedFile);
+    const real = hash.getMockImplementation()!;
+    let active = 0;
+    let peak = 0;
+    hash.mockImplementation(async (...args) => {
+      active++;
+      peak = Math.max(peak, active);
+      try {
+        await new Promise((r) => setTimeout(r, 30));
+        return await real(...args);
+      } finally {
+        active--;
+      }
+    });
+    try {
+      const out = await addContentDigests(buildManifest(skills));
+      expect(out.skills.every((s) => typeof s.digest === "string")).toBe(true);
+      expect(peak).toBe(4);
+    } finally {
+      hash.mockImplementation(real);
+    }
   });
 });
