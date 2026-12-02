@@ -70,7 +70,14 @@ const MD_LINK_RE = /\]\(\s*<?([^)\s>]+)>?(?:\s+["'][^)]*)?\)/g;
 // Files a skill ships without citing them: licences, eval data, Python
 // package markers and tool litter. Matched per path segment.
 const NEVER_CITED_SEGMENT_RE =
-  /^(?:licen[cs]e|copying)(?:[.\-_](?:txt|md|rst|mit|apache|bsd|gpl|lgpl|mpl|ofl|cc0|[0-9.]+))*$|^evals$|^__init__\.py$|^__pycache__$|^\./i;
+  /^(?:licen[cs]e|copying)(?:[.\-_](?:txt|md|rst|mit|apache|bsd|gpl|lgpl|mpl|ofl|cc0|[0-9]+))*$|^evals$|^__init__\.py$|^__pycache__$|^\./i;
+
+/** True for a file no skill needs to cite (`evals/x`, `LICENSE`, …). */
+function isNeverCited(path: string): boolean {
+  return path
+    .split("/")
+    .some((segment) => NEVER_CITED_SEGMENT_RE.test(segment));
+}
 
 const SEMVER_RE = /^\d+\.\d+\.\d+$/;
 
@@ -373,11 +380,12 @@ function addPathTokens(
  * by a path ending in it (`$here/x.py`), by its bare name when no other
  * file in the skill shares it, or by a subfolder holding it
  * (`assets/fonts/`). A Markdown page also names its relative links' targets
- * and a Python script the modules it imports. A URL or a `../` path that
- * leaves the skill names nothing here. Only files from the confined walk
- * are read, each at most 512 KiB; a link out of the folder is never read or
+ * and a Python script the modules it imports. A URL's path and a leading
+ * `../` path that leaves the skill name nothing here (other forms that
+ * still do are #961). Only files from the confined walk are read, and a hop
+ * file over 512 KiB is not read; a link out of the folder is never read or
  * listed. Licence files, `evals/` data, `__init__.py`, `__pycache__` and
- * dotfiles are never flagged.
+ * dotfiles are never flagged, nor counted when a bare name is ambiguous.
  */
 async function uncitedOnDemandFiles(
   walk: SkillFiles,
@@ -391,7 +399,7 @@ async function uncitedOnDemandFiles(
       return (
         segments.length > 1 &&
         dirs.includes(segments[0] ?? "") &&
-        !segments.some((segment) => NEVER_CITED_SEGMENT_RE.test(segment))
+        !isNeverCited(path)
       );
     })
     .sort();
@@ -402,6 +410,7 @@ async function uncitedOnDemandFiles(
   // page that says "read `b.md`".
   const baseCount = new Map<string, number>();
   for (const file of walk.files) {
+    if (isNeverCited(file.relPath)) continue;
     const base = posix.basename(file.relPath);
     baseCount.set(base, (baseCount.get(base) ?? 0) + 1);
   }
@@ -441,7 +450,7 @@ async function uncitedOnDemandFiles(
   };
   for (const file of walk.files) {
     // One hop: read only the files SKILL.md itself names, never SKILL.md
-    // (its frontmatter is not routing), and at most 512 KiB of each: a
+    // (its frontmatter is not routing), and no hop file over 512 KiB: a
     // page larger than that is not on-demand detail.
     if (file.relPath === "SKILL.md" || file.size > MAX_FILE_SIZE) continue;
     if (!direct.has(file.relPath) && !names(bodyTokens, file.relPath)) continue;

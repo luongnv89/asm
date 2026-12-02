@@ -658,6 +658,19 @@ describe("uncited-on-demand-file (#951)", () => {
     );
   });
 
+  it("matches a licence-like name in linear time", async () => {
+    // `[0-9.]+` inside the repeated suffix group backtracked exponentially
+    // on a run of dots: this one name took minutes.
+    const name = `references/LICENSE-${".".repeat(60)}x`;
+    const started = Date.now();
+    const f = finding(
+      await runWithFiles("No citations.\n", { [name]: "x\n" }),
+      "uncited-on-demand-file",
+    );
+    expect(Date.now() - started).toBeLessThan(5000);
+    expect(f?.message).toContain(name);
+  });
+
   it("counts a script run through a script-dir variable, by its bare name", async () => {
     const result = await runWithFiles(
       'Set `here` to the scripts/ folder, then run `python3 "$here/run.py"`.\n',
@@ -686,6 +699,28 @@ describe("uncited-on-demand-file (#951)", () => {
       "uncited-on-demand-file",
     );
     expect(f?.message).toContain(": scripts/old/run.py; scripts/run.py.");
+  });
+
+  it("does not let a never-cited file make a bare name ambiguous", async () => {
+    const result = await runWithFiles('Run `python3 "$here/run.py"`.\n', {
+      "scripts/run.py": "print('ok')\n",
+      "evals/run.py": "print('eval')\n",
+      "assets/LICENSE.txt": "MIT\n",
+      "references/LICENSE.txt": "MIT\n",
+    });
+    expect(finding(result, "uncited-on-demand-file")).toBeUndefined();
+  });
+
+  it("tokenizes one very long word in linear time", async () => {
+    // Without the token regex's lookbehind, a match restarts at every
+    // character of a word: 100,000 characters took about 28 s.
+    const started = Date.now();
+    const result = await runWithFiles(
+      `Read \`references/a.md\`. ${"a".repeat(100_000)}\n`,
+      { "references/a.md": "# A\n" },
+    );
+    expect(Date.now() - started).toBeLessThan(5000);
+    expect(finding(result, "uncited-on-demand-file")).toBeUndefined();
   });
 
   it("counts a bare name in SKILL.md or in a page it cites", async () => {
@@ -765,6 +800,16 @@ describe("uncited-on-demand-file (#951)", () => {
     expect(f?.message).toContain(
       "2 of 4 on-demand file(s) are not cited from SKILL.md or a file it cites, so an agent never loads them: references/a.md; references/b.md.",
     );
+  });
+
+  it("does not count a ./../ path that leaves the skill", async () => {
+    const f = finding(
+      await runWithFiles("See ./../other/references/b.md.\n", {
+        "references/b.md": "# B\n",
+      }),
+      "uncited-on-demand-file",
+    );
+    expect(f?.message).toContain(": references/b.md.");
   });
 
   it("resolves a ../ path from the page that names it", async () => {
