@@ -880,12 +880,17 @@ export class SshRemote {
 /**
  * Makes the temp folder `asm-sync.$1` ($1 is the suffix asm chose), refuses
  * (after removing it) one whose path a later step could not take, and
- * prints the path. No value is substituted into the script text.
+ * prints the path. No value is substituted into the script text. The `.`
+ * after `tr` is a sentinel: `$(…)` strips trailing newlines, so without it
+ * a `TMPDIR` whose only odd character is a newline would pass (#975 M3).
+ * The check stays `tr`, not a `case` class: `[!…]` needs a `!`, which
+ * shellQuote refuses (csh expands it even inside single quotes), so the
+ * test is `= . ||`, never `!=`.
  */
 const MKTEMP_SCRIPT =
   'umask 077 && d="${TMPDIR:-/tmp}/asm-sync.$1" && mkdir -- "$d" || exit 1; ' +
-  'case "$d" in /*) bad=$(printf %s "$d" | LC_ALL=C tr -d "A-Za-z0-9._/-") ;; *) bad=relative ;; esac; ' +
-  'if [ -n "$bad" ]; then rm -rf -- "$d"; echo "unusable temp folder path: $d" >&2; exit 3; fi; ' +
+  'case "$d" in /*) bad=$(printf %s "$d" | LC_ALL=C tr -d "A-Za-z0-9._/-"; echo .) ;; *) bad=relative ;; esac; ' +
+  '[ "$bad" = . ] || { rm -rf -- "$d"; echo "unusable temp folder path: $d" >&2; exit 3; }; ' +
   'echo "$d"';
 
 /** True when `report` (one `asm install --json` entry) installed `skill`. */
@@ -1078,13 +1083,20 @@ export async function pushSkills(
             continue;
           }
           if (tempDir === null && tempDirError === null) {
+            const suffix = newTempSuffix();
             try {
-              control.tempSuffix = newTempSuffix();
-              tempDir = await remote.makeTempDir(control.tempSuffix);
+              control.tempSuffix = suffix;
+              tempDir = await remote.makeTempDir(suffix);
               control.tempDir = tempDir;
             } catch (err) {
               if (err instanceof SshConnectionError) throw err;
-              // The script made no folder, or removed the one it refused.
+              // The script removes a folder it refuses, but asm can still
+              // refuse one the script accepted (an odd path it printed), so
+              // remove it by its name too; the Ctrl-C handler owns cleanup
+              // once stop is set.
+              if (!control.stop) {
+                await remote.removeTempBySuffix(suffix);
+              }
               control.tempSuffix = undefined;
               tempDirError = err instanceof Error ? err.message : String(err);
             }

@@ -426,7 +426,7 @@ describe("SshRemote", () => {
     expect(await ok.makeTempDir(suffix)).toBe(`/tmp/asm-sync.${suffix}`);
     // A fixed sh script; the name asm chose is its $1 (mkdir, mode 0700).
     expect(seen[0]).toBe(
-      `'sh' '-c' 'umask 077 && d="\${TMPDIR:-/tmp}/asm-sync.$1" && mkdir -- "$d" || exit 1; case "$d" in /*) bad=$(printf %s "$d" | LC_ALL=C tr -d "A-Za-z0-9._/-") ;; *) bad=relative ;; esac; if [ -n "$bad" ]; then rm -rf -- "$d"; echo "unusable temp folder path: $d" >&2; exit 3; fi; echo "$d"' 'sh' '${suffix}'`,
+      `'sh' '-c' 'umask 077 && d="\${TMPDIR:-/tmp}/asm-sync.$1" && mkdir -- "$d" || exit 1; case "$d" in /*) bad=$(printf %s "$d" | LC_ALL=C tr -d "A-Za-z0-9._/-"; echo .) ;; *) bad=relative ;; esac; [ "$bad" = . ] || { rm -rf -- "$d"; echo "unusable temp folder path: $d" >&2; exit 3; }; echo "$d"' 'sh' '${suffix}'`,
     );
   });
 
@@ -547,7 +547,7 @@ describe("pushSkills", () => {
     const suffix = tempSuffixOf(seen[0]);
     expect(suffix).toMatch(/^[0-9a-f]{16}$/);
     expect(seen[0]).toBe(
-      `'sh' '-c' 'umask 077 && d="\${TMPDIR:-/tmp}/asm-sync.$1" && mkdir -- "$d" || exit 1; case "$d" in /*) bad=$(printf %s "$d" | LC_ALL=C tr -d "A-Za-z0-9._/-") ;; *) bad=relative ;; esac; if [ -n "$bad" ]; then rm -rf -- "$d"; echo "unusable temp folder path: $d" >&2; exit 3; fi; echo "$d"' 'sh' '${suffix}'`,
+      `'sh' '-c' 'umask 077 && d="\${TMPDIR:-/tmp}/asm-sync.$1" && mkdir -- "$d" || exit 1; case "$d" in /*) bad=$(printf %s "$d" | LC_ALL=C tr -d "A-Za-z0-9._/-"; echo .) ;; *) bad=relative ;; esac; [ "$bad" = . ] || { rm -rf -- "$d"; echo "unusable temp folder path: $d" >&2; exit 3; }; echo "$d"' 'sh' '${suffix}'`,
     );
     expect(seen[1]).toBe(
       `'sh' '-c' 'mkdir -- "$1" && tar -xf - -C "$1"' 'sh' '${tmp}/1'`,
@@ -599,6 +599,38 @@ describe("pushSkills", () => {
     expect(out.results[0].reason).toContain("temp folder");
     expect(out.tempDirRemoved).toBeNull();
     // No folder was made: a later Ctrl-C must not try to remove one.
+    expect(control.tempSuffix).toBeUndefined();
+  });
+
+  it("#975 M3: removes the temp folder by its name when asm refuses the path made", async () => {
+    dir = await mkdtemp(join(tmpdir(), "asm-push-"));
+    await writeFile(join(dir, "SKILL.md"), "x");
+    const seen: string[] = [];
+    const remote = new SshRemote("devbox", {
+      run: async (argv) => {
+        const cmd = argv.at(-1)!;
+        seen.push(cmd);
+        const suffix = tempSuffixOf(cmd);
+        // The script made the folder but printed a path asm refuses.
+        return suffix
+          ? { exitCode: 0, stdout: `/odd dir/asm-sync.${suffix}\n`, stderr: "" }
+          : { exitCode: 0, stdout: "", stderr: "" };
+      },
+    });
+    const control: PushControl = {};
+    const out = await pushSkills(
+      remote,
+      [entry(skill({ dirName: "a", path: dir }), null)],
+      EMPTY_LOCK,
+      () => {},
+      control,
+    );
+    expect(out.results[0]).toMatchObject({ status: "failed" });
+    expect(out.results[0].reason).toContain("temp folder");
+    const suffix = tempSuffixOf(seen[0])!;
+    expect(seen.slice(1)).toEqual([
+      `'sh' '-c' 'rm -rf -- "\${TMPDIR:-/tmp}/asm-sync.$1"' 'sh' '${suffix}'`,
+    ]);
     expect(control.tempSuffix).toBeUndefined();
   });
 });

@@ -1104,6 +1104,8 @@ describe.skipIf(!onPosix)("asm sync: review round 2 (#954)", () => {
   test.each([
     ["with a space", () => join(tmp, "remote tmp")],
     ["relative", () => "rel-tmp"],
+    // #975 M3: `$(…)` strips a trailing newline, so only a sentinel sees it.
+    ["with a newline", () => join(tmp, "remote\ntmp")],
   ])(
     "a remote TMPDIR %s is refused and leaves no folder",
     async (_label, tmpdirOf) => {
