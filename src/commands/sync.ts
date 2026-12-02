@@ -500,6 +500,9 @@ export async function cmdSync(args: ParsedArgs) {
           ? remote.removeTempBySuffix(suffix)
           : Promise.resolve(true)
     ).then((removed) => {
+      // Kill any ssh call started since the first abort (pushSkills' own
+      // cleanup) so none outlives asm.
+      remote.abortAll();
       if (!removed) {
         console.error(
           ansi.yellow(

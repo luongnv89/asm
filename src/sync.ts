@@ -1117,7 +1117,11 @@ export async function pushSkills(
     }
   } finally {
     // Runs even when a result callback throws, so the folder never stays.
-    if (tempDir !== null) tempDirRemoved = await remote.removeDir(tempDir);
+    // After a Ctrl-C the interrupt handler owns the cleanup: a second `rm`
+    // here would start after its abort and could outlive asm.
+    if (tempDir !== null && !control.stop) {
+      tempDirRemoved = await remote.removeDir(tempDir);
+    }
   }
   return { results, tempDir, tempDirRemoved, aborted };
 }

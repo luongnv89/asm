@@ -1076,9 +1076,11 @@ describe("review round 2 (#954)", () => {
           return { exitCode: 0, stdout: `/tmp/asm-sync.${suffix}`, stderr: "" };
         }
         if (cmd.includes("'install'")) control.stop = true; // Ctrl-C here
+        if (cmd.startsWith("'rm'")) removes.push(cmd);
         return { exitCode: 0, stdout: ack(cmd), stderr: "" };
       },
     });
+    const removes: string[] = [];
     const out = await pushSkills(
       remote,
       [mk("a", dir), mk("b", dir), mk("c", dir)],
@@ -1091,6 +1093,10 @@ describe("review round 2 (#954)", () => {
       ["b", "skipped", "interrupted"],
       ["c", "skipped", "interrupted"],
     ]);
+    // F1: the interrupt handler owns the cleanup after a Ctrl-C; a second
+    // `rm` started here, after its abort, could outlive asm.
+    expect(removes).toEqual([]);
+    expect(out.tempDirRemoved).toBeNull();
   });
 
   it("nit 4: the temp folder's name is known before its mkdir returns, and abortAll stops the call", async () => {

@@ -2,6 +2,7 @@ import { describe, test, expect, beforeEach, afterEach } from "vitest";
 import { join } from "path";
 import { tmpdir } from "os";
 import {
+  chmod,
   mkdtemp,
   mkdir,
   readdir,
@@ -950,7 +951,9 @@ describe.skipIf(!onPosix)("asm sync: review round 1 (#954)", () => {
       const code = await exited;
       // Before the group cleanup below: did asm itself stop the ssh call?
       const inFlightAlive = isAlive(inFlight);
-      return { code, stderr, inFlightAlive };
+      // Any ssh call asm started, including after the Ctrl-C, still running.
+      const leftAlive = (await dbl.sshPids()).filter(isAlive);
+      return { code, stderr, inFlightAlive, leftAlive };
     } finally {
       // The fake remote's `sleep` is ours: end the whole group.
       try {
@@ -990,6 +993,21 @@ describe.skipIf(!onPosix)("asm sync: review round 1 (#954)", () => {
     expect(r.code).toBe(130);
     expect(r.inFlightAlive).toBe(false);
     expect(await readdir(dbl.remoteTmp)).toEqual([]);
+  }, 150_000);
+
+  test("Ctrl-C while the remote rm hangs leaves no ssh call running after asm exits", async () => {
+    await writeSkill("slow-a", {});
+    await writeFile(
+      join(dbl.remoteBin, "rm"),
+      '#!/bin/sh\nsleep 100\nexec /bin/rm "$@"\n',
+    );
+    await chmod(join(dbl.remoteBin, "rm"), 0o755);
+    const r = await interruptPush({ FAKE_ASM_INSTALL_SLEEP: "30" }, async () =>
+      (await dbl.asmCalls()).some((c) => c.argv[0] === "install"),
+    );
+    expect(r.code).toBe(130);
+    expect(r.stderr).toContain("remove it by hand");
+    expect(r.leftAlive).toEqual([]);
   }, 150_000);
 
   test("nit 4: Ctrl-C while the temp folder is being made still removes it", async () => {
