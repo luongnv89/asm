@@ -1592,4 +1592,37 @@ describe("importSkills installs only what stays inside the skill folder (#973)",
       });
     });
   });
+
+  (process.platform === "win32" || process.getuid?.() === 0 ? it.skip : it)(
+    "--force over an install holding a read-only folder replaces it (#978)",
+    async () => {
+      await mkdir(join(srcDir, "ro"));
+      await writeFile(join(srcDir, "ro", "f"), "f\n");
+      await chmod(join(srcDir, "ro"), 0o555);
+      try {
+        expect((await runImport(true)).results[0].status).toBe("installed");
+        await writeFile(join(srcDir, "new.md"), "new\n");
+        const second = await runImport(true);
+        expect(second.results[0].status).toBe("installed");
+        expect((await readdir(targetDir)).sort()).toEqual([
+          "SKILL.md",
+          "docs",
+          "new.md",
+          "ro",
+        ]);
+        expect(await readFile(join(targetDir, "ro", "f"), "utf-8")).toBe("f\n");
+        // The backup is gone, not left beside the install.
+        expect(await readdir(globalSkillsDir)).toEqual(["test-skill"]);
+      } finally {
+        for (const d of [
+          srcDir,
+          ...(await readdir(globalSkillsDir)).map((n) =>
+            join(globalSkillsDir, n),
+          ),
+        ]) {
+          await chmod(join(d, "ro"), 0o755).catch(() => {});
+        }
+      }
+    },
+  );
 });

@@ -7,6 +7,9 @@ import {
   realpath,
   stat,
   unlink,
+  lstat,
+  chmod,
+  readdir,
 } from "fs/promises";
 import { join, basename, dirname, isAbsolute, resolve } from "path";
 import { resolveProviderPath, loadConfig, getLibraryDir } from "./config";
@@ -459,7 +462,6 @@ async function replaceTarget(
   await rename(targetDir, backupDir);
   try {
     await apply();
-    await rm(backupDir, { recursive: true, force: true });
   } catch (err) {
     try {
       await rm(targetDir, { recursive: true, force: true });
@@ -470,6 +472,24 @@ async function replaceTarget(
     }
     throw err;
   }
+  // The new install is in place: a backup that cannot be removed (it holds a
+  // read-only folder) must never roll back over it.
+  await removeBackup(backupDir).catch((err) =>
+    debug(`import: could not remove ${backupDir}: ${errorMessage(err)}`),
+  );
+}
+
+/** Remove a backup, making its folders writable first so `rm` can empty them. */
+async function removeBackup(dir: string): Promise<void> {
+  const makeWritable = async (path: string): Promise<void> => {
+    const s = await lstat(path);
+    if (!s.isDirectory()) return;
+    await chmod(path, (s.mode & 0o777) | 0o700);
+    for (const name of await readdir(path))
+      await makeWritable(join(path, name));
+  };
+  await makeWritable(dir);
+  await rm(dir, { recursive: true, force: true });
 }
 
 /**
