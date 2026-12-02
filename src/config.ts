@@ -396,6 +396,32 @@ export async function loadConfig(): Promise<AppConfig> {
   }
 }
 
+/**
+ * The config as {@link loadConfig} reads it, without ever writing: the
+ * defaults when the file is missing or not JSON, and no file created,
+ * repaired or backed up. For commands that must not change this machine
+ * (`asm sync`, #919).
+ */
+export async function readConfigReadOnly(): Promise<AppConfig> {
+  const configPath = getConfigPath();
+  let raw: string;
+  try {
+    raw = await readFile(configPath, "utf-8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException | null)?.code === "ENOENT") {
+      debug("config: using defaults (file not found, read-only)");
+      return getDefaultConfig();
+    }
+    throw err;
+  }
+  try {
+    return mergeWithDefaults(JSON.parse(raw));
+  } catch {
+    debug("config: parse error, using defaults (read-only)");
+    return getDefaultConfig();
+  }
+}
+
 export async function saveConfig(config: AppConfig): Promise<void> {
   const configPath = getConfigPath();
   await mkdir(getConfigDir(), { recursive: true });

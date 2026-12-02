@@ -7,13 +7,14 @@ import {
   getIndexDir,
   getSkillTagsPath,
   loadConfig,
+  readConfigReadOnly,
   saveConfig,
   saveSelectedTools,
 } from "./config";
 import { setVerbose } from "./logger";
 import { homedir } from "os";
 import { resolve, join, dirname } from "path";
-import { writeFile, readFile, rm, mkdir } from "fs/promises";
+import { writeFile, readFile, readdir, rm, mkdir, mkdtemp } from "fs/promises";
 import { tmpdir } from "os";
 
 const HOME = homedir();
@@ -556,5 +557,41 @@ describe("mergeWithDefaults priority-order insertion", () => {
     const ampIdx = names.indexOf("amp");
     expect(myToolIdx).toBeLessThan(ampIdx);
     expect(names.indexOf("claude")).toBeLessThan(myToolIdx);
+  });
+});
+
+describe("readConfigReadOnly (#919)", () => {
+  let dir: string;
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), "asm-config-ro-"));
+    vi.stubEnv("ASM_CONFIG_DIR", join(dir, "cfg"));
+  });
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("returns the defaults without creating a config file", async () => {
+    const config = await readConfigReadOnly();
+    expect(config).toEqual(getDefaultConfig());
+    expect(await readdir(dir)).toEqual([]);
+  });
+
+  it("leaves a corrupted file alone: no repair, no backup", async () => {
+    await mkdir(getConfigDir(), { recursive: true });
+    await writeFile(getConfigPath(), "not json", "utf-8");
+    expect(await readConfigReadOnly()).toEqual(getDefaultConfig());
+    expect(await readFile(getConfigPath(), "utf-8")).toBe("not json");
+    expect(await readdir(getConfigDir())).toEqual(["config.json"]);
+  });
+
+  it("reads an existing file like loadConfig", async () => {
+    await mkdir(getConfigDir(), { recursive: true });
+    const saved = getDefaultConfig();
+    saved.preferences.defaultSort = "version";
+    await writeFile(getConfigPath(), JSON.stringify(saved), "utf-8");
+    expect((await readConfigReadOnly()).preferences.defaultSort).toBe(
+      "version",
+    );
   });
 });

@@ -1,7 +1,7 @@
 import { loadConfig } from "../config";
 import { scanAllSkills } from "../scanner";
 import { ansi } from "../formatter";
-import { buildManifest } from "../exporter";
+import { addContentDigests, buildManifest } from "../exporter";
 import {
   readManifestFile,
   importSkills,
@@ -26,6 +26,8 @@ sharing, or scripting.
 
 ${ansi.bold("Options:")}
   -s, --scope <s>    Filter: global, project, or both (default: both)
+  --digest           Add each skill's content digest and last edit time
+                     ("digest", "modified"; used by "asm sync")
   --no-color         Disable ANSI colors
   -V, --verbose      Show debug output
 
@@ -43,7 +45,8 @@ export async function cmdExport(args: ParsedArgs) {
 
   const config = await loadConfig();
   const allSkills = await scanAllSkills(config, args.flags.scope);
-  const manifest = buildManifest(allSkills);
+  const base = buildManifest(allSkills);
+  const manifest = args.flags.digest ? await addContentDigests(base) : base;
   console.log(stringifyForOutput(manifest, null, 2));
 }
 

@@ -243,11 +243,20 @@ export interface ExportedSkill {
   isSymlink: boolean;
   symlinkTarget: string | null;
   effort?: string;
+  /**
+   * `asm export --digest` only (#919): content digest of the skill folder in
+   * the manifest's `digest` scheme; null when the folder could not be read.
+   */
+  digest?: string | null;
+  /** `asm export --digest` only: ISO time of the latest file edit, or null. */
+  modified?: string | null;
 }
 
 export interface ExportManifest {
   version: 1;
   exportedAt: string;
+  /** `asm export --digest` only: the scheme of every skill's `digest`. */
+  digest?: string;
   skills: ExportedSkill[];
 }
 

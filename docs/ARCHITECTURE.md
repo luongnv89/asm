@@ -45,7 +45,7 @@ shared helpers in `src/commands/shared.ts`. They cover discovery (`list`,
 `uninstall`, `disable`/`enable`, `activate`/`deactivate`, `update`,
 `outdated`), authoring (`init`, `link`, `eval`/`eval-providers`, `publish`),
 and organization (`audit`, `bundle`, `deps`, `library`, `stats`, `doctor`,
-`config`, `import`/`export`, `index`, `papercut`). See
+`config`, `import`/`export`, `sync`, `index`, `papercut`). See
 [README § CLI Commands](../README.md#cli-commands) for the full, current
 reference with flags and examples.
 
