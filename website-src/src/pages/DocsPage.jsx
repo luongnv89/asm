@@ -156,6 +156,10 @@ export default function DocsPage() {
                 desc="Score a skill against best practices (quality lint)"
               />
               <Row
+                cmd="asm eval trace <file.jsonl>"
+                desc="Skill routing and tool use from an agent transcript"
+              />
+              <Row
                 cmd="asm eval-providers list"
                 desc="List registered eval providers and versions"
               />
@@ -1044,6 +1048,9 @@ asm eval ./my-skill --machine
 
 # Quality gate: exit 1 if any skill misses Gate 2 (overall > 85, categories >= 8)
 asm eval ./skills/ --min-score 86 --min-category 8
+
+# Routing from an agent transcript, graded against an eval case
+asm eval trace session.jsonl --case my-skill/evals/evals.json#3
 
 # List registered eval providers
 asm eval-providers list`}</CodeBlock>

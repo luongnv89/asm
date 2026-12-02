@@ -72,6 +72,17 @@ export interface EvalCases {
   unreadable?: true;
 }
 
+/**
+ * An eval case's `expected_loads` (#952): the skill that should fire
+ * (`null` when none should), the on-demand files it should read, and command
+ * fragments that mark a workaround. Every key is optional.
+ */
+export interface ExpectedLoads {
+  skill?: string | null;
+  files?: string[];
+  avoid?: string[];
+}
+
 /** A report-only warning: shown and serialised, never scored. */
 export interface EvalWarning {
   /** Stable machine-readable code, e.g. `ships-mcp-config`. */

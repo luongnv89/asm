@@ -12,7 +12,7 @@
 
 import { readSkillFile, type SkillFiles } from "./evaluator-files";
 import { isOnDemandFile } from "./evaluator-scorers";
-import type { EvalCases, EvalWarning } from "./evaluator-types";
+import type { EvalCases, EvalWarning, ExpectedLoads } from "./evaluator-types";
 import { clipText, stripControlBytes } from "./utils/control-chars";
 import { MAX_FILE_SIZE } from "./utils/fs";
 
@@ -60,7 +60,7 @@ const has = (obj: Record<string, unknown>, key: string) =>
  * `expected_loads` is `{ skill?: string | null, files?: string[],
  * avoid?: string[] }`; other keys are ignored.
  */
-function isExpectedLoads(value: unknown): value is Record<string, unknown> {
+export function isExpectedLoads(value: unknown): value is ExpectedLoads {
   if (!isPlainObject(value)) return false;
   if (
     has(value, "skill") &&
@@ -134,7 +134,7 @@ export async function evalCasesReport(
   if (!isPlainObject(data) || !Array.isArray(data.evals)) return unreadable;
   const cases: unknown[] = data.evals;
   if (!cases.every(isPlainObject)) return unreadable;
-  const loads: Record<string, unknown>[] = [];
+  const loads: ExpectedLoads[] = [];
   for (const c of cases as Record<string, unknown>[]) {
     if (!has(c, "expected_loads")) continue;
     if (!isExpectedLoads(c.expected_loads)) return unreadable;
@@ -211,6 +211,67 @@ export async function evalCasesReport(
     });
   }
   return { evalCases, warnings };
+}
+
+/** One eval case, as `asm eval trace --case` grades a run against it (#953). */
+export interface EvalCaseLookup {
+  /** The case's `id`, as text. */
+  id: string;
+  /** `kind`, or `happy-path` when the case has none. */
+  kind: string;
+  expectedLoads: ExpectedLoads;
+  /** The file's `skill_name`, when it is a non-empty string. */
+  skillName: string | null;
+}
+
+/**
+ * Find case `id` (compared as text) in the content of an `evals.json`. The
+ * file is checked as {@link evalCasesReport} checks it, so a file it would
+ * call unreadable is an error here too, never a partial answer. A case
+ * without `expected_loads` has nothing to grade and is an error.
+ */
+export function findEvalCase(
+  content: string,
+  id: string,
+): EvalCaseLookup | { error: string } {
+  let data: unknown;
+  try {
+    data = JSON.parse(content.replace(/^\uFEFF/, ""));
+  } catch {
+    return { error: "not valid JSON" };
+  }
+  if (!isPlainObject(data) || !Array.isArray(data.evals)) {
+    return { error: 'not an eval file: expected { "evals": [ … ] }' };
+  }
+  const cases: unknown[] = data.evals;
+  if (!cases.every(isPlainObject)) {
+    return { error: "an entry in evals is not an object" };
+  }
+  for (const c of cases as Record<string, unknown>[]) {
+    if (has(c, "expected_loads") && !isExpectedLoads(c.expected_loads)) {
+      return { error: "a case has a wrongly typed expected_loads" };
+    }
+  }
+  const found = (cases as Record<string, unknown>[]).find(
+    (c) =>
+      (typeof c.id === "string" || typeof c.id === "number") &&
+      String(c.id) === id,
+  );
+  if (!found) return { error: `no case with id "${shown(id)}"` };
+  if (!has(found, "expected_loads")) {
+    return {
+      error: `case "${shown(id)}" declares no expected_loads, so there is nothing to grade`,
+    };
+  }
+  return {
+    id,
+    kind: typeof found.kind === "string" ? found.kind : "happy-path",
+    expectedLoads: found.expected_loads as ExpectedLoads,
+    skillName:
+      typeof data.skill_name === "string" && data.skill_name !== ""
+        ? data.skill_name
+        : null,
+  };
 }
 
 /** The eval cases alone; see {@link evalCasesReport}. Never throws. */

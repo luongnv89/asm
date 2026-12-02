@@ -148,6 +148,10 @@ export interface ParsedArgs {
     papercutFix: string | null;
     /** `asm papercut list --by-skill` — group and count by skill (#909). */
     bySkill: boolean;
+    /** `asm eval trace --skill <name>`: the skill to report and grade (#953). */
+    skill: string | null;
+    /** `asm eval trace --case <evals.json#id>` (#953). */
+    case: string | null;
   };
 }
 
@@ -220,6 +224,8 @@ export function parseArgs(argv: string[]): ParsedArgs {
       happened: null,
       papercutFix: null,
       bySkill: false,
+      skill: null,
+      case: null,
     },
   };
 
@@ -368,6 +374,22 @@ export function parseArgs(argv: string[]): ParsedArgs {
         error(`Invalid method: "${val}". Must be default or vercel.`);
         process.exit(2);
       }
+    } else if (arg === "--skill" && result.command === "eval") {
+      i++;
+      const val = args[i];
+      if (val === undefined || val === "" || val.startsWith("--")) {
+        error('Missing value for "--skill". Give the skill name after it.');
+        process.exit(2);
+      }
+      result.flags.skill = val;
+    } else if (arg === "--case") {
+      i++;
+      const val = args[i];
+      if (val === undefined || val === "" || val.startsWith("--")) {
+        error('Missing value for "--case". Use --case <evals.json>#<id>.');
+        process.exit(2);
+      }
+      result.flags.case = val;
     } else if (arg === "--skill") {
       // Vercel-style --skill flag: capture as --path for compatibility
       i++;
@@ -564,6 +586,7 @@ ${ansi.bold("Commands:")}
   update [name...]       Update outdated skills with security re-audit
   publish [path]         Validate, audit, and submit a skill to the registry
   eval <skill-path>      Evaluate a skill against best practices and score it
+  eval trace <file>      Report skill routing and tool use from an agent transcript
   eval-providers list    List registered eval providers (id, version, schema, …)
   bundle                 Manage skill bundles (create, install, list, show, remove)
   index                  Manage skill index (ingest, search, list)
