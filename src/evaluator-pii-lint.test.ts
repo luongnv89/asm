@@ -602,6 +602,83 @@ describe("runLinter", () => {
       },
     ]);
   });
+
+  // Issue #967 — the parsers split the text after "<Type>:" the way the
+  // regexes `\s*(.*)$` ("Sorry:") and `\s*(.+)$` (traceback) did: leading
+  // whitespace, line terminators included, is dropped; a terminator after it
+  // means no match; a traceback line that is only whitespace after the colon
+  // still matches unless it ends in a terminator.
+  it.each([
+    ["SyntaxError:   ", "error", "SyntaxError: "],
+    ["SyntaxError: \u2028\r msg ", "error", "SyntaxError: msg"],
+    ["SyntaxError:  \u2028", "warning", null],
+    ["SyntaxError: bad\rtext", "warning", null],
+    ["Sorry: MemoryError: \r", "error", "MemoryError"],
+    ["Sorry: TabError: x\u2029 (t.py, line 3)", "warning", null],
+  ])(
+    "splits %j as the old regex did (#967)",
+    async (stderr, severity, message) => {
+      runCommandMock.mockResolvedValue({ exitCode: 1, stdout: "", stderr });
+
+      expect(await runLinter("/tmp/skill/t.py", ".py")).toEqual([
+        {
+          file: "/tmp/skill/t.py",
+          line: 0,
+          severity,
+          message: message ?? `Linter exited with code 1: ${stderr}`,
+        },
+      ]);
+    },
+  );
+
+  // Issue #967 — those regexes backtracked quadratically on a long
+  // whitespace run ending in a terminator `.` cannot match: each input below
+  // took about 40 s with them (64 KiB, 2-core host under load), so a skill
+  // could stall `asm eval`. Python echoes the offending source line, so the
+  // traceback form is reachable from a script's own text.
+  const run = " ".repeat(64 * 1024);
+
+  it("parses a long 'Sorry:' line in linear time (#967)", async () => {
+    const stderr = `Sorry: TabError:${run}x\u2028 (t.py, line 1)`;
+    runCommandMock.mockResolvedValue({ exitCode: 1, stdout: "", stderr });
+
+    const started = performance.now();
+    const findings = (await runLinter(
+      "/tmp/skill/t.py",
+      ".py",
+    )) as LintFindings;
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(findings).toHaveLength(1);
+    expect(findings[0].severity).toBe("warning");
+    expect(findings[0].message).toMatch(/^Linter exited with code 1: Sorry: /);
+  });
+
+  // Verbatim shape of Python 3.14.9's stderr for scripts/x.py =
+  // "SyntaxError:" + 64 KiB of spaces + U+2028.
+  it("parses a long echoed traceback line in linear time (#967)", async () => {
+    const pyFile = "/tmp/asm-lint-Ab12Cd/0/x.py";
+    runCommandMock.mockResolvedValue({
+      exitCode: 1,
+      stdout: "",
+      stderr:
+        `  File "${pyFile}", line 1\n` +
+        `    SyntaxError:${run}\u2028\n` +
+        `    ${" ".repeat(12)}${run}^\n` +
+        "SyntaxError: invalid non-printable character U+2028\n",
+    });
+
+    const started = performance.now();
+    const findings = await runLinter(pyFile, ".py");
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(findings).toEqual([
+      {
+        file: pyFile,
+        line: 1,
+        severity: "error",
+        message: "SyntaxError: invalid non-printable character U+2028",
+      },
+    ]);
+  });
 });
 
 // Issue #884 — a missing shellcheck cost each .sh file a point ("Linter

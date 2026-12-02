@@ -476,6 +476,46 @@ function linterSpawnOptions(cwd: string | undefined): RunCommandOptions {
   return { ...(cwd === undefined ? {} : { cwd }), env: absolutePathEnv() };
 }
 
+/** python3's one-line "Sorry: <Type>: …" compile error, up to its colon. */
+const PY_SORRY_PREFIX = /^Sorry: (IndentationError|TabError|MemoryError):/;
+
+/** A traceback's last line, "<Type>: …", up to its colon. */
+const PY_ERROR_PREFIX =
+  /^\s*(SyntaxError|IndentationError|ImportError|AttributeError|TypeError|ValueError):/;
+
+/** The characters `.` does not match without the `s` flag. */
+const LINE_TERMINATOR = /[\n\r\u2028\u2029]/;
+
+/**
+ * What `new RegExp(prefix.source + String.raw`\s*(.+)$`)` returns for
+ * `line` (`\s*(.*)$` when `nonEmpty` is false), as [match, type, text]:
+ * the prefix's first group, then the rest of the line after its leading
+ * whitespace. Split here rather than by that regex, which backtracks
+ * quadratically on a long whitespace run ending in a terminator `.` cannot
+ * match, such as U+2028 in a source line python echoes (#967).
+ *
+ * `trimStart` drops exactly the characters `\s` matches. The text after them
+ * must hold no line terminator. With `.+`, a line that is only whitespace
+ * after the prefix gives back its last character, unless that is a
+ * terminator.
+ */
+function matchErrorLine(
+  line: string,
+  prefix: RegExp,
+  nonEmpty: boolean,
+): [string, string, string] | null {
+  const head = prefix.exec(line);
+  if (!head) return null;
+  const rest = line.slice(head[0].length);
+  let text = rest.trimStart();
+  if (LINE_TERMINATOR.test(text)) return null;
+  if (!text && nonEmpty) {
+    text = rest.slice(-1);
+    if (!text || LINE_TERMINATOR.test(text)) return null;
+  }
+  return [line, head[1], text];
+}
+
 /** Spawn failures that mean the linter is there but this user cannot run it. */
 const CANNOT_RUN = new Set(["EACCES", "EPERM", "ENOEXEC"]);
 
@@ -564,9 +604,7 @@ export async function runLinter(
           }
           const sorryMatch = errorStarted
             ? null
-            : line.match(
-                /^Sorry: (IndentationError|TabError|MemoryError):\s*(.*)$/,
-              );
+            : matchErrorLine(line, PY_SORRY_PREFIX, false);
           if (sorryMatch) {
             errorStarted = true;
             let message = sorryMatch[2].trim();
@@ -589,9 +627,7 @@ export async function runLinter(
             pendingLine = 0;
             continue;
           }
-          const syntaxMatch = line.match(
-            /^\s*(SyntaxError|IndentationError|ImportError|AttributeError|TypeError|ValueError):\s*(.+)$/,
-          );
+          const syntaxMatch = matchErrorLine(line, PY_ERROR_PREFIX, true);
           if (syntaxMatch) {
             findings.push({
               file: filePath,
