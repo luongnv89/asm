@@ -1717,7 +1717,14 @@ describe("script linter output and timeout caps (#972)", () => {
     await runLinter(SH_FILE, ".sh");
 
     expect(runCommandMock).toHaveBeenCalledWith(
-      [join(linters, "shellcheck"), "--norc", "--format=json1", SH_FILE],
+      [
+        process.platform === "win32"
+          ? "shellcheck"
+          : join(linters, "shellcheck"),
+        "--norc",
+        "--format=json1",
+        SH_FILE,
+      ],
       expect.objectContaining({
         maxOutputBytes: LINTER_MAX_OUTPUT_BYTES,
         timeoutMs: LINTER_TIMEOUT_MS,
