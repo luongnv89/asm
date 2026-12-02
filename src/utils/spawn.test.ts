@@ -20,6 +20,7 @@ import {
   noHooksPath,
   NO_PROGRAM_PATH,
   runCommand,
+  TIMEOUT_EXIT_CODE,
   untrustedRepoGitEnv,
 } from "./spawn";
 import { execFileSync } from "node:child_process";
@@ -40,6 +41,113 @@ describe("runCommand", () => {
     ]);
     expect(exitCode).toBe(0);
     expect(stdout.trim()).toBe("hello");
+  });
+
+  it("writes `input` to the child's stdin and closes it", async () => {
+    const { stdout, exitCode } = await runCommand(
+      [
+        node,
+        "-e",
+        "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>console.log(d.toUpperCase()))",
+      ],
+      { input: "piped data" },
+    );
+    expect(exitCode).toBe(0);
+    expect(stdout.trim()).toBe("PIPED DATA");
+  });
+
+  it("keeps a UTF-8 character split across two output chunks whole", async () => {
+    // "€" is E2 82 AC: the first two bytes, a pause, then the last one, on
+    // stdout and on stderr.
+    const script = [
+      "process.stdout.write(Buffer.from([0x61,0xe2,0x82]));",
+      "process.stderr.write(Buffer.from([0xe2,0x82]));",
+      "setTimeout(()=>{process.stdout.write(Buffer.from([0xac,0x62]));",
+      "process.stderr.write(Buffer.from([0xac]));},100);",
+    ].join("");
+    const { stdout, stderr, exitCode } = await runCommand([node, "-e", script]);
+    expect(exitCode).toBe(0);
+    expect(stdout).toBe("a€b");
+    expect(stderr).toBe("€");
+  });
+
+  it("connects no stdin without `input`, so a reader sees EOF at once", async () => {
+    const { stdout, exitCode } = await runCommand(
+      [
+        node,
+        "-e",
+        "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>console.log('eof:'+d.length))",
+      ],
+      { timeoutMs: 10_000 },
+    );
+    expect(exitCode).toBe(0);
+    expect(stdout.trim()).toBe("eof:0");
+  });
+
+  it("does not fail when the child exits without reading its input", async () => {
+    const { exitCode } = await runCommand([node, "-e", "process.exit(3)"], {
+      input: "x".repeat(1 << 20),
+    });
+    expect(exitCode).toBe(3);
+  });
+
+  it("kills a child that outlives `timeoutMs` and reports exit 124", async () => {
+    const started = Date.now();
+    const result = await runCommand(
+      [
+        node,
+        "-e",
+        "process.stderr.write('password: ');setTimeout(()=>{},60000)",
+      ],
+      { timeoutMs: 500 },
+    );
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(result.timedOut).toBe(true);
+    expect(result.exitCode).toBe(TIMEOUT_EXIT_CODE);
+    expect(result.stderr).toContain("password:");
+  });
+
+  it("settles on timeout even when a grandchild keeps the pipes open", async () => {
+    if (process.platform === "win32") return;
+    const started = Date.now();
+    const result = await runCommand(["/bin/sh", "-c", "sleep 30 & wait"], {
+      timeoutMs: 300,
+    });
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(result.timedOut).toBe(true);
+  });
+
+  it("kills a child past `maxOutputBytes` and flags it, instead of buffering", async () => {
+    const started = Date.now();
+    const result = await runCommand(
+      [
+        node,
+        "-e",
+        "const b=Buffer.alloc(1<<20,120);(function w(){while(process.stdout.write(b));process.stdout.once('drain',w)})()",
+      ],
+      { maxOutputBytes: 4 * 1024 * 1024, timeoutMs: 20_000 },
+    );
+    expect(Date.now() - started).toBeLessThan(15_000);
+    expect(result.outputLimitExceeded).toBe(true);
+    expect(result.timedOut).toBeUndefined();
+    expect(result.exitCode).toBe(TIMEOUT_EXIT_CODE);
+    expect(result.stdout.length).toBeLessThanOrEqual(4 * 1024 * 1024);
+  });
+
+  it("counts stderr against `maxOutputBytes` too", async () => {
+    const result = await runCommand(
+      [node, "-e", "process.stderr.write('e'.repeat(5000))"],
+      { maxOutputBytes: 1000 },
+    );
+    expect(result.outputLimitExceeded).toBe(true);
+  });
+
+  it("leaves output under the cap alone", async () => {
+    const result = await runCommand([node, "-e", "console.log('ok')"], {
+      maxOutputBytes: 1000,
+    });
+    expect(result.outputLimitExceeded).toBeUndefined();
+    expect(result.stdout.trim()).toBe("ok");
   });
 
   it("returns non-zero exit code on failure", async () => {
