@@ -8,6 +8,8 @@ import {
   readlink,
   readFile,
   lstat,
+  realpath,
+  stat,
   utimes,
   symlink,
   chmod,
@@ -15,7 +17,7 @@ import {
 } from "fs/promises";
 import { spawnSync } from "child_process";
 import { join } from "path";
-import { tmpdir } from "os";
+import { homedir, tmpdir } from "os";
 import {
   importSkills,
   skillDirsIdentical,
@@ -376,11 +378,17 @@ describe("importSkills", () => {
 
   it("recreates symlink when importing a symlinked skill", async () => {
     // Create the real skill directory that the symlink will point to
+    // A skill folder (it holds SKILL.md) inside a known skill location (#973).
     const realSkillDir = join(sourceSkillsDir, "real-skill");
     await mkdir(realSkillDir, { recursive: true });
-    await writeFile(join(realSkillDir, "skill.md"), "# Symlinked Skill");
+    await writeFile(join(realSkillDir, "SKILL.md"), "# Symlinked Skill");
 
     const deps = makeDeps({
+      config: {
+        customPaths: [
+          { path: sourceSkillsDir, label: "Source", scope: "global" },
+        ],
+      },
       installedSkills: [
         makeSkillInfo({
           name: "linked-skill",
@@ -1132,5 +1140,322 @@ describe("confined compare and diff (#960)", () => {
     expect(diff).toContain("only in imported: evil?[31m?--- forged.md");
     expect(diff).not.toContain("\x1b");
     expect(diff.split("\n")).not.toContain("--- forged.md");
+  });
+});
+
+// ─── Confined install (#973) ────────────────────────────────────────────────
+
+describe("importSkills installs only what stays inside the skill folder (#973)", () => {
+  const OUTSIDE_MARKER = "outside-content-973";
+  const posixOnly = process.platform === "win32" ? it.skip : it;
+  let srcDir: string;
+  let outside: string;
+  let targetDir: string;
+
+  beforeEach(async () => {
+    tempDir = await mkdtemp(join(tmpdir(), "importer-confined-"));
+    globalSkillsDir = join(tempDir, "global-skills");
+    projectSkillsDir = join(tempDir, "project-skills");
+    sourceSkillsDir = join(tempDir, "source-skills");
+    outside = join(tempDir, "outside");
+    srcDir = join(sourceSkillsDir, "test-skill");
+    targetDir = join(globalSkillsDir, "test-skill");
+    await mkdir(globalSkillsDir, { recursive: true });
+    await mkdir(projectSkillsDir, { recursive: true });
+    await mkdir(join(srcDir, "docs"), { recursive: true });
+    await mkdir(join(outside, "keys"), { recursive: true });
+    await writeFile(join(srcDir, "SKILL.md"), "# demo\n");
+    await writeFile(join(srcDir, "docs", "real.md"), "in-folder\n");
+    await writeFile(join(outside, "id_key"), OUTSIDE_MARKER);
+    await writeFile(join(outside, "keys", "id_key"), OUTSIDE_MARKER);
+  });
+
+  afterEach(async () => {
+    await rm(join(homedir(), ".ssh"), { recursive: true, force: true });
+    await rm(tempDir, { recursive: true, force: true });
+  });
+
+  function deps(extra: Partial<SkillInfo> = {}) {
+    return makeDeps({
+      installedSkills: [makeSkillInfo({ realPath: srcDir, ...extra })],
+    });
+  }
+
+  async function runImport(force = false) {
+    return importSkills(
+      makeManifest(),
+      { force, dryRun: false, scopeFilter: "both" },
+      deps(),
+    );
+  }
+
+  /** Every entry under `dir` (lstat only): links that leave it or dangle. */
+  async function linksLeaving(dir: string): Promise<string[]> {
+    const bad: string[] = [];
+    const root = await realpath(dir);
+    const walk = async (d: string): Promise<void> => {
+      for (const name of await readdir(d)) {
+        const p = join(d, name);
+        const s = await lstat(p);
+        if (s.isSymbolicLink()) {
+          const real = await realpath(p).catch(() => null);
+          if (
+            real === null ||
+            !(real === root || real.startsWith(`${root}/`))
+          ) {
+            bad.push(`${p} -> ${await readlink(p)}`);
+          }
+        } else if (s.isDirectory()) {
+          await walk(p);
+        }
+      }
+    };
+    await walk(dir);
+    return bad;
+  }
+
+  /** True when a regular file under `dir` (links not followed) holds the marker. */
+  async function holdsMarker(dir: string): Promise<boolean> {
+    for (const name of await readdir(dir)) {
+      const p = join(dir, name);
+      const s = await lstat(p);
+      if (s.isDirectory() && (await holdsMarker(p))) return true;
+      if (s.isFile() && (await readFile(p, "utf-8")).includes(OUTSIDE_MARKER)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  async function expectRefused(
+    summary: Awaited<ReturnType<typeof importSkills>>,
+    named: string,
+  ) {
+    expect(summary.failed).toBe(1);
+    expect(summary.results[0].status).toBe("failed");
+    expect(summary.results[0].reason).toContain(`not copied: `);
+    expect(summary.results[0].reason).toContain(named);
+    // Nothing is installed, so no link and no outside content lands.
+    await expect(lstat(targetDir)).rejects.toThrow();
+    expect(await holdsMarker(globalSkillsDir)).toBe(false);
+    expect(await linksLeaving(globalSkillsDir)).toEqual([]);
+  }
+
+  posixOnly(
+    "refuses a relative link to a file outside the folder",
+    async () => {
+      await symlink("../../outside/id_key", join(srcDir, "notes.md"));
+      await expectRefused(
+        await runImport(),
+        "notes.md (link to a file outside the skill folder)",
+      );
+    },
+  );
+
+  posixOnly("refuses a link to a folder outside the folder", async () => {
+    await symlink(join(outside, "keys"), join(srcDir, "keys"));
+    await expectRefused(
+      await runImport(),
+      "keys (link to a folder outside the skill folder)",
+    );
+  });
+
+  posixOnly(
+    "refuses an absolute link, outside or inside the folder",
+    async () => {
+      await symlink(join(outside, "id_key"), join(srcDir, "abs.md"));
+      await symlink(join(srcDir, "SKILL.md"), join(srcDir, "inner.md"));
+      const summary = await runImport();
+      await expectRefused(
+        summary,
+        "abs.md (link to a file outside the skill folder)",
+      );
+      expect(summary.results[0].reason).toContain("inner.md (absolute link)");
+    },
+  );
+
+  (process.platform === "linux" ? it : it.skip)(
+    "refuses a link into /proc",
+    async () => {
+      await symlink("/proc/self/environ", join(srcDir, "environ.txt"));
+      await expectRefused(
+        await runImport(),
+        "environ.txt (link to a file outside the skill folder)",
+      );
+    },
+  );
+
+  posixOnly("refuses looping and dangling links", async () => {
+    await symlink(".", join(srcDir, "self"));
+    await symlink("l2", join(srcDir, "l1"));
+    await symlink("l1", join(srcDir, "l2"));
+    await symlink("missing.md", join(srcDir, "gone.md"));
+    const summary = await runImport();
+    await expectRefused(summary, "self (looping link)");
+    expect(summary.results[0].reason).toContain("l1 (looping link)");
+    expect(summary.results[0].reason).toContain("gone.md (dangling link)");
+  });
+
+  posixOnly(
+    "refuses a FIFO without blocking on it",
+    async () => {
+      expect(spawnSync("mkfifo", [join(srcDir, "pipe")]).status).toBe(0);
+      await expectRefused(await runImport(), "pipe (not a regular file)");
+    },
+    10000,
+  );
+
+  posixOnly(
+    "refuses a relative link that climbs above the folder and back in",
+    async () => {
+      await symlink("../test-skill/SKILL.md", join(srcDir, "back.md"));
+      await expectRefused(
+        await runImport(),
+        "back.md (link that steps above the skill folder or through another link)",
+      );
+    },
+  );
+
+  posixOnly(
+    "keeps in-folder relative links relative, and file modes",
+    async () => {
+      await symlink("docs/real.md", join(srcDir, "ref.md"));
+      await symlink("docs", join(srcDir, "alias"));
+      await symlink("../SKILL.md", join(srcDir, "docs", "up.md"));
+      await writeFile(join(srcDir, "run.sh"), "#!/bin/sh\n");
+      await chmod(join(srcDir, "run.sh"), 0o750);
+
+      const summary = await runImport();
+      expect(summary.results[0].status).toBe("installed");
+      expect(await readlink(join(targetDir, "ref.md"))).toBe("docs/real.md");
+      expect(await readlink(join(targetDir, "alias"))).toBe("docs");
+      expect(await readlink(join(targetDir, "docs", "up.md"))).toBe(
+        "../SKILL.md",
+      );
+      expect(await readFile(join(targetDir, "ref.md"), "utf-8")).toBe(
+        "in-folder\n",
+      );
+      expect((await stat(join(targetDir, "run.sh"))).mode & 0o777).toBe(0o750);
+      expect(await linksLeaving(targetDir)).toEqual([]);
+    },
+  );
+
+  posixOnly(
+    "--force keeps the existing install when the source is refused",
+    async () => {
+      await mkdir(targetDir, { recursive: true });
+      await writeFile(join(targetDir, "old.txt"), "old\n");
+      await symlink(join(outside, "id_key"), join(srcDir, "notes.md"));
+
+      const summary = await runImport(true);
+      expect(summary.results[0].status).toBe("failed");
+      expect(summary.results[0].reason).toContain(
+        "not copied: notes.md (link to a file outside the skill folder)",
+      );
+      expect(await readdir(targetDir)).toEqual(["old.txt"]);
+      expect(await readdir(globalSkillsDir)).toEqual(["test-skill"]);
+    },
+  );
+
+  posixOnly(
+    "a conflict resolved with use-imported refuses the same entries",
+    async () => {
+      await mkdir(targetDir, { recursive: true });
+      await writeFile(join(targetDir, "SKILL.md"), "# local\n");
+      await symlink(join(outside, "id_key"), join(srcDir, "notes.md"));
+
+      const summary = await importSkills(
+        makeManifest(),
+        {
+          force: false,
+          dryRun: false,
+          scopeFilter: "both",
+          onConflict: async () => "use-imported",
+        },
+        deps(),
+      );
+      expect(summary.results[0].status).toBe("failed");
+      expect(summary.results[0].conflict).toBeDefined();
+      expect(summary.results[0].reason).toContain(
+        "not copied: notes.md (link to a file outside the skill folder)",
+      );
+      expect(await readdir(targetDir)).toEqual(["SKILL.md"]);
+      expect(await holdsMarker(globalSkillsDir)).toBe(false);
+    },
+  );
+
+  describe("manifest symlinkTarget", () => {
+    async function importLinked(symlinkTarget: string) {
+      return importSkills(
+        makeManifest({
+          skills: [makeExportedSkill({ isSymlink: true, symlinkTarget })],
+        }),
+        { force: false, dryRun: false, scopeFilter: "both" },
+        makeDeps({
+          config: {
+            customPaths: [
+              { path: sourceSkillsDir, label: "Source", scope: "global" },
+            ],
+          },
+          installedSkills: [
+            makeSkillInfo({ realPath: srcDir, isSymlink: true, symlinkTarget }),
+          ],
+        }),
+      );
+    }
+
+    async function expectLinkRefused(symlinkTarget: string, why: string) {
+      const summary = await importLinked(symlinkTarget);
+      expect(summary.results[0].status).toBe("failed");
+      expect(summary.results[0].reason).toContain(
+        `Refused link to ${symlinkTarget}: ${why}`,
+      );
+      await expect(lstat(targetDir)).rejects.toThrow();
+    }
+
+    posixOnly("refuses ~/.ssh", async () => {
+      const ssh = join(homedir(), ".ssh");
+      await mkdir(ssh, { recursive: true });
+      await writeFile(join(ssh, "id_key"), OUTSIDE_MARKER);
+      await expectLinkRefused(ssh, "it is outside the known skill locations");
+      expect(await holdsMarker(globalSkillsDir)).toBe(false);
+    });
+
+    posixOnly("refuses /", async () => {
+      await expectLinkRefused("/", "it is outside the known skill locations");
+    });
+
+    posixOnly("refuses a file inside a known location", async () => {
+      await expectLinkRefused(join(srcDir, "SKILL.md"), "it is not a folder");
+    });
+
+    posixOnly("refuses a folder without SKILL.md", async () => {
+      await expectLinkRefused(join(srcDir, "docs"), "it holds no SKILL.md");
+    });
+
+    posixOnly("refuses a known location itself", async () => {
+      await writeFile(join(sourceSkillsDir, "SKILL.md"), "# root\n");
+      await expectLinkRefused(
+        sourceSkillsDir,
+        "it is outside the known skill locations",
+      );
+    });
+
+    posixOnly("links a skill folder inside a known location", async () => {
+      const summary = await importLinked(srcDir);
+      expect(summary.results[0].status).toBe("installed");
+      expect(await readlink(targetDir)).toBe(srcDir);
+    });
+
+    posixOnly(
+      "resolves a relative target against the link's folder",
+      async () => {
+        const text = "../source-skills/test-skill";
+        const summary = await importLinked(text);
+        expect(summary.results[0].status).toBe("installed");
+        expect(await readlink(targetDir)).toBe(text);
+        expect(await realpath(targetDir)).toBe(await realpath(srcDir));
+      },
+    );
   });
 });

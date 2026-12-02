@@ -2,14 +2,14 @@ import {
   readFile,
   access,
   mkdir,
-  cp,
   rm,
   rename,
   realpath,
   stat,
+  unlink,
 } from "fs/promises";
-import { join, basename, resolve } from "path";
-import { resolveProviderPath, loadConfig } from "./config";
+import { join, basename, dirname, resolve } from "path";
+import { resolveProviderPath, loadConfig, getLibraryDir } from "./config";
 import { scanAllSkills } from "./scanner";
 import { unifiedDiff } from "./evaluator";
 import { walkSkillTree, type UnreadEntry } from "./exporter";
@@ -17,11 +17,18 @@ import {
   BINARY_EXTENSIONS,
   MAX_FILE_SIZE,
   createDirSymlink,
+  isPathInside,
   readBoundedFile,
   type WalkedFile,
 } from "./utils/fs";
 import { debug } from "./logger";
 import { errorMessage } from "./utils/errors";
+import {
+  applyImportCopy,
+  notCopiedReason,
+  planImportCopy,
+  type ImportCopyPlan,
+} from "./import-copy";
 import type {
   ExportManifest,
   ExportedSkill,
@@ -517,6 +524,97 @@ function findInstalledSkill(
 }
 
 /**
+ * The folders a linked install may point into (#973): every configured
+ * provider's global and project skills folder, each custom path, and the
+ * asm library. Real paths of those that exist.
+ */
+async function knownSkillRoots(config: AppConfig): Promise<string[]> {
+  const paths = [
+    ...config.providers.flatMap((p) => [p.global, p.project]),
+    ...config.customPaths.map((c) => c.path),
+  ].map(resolveProviderPath);
+  paths.push(getLibraryDir());
+  const reals = await Promise.all(
+    paths.map((p) => realpath(p).catch(() => null)),
+  );
+  return reals.filter((r): r is string => r !== null);
+}
+
+/**
+ * What a manifest's `symlinkTarget` may become at `targetDir` (#973). The
+ * text is resolved as the link will resolve it (against the link's own
+ * folder). `missing`: nothing there on this machine, so the skill is copied
+ * instead, as before. `link`: a skill folder (it holds a `SKILL.md`) inside a
+ * known skill location, not the target itself. Anything else is refused
+ * with a reason: a shared manifest must not choose where an installed skill
+ * points (`~/.ssh`, `/`, a file, a folder outside the known locations).
+ */
+type LinkedInstall =
+  | { kind: "missing" }
+  | { kind: "link"; real: string }
+  | { kind: "refused"; reason: string };
+
+async function checkLinkedInstall(
+  symlinkTarget: string,
+  targetDir: string,
+  config: AppConfig,
+): Promise<LinkedInstall> {
+  const refused = (why: string): LinkedInstall => ({
+    kind: "refused",
+    reason: `Refused link to ${symlinkTarget}: ${why}. asm import links only to a skill folder (one holding SKILL.md) inside a known skill location; to link another folder, run: asm link <path>`,
+  });
+  let real: string;
+  try {
+    real = await realpath(resolve(dirname(targetDir), symlinkTarget));
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | null)?.code;
+    if (code === "ENOENT" || code === "ENOTDIR") return { kind: "missing" };
+    return refused("the path cannot be resolved");
+  }
+  const roots = await knownSkillRoots(config);
+  if (!roots.some((root) => root !== real && isPathInside(root, real))) {
+    return refused("it is outside the known skill locations");
+  }
+  const targetParent = await realpath(dirname(targetDir)).catch(() => null);
+  if (
+    targetParent !== null &&
+    isPathInside(join(targetParent, basename(targetDir)), real)
+  ) {
+    return refused("it is the import target itself");
+  }
+  try {
+    if (!(await stat(real)).isDirectory()) return refused("it is not a folder");
+    const skillMd = join(real, "SKILL.md");
+    const skillMdReal = await realpath(skillMd);
+    if (
+      !isPathInside(real, skillMdReal) ||
+      !(await stat(skillMdReal)).isFile()
+    ) {
+      return refused("it holds no SKILL.md");
+    }
+  } catch {
+    return refused("it holds no SKILL.md");
+  }
+  return { kind: "link", real };
+}
+
+/** The failed result for a skill whose folder holds entries not copied. */
+function refusedCopy(
+  skill: ExportedSkill,
+  plan: ImportCopyPlan,
+  conflict?: ImportConflict,
+): ImportResult {
+  return {
+    skillName: skill.name,
+    provider: skill.provider,
+    scope: skill.scope,
+    status: "failed",
+    reason: notCopiedReason(plan.notCopied),
+    ...(conflict ? { conflict } : {}),
+  };
+}
+
+/**
  * Import skills from a manifest into the local environment.
  *
  * Strategy:
@@ -528,6 +626,13 @@ function findInstalledSkill(
  *   newer. `force` overwrites without asking.
  * - Overwrites go through a backup-and-swap so a failed copy never destroys
  *   the existing install.
+ * - The copy is confined (#973): folders, regular files and in-folder
+ *   relative links only. A source folder holding a link that leaves it,
+ *   dangles or loops, a FIFO, socket or device, or an unreadable entry is
+ *   refused as a whole, as `asm sync` refuses it, and each such entry is
+ *   named in the reason; nothing is written.
+ * - A manifest `symlinkTarget` is recreated only when it is a skill folder
+ *   inside a known skill location; otherwise the skill is refused.
  * - If a matching skill is found in any installed location, copy it to the target.
  * - If no source is found, report as failed with guidance.
  */
@@ -619,9 +724,14 @@ export async function importSkills(
         : "skip";
 
       if (choice === "use-imported") {
+        const plan = await planImportCopy(source.realPath);
+        if (plan.notCopied.length > 0) {
+          results.push(refusedCopy(skill, plan, conflict));
+          continue;
+        }
         try {
           await replaceTarget(targetDir, () =>
-            cp(source.realPath, targetDir, { recursive: true }),
+            applyImportCopy(plan, targetDir),
           );
           debug(
             `import: conflict resolved, copied "${skill.name}" from ${source.realPath} to ${targetDir}`,
@@ -722,28 +832,57 @@ export async function importSkills(
       continue;
     }
 
-    // Copy skill to target (or recreate symlink)
+    // Recreate the symlink when the manifest names an acceptable one, else
+    // copy. Both are decided before the existing install is touched.
+    let linked: { text: string; real: string } | null = null;
+    if (skill.isSymlink && skill.symlinkTarget) {
+      const check = await checkLinkedInstall(
+        skill.symlinkTarget,
+        targetDir,
+        config,
+      );
+      if (check.kind === "refused") {
+        results.push({
+          skillName: skill.name,
+          provider: skill.provider,
+          scope: skill.scope,
+          status: "failed",
+          reason: check.reason,
+        });
+        continue;
+      }
+      if (check.kind === "link") {
+        linked = { text: skill.symlinkTarget, real: check.real };
+      }
+      // "missing": the link target is not on this machine — copy instead.
+    }
+    let plan: ImportCopyPlan | null = null;
+    if (linked === null) {
+      plan = await planImportCopy(source.realPath);
+      if (plan.notCopied.length > 0) {
+        results.push(refusedCopy(skill, plan));
+        continue;
+      }
+    }
+
     try {
       await mkdir(join(targetDir, ".."), { recursive: true });
 
       const apply = async () => {
-        if (skill.isSymlink && skill.symlinkTarget) {
-          // Recreate the symlink; fall back to copy if the target doesn't exist
-          try {
-            await access(skill.symlinkTarget);
-            await createDirSymlink(skill.symlinkTarget, targetDir);
-            debug(
-              `import: symlinked "${skill.name}" -> ${skill.symlinkTarget} at ${targetDir}`,
-            );
-          } catch {
-            // Symlink target unreachable on this machine – fall back to copy
-            await cp(source.realPath, targetDir, { recursive: true });
-            debug(
-              `import: symlink target unreachable, copied "${skill.name}" from ${source.realPath} to ${targetDir}`,
+        if (linked !== null) {
+          await createDirSymlink(linked.text, targetDir);
+          // The link must lead where it was checked to lead.
+          if ((await realpath(targetDir).catch(() => null)) !== linked.real) {
+            await unlink(targetDir);
+            throw new Error(
+              `link to ${linked.text} no longer leads to ${linked.real}`,
             );
           }
+          debug(
+            `import: symlinked "${skill.name}" -> ${linked.text} at ${targetDir}`,
+          );
         } else {
-          await cp(source.realPath, targetDir, { recursive: true });
+          await applyImportCopy(plan!, targetDir);
           debug(
             `import: copied "${skill.name}" from ${source.realPath} to ${targetDir}`,
           );
