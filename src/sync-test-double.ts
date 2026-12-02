@@ -21,6 +21,8 @@
  *   or with `FAKE_ASM_INSTALL_STDERR` and exit 1 when that is set, or (as
  *   the real asm does when the one skill fails) with a failure line on
  *   stderr, `[]` on stdout and exit 0 when `FAKE_ASM_INSTALL_EMPTY` is set.
+ *   Each ssh call also records its pid (`sshPids()`). A remote `mkdir`
+ *   wrapper sleeps `FAKE_MKDIR_SLEEP` seconds after creating the temp folder.
  *   `FAKE_ASM_INSTALL_SLEEP=<s>` makes `install` sleep first (a push to
  *   interrupt); `FAKE_ASM_EXPORT_FLOOD=<bytes>` makes `export` print that
  *   many bytes instead of the inventory; `FAKE_REMOTE_EXPORT_NEXT` is
@@ -29,14 +31,16 @@
  *   `remoteAsm: { script }` writes a custom `asm` instead.
  */
 
+import { existsSync } from "fs";
 import { chmod, mkdir, readdir, readFile, writeFile } from "fs/promises";
 import { join } from "path";
 
 const SSH_SCRIPT = `#!/bin/sh
 # ssh test double for asm sync tests: never connects anywhere.
 calls="$FAKE_SSH_ROOT/ssh-calls"
-n=$(ls "$calls" | wc -l | tr -d ' ')
+n=$(ls "$calls" | grep -c '^[0-9]*$')
 printf '%s\\0' "$@" > "$calls/$n"
+echo $$ > "$calls/$n.pid"
 case "\${FAKE_SSH_MODE:-ok}" in
   prompt)
     printf "%s" "me@devbox's password: " >&2
@@ -114,6 +118,8 @@ export interface SshDouble {
   env(extra?: NodeJS.ProcessEnv): NodeJS.ProcessEnv;
   /** argv of every ssh call so far, in order. */
   sshCalls(): Promise<string[][]>;
+  /** The pid of each ssh call (the process asm started), in call order. */
+  sshPids(): Promise<number[]>;
   /** argv of every remote asm call so far, in order, with source listings. */
   asmCalls(): Promise<{ argv: string[]; files: string[] | null }[]>;
 }
@@ -151,6 +157,22 @@ export async function createSshDouble(
   }
   await writeFile(join(binDir, "ssh"), SSH_SCRIPT);
   await chmod(join(binDir, "ssh"), 0o755);
+  // A remote `mkdir` that, with FAKE_MKDIR_SLEEP set, sleeps after making
+  // the temp folder itself (not a folder inside it): an interrupt that lands
+  // after the folder exists but before its path came back.
+  const realMkdir = existsSync("/bin/mkdir") ? "/bin/mkdir" : "/usr/bin/mkdir";
+  await writeFile(
+    join(remoteBin, "mkdir"),
+    `#!/bin/sh
+${realMkdir} "$@" || exit $?
+case "$*" in
+  */asm-sync.*/*) ;;
+  *asm-sync.*) [ -n "$FAKE_MKDIR_SLEEP" ] && sleep "$FAKE_MKDIR_SLEEP" ;;
+esac
+exit 0
+`,
+  );
+  await chmod(join(remoteBin, "mkdir"), 0o755);
   const remoteAsm = opts.remoteAsm ?? "fake";
   if (remoteAsm !== "none") {
     const script = remoteAsm === "fake" ? FAKE_ASM_SCRIPT : remoteAsm.script;
@@ -169,6 +191,14 @@ export async function createSshDouble(
         FAKE_SSH_ROOT: root,
         ...extra,
       };
+    },
+    async sshPids() {
+      const dir = join(root, "ssh-calls");
+      const out: number[] = [];
+      for (const n of await readCalls(dir)) {
+        out.push(Number(await readFile(join(dir, `${n}.pid`), "utf-8")));
+      }
+      return out;
     },
     async sshCalls() {
       const dir = join(root, "ssh-calls");

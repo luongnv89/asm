@@ -2,6 +2,7 @@ import { describe, test, expect, beforeEach, afterEach } from "vitest";
 import { join } from "path";
 import { tmpdir } from "os";
 import {
+  chmod,
   mkdtemp,
   mkdir,
   readdir,
@@ -142,6 +143,11 @@ describe.skipIf(!onPosix)("asm sync: usage and host safety", () => {
     expect(r.exitCode).toBe(0);
     expect(r.stdout).toContain("asm sync <host>");
     expect(r.stdout).toContain("BatchMode=yes");
+    // #975 M4/M5: what the forced options override, and where they stop.
+    expect(r.stdout).toContain('"UserKnownHostsFile /dev/null"');
+    expect(r.stdout).toMatch(
+      /a ProxyJump hop follows your\s+~\/\.ssh\/config alone/,
+    );
     expect(r.stdout).toContain('"counts"');
     expect(await dbl.sshCalls()).toEqual([]);
   });
@@ -667,6 +673,10 @@ describe.skipIf(!onPosix)("asm sync: SSH that needs interaction", () => {
     const out = JSON.parse(r.stdout);
     expect(out.error).toContain("Could not connect to devbox");
     expect(out.hint).toContain('Run "ssh devbox" once');
+    // #975 M4: the hint names the case "accept the host key" cannot fix.
+    expect(out.hint).toContain(
+      'even where ~/.ssh/config says "StrictHostKeyChecking no"',
+    );
     expect(r.stderr).toContain("devbox: Host key verification failed.");
   });
 
@@ -833,11 +843,9 @@ describe.skipIf(!onPosix)("asm sync: review round 1 (#954)", () => {
       ).toEqual([]);
       const one = await run(["devbox", "--skills", "gh-skill", "-y"]);
       expect(one.exitCode).toBe(0);
-      expect(one.stderr).toContain(
-        "From GitHub on devbox (edits made here are not carried):",
-      );
+      expect(one.stderr).toContain("From GitHub on devbox:");
       expect(one.stderr).toMatch(
-        /gh-skill\s+from github:owner\/repo#main:skills\/gh-skill — edits here are not carried\s+\(changed here: the remote will not get it\)/,
+        /gh-skill\s+from github:owner\/repo#main:skills\/gh-skill\s+— edits here are not carried \(changed here: the remote will not get it\)/,
       );
     });
   });
@@ -899,9 +907,24 @@ describe.skipIf(!onPosix)("asm sync: review round 1 (#954)", () => {
     ).toEqual(["claude/probe-a"]);
   });
 
-  test("N1: Ctrl-C during a push removes the remote temp folder and exits 130", async () => {
-    await writeSkill("slow-a", {});
-    await writeSkill("slow-b", {});
+  const isAlive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  /**
+   * Start a real `asm sync devbox --all -y` child, wait for `ready`, send
+   * SIGINT to the asm process only (so only asm's own handler can stop the
+   * ssh call in flight), and return what happened.
+   */
+  async function interruptPush(
+    extraEnv: NodeJS.ProcessEnv,
+    ready: () => Promise<boolean>,
+  ) {
     const tsx = join(process.cwd(), "node_modules", ".bin", "tsx");
     const child = spawn(tsx, [CLI_BIN, "sync", "devbox", "--all", "-y"], {
       env: {
@@ -909,7 +932,7 @@ describe.skipIf(!onPosix)("asm sync: review round 1 (#954)", () => {
         ...dbl.env({
           FAKE_REMOTE_EXPORT: exportFile,
           ASM_SYNC_CONNECT_TIMEOUT: "2",
-          FAKE_ASM_INSTALL_SLEEP: "30",
+          ...extraEnv,
         }),
         HOME: home,
         USERPROFILE: home,
@@ -920,30 +943,28 @@ describe.skipIf(!onPosix)("asm sync: review round 1 (#954)", () => {
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stderr = "";
+    let stdout = "";
     child.stderr.on("data", (c) => (stderr += c));
+    child.stdout.on("data", (c) => (stdout += c));
     const exited = new Promise<number | null>((res) =>
       child.on("exit", (code) => res(code)),
     );
     try {
-      // Wait until the first install is running inside the temp folder.
-      const deadline = Date.now() + 20_000;
-      for (;;) {
-        const calls = await dbl.asmCalls();
-        if (calls.some((c) => c.argv[0] === "install")) break;
-        if (Date.now() > deadline) throw new Error(`no install: ${stderr}`);
+      const deadline = Date.now() + 90_000; // tsx starts slowly on a loaded host
+      while (!(await ready())) {
+        if (Date.now() > deadline) throw new Error(`not ready: ${stderr}`);
         await new Promise((r) => setTimeout(r, 100));
       }
-      expect((await readdir(dbl.remoteTmp)).length).toBe(1);
+      // The ssh call in flight now, by its recorded pid.
+      const pids = await dbl.sshPids();
+      const inFlight = pids[pids.length - 1];
       child.kill("SIGINT");
-      expect(await exited).toBe(130);
-      expect(stderr).toContain(
-        "Interrupted: removing the temp folder on devbox",
-      );
-      expect(await readdir(dbl.remoteTmp)).toEqual([]);
-      // The second skill was never started.
-      expect(
-        (await dbl.asmCalls()).filter((c) => c.argv[0] === "install").length,
-      ).toBe(1);
+      const code = await exited;
+      // Before the group cleanup below: did asm itself stop the ssh call?
+      const inFlightAlive = isAlive(inFlight);
+      // Any ssh call asm started, including after the Ctrl-C, still running.
+      const leftAlive = (await dbl.sshPids()).filter(isAlive);
+      return { code, stdout, stderr, inFlightAlive, leftAlive };
     } finally {
       // The fake remote's `sleep` is ours: end the whole group.
       try {
@@ -952,7 +973,75 @@ describe.skipIf(!onPosix)("asm sync: review round 1 (#954)", () => {
         // already gone
       }
     }
-  }, 40_000);
+  }
+
+  test("N1: Ctrl-C during a push kills the ssh call, removes the temp folder, exits 130", async () => {
+    await writeSkill("slow-a", {});
+    await writeSkill("slow-b", {});
+    const r = await interruptPush({ FAKE_ASM_INSTALL_SLEEP: "30" }, async () =>
+      (await dbl.asmCalls()).some((c) => c.argv[0] === "install"),
+    );
+    expect(r.code).toBe(130);
+    expect(r.stderr).toContain(
+      "Interrupted: removing the temp folder on devbox",
+    );
+    expect(await readdir(dbl.remoteTmp)).toEqual([]);
+    // The install's ssh process was killed by asm, not left running.
+    expect(r.inFlightAlive).toBe(false);
+    // The second skill was never started.
+    expect(
+      (await dbl.asmCalls()).filter((c) => c.argv[0] === "install").length,
+    ).toBe(1);
+    // Review nit 2: the skill in flight reads as interrupted, like the
+    // skills after it; nothing reports a failure.
+    expect(r.stderr).toMatch(/slow-a\s+skipped: interrupted/);
+    expect(r.stderr).toMatch(/slow-b\s+skipped: interrupted/);
+    expect(r.stderr).not.toMatch(/failed|Error: Interrupted/);
+    expect(r.stdout).not.toMatch(/[1-9] failed/);
+  }, 150_000);
+
+  test("nit 4: Ctrl-C before any push (ssh waiting on the inventory) kills that ssh", async () => {
+    await writeSkill("a", {});
+    const r = await interruptPush(
+      { FAKE_SSH_MODE: "prompt", ASM_SYNC_CONNECT_TIMEOUT: "20" },
+      // The pid file is written just after the call's argv file.
+      async () => (await dbl.sshPids().catch(() => [])).length >= 1,
+    );
+    expect(r.code).toBe(130);
+    expect(r.inFlightAlive).toBe(false);
+    expect(await readdir(dbl.remoteTmp)).toEqual([]);
+  }, 150_000);
+
+  test("Ctrl-C while the remote rm hangs leaves no ssh call running after asm exits", async () => {
+    await writeSkill("slow-a", {});
+    await writeFile(
+      join(dbl.remoteBin, "rm"),
+      '#!/bin/sh\nsleep 100\nexec /bin/rm "$@"\n',
+    );
+    await chmod(join(dbl.remoteBin, "rm"), 0o755);
+    const r = await interruptPush({ FAKE_ASM_INSTALL_SLEEP: "30" }, async () =>
+      (await dbl.asmCalls()).some((c) => c.argv[0] === "install"),
+    );
+    expect(r.code).toBe(130);
+    expect(r.stderr).toContain("remove it by hand");
+    expect(r.leftAlive).toEqual([]);
+  }, 150_000);
+
+  test("nit 4: Ctrl-C while the temp folder is being made still removes it", async () => {
+    await writeSkill("slow-a", {});
+    const r = await interruptPush({ FAKE_MKDIR_SLEEP: "30" }, async () =>
+      (await readdir(dbl.remoteTmp)).some((n) => n.startsWith("asm-sync.")),
+    );
+    expect(r.code).toBe(130);
+    expect(r.stderr).toContain(
+      "Interrupted: removing the temp folder on devbox",
+    );
+    expect(await readdir(dbl.remoteTmp)).toEqual([]);
+    expect(r.inFlightAlive).toBe(false);
+    expect(
+      (await dbl.asmCalls()).filter((c) => c.argv[0] === "install"),
+    ).toEqual([]);
+  }, 150_000);
 });
 
 describe.skipIf(!onPosix)("asm sync: review round 2 (#954)", () => {
@@ -961,6 +1050,22 @@ describe.skipIf(!onPosix)("asm sync: review round 2 (#954)", () => {
     const r = await run(["devbox", "--dry-run"]);
     expect(r.exitCode, r.stderr).toBe(0);
     expect(await readdir(cfg)).toEqual([]);
+  });
+
+  test("#975 M2: a corrupt lockfile is read, not backed up over an earlier backup", async () => {
+    await writeSkill("alpha", {});
+    const lockPath = join(cfg, ".skill-lock.json");
+    await writeFile(lockPath, "not-valid-json{{{");
+    await writeFile(`${lockPath}.bak`, "earlier backup");
+    const r = await run(["devbox", "--all", "-y", "--json"]);
+    expect(r.exitCode, r.stderr).toBe(0);
+    expect(JSON.parse(r.stdout).summary).toMatchObject({ installed: 1 });
+    expect(await readFile(`${lockPath}.bak`, "utf-8")).toBe("earlier backup");
+    expect(await readFile(lockPath, "utf-8")).toBe("not-valid-json{{{");
+    expect((await readdir(cfg)).sort()).toEqual([
+      ".skill-lock.json",
+      ".skill-lock.json.bak",
+    ]);
   });
 
   test("--dry-run in a terminal compares only: no checklist", async () => {
@@ -1021,9 +1126,45 @@ describe.skipIf(!onPosix)("asm sync: review round 2 (#954)", () => {
     expect(out.summary).toMatchObject({ installed: 2, skipped: 1, failed: 0 });
   });
 
+  test("#975 M1: an only-here skill installed on the remote since the comparison is skipped", async () => {
+    // Every pick is "only here": the re-read must still run.
+    await writeSkill("alpha", {});
+    await writeSkill("bravo", {});
+    const next = join(tmp, "remote-export-next.json");
+    await writeFile(
+      next,
+      JSON.stringify({
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        digest: DIGEST_SCHEME,
+        skills: [remoteSkill({ dirName: "alpha", version: "9.9.9" })],
+      }),
+    );
+    const r = await run(["devbox", "--all", "-y", "--json"], {
+      FAKE_REMOTE_EXPORT_NEXT: next,
+    });
+    expect(r.exitCode, r.stderr).toBe(0);
+    const out = JSON.parse(r.stdout);
+    expect(
+      out.results.find((x: { name: string }) => x.name === "alpha"),
+    ).toMatchObject({
+      status: "skipped",
+      reason: "installed on devbox since the comparison; run asm sync again",
+    });
+    const calls = await dbl.asmCalls();
+    expect(calls.filter((c) => c.argv[0] === "export")).toHaveLength(2);
+    const installs = calls.filter((c) => c.argv[0] === "install");
+    expect(installs.map((c) => c.argv[c.argv.indexOf("--name") + 1])).toEqual([
+      "bravo",
+    ]);
+    expect(out.summary).toMatchObject({ installed: 1, skipped: 1, failed: 0 });
+  });
+
   test.each([
     ["with a space", () => join(tmp, "remote tmp")],
     ["relative", () => "rel-tmp"],
+    // #975 M3: `$(…)` strips a trailing newline, so only a sentinel sees it.
+    ["with a newline", () => join(tmp, "remote\ntmp")],
   ])(
     "a remote TMPDIR %s is refused and leaves no folder",
     async (_label, tmpdirOf) => {

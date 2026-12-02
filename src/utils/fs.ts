@@ -1,3 +1,4 @@
+import { createHash } from "crypto";
 import { constants as fsConstants, type Stats } from "fs";
 import {
   cp,
@@ -228,6 +229,70 @@ export async function readBoundedFile(
   maxBytes: number = MAX_FILE_SIZE,
   root?: string,
 ): Promise<Buffer | null> {
+  let buf: Buffer | null = null;
+  let total = 0;
+  const ok = await readBoundedChunks(
+    path,
+    maxBytes,
+    root,
+    READ_CHUNK_BYTES,
+    (chunk) => {
+      // One buffer, as before: callers pass the size they saw (or 512 KiB),
+      // so growing it would only add copies and a second live buffer.
+      buf ??= Buffer.alloc(maxBytes + 1);
+      chunk.copy(buf, total);
+      total += chunk.length;
+    },
+  );
+  if (!ok) return null;
+  return buf === null ? Buffer.alloc(0) : (buf as Buffer).subarray(0, total);
+}
+
+/**
+ * The SHA-256 (hex) of the file `path`, read in 1 MiB chunks with the same
+ * guards as {@link readBoundedFile}: opened non-blocking, a regular file,
+ * inside `root` once open, at most `maxBytes`. Memory stays at one chunk
+ * whatever the file size. Null when any guard fails or the file is larger.
+ */
+export async function hashBoundedFile(
+  path: string,
+  maxBytes: number,
+  root?: string,
+): Promise<string | null> {
+  const hash = createHash("sha256");
+  const ok = await readBoundedChunks(
+    path,
+    maxBytes,
+    root,
+    HASH_CHUNK_BYTES,
+    (chunk) => hash.update(chunk),
+  );
+  return ok ? hash.digest("hex") : null;
+}
+
+/** readBoundedFile copies each chunk into its own result buffer. */
+const READ_CHUNK_BYTES = 64 * 1024;
+/**
+ * Hashing keeps only the chunk: 1 MiB is 16x fewer thread-pool reads than
+ * 64 KiB, and at most 4 skills hash at once (4 MiB).
+ */
+const HASH_CHUNK_BYTES = 1024 * 1024;
+
+/**
+ * Open `path` non-blocking, check it (regular file; inside `root` once open,
+ * #831) and hand its bytes to `onChunk` in order, `chunkBytes` at a time,
+ * reading at most
+ * `maxBytes + 1`. True when the whole file, at most `maxBytes`, was read;
+ * false when a check fails, a read fails, or the file is larger. A chunk is
+ * only valid during the call (the buffer is reused).
+ */
+async function readBoundedChunks(
+  path: string,
+  maxBytes: number,
+  root: string | undefined,
+  chunkBytes: number,
+  onChunk: (chunk: Buffer) => void,
+): Promise<boolean> {
   let handle;
   try {
     handle = await open(
@@ -235,30 +300,27 @@ export async function readBoundedFile(
       fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0),
     );
   } catch {
-    return null;
+    return false;
   }
   try {
     const opened = await handle.stat();
-    if (!opened.isFile()) return null;
+    if (!opened.isFile()) return false;
     if (root !== undefined && !(await isOpenedInside(opened, path, root))) {
-      return null;
+      return false;
     }
-    const buf = Buffer.alloc(maxBytes + 1);
+    const buf = Buffer.alloc(Math.min(chunkBytes, maxBytes + 1));
     let total = 0;
-    while (total < buf.length) {
-      const { bytesRead } = await handle.read(
-        buf,
-        total,
-        buf.length - total,
-        total,
-      );
+    while (total <= maxBytes) {
+      const want = Math.min(buf.length, maxBytes + 1 - total);
+      const { bytesRead } = await handle.read(buf, 0, want, total);
       if (bytesRead === 0) break;
       total += bytesRead;
+      if (total > maxBytes) return false;
+      onChunk(buf.subarray(0, bytesRead));
     }
-    if (total > maxBytes) return null;
-    return buf.subarray(0, total);
+    return true;
   } catch {
-    return null;
+    return false;
   } finally {
     await handle.close().catch(() => {});
   }

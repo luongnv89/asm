@@ -1,4 +1,4 @@
-import { describe, test, expect, beforeEach, afterEach } from "vitest";
+import { describe, test, expect, beforeEach, afterEach, vi } from "vitest";
 import {
   chmod,
   link,
@@ -13,9 +13,12 @@ import {
 import { isAbsolute, join, resolve, sep } from "path";
 import { tmpdir } from "os";
 import { spawnSync } from "child_process";
+import { createHash } from "crypto";
 import {
   copySkillTree,
+  hashBoundedFile,
   isPathInside,
+  readBoundedFile,
   readBoundedTextFile,
   readdirInPlace,
   readFilesRecursive,
@@ -787,3 +790,87 @@ describe.skipIf(process.platform === "win32")(
     });
   },
 );
+
+describe("hashBoundedFile (#919 nit 2)", () => {
+  let base: string;
+  beforeEach(async () => {
+    base = await mkdtemp(join(tmpdir(), "asm-hash-bounded-"));
+  });
+  afterEach(async () => {
+    await rm(base, { recursive: true, force: true });
+  });
+  const sha = (data: Buffer | string) =>
+    createHash("sha256").update(data).digest("hex");
+
+  test("hashes a file larger than one chunk the same as a whole read", async () => {
+    const data = Buffer.alloc(2 * 1024 * 1024 + 7, 7);
+    await writeFile(join(base, "big.bin"), data);
+    expect(await hashBoundedFile(join(base, "big.bin"), data.length)).toBe(
+      sha(data),
+    );
+    await writeFile(join(base, "empty"), "");
+    expect(await hashBoundedFile(join(base, "empty"), 0)).toBe(sha(""));
+  });
+
+  test("is null for a file larger than maxBytes, a FIFO, or a file outside root", async () => {
+    await writeFile(join(base, "f"), "12345");
+    expect(await hashBoundedFile(join(base, "f"), 4)).toBeNull();
+    if (process.platform !== "win32") {
+      spawnSync("mkfifo", [join(base, "pipe")]);
+      expect(await hashBoundedFile(join(base, "pipe"), 10)).toBeNull();
+      const inside = join(base, "inside");
+      await mkdir(inside);
+      await symlink(join(base, "f"), join(inside, "link"));
+      expect(
+        await hashBoundedFile(join(inside, "link"), 10, await realpath(inside)),
+      ).toBeNull();
+      expect(await hashBoundedFile(join(inside, "link"), 10)).toBe(
+        sha("12345"),
+      );
+    }
+  });
+
+  test("readBoundedFile still returns the bytes, sized to the file", async () => {
+    const data = Buffer.alloc(200 * 1024, 3);
+    await writeFile(join(base, "r"), data);
+    const got = await readBoundedFile(join(base, "r"), 10 * 1024 * 1024);
+    expect(got?.equals(data)).toBe(true);
+    expect(await readBoundedFile(join(base, "r"), data.length - 1)).toBeNull();
+  });
+
+  test("nit 1: hashes through one 1 MiB buffer, whatever the file size", async () => {
+    const data = Buffer.alloc(5 * 1024 * 1024 + 1, 9);
+    await writeFile(join(base, "big"), data);
+    await writeFile(join(base, "small"), "abc");
+    const alloc = vi.spyOn(Buffer, "alloc");
+    try {
+      expect(await hashBoundedFile(join(base, "big"), data.length)).toBe(
+        sha(data),
+      );
+      // One chunk buffer: 1 MiB (16x fewer reads than 64 KiB), never the file.
+      expect(alloc.mock.calls.map(([n]) => n)).toEqual([1024 * 1024]);
+      alloc.mockClear();
+      expect(await hashBoundedFile(join(base, "small"), 3)).toBe(sha("abc"));
+      // A small file costs only its size + 1, not a whole chunk.
+      expect(alloc.mock.calls.map(([n]) => n)).toEqual([4]);
+    } finally {
+      alloc.mockRestore();
+    }
+  });
+
+  test("readBoundedFile holds one result buffer, never a grown copy", async () => {
+    const data = Buffer.alloc(1024 * 1024 + 3, 5);
+    await writeFile(join(base, "big"), data);
+    const alloc = vi.spyOn(Buffer, "alloc");
+    try {
+      const got = await readBoundedFile(join(base, "big"), data.length);
+      expect(got?.equals(data)).toBe(true);
+      // The 64 KiB read buffer aside, one allocation: the result.
+      expect(alloc.mock.calls.filter(([n]) => n > 64 * 1024)).toEqual([
+        [data.length + 1],
+      ]);
+    } finally {
+      alloc.mockRestore();
+    }
+  });
+});
