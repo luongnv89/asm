@@ -32,7 +32,7 @@ vi.mock("./exporter", async (importOriginal) => {
 
 const { renderConflictDiff, skillDirsIdentical } = await import("./importer");
 
-const SECRET = "SWAPPED-SECRET-ZQ971\n";
+const OUTSIDE_MARKER = "outside-content-zq971\n";
 const posixOnly = process.platform === "win32" ? it.skip : it;
 
 describe("import compare and diff: swap between walk and read (#960)", () => {
@@ -50,16 +50,16 @@ describe("import compare and diff: swap between walk and read (#960)", () => {
     for (const d of [local, imported]) {
       await writeFile(join(d, "SKILL.md"), "# d\n");
     }
-    // Same size as SECRET, so a size-bounded read alone would not stop it.
+    // Same size as the marker, so a size-bounded read alone would not stop it.
     await writeFile(
       join(local, "notes.md"),
-      "L".repeat(SECRET.length - 1) + "\n",
+      "L".repeat(OUTSIDE_MARKER.length - 1) + "\n",
     );
     await writeFile(
       join(imported, "notes.md"),
-      "I".repeat(SECRET.length - 1) + "\n",
+      "I".repeat(OUTSIDE_MARKER.length - 1) + "\n",
     );
-    await writeFile(join(outside, "key"), SECRET);
+    await writeFile(join(outside, "key"), OUTSIDE_MARKER);
   });
 
   afterEach(async () => {
@@ -91,7 +91,7 @@ describe("import compare and diff: swap between walk and read (#960)", () => {
     async () => {
       swapForOutsideLink();
       const diff = await renderConflictDiff(conflict());
-      expect(diff).not.toContain("SWAPPED-SECRET");
+      expect(diff).not.toContain("outside-content");
       expect(diff).toContain("differs (unreadable): notes.md");
     },
   );
@@ -99,10 +99,10 @@ describe("import compare and diff: swap between walk and read (#960)", () => {
   posixOnly(
     "compare: a swapped outside link holding the same bytes is not called identical",
     async () => {
-      await writeFile(join(local, "notes.md"), SECRET);
+      await writeFile(join(local, "notes.md"), OUTSIDE_MARKER);
       await writeFile(
         join(imported, "notes.md"),
-        "x".repeat(SECRET.length - 1) + "\n",
+        "x".repeat(OUTSIDE_MARKER.length - 1) + "\n",
       );
       swapForOutsideLink();
       await expect(skillDirsIdentical(local, imported)).resolves.toBe(false);
