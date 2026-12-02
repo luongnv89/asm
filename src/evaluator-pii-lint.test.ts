@@ -13,6 +13,8 @@ import {
 import { tmpdir } from "os";
 import { basename, delimiter, dirname, join, relative } from "path";
 import {
+  EMAIL_PATTERN,
+  findEmails,
   isPlaceholderEmail,
   isReservedEmailDomain,
   resolveLinter,
@@ -1531,5 +1533,77 @@ describe("scorePII versioned file names and package specs (#841)", () => {
     expect(pii.score).toBe(8);
     expect(pii.findings).toContain("[phone] SKILL.md:7 — found 1 match(es)");
     expect(pii.findings.some((f) => f.startsWith("[email]"))).toBe(false);
+  });
+});
+
+// Issue #965 — matchAll tried the email pattern at every word boundary in a
+// run of local-part characters, and each try scanned to the run's end, so a
+// long run with no `@` took quadratic time. findEmails tries it once per `@`.
+
+describe("findEmails (#965)", () => {
+  it.each([
+    "Contact jane.doe@acme-corp.io or ops@163.com.",
+    "a@b.com.x@d.org",
+    "..a@b.com",
+    ".-a@b.com",
+    "a@@b.com a@b@c.com @a.com a@.com",
+    "x@a.b.c.de1 x@a.co_ x@a.c x@a..com",
+    "git@github.com:org/repo.git https://x.com/@handle @user",
+    "user [at] acme [dot] com, user(at)acme.com, user @ acme.com",
+    "<jane@acme.io>, (jane@acme.io), [jane@acme.io]: jane@acme.io's",
+    "web@0.4.1.js @scope/pkg@1.2.3 a%40b.com %2Fa@b.io",
+    "contact@team.testé.fr user@example.com\u{1D49C} é@x.io x_y@a.io",
+  ])("finds what matchAll(EMAIL_PATTERN) finds in %j", (line) => {
+    const actual = findEmails(line).map((m) => [m.index, m[0]]);
+    const expected = [...line.matchAll(EMAIL_PATTERN)].map((m) => [
+      m.index,
+      m[0],
+    ]);
+    expect(actual).toEqual(expected);
+  });
+});
+
+describe("scorePII in linear time (#965)", () => {
+  let dir: string;
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), "pii-965-"));
+  });
+
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it.each([
+    ["the issue's percent-escape run", "](a", "%2F", "x)", 65_536, 10],
+    ["a run of letters and dots", "", "a.", "", 65_536, 10],
+    ["a run of digits and hyphens", "", "-1", "", 65_536, 10],
+    ["a run that ends at an @", "", "+a", "@", 65_536, 10],
+    // The ignore check's trailing-dot trim tried every dot in the domain.
+    ["a dot run inside a domain", "x@a", ".", "com", 131_072, 8],
+  ])(
+    "reads %s in linear time",
+    async (_label, prefix, unit, suffix, count, score) => {
+      // Before #965 each of these took 50 s or more on a 2-core CI-class host,
+      // 10x the bound, so a revert still fails on a core 2-2.5x faster. They
+      // now take under 0.1 s.
+      await writeFile(
+        join(dir, "SKILL.md"),
+        `---\nname: pii-965\ndescription: Test skill.\n---\n# Test\n\n${prefix}${unit.repeat(count)}${suffix}\n`,
+      );
+      const started = Date.now();
+      const pii = await scorePII(dir);
+      expect(Date.now() - started).toBeLessThan(5000);
+      expect(pii.score).toBe(score);
+    },
+  );
+
+  it("keeps a reserved domain reserved after a long dot run", () => {
+    const started = Date.now();
+    expect(isReservedEmailDomain(`example.com${".".repeat(131_072)}`)).toBe(
+      true,
+    );
+    expect(isReservedEmailDomain(`a${".".repeat(131_072)}com`)).toBe(false);
+    expect(Date.now() - started).toBeLessThan(5000);
   });
 });
