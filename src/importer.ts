@@ -472,10 +472,12 @@ async function replaceTarget(
     }
     throw err;
   }
-  // The new install is in place: a backup that cannot be removed (it holds a
-  // read-only folder) must never roll back over it.
+  // The new install is in place: a backup that cannot be removed must never
+  // roll back over it (#978).
   await removeBackup(backupDir).catch((err) =>
-    debug(`import: could not remove ${backupDir}: ${errorMessage(err)}`),
+    debug(
+      `import: could not remove the backup at ${backupDir}; remove it by hand (${errorMessage(err)})`,
+    ),
   );
 }
 
