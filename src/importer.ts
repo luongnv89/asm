@@ -10,7 +10,9 @@ import {
   lstat,
   chmod,
   readdir,
+  open,
 } from "fs/promises";
+import { constants } from "fs";
 import { join, basename, dirname, isAbsolute, resolve } from "path";
 import { resolveProviderPath, loadConfig, getLibraryDir } from "./config";
 import { scanAllSkills } from "./scanner";
@@ -457,7 +459,7 @@ export async function renderConflictDiff(
 async function replaceTarget(
   targetDir: string,
   apply: () => Promise<void>,
-): Promise<void> {
+): Promise<string | undefined> {
   const backupDir = `${targetDir}.import-backup-${Date.now()}`;
   await rename(targetDir, backupDir);
   try {
@@ -473,25 +475,73 @@ async function replaceTarget(
     throw err;
   }
   // The new install is in place: a backup that cannot be removed must never
-  // roll back over it (#978).
-  await removeBackup(backupDir).catch((err) =>
-    debug(
-      `import: could not remove the backup at ${backupDir}; remove it by hand (${errorMessage(err)})`,
-    ),
-  );
+  // roll back over it (#978). It is a whole skill folder beside the install,
+  // which agents load as a second skill, so it is returned as a warning for
+  // the result rather than only logged.
+  try {
+    await removeBackup(backupDir);
+    return undefined;
+  } catch (err) {
+    return `The old copy could not be removed and is left at ${backupDir}; agents will load it as a second skill, so remove it by hand (${errorMessage(err)}).`;
+  }
 }
 
 /** Remove a backup, making its folders writable first so `rm` can empty them. */
 async function removeBackup(dir: string): Promise<void> {
   const makeWritable = async (path: string): Promise<void> => {
-    const s = await lstat(path);
-    if (!s.isDirectory()) return;
-    await chmod(path, (s.mode & 0o777) | 0o700);
+    if (!(await ownerRwx(path))) return;
     for (const name of await readdir(path))
       await makeWritable(join(path, name));
   };
   await makeWritable(dir);
   await rm(dir, { recursive: true, force: true });
+}
+
+// Linux's O_PATH, which fs.constants does not export: it opens a folder
+// without read permission, so a 000 folder can be opened too.
+const O_PATH_LINUX = 0o10000000;
+
+/**
+ * Give the owner rwx on one backup folder without following a link put in its
+ * place. The folder is opened with O_NOFOLLOW | O_DIRECTORY and changed
+ * through that handle, so a link swapped in after a check is never chmodded
+ * through (a separate lstat then chmod(path) would follow it). Returns false
+ * for anything that is not a real folder. A link swapped in for a folder
+ * higher up still redirects the next open by path; only someone who can
+ * already write the user's skills folder can do that.
+ */
+async function ownerRwx(path: string): Promise<boolean> {
+  if (process.platform === "win32") {
+    // No O_NOFOLLOW there, and chmod only flips the read-only attribute.
+    const s = await lstat(path);
+    if (!s.isDirectory()) return false;
+    await chmod(path, (s.mode & 0o777) | 0o700);
+    return true;
+  }
+  const linux = process.platform === "linux";
+  const handle = await open(
+    path,
+    (linux ? O_PATH_LINUX : constants.O_RDONLY) |
+      constants.O_DIRECTORY |
+      constants.O_NOFOLLOW,
+  ).catch((err) => {
+    if (err?.code === "ENOTDIR" || err?.code === "ELOOP") return null;
+    throw err;
+  });
+  if (handle === null) return false;
+  try {
+    const s = await handle.stat();
+    if (!s.isDirectory()) return false;
+    const mode = (s.mode & 0o777) | 0o700;
+    // An O_PATH handle cannot fchmod; its /proc/self/fd entry names the
+    // opened folder itself, with no path to look up again.
+    await (linux
+      ? chmod(`/proc/self/fd/${handle.fd}`, mode)
+      : handle.chmod(mode));
+    return true;
+  } finally {
+    await handle.close();
+  }
 }
 
 /**
@@ -767,7 +817,7 @@ export async function importSkills(
           continue;
         }
         try {
-          await replaceTarget(targetDir, () =>
+          const warning = await replaceTarget(targetDir, () =>
             applyImportCopy(plan, targetDir),
           );
           debug(
@@ -781,6 +831,7 @@ export async function importSkills(
             reason: "Conflict resolved: used imported version.",
             path: targetDir,
             conflict,
+            ...(warning ? { warning } : {}),
           });
         } catch (err) {
           results.push({
@@ -927,10 +978,11 @@ export async function importSkills(
         }
       };
 
+      let warning: string | undefined;
       if (exists) {
         // Overwrite via backup-and-swap so a failed copy can't destroy the
         // existing install (the old code removed it first).
-        await replaceTarget(targetDir, apply);
+        warning = await replaceTarget(targetDir, apply);
       } else {
         await apply();
       }
@@ -941,6 +993,7 @@ export async function importSkills(
         scope: skill.scope,
         status: "installed",
         path: targetDir,
+        ...(warning ? { warning } : {}),
       });
     } catch (err) {
       results.push({

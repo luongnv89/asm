@@ -291,6 +291,11 @@ export interface ImportResult {
   status: "installed" | "skipped" | "failed" | "dry-run";
   reason?: string;
   path?: string;
+  /**
+   * Something the user must act on even though the import succeeded: an old
+   * copy left beside the install that could not be removed (#978).
+   */
+  warning?: string;
   /** Present when this skill was detected as a conflict. */
   conflict?: ImportConflict;
 }

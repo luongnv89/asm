@@ -16,7 +16,7 @@ import {
   truncate,
 } from "fs/promises";
 import { spawnSync } from "child_process";
-import { join } from "path";
+import { basename, join } from "path";
 import { homedir, tmpdir } from "os";
 import {
   importSkills,
@@ -1590,6 +1590,25 @@ describe("importSkills installs only what stays inside the skill folder (#973)",
         expect(summary.results[0].status).toBe("installed");
         expect(await readlink(targetDir)).toBe(x);
       });
+
+      posixOnly(
+        "still counts a ~/ folder outside the project as known",
+        async () => {
+          const home = await mkdtemp(join(homedir(), "asm-s1d-"));
+          const x = join(home, "skills", "x");
+          await mkdir(x, { recursive: true });
+          await writeFile(join(x, "SKILL.md"), "# x\n");
+          const homeAgents = makeProvider({
+            name: "home-agents",
+            label: "Home Agents",
+            global: `~/${basename(home)}/skills`,
+            project: ".agents/skills",
+          });
+          const summary = await importLinked(x, { providers: [homeAgents] });
+          expect(summary.results[0].status).toBe("installed");
+          expect(await readlink(targetDir)).toBe(x);
+        },
+      );
     });
   });
 
@@ -1634,7 +1653,13 @@ describe("importSkills installs only what stays inside the skill folder (#973)",
       try {
         expect((await runImport(true)).results[0].status).toBe("installed");
         await symlink(join(outside, "ro"), join(targetDir, "out"));
-        expect((await runImport(true)).results[0].status).toBe("installed");
+        // A folder with no permissions at all is still emptied.
+        await mkdir(join(targetDir, "zero", "inner"), { recursive: true });
+        await chmod(join(targetDir, "zero", "inner"), 0o000);
+        await chmod(join(targetDir, "zero"), 0o000);
+        const second = await runImport(true);
+        expect(second.results[0].status).toBe("installed");
+        expect(second.results[0].warning).toBeUndefined();
         expect((await stat(join(outside, "ro"))).mode & 0o777).toBe(0o555);
         expect(await readdir(globalSkillsDir)).toEqual(["test-skill"]);
       } finally {
@@ -1669,6 +1694,10 @@ describe("importSkills installs only what stays inside the skill folder (#973)",
           n.startsWith("test-skill.import-backup-"),
         );
         expect(left).toHaveLength(1);
+        // The left copy is a second skill to agents: the result says so.
+        expect(second.results[0].warning).toContain(
+          `left at ${join(globalSkillsDir, left[0])}; agents will load it as a second skill, so remove it by hand (`,
+        );
       } finally {
         spawnSync("rm", ["-rf", globalSkillsDir]);
       }
