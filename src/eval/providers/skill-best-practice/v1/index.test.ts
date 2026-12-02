@@ -744,10 +744,10 @@ describe("uncited-on-demand-file (#951)", () => {
   ])(
     "reads %s in linear time",
     async (_label, page, unit, prefix, suffix = "") => {
-      // Each of these backtracked quadratically: 64 KiB took 15-40 s.
+      // Each of these backtracked quadratically: 128 KiB took 20 s or more.
       const started = Date.now();
       const result = await runWithFiles(`Read \`${page}\`.\n`, {
-        [page]: `${prefix}${unit.repeat(65_536)}${suffix}\n`,
+        [page]: `${prefix}${unit.repeat(131_072)}${suffix}\n`,
         "references/b.md": "# B\n",
       });
       expect(Date.now() - started).toBeLessThan(5000);
