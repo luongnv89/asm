@@ -68,12 +68,14 @@ installed from it. A skill already on the remote is replaced, unless it
 changed there since the comparison (then it is skipped). Edits made
 here to a GitHub-installed skill are not carried: the remote gets the
 recorded source and ref. The comparison, the checklist and the
-confirmation mark those skills "from github:... — edits here are not
-carried", and one whose only change is such an edit is not ticked.
+confirmation show "from github:..." for those skills and add "edits here
+are not carried" to one whose difference is such an edit, which is not
+ticked.
 Only regular files inside a skill folder are copied: a skill with a link
 leaving its folder, a dangling or looping link, a FIFO, socket or device,
 a folder or file asm cannot read, or more than 64 MiB of files is not
-copied (the result names the reason).
+copied (the result names the reason; --dry-run names it too). Ctrl-C at
+any point stops the ssh call in flight and removes the remote temp folder.
 
 ${ansi.bold("Groups:")}
   only here          Not on the remote                    (ticked by default)
