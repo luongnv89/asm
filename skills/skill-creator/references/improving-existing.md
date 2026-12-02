@@ -6,7 +6,7 @@ Path B from the entry-paths block in SKILL.md. Pick the subpath from what the us
 
 Use this when the user says "update this skill to match the standard," "fix this skill," "improve," "level up," "review and improve," or invokes `/skill-creator` on a skill that hasn't been touched in a while. Any ambiguous improvement request is B1. The goal is conformance, not behavioral redesign. **Do not interview the user about purpose, triggers, or output format** — those are encoded in the existing SKILL.md.
 
-Follow `retrofit-loop.md` end to end: prerequisites, repo sync, Phases 0–7, the 8-iteration / 3-no-move / 2-regression caps, and the `.asm-improver/` artifacts (`baseline.json`, `iter-N.json`, `report.md`).
+Follow `retrofit-loop.md` end to end: prerequisites, repo sync, Phases 0–7, the 8-iteration / 3-no-move / 2-regression caps, and the `<skill>-docs/.asm-improver/` artifacts (`baseline.json`, `iter-N.json`, `report.md`).
 
 **Review-only** request ("just review this skill"): run Phase 0 and report the findings as before/after suggestions. Make no edits.
 

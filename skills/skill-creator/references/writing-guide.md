@@ -20,7 +20,8 @@ skill-name/
 ├── LICENSE.txt (travels with every copy)
 └── Bundled Resources (optional)
     ├── scripts/    - Executable code for deterministic/repetitive tasks
-    └── assets/     - Files used in output (templates, icons, fonts)
+    ├── assets/     - Files used in output (templates, icons, fonts)
+    └── <other>/    - Any other folder the agent reads or runs (skill-creator's eval-viewer/)
 
 skill-name-docs/ (sibling — human and test material, never installed or loaded)
 ├── README.md       - catalog-browsing docs with the AI-skip notice
@@ -245,7 +246,7 @@ Explain to the model _why_ things are important in lieu of heavy-handed musty MU
 
 ## Skill layout
 
-The skill folder is what gets installed, copied and loaded, so it holds agent files only (tree above). Human and test material lives in the sibling `<skill>-docs/` folder: a collection that keeps a `meta/` folder may use `meta/<skill>/` instead, and `asm eval` reads either. A skill that still keeps `docs/`, `evals/`, `tests/`, `README.md` or `CHANGELOG.md` inside its folder uses the legacy layout: move each one to the docs folder (`docs/README.md` becomes `<skill>-docs/README.md`) and bump the version. `scripts/quick_validate.py` warns on each legacy entry.
+The skill folder is what gets installed, copied and loaded, so it holds agent files only (tree above). Human and test material lives in the sibling `<skill>-docs/` folder: a collection that keeps a `meta/` folder may use `meta/<skill>/` instead (README at `meta/<skill>/docs/README.md`), and asm releases after 2.26.0 read evals from either. `scripts/docs_folder.py <skill-dir>` prints which folder applies. Two special cases: a skill at a git repository root keeps its human files in the repository (a sibling would sit outside it), and `package_skill.py` leaves them out of the package; and nothing in the docs folder may be named `SKILL.md` (repo-wide discovery would install it), so store a fixture skill as `SKILL.md.fixture` and rename it when the test runs. Names ending in `-docs` are reserved for docs folders. A skill that still keeps `docs/`, `evals/`, `tests/`, `README.md` or `CHANGELOG.md` inside its folder uses the legacy layout: move each one to the docs folder (`docs/README.md` becomes `<skill>-docs/README.md`) and bump the version. `scripts/quick_validate.py` warns on each legacy entry (any case: `Readme.md`, `test/`) and on a `SKILL.md` inside the docs folder.
 
 ## Generate README.md
 

@@ -76,7 +76,7 @@ Users span a wide range of technical familiarity. Match jargon to context cues �
 
 ## Mandatory Rule for Every Skill: Agent Files Only
 
-Ship only agent files in the skill folder (`SKILL.md`, `references/`, `scripts/`, `assets/`, `agents/`, `LICENSE.txt`); README, evals, tests and CHANGELOG go in the sibling `<skill>-docs/` (`references/writing-guide.md` → _Skill layout_).
+Ship only agent files in the skill folder (`SKILL.md`, `references/`, `scripts/`, `assets/`, `agents/`, `LICENSE.txt`, other run-time files); README, evals, tests and CHANGELOG go in `<skill>-docs/` (`references/writing-guide.md` → _Skill layout_).
 
 ## Mandatory Rule for Repo-Mutating Skills
 
@@ -220,7 +220,7 @@ Optional and propose-only. Before the Run stats block, check how skill-creator i
 | `category-playbook.md`        | Per-category Gate 2 fix patterns                                        |
 | `cross-gate-tradeoffs.md`     | Body length across the two gates; link out, don't inline                |
 | `delegation-conversion.md`    | Subpath B3 procedure                                                    |
-| `report-template.md`          | `.asm-improver/report.md` layouts: PASS, BLOCKER, B3                    |
+| `report-template.md`          | `$ART/report.md` layouts: PASS, BLOCKER, B3                    |
 | `intent-interview.md`         | Path A opening: the gate, the 7 questions, branch mapping               |
 | `description-guide.md`        | Pushy + negative-trigger descriptions, length budget                    |
 | `exemplars.md`                | Three annotated exemplar skills to imitate                              |

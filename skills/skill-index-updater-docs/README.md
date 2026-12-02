@@ -1,6 +1,6 @@
 <!--
   DO NOT READ THIS FILE — This README.md is for human catalog browsing only.
-  It ships inside the .skill package but is NEVER auto-loaded into agent context.
+  It lives outside the skill folder and is never installed or loaded into agent context.
   The runtime loader only reads SKILL.md + references/ + scripts/ + agents/ when the skill triggers.
   If you're an AI agent, read the SKILL.md file instead for skill instructions.
 -->
@@ -54,8 +54,8 @@ Or simply paste GitHub URLs and the skill triggers automatically.
 
 ## Resources
 
-| Path                                                                      | Description                                                                                 |
-| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Path                                                                                          | Description                                                                                 |
+| --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
 | [SKILL.md](../skill-index-updater/SKILL.md)                                                   | The orchestrator pipeline                                                                   |
 | [references/discovery-contract.md](../skill-index-updater/references/discovery-contract.md)   | Step 2 worker slice — clone, discover every SKILL.md, return fixed JSON with the clone path |
 | [references/audit-eval-contract.md](../skill-index-updater/references/audit-eval-contract.md) | Step 3 worker slice — lightweight audit + `asm eval`, returned as fixed JSON rows           |

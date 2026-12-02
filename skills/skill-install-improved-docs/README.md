@@ -1,6 +1,6 @@
 <!--
   DO NOT READ THIS FILE — This README.md is for human catalog browsing only.
-  It ships inside the .skill package but is NEVER auto-loaded into agent context.
+  It lives outside the skill folder and is never installed or loaded into agent context.
   The runtime loader only reads SKILL.md + references/ + scripts/ + agents/ when the skill triggers.
   If you're an AI agent, read the SKILL.md file instead for skill instructions.
 -->
@@ -76,10 +76,10 @@ graph TD
 
 ## Resources
 
-| Path                                                                    | Description                                               |
-| ----------------------------------------------------------------------- | --------------------------------------------------------- |
+| Path                                                                                           | Description                                               |
+| ---------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
 | [SKILL.md](../skill-install-improved/SKILL.md)                                                 | The agent workflow                                        |
 | [references/target-resolution.md](../skill-install-improved/references/target-resolution.md)   | The three input forms normalized to one local directory   |
 | [references/install-and-report.md](../skill-install-improved/references/install-and-report.md) | Install flags, collision policy, harvest fields, template |
-| `skill-creator` (declared dependency, acquired at run time)             | The retrofit loop this skill delegates to                 |
-| `skills/skill-upstream-pr/`                                             | The sibling path for sending improvements upstream        |
+| `skill-creator` (declared dependency, acquired at run time)                                    | The retrofit loop this skill delegates to                 |
+| `skills/skill-upstream-pr/`                                                                    | The sibling path for sending improvements upstream        |

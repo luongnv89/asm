@@ -14,6 +14,8 @@ Examples:
 import sys
 from pathlib import Path
 
+from docs_folder import docs_layout, readme_path
+
 
 SKILL_TEMPLATE = """---
 name: {skill_name}
@@ -209,7 +211,7 @@ Note: This is a text placeholder. Actual assets can be any file type.
 
 README_TEMPLATE = """<!--
   DO NOT READ THIS FILE — This README.md is for human catalog browsing only.
-  It ships inside the .skill package but is NEVER auto-loaded into agent context.
+  It lives outside the skill folder and is never installed or loaded into agent context.
   The runtime loader only reads SKILL.md + references/ + scripts/ + agents/ when the skill triggers.
   If you're an AI agent, read the SKILL.md file instead for skill instructions.
 -->
@@ -269,9 +271,22 @@ def init_skill(skill_name, path):
     # Determine skill directory path
     skill_dir = Path(path).resolve() / skill_name
 
+    # Names ending in -docs are reserved for docs folders (<skill>-docs/).
+    if skill_name.endswith('-docs'):
+        print(f"❌ Error: '{skill_name}' ends in '-docs', which names a skill's docs "
+              "folder. Choose another name.")
+        return None
+
     # Check if directory already exists
     if skill_dir.exists():
         print(f"❌ Error: Skill directory already exists: {skill_dir}")
+        return None
+
+    # The docs folder must not be another skill (a sibling named <skill>-docs).
+    docs_kind, docs_dir = docs_layout(skill_dir)
+    if (docs_dir / 'SKILL.md').exists():
+        print(f"❌ Error: {docs_dir} holds a SKILL.md, so it is another skill, not "
+              f"this skill's docs folder. Choose another name.")
         return None
 
     # Create skill directory
@@ -307,19 +322,20 @@ def init_skill(skill_name, path):
         example_script.chmod(0o755)
         print("✅ Created scripts/example.py")
 
-        # Human and test material lives in the sibling docs folder, never inside
-        # the skill folder: <skill>-docs/README.md and <skill>-docs/evals/.
-        docs_dir = skill_dir.parent / f'{skill_name}-docs'
+        # Human and test material lives in the docs folder, never inside the
+        # skill folder: <skill>-docs/ (or meta/<skill>/ in a collection).
         (docs_dir / 'evals').mkdir(parents=True, exist_ok=True)
-        readme_path = docs_dir / 'README.md'
-        if readme_path.exists():
-            print(f"ℹ️  Kept existing {readme_path}")
+        readme = readme_path(skill_dir)
+        readme.parent.mkdir(parents=True, exist_ok=True)
+        if readme.exists():
+            print(f"ℹ️  Kept existing {readme}")
         else:
-            readme_path.write_text(README_TEMPLATE.format(
+            readme.write_text(README_TEMPLATE.format(
                 skill_name=skill_name,
                 skill_title=skill_title
             ))
-            print(f"✅ Created {docs_dir.name}/README.md and {docs_dir.name}/evals/ (docs folder, never installed)")
+            print(f"✅ Created {readme} and {docs_dir / 'evals'}/ "
+                  f"({docs_kind} docs folder, never installed)")
 
         # Create references/ directory with example reference doc (loaded on demand)
         references_dir = skill_dir / 'references'

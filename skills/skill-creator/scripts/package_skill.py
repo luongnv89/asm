@@ -14,16 +14,15 @@ import fnmatch
 import sys
 import zipfile
 from pathlib import Path
-from scripts.quick_validate import validate_skill
+from scripts.quick_validate import is_human_entry, validate_skill
 
 # Patterns to exclude when packaging skills.
 EXCLUDE_DIRS = {"__pycache__", "node_modules"}
 EXCLUDE_GLOBS = {"*.pyc"}
 EXCLUDE_FILES = {".DS_Store"}
-# Legacy human and test material, excluded only at the skill root (not when
-# nested deeper). It belongs in the sibling <skill>-docs/ folder.
-ROOT_EXCLUDE_DIRS = {"evals", "docs", "tests", ".asm-improver"}
-ROOT_EXCLUDE_FILES = {"README.md", "CHANGELOG.md"}
+# Human and test material (README, CHANGELOG, docs/, evals/, tests/,
+# .asm-improver/; any case) is excluded only at the skill root, not when nested
+# deeper. It belongs in the skill's docs folder (scripts/docs_folder.py).
 
 
 def should_exclude(rel_path: Path) -> bool:
@@ -33,9 +32,7 @@ def should_exclude(rel_path: Path) -> bool:
         return True
     # rel_path is relative to skill_path.parent, so parts[0] is the skill
     # folder name and parts[1] (if present) is the first subdir.
-    if len(parts) > 2 and parts[1] in ROOT_EXCLUDE_DIRS:
-        return True
-    if len(parts) == 2 and (parts[1] in ROOT_EXCLUDE_DIRS or parts[1] in ROOT_EXCLUDE_FILES):
+    if len(parts) >= 2 and is_human_entry(parts[1]):
         return True
     name = rel_path.name
     if name in EXCLUDE_FILES:

@@ -1,6 +1,6 @@
 # Report template
 
-The final `.asm-improver/report.md` written by `retrofit-loop.md` Phase 7 — on Subpath B1 and on the Path A closing check. PASS layout first, BLOCKER layout second. These examples define the information to preserve, not a minimum report length. Use compact text for quick operations, a diagram for relationships, or interactive HTML for repeated filtering and evidence inspection, following `human-review-audit.md`. Keep report.md as the audit record linking to any additional artifact.
+The final `<skill>-docs/.asm-improver/report.md` (`$ART` in `retrofit-loop.md`) written by `retrofit-loop.md` Phase 7 — on Subpath B1 and on the Path A closing check. PASS layout first, BLOCKER layout second. These examples define the information to preserve, not a minimum report length. Use compact text for quick operations, a diagram for relationships, or interactive HTML for repeated filtering and evidence inspection, following `human-review-audit.md`. Keep report.md as the audit record linking to any additional artifact.
 
 Keep these sections visually distinct:
 

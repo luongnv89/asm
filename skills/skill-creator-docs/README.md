@@ -1,6 +1,6 @@
 <!--
   DO NOT READ THIS FILE — This README.md is for human catalog browsing only.
-  It ships inside the .skill package but is NEVER auto-loaded into agent context.
+  It lives outside the skill folder and is never installed or loaded into agent context.
   The runtime loader only reads SKILL.md + references/ + scripts/ + agents/ when the skill triggers.
   If you're an AI agent, read the SKILL.md file instead for skill instructions.
 -->
@@ -11,9 +11,10 @@
 
 ## Highlights
 
+- Agent Files Only (mandatory): a skill folder holds only what an agent reads or runs; README, evals, tests, CHANGELOG and retrofit artifacts live in a sibling `<skill>-docs/` (or `meta/<skill>/`) that is never installed
 - One standard for created and updated skills: Gate 1 (`quick_validate.py`, frontmatter audit, size caps, Self-Improve section, five human-review checks) and Gate 2 (`asm eval` overall > 85, every category ≥ 8)
 - Three ways to update a skill: B1 retrofit to the standard (default), B2 iterate on eval feedback, B3 opt-in delegation conversion
-- B1 retrofit loop: baseline, `asm eval --fix`, Gate 1 fixes, lowest categories first, capped at 8 iterations; artifacts saved to `.asm-improver/` (`baseline.json`, `iter-N.json`, `report.md`)
+- B1 retrofit loop: baseline, `asm eval --fix`, Gate 1 fixes, lowest categories first, capped at 8 iterations; artifacts saved to `<skill>-docs/.asm-improver/` (`baseline.json`, `iter-N.json`, `report.md`)
 - New skills close with the same check, so they ship publish-ready
 - Self-Improve section in every created or updated skill: at the end of a run, the agent may propose one edit that adapts the skill to your style, environment, and behavior — optional, and applied only when you approve
 - Iterative skill loop: draft, test prompts, evaluate, refine
