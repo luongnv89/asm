@@ -116,6 +116,15 @@ describe("isSkillDocsFolder (#986)", () => {
           false,
         );
       });
+
+      it("a linked skills/<name> folder beside meta/", async () => {
+        await mkdir(join(root, "meta", "x"), { recursive: true });
+        await mkdir(join(root, "skills"), { recursive: true });
+        await symlink(join(elsewhere, "x"), join(root, "skills", "x"));
+        expect(await isSkillDocsFolder(join(root, "meta"), "x", root)).toBe(
+          false,
+        );
+      });
     },
   );
 
