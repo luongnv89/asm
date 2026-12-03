@@ -73,29 +73,56 @@ describe("isSkillDocsFolder (#986)", () => {
     expect(await isSkillDocsFolder(join(root, "meta"), "x", root)).toBe(true);
   });
 
-  it("skips meta/<name> when another sibling folder such as extras/<name>/SKILL.md exists", async () => {
+  it("skips meta/<name> when <meta's parent>/extras/<name>/SKILL.md exists", async () => {
     await skill("extras", "x");
     expect(await isSkillDocsFolder(join(root, "meta"), "x", root)).toBe(true);
   });
 
-  it.skipIf(process.platform === "win32")(
-    "does not follow a linked sibling folder of meta/",
-    async () => {
-      const elsewhere = await mkdtemp(join(tmpdir(), "asm-docs-elsewhere-"));
-      try {
+  it("walks a meta/ category whose name matches a skill in another folder", async () => {
+    // meta/tools/a/SKILL.md is a real skill; dev/tools/ is unrelated.
+    await skill("dev", "tools");
+    await skill("meta", "tools", "a");
+    expect(await isSkillDocsFolder(join(root, "meta"), "tools", root)).toBe(
+      false,
+    );
+  });
+
+  describe.skipIf(process.platform === "win32")(
+    "never looks through a link on the way",
+    () => {
+      let elsewhere: string;
+      beforeEach(async () => {
+        elsewhere = await mkdtemp(join(tmpdir(), "asm-docs-elsewhere-"));
         await mkdir(join(elsewhere, "x"), { recursive: true });
         await writeFile(
           join(elsewhere, "x", "SKILL.md"),
           "---\nname: x\n---\n",
         );
-        await mkdir(join(root, "meta"), { recursive: true });
-        await symlink(elsewhere, join(root, "linked"));
+      });
+      afterEach(async () => {
+        await rm(elsewhere, { recursive: true, force: true });
+      });
+
+      it("a linked <name> folder beside <name>-docs", async () => {
+        await symlink(join(elsewhere, "x"), join(root, "x"));
+        expect(await isSkillDocsFolder(root, "x-docs", root)).toBe(false);
+      });
+
+      it("a linked skills/ folder beside meta/", async () => {
+        await mkdir(join(root, "meta", "x"), { recursive: true });
+        await symlink(elsewhere, join(root, "skills"));
         expect(await isSkillDocsFolder(join(root, "meta"), "x", root)).toBe(
           false,
         );
-      } finally {
-        await rm(elsewhere, { recursive: true, force: true });
-      }
+      });
+
+      it("a linked <name> folder beside meta/", async () => {
+        await mkdir(join(root, "meta", "x"), { recursive: true });
+        await symlink(join(elsewhere, "x"), join(root, "x"));
+        expect(await isSkillDocsFolder(join(root, "meta"), "x", root)).toBe(
+          false,
+        );
+      });
     },
   );
 

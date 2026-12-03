@@ -3,29 +3,44 @@
  *
  * A skill's human and test material can live beside it instead of inside it:
  * `<name>-docs/` next to `<name>/`, or `meta/<name>/` in a collection laid out
- * as `skills/<name>/` plus `meta/<name>/`. Eval inputs there may include
- * fixture skills (`<name>-docs/evals/files/fixture/SKILL.md`). Inside the
- * skill folder a walk stopped at `<name>/SKILL.md` and never saw them; beside
- * it, nothing stops the walk, so they were listed and installed as skills.
+ * as `skills/<name>/` (or `extras/<name>/`) plus `meta/<name>/`. Eval inputs
+ * there may include fixture skills (`<name>-docs/evals/files/fixture/SKILL.md`).
+ * Inside the skill folder a walk stopped at `<name>/SKILL.md` and never saw
+ * them; beside it, nothing stops the walk, so they were listed and installed
+ * as skills.
  *
  * Callers ask only about a folder they are about to descend into because it
  * holds no `SKILL.md` of its own: a `<x>-docs/` or `meta/<x>/` folder with its
  * own `SKILL.md` is a skill, not a docs folder, and is listed as before.
  */
 
-import type { Dirent } from "fs";
-import { lstat, readdir } from "fs/promises";
+import { lstat } from "fs/promises";
 import { basename, dirname, join, resolve } from "path";
+import { debug } from "./logger";
 
 const DOCS_SUFFIX = "-docs";
 
 /**
- * `path` names a file or a link. Only `lstat`: the entry is never read, and a
- * link is never followed out of the tree being walked.
+ * Collection folders whose `<name>/` owns `meta/<name>/` beside them: the
+ * luongnv89/skills layout (`skills/<n>/`, `extras/<n>/` plus `meta/<n>/`).
+ * Kept explicit so a `meta/` category folder is not hidden by a same-named
+ * skill in an arbitrary sibling folder.
  */
-async function hasEntry(path: string): Promise<boolean> {
+const META_OWNER_FOLDERS = ["skills", "extras"];
+
+/**
+ * `base/<folders…>/SKILL.md` names a file or a link, reached only through
+ * real folders. Only `lstat`: nothing is read, and no link on the way is
+ * followed, so the check never leaves the tree being walked.
+ */
+async function hasSkillMd(base: string, folders: string[]): Promise<boolean> {
+  let dir = base;
   try {
-    const st = await lstat(path);
+    for (const folder of folders) {
+      dir = join(dir, folder);
+      if (!(await lstat(dir)).isDirectory()) return false;
+    }
+    const st = await lstat(join(dir, "SKILL.md"));
     return st.isFile() || st.isSymbolicLink();
   } catch {
     return false;
@@ -38,12 +53,12 @@ async function hasEntry(path: string): Promise<boolean> {
  *
  * - `<name>-docs/` whose sibling `<name>/SKILL.md` exists;
  * - `meta/<name>/` where `<meta's parent>/skills/<name>/SKILL.md`,
- *   `<meta's parent>/<name>/SKILL.md`, or `<meta's parent>/<dir>/<name>/SKILL.md`
- *   for another real folder `<dir>` (such as `extras/`) exists. The rule
- *   applies only when `meta/` is below `root`, so nothing outside the walked
- *   tree is checked.
+ *   `<meta's parent>/extras/<name>/SKILL.md` or
+ *   `<meta's parent>/<name>/SKILL.md` exists. The rule applies only when
+ *   `meta/` is below `root`, so nothing outside the walked tree is checked.
  *
- * A `<name>-docs/` with no sibling skill is walked as before.
+ * A `<name>-docs/` with no sibling skill is walked as before, and so is one
+ * whose sibling is reached through a link.
  */
 export async function isSkillDocsFolder(
   parentDir: string,
@@ -57,35 +72,22 @@ export async function isSkillDocsFolder(
       stem &&
       stem !== "." &&
       stem !== ".." &&
-      (await hasEntry(join(parentDir, stem, "SKILL.md")))
+      (await hasSkillMd(parentDir, [stem]))
     ) {
+      debug(`discovery: skip ${join(parentDir, entry)} — docs of ${stem}/`);
       return true;
     }
   }
   if (basename(parentDir) === "meta" && resolve(parentDir) !== resolve(root)) {
     const base = dirname(parentDir);
-    if (
-      (await hasEntry(join(base, "skills", entry, "SKILL.md"))) ||
-      (await hasEntry(join(base, entry, "SKILL.md")))
-    ) {
-      return true;
-    }
-    // `asm eval` reads `meta/<name>/` for a skill at `<base>/<any>/<name>/`
-    // (#980), e.g. luongnv89/skills' `extras/<name>/`: real folders only.
-    let siblings: Dirent[];
-    try {
-      siblings = await readdir(base, { withFileTypes: true });
-    } catch {
-      return false;
-    }
-    for (const sibling of siblings) {
-      if (
-        sibling.isDirectory() &&
-        !sibling.name.startsWith(".") &&
-        sibling.name !== "meta" &&
-        sibling.name !== "skills" &&
-        (await hasEntry(join(base, sibling.name, entry, "SKILL.md")))
-      ) {
+    for (const owner of [
+      ...META_OWNER_FOLDERS.map((f) => [f, entry]),
+      [entry],
+    ]) {
+      if (await hasSkillMd(base, owner)) {
+        debug(
+          `discovery: skip ${join(parentDir, entry)} — docs of ${owner.join("/")}/`,
+        );
         return true;
       }
     }

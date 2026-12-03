@@ -2357,6 +2357,8 @@ describe("scanPluginMarketplaces skips a skill's docs folders (#986)", () => {
       "skills/x",
       "skills/x-docs/evals/files/fixture",
       "meta/x/evals/files/f",
+      "extras/y",
+      "meta/y/evals/files/g",
       "skills/foo-docs/evals/files/kept",
     ]) {
       await mkdir(join(mp, rel), { recursive: true });
@@ -2366,6 +2368,6 @@ describe("scanPluginMarketplaces skips a skill's docs folders (#986)", () => {
       );
     }
     const skills = await scanPluginMarketplaces(base);
-    expect(skills.map((s) => s.name).sort()).toEqual(["kept", "x"]);
+    expect(skills.map((s) => s.name).sort()).toEqual(["kept", "x", "y"]);
   });
 });
