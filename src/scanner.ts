@@ -26,6 +26,7 @@ import { isPathInside } from "./utils/fs";
 import { skillMdOutside, unreadLinkFinding } from "./evaluator-files";
 import { resolveProviderPath } from "./config";
 import { debug } from "./logger";
+import { isSkillDocsFolder } from "./skill-docs-folder";
 import type {
   SkillInfo,
   SkillWarning,
@@ -554,9 +555,13 @@ export async function scanDirectory(
 /**
  * Recursively find all SKILL.md files under a directory, returning their
  * parent directory paths. Handles variable nesting depths used by different
- * plugin marketplaces.
+ * plugin marketplaces. A skill's docs folder (`<name>-docs/`, `meta/<name>/`)
+ * is not walked, so fixture skills kept there are never listed (#986).
  */
-async function findSkillDirs(dir: string): Promise<string[]> {
+async function findSkillDirs(
+  dir: string,
+  root: string = dir,
+): Promise<string[]> {
   const skillDirs: string[] = [];
 
   let entries: string[];
@@ -585,8 +590,9 @@ async function findSkillDirs(dir: string): Promise<string[]> {
         await stat(skillMdPath);
         skillDirs.push(entryPath);
       } catch {
-        // No SKILL.md here — recurse deeper
-        const nested = await findSkillDirs(entryPath);
+        // No SKILL.md here — recurse deeper, unless it is a docs folder.
+        if (await isSkillDocsFolder(dir, entry, root)) continue;
+        const nested = await findSkillDirs(entryPath, root);
         skillDirs.push(...nested);
       }
     }
