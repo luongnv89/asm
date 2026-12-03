@@ -514,10 +514,12 @@ const O_PATH_LINUX = 0o10000000;
  * cannot be opened O_RDONLY (EACCES), and on Linux /proc may be missing — it
  * falls back to chmod(path) for that folder only, between two lstats that
  * must each show the same real folder (dev and ino) as the first one. A link
- * swapped in between the second lstat and the chmod is still followed (one
- * syscall wide, versus the whole cleanup for a bare chmod(path)); the lstat
- * after it then sees the link and stops the cleanup, so the backup is kept
- * with a warning and the walk never goes through it.
+ * swapped in between the second lstat and the chmod is still followed: the
+ * folder it names gets this folder's mode plus u+rwx. The window is two
+ * awaits wide, versus the whole cleanup for a bare chmod(path). If the link
+ * is still there, the lstat after the chmod stops the cleanup and keeps the
+ * backup with a warning. If the original folder was put back first, nothing
+ * detects it.
  *
  * A link swapped in for a folder higher up still redirects the next open,
  * readdir or chmod by path; only someone who can already write the user's

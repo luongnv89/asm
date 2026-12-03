@@ -432,6 +432,7 @@ describe("import --force: a backup folder swapped for a link mid-cleanup (#978)"
       const second = await run();
       expect(backupSwap.fn).toBeNull();
       expect(second.status).toBe("installed");
+      expect((await stat(ro)).mode & 0o777).toBe(0o700);
       expect((await stat(join(ro, "inner"))).mode & 0o777).toBe(0o555);
       expect(second.warning).toContain(
         "was replaced while it was being made writable",
