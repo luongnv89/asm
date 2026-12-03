@@ -81,12 +81,21 @@ export interface EvalCases {
   unreadable?: true;
   /** Which location's file was used; absent when none exists (#980). */
   location?: EvalsLocation;
-  /** That file, relative to the skill folder and `/`-separated (#980). */
+  /**
+   * That file, relative to the skill folder and `/`-separated (#980). For a
+   * linked skill (the path given is not its real folder) it is the file's
+   * absolute real path instead, so it never names a different file.
+   */
   file?: string;
   /** Why the file was not opened: a link, not a regular file, too large. */
   notRead?: string;
   /** The files looked for, in order, when none exists (#980). */
   searched?: string[];
+  /**
+   * An `evals/evals.json` in the other outside location, which is not this
+   * skill's docs folder: it exists, and it was not read (#980).
+   */
+  ignored?: string[];
 }
 
 /**

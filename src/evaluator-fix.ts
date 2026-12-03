@@ -175,6 +175,7 @@ export async function evaluateSkillContent(args: {
         evalCasesReport(files, {
           skillDir,
           anchored: args.anchored,
+          shownAs: args.shownAs,
           within: args.evalsWithin,
         }),
         shipsMcpConfigWarnings(skillDir, { anchored: args.anchored }),

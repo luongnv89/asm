@@ -14,7 +14,7 @@ vi.mock("./installer", async (importOriginal) => {
         : actual.cloneToTemp(...args),
   };
 });
-import { join } from "path";
+import { basename, dirname, join } from "path";
 import {
   mkdtemp,
   rm,
@@ -467,13 +467,12 @@ describe("CLI integration: eval", () => {
       );
       expect(atRoot.evalCases).toMatchObject({
         count: 0,
-        searched: [
-          "evals/evals.json",
-          "../clone-docs/evals/evals.json",
-          "../../meta/clone/evals/evals.json",
-        ],
+        // Both outside locations are above the clone: only the skill
+        // folder is looked at.
+        searched: ["evals/evals.json"],
       });
       expect(atRoot.evalCases).not.toHaveProperty("location");
+      expect(atRoot.evalCases).not.toHaveProperty("ignored");
     } finally {
       remoteClone.dir = null;
       await rm(outer, { recursive: true, force: true });
@@ -564,9 +563,19 @@ describe("CLI integration: eval", () => {
           );
           expect(s1.error).toBeNull();
           expect(s1.link).toEqual({ path: "s1", target });
-          // Same score and findings as `asm eval <child>`.
+          // Same score and findings as `asm eval <child>`, except that a
+          // linked child names the docs folder it looked in by its real
+          // path, never relative to the link (#980).
           expect(s1.report.overallScore).toBe(direct.overallScore);
-          expect(s1.report.categories).toEqual(direct.categories);
+          const docsFile = `${basename(target)}-docs/evals/evals.json`;
+          expect(s1.report.categories).toEqual(
+            JSON.parse(
+              JSON.stringify(direct.categories).replaceAll(
+                `../${docsFile}`,
+                join(dirname(target), docsFile),
+              ),
+            ),
+          );
           expect(
             s1.report.externalSymlinks.map((l: { path: string }) => l.path),
           ).toEqual(expect.arrayContaining(["scripts/linked.py"]));
@@ -1380,11 +1389,7 @@ describe("CLI integration: eval reports eval cases and shipped MCP configs", () 
         count: 0,
         negativeTrigger: 0,
         ...ZERO_ROUTING,
-        searched: [
-          "evals/evals.json",
-          "../s-docs/evals/evals.json",
-          "../../meta/s/evals/evals.json",
-        ],
+        searched: ["evals/evals.json", "../s-docs/evals/evals.json"],
       });
       expect(c.evalCases).toEqual({
         ...IN_SKILL,

@@ -1943,11 +1943,7 @@ describe("report-only eval cases and warnings (#900, #903)", () => {
       count: 0,
       negativeTrigger: 0,
       ...ZERO_ROUTING,
-      searched: [
-        "evals/evals.json",
-        "../plain-docs/evals/evals.json",
-        "../../meta/plain/evals/evals.json",
-      ],
+      searched: ["evals/evals.json", "../plain-docs/evals/evals.json"],
     });
     expect(a).not.toHaveProperty("warnings");
     expect(b.evalCases).toEqual({
@@ -2019,7 +2015,7 @@ describe("report-only eval cases and warnings (#900, #903)", () => {
 
   // #980: evals beside the skill are counted, and still move no score.
   it("finds evals in <name>-docs/ and meta/<name>/ without moving the score", async () => {
-    const { mkdir } = await import("fs/promises");
+    const { mkdir, rm } = await import("fs/promises");
     const repo = skillDir("repo-980");
     const dir = join(repo, "skills", "foo");
     await mkdir(dir, { recursive: true });
@@ -2030,12 +2026,15 @@ describe("report-only eval cases and warnings (#900, #903)", () => {
     });
     await mkdir(join(repo, "meta", "foo", "evals"), { recursive: true });
     await writeFile(join(repo, "meta", "foo", "evals", "evals.json"), cases);
-    const meta = await evaluateSkill(dir);
     await mkdir(join(repo, "skills", "foo-docs", "evals"), { recursive: true });
     await writeFile(
       join(repo, "skills", "foo-docs", "evals", "evals.json"),
       JSON.stringify({ evals: [{ id: 1 }] }),
     );
+    // meta/foo/ is a real folder, so it is the docs folder (skill-creator's
+    // rule): foo-docs/ is named and not read.
+    const meta = await evaluateSkill(dir);
+    await rm(join(repo, "meta"), { recursive: true });
     const docs = await evaluateSkill(dir);
     expect(scores(meta)).toEqual(scores(none));
     expect(scores(docs)).toEqual(scores(none));
@@ -2044,12 +2043,17 @@ describe("report-only eval cases and warnings (#900, #903)", () => {
       file: "../../meta/foo/evals/evals.json",
       count: 2,
       negativeTrigger: 1,
+      ignored: ["../foo-docs/evals/evals.json"],
     });
+    expect(formatReport(meta)).toContain(
+      "Eval cases:       2 eval cases found in ../../meta/foo/evals/evals.json in the meta folder (1 negative-trigger); ../foo-docs/evals/evals.json was not read: it is not this skill's docs folder",
+    );
     expect(docs.evalCases).toMatchObject({
       location: "docs",
       file: "../foo-docs/evals/evals.json",
       count: 1,
     });
+    expect(docs.evalCases).not.toHaveProperty("ignored");
     expect(formatReport(docs)).toContain(
       "Eval cases:       1 eval case found in ../foo-docs/evals/evals.json in the docs folder (0 negative-trigger)",
     );

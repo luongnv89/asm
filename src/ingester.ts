@@ -234,6 +234,7 @@ export async function ingestRepo(
             const ctx = {
               skillPath: join(skillRoot, skill.relPath),
               skillMdPath,
+              evalsWithin: skillRoot,
             };
             const providerResults = await Promise.all(
               // Advisory providers only report: they never reach the

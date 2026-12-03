@@ -7,19 +7,23 @@
  * them declare what should load (`expected_loads`, #952). It changes no
  * score.
  *
- * The file is looked for in three places, and the first that exists wins
+ * The file is looked for in two places, and the first that exists wins
  * (#980): `<skill>/evals/evals.json`, read from the confined
- * `listSkillFiles` walk; then `<parent>/<name>-docs/evals/evals.json`; then
- * `<parent of parent>/meta/<name>/evals/evals.json`. The last two are the one
- * exception to the symlink rule (docs/security/symlink-rule.md): only these
- * fixed paths, each folder on the way a real folder, the file a regular
- * file opened without following a link and read bounded. Nothing else
- * outside the skill folder is read, and the walk is not widened.
+ * `listSkillFiles` walk; then `evals/evals.json` in the skill's docs folder.
+ * The docs folder is chosen by skill-creator's rule (`docs_folder.py`):
+ * `<parent of parent>/meta/<name>/` when that is a real folder, otherwise
+ * `<parent>/<name>-docs/`; a skill that is its git repository's top level
+ * has none. Only that one outside location is ever read: an `evals.json` in
+ * the other is named in `ignored`, never read. Reading it is the one
+ * exception to the symlink rule (docs/security/symlink-rule.md): one fixed
+ * path, each folder on the way a real folder, the file a regular file
+ * opened without following a link and read bounded. Nothing else outside
+ * the skill folder is read, and the walk is not widened.
  */
 
 import { constants as fsConstants, type Stats } from "fs";
 import { lstat, open, realpath, stat } from "fs/promises";
-import { basename, dirname, join } from "path";
+import { basename, dirname, join, resolve } from "path";
 import { readSkillFile, type SkillFiles } from "./evaluator-files";
 import { isOnDemandFile } from "./evaluator-scorers";
 import type {
@@ -126,6 +130,12 @@ export interface EvalsLookup {
   /** `skillDir` is the real path checked earlier (#831): not resolved again. */
   anchored?: boolean;
   /**
+   * The folder as the user gave it, when `skillDir` is its anchored real
+   * path. When it is not the real folder (a linked skill), an outside file
+   * is reported by its absolute real path, never relative to the link.
+   */
+  shownAs?: string;
+  /**
    * Read an outside location only when it lies inside this folder: the clone
    * of a remote source, which a skill at its root must not climb out of.
    */
@@ -141,12 +151,15 @@ interface EvalsCandidate {
   folders: string[];
 }
 
-/** The two outside locations, in lookup order (#980). */
-function outsideCandidates(name: string): EvalsCandidate[] {
-  return [
-    { location: "docs", up: 1, folders: [`${name}-docs`, "evals"] },
-    { location: "meta", up: 2, folders: ["meta", name, "evals"] },
-  ];
+/** The two outside locations: `<name>-docs/` and `meta/<name>/` (#980). */
+function outsideCandidates(name: string): {
+  docs: EvalsCandidate;
+  meta: EvalsCandidate;
+} {
+  return {
+    docs: { location: "docs", up: 1, folders: [`${name}-docs`, "evals"] },
+    meta: { location: "meta", up: 2, folders: ["meta", name, "evals"] },
+  };
 }
 
 /** A path as the report shows it: from the skill folder, `/`-separated. */
@@ -177,28 +190,22 @@ const isMissing = (err: unknown) => {
 
 const sameFile = (a: Stats, b: Stats) => a.dev === b.dev && a.ino === b.ino;
 
+const NOT_REGULAR = "it is a FIFO, socket or device, not a regular file";
+
 /**
- * Read `<start>/<folders…>/evals.json`, outside the skill folder, under the
- * one exception to the symlink rule (#980). Each folder on the way must be a
- * real folder by `lstat`: a link is reported and not followed, and a
- * missing folder, or a file where a folder belongs, means the location is
- * absent. The file must be a regular file by `lstat`: a link, FIFO, socket
- * or device is reported and never opened, and one over `MAX_FILE_SIZE` is
- * not read. It is opened `O_NOFOLLOW | O_NONBLOCK`, its descriptor must be
- * the inode `lstat` saw, at most `MAX_FILE_SIZE + 1` bytes are read, and
- * afterwards the path must still resolve to itself and name that inode, so
- * a folder swapped for a link around the open reads nothing. `start` is a
- * real path. Never throws.
+ * `<start>/<folders…>` when each folder on the way is a real folder by
+ * `lstat`. A link is reported and not followed; a missing folder, or a file
+ * where a folder belongs, means the location is absent.
  */
-export async function readOutsideEvals(
+async function realFolders(
   start: string,
-  up: number,
   folders: string[],
-): Promise<Located> {
+  show: (parts: string[]) => string,
+): Promise<string | Located> {
   let dir = start;
   for (let i = 0; i < folders.length; i++) {
     dir = join(dir, folders[i]);
-    const shown = shownPath(up, folders.slice(0, i + 1));
+    const shown = show(folders.slice(0, i + 1));
     let st: Stats;
     try {
       st = await lstat(dir);
@@ -211,6 +218,30 @@ export async function readOutsideEvals(
     }
     if (!st.isDirectory()) return ABSENT;
   }
+  return dir;
+}
+
+/**
+ * Read `<start>/<folders…>/evals.json`, outside the skill folder, under the
+ * one exception to the symlink rule (#980). Each folder on the way must be a
+ * real folder by `lstat` ({@link realFolders}). The file must be a regular
+ * file by `lstat`: a link, FIFO, socket or device is reported and never
+ * opened, and one over `MAX_FILE_SIZE` is not read. It is opened
+ * `O_NOFOLLOW | O_NONBLOCK`, and before any byte is read its descriptor must
+ * be the inode `lstat` saw, the path must still resolve to itself, and the
+ * path must still name that inode: so the descriptor is the file at this
+ * fixed path, and a folder swapped for a link around the open reads
+ * nothing. Then at most `MAX_FILE_SIZE + 1` bytes are read, and a file that
+ * grew past `MAX_FILE_SIZE` is refused. `start` is a real path; `show`
+ * names a folder on the way in a reason. Never throws.
+ */
+export async function readOutsideEvals(
+  start: string,
+  folders: string[],
+  show: (parts: string[]) => string,
+): Promise<Located> {
+  const dir = await realFolders(start, folders, show);
+  if (typeof dir !== "string") return dir;
   const path = join(dir, "evals.json");
   let seen: Stats;
   try {
@@ -221,12 +252,7 @@ export async function readOutsideEvals(
   }
   if (seen.isSymbolicLink()) return { kind: "notRead", reason: "it is a link" };
   if (seen.isDirectory()) return ABSENT;
-  if (!seen.isFile()) {
-    return {
-      kind: "notRead",
-      reason: "it is a FIFO, socket or device, not a regular file",
-    };
-  }
+  if (!seen.isFile()) return { kind: "notRead", reason: NOT_REGULAR };
   if (seen.size > MAX_FILE_SIZE) return TOO_LARGE;
   let handle;
   try {
@@ -242,6 +268,11 @@ export async function readOutsideEvals(
   try {
     const opened = await handle.stat();
     if (!opened.isFile() || !sameFile(opened, seen)) return CHANGED;
+    // Before any byte is read: every folder on the way is still real and the
+    // path still names the opened inode, so the descriptor is the file at
+    // this fixed path and no byte is read through a folder swapped for a link.
+    if ((await realpath(path)) !== path) return CHANGED;
+    if (!sameFile(await stat(path), opened)) return CHANGED;
     const buf = Buffer.alloc(MAX_FILE_SIZE + 1);
     let total = 0;
     while (total < buf.length) {
@@ -250,10 +281,6 @@ export async function readOutsideEvals(
       total += bytesRead;
     }
     if (total > MAX_FILE_SIZE) return TOO_LARGE;
-    // Every folder on the way is still real and the path still names this
-    // file: nothing was read through a folder swapped for a link.
-    if ((await realpath(path)) !== path) return CHANGED;
-    if (!sameFile(await stat(path), opened)) return CHANGED;
     return { kind: "read", content: buf.subarray(0, total).toString("utf-8") };
   } catch {
     return CHANGED;
@@ -271,6 +298,11 @@ interface FoundEvals {
   notRead?: string;
 }
 
+/** What {@link findEvals} returns: the file, or the paths looked at. */
+type FindResult = (FoundEvals | { searched: string[] }) & {
+  ignored?: string[];
+};
+
 /** `levels` folders above `path`, or null when that climbs past the root. */
 function ancestor(path: string, levels: number): string | null {
   let out = path;
@@ -282,15 +314,50 @@ function ancestor(path: string, levels: number): string | null {
   return out;
 }
 
+/** `path` is a real folder by `lstat`: a link to one is not. */
+const isRealFolder = (path: string) =>
+  lstat(path)
+    .then((st) => st.isDirectory())
+    .catch(() => false);
+
+/** The entry exists by `lstat` (a link, FIFO or anything). */
+const exists = (path: string) =>
+  lstat(path)
+    .then(() => true)
+    .catch(() => false);
+
 /**
- * The first location that exists (#980), or the paths looked at when none
- * does. Location 1 comes from the confined walk; the other two are looked
- * at only when `lookup` names the skill folder.
+ * `evals/evals.json` in the skill folder when the confined walk did not list
+ * it (N1, #980): a FIFO, socket or device stops the search, unread; a link
+ * the walk did not follow, or a file it did not list, stops it too. Absent
+ * or a folder: null.
+ */
+async function unlistedInSkill(skillDir: string): Promise<string | null> {
+  let st: Stats;
+  try {
+    st = await lstat(join(skillDir, EVALS_FILE));
+  } catch {
+    return null;
+  }
+  if (st.isDirectory()) return null;
+  if (st.isSymbolicLink()) return "it is a link";
+  if (!st.isFile()) return NOT_REGULAR;
+  return "it cannot be read";
+}
+
+/**
+ * The in-folder file, else the file in the skill's docs folder (#980), or
+ * the paths looked at when neither exists. The docs folder is skill-creator's
+ * (`docs_folder.py`): `meta/<name>/` above the parent when it and `meta/` are
+ * real folders, otherwise `<name>-docs/` beside the skill; a skill whose
+ * folder is its git repository's top level has none. Only that location is
+ * read; an `evals.json` in the other one is named in `ignored`. Nothing
+ * outside `lookup.within` is looked at.
  */
 async function findEvals(
   files: SkillFiles,
   lookup: EvalsLookup | undefined,
-): Promise<FoundEvals | { searched: string[] }> {
+): Promise<FindResult> {
   const inSkill = (fields: Omit<FoundEvals, "location" | "file">) => ({
     location: "skill" as const,
     file: EVALS_FILE,
@@ -321,33 +388,83 @@ async function findEvals(
   } catch {
     return { searched: [EVALS_FILE] };
   }
+  const unlisted = await unlistedInSkill(real);
+  if (unlisted !== null) return inSkill({ content: null, notRead: unlisted });
+  // The skill is its repository's top level: its docs folder is itself.
+  if (await exists(join(real, ".git"))) return { searched: [EVALS_FILE] };
+
   const within =
     lookup.within === undefined
       ? undefined
       : await realpath(lookup.within).catch(() => null);
-  const candidates = outsideCandidates(basename(real));
-  const searched = [
-    EVALS_FILE,
-    ...candidates.map((c) => shownPath(c.up, [...c.folders, "evals.json"])),
-  ];
-  for (const c of candidates) {
+  // A linked skill: a path relative to the folder given would name a file
+  // beside the link, so the real path is shown instead (#980).
+  const typed = resolve(lookup.shownAs ?? lookup.skillDir);
+  const linked = typed !== real;
+  const place = (c: EvalsCandidate) => {
     const start = ancestor(real, c.up);
-    if (start === null) continue;
+    if (start === null) return null;
+    const path = join(start, ...c.folders, "evals.json");
     if (
       within !== undefined &&
-      (within === null ||
-        !isPathInside(within, join(start, ...c.folders, "evals.json")))
+      (within === null || !isPathInside(within, path))
+    )
+      return null;
+    const show = (parts: string[]) =>
+      linked
+        ? stripControlBytes(join(start, ...parts))
+        : shownPath(c.up, parts);
+    return { ...c, start, show, shown: show([...c.folders, "evals.json"]) };
+  };
+
+  const { docs, meta } = outsideCandidates(basename(real));
+  const metaPlace = place(meta);
+  const metaIsDocs =
+    metaPlace !== null &&
+    (await isRealFolder(join(metaPlace.start, "meta"))) &&
+    (await isRealFolder(join(metaPlace.start, "meta", meta.folders[1])));
+  const chosen = metaIsDocs ? metaPlace : place(docs);
+  const other = metaIsDocs ? place(docs) : metaPlace;
+
+  // Named, never read: the other location's file, through real folders only.
+  let ignored: string[] | undefined;
+  if (other !== null) {
+    const dir = await realFolders(other.start, other.folders, other.show);
+    if (
+      typeof dir === "string" &&
+      (await lstat(join(dir, "evals.json"))
+        .then((st) => !st.isDirectory())
+        .catch(() => false))
     ) {
-      continue;
+      ignored = [other.shown];
     }
-    const found = await readOutsideEvals(start, c.up, c.folders);
-    if (found.kind === "absent") continue;
-    const file = shownPath(c.up, [...c.folders, "evals.json"]);
-    return found.kind === "read"
-      ? { location: c.location, file, content: found.content }
-      : { location: c.location, file, content: null, notRead: found.reason };
   }
-  return { searched };
+  const withIgnored = <T extends object>(r: T): T & { ignored?: string[] } =>
+    ignored ? { ...r, ignored } : r;
+
+  if (chosen === null) return withIgnored({ searched: [EVALS_FILE] });
+  const found = await readOutsideEvals(
+    chosen.start,
+    chosen.folders,
+    chosen.show,
+  );
+  if (found.kind === "absent") {
+    return withIgnored({ searched: [EVALS_FILE, chosen.shown] });
+  }
+  return withIgnored(
+    found.kind === "read"
+      ? {
+          location: chosen.location,
+          file: chosen.shown,
+          content: found.content,
+        }
+      : {
+          location: chosen.location,
+          file: chosen.shown,
+          content: null,
+          notRead: found.reason,
+        },
+  );
 }
 
 /** The cases in an `evals.json`'s content, or null when it is malformed. */
@@ -391,10 +508,14 @@ export async function evalCasesReport(
   lookup?: EvalsLookup,
 ): Promise<EvalCasesReport> {
   const found = await findEvals(files, lookup);
+  const ignored = found.ignored ? { ignored: found.ignored } : {};
   if (!("location" in found)) {
-    return { evalCases: { ...NONE, searched: found.searched }, warnings: [] };
+    return {
+      evalCases: { ...NONE, searched: found.searched, ...ignored },
+      warnings: [],
+    };
   }
-  const where = { location: found.location, file: found.file };
+  const where = { location: found.location, file: found.file, ...ignored };
   const parsed = found.content === null ? null : parseEvals(found.content);
   if (parsed === null) {
     return {
@@ -555,6 +676,14 @@ const WHERE: Record<EvalsLocation, string> = {
 
 /** What was found, and where, for the finding and the human report. */
 export function describeEvalCases(cases: EvalCases): string {
+  // An evals.json outside the skill's docs folder is named, never read.
+  const skipped = cases.ignored?.length
+    ? `; ${cases.ignored.join(", ")} was not read: it is not this skill's docs folder`
+    : "";
+  return describeFound(cases) + skipped;
+}
+
+function describeFound(cases: EvalCases): string {
   const file = cases.file ?? EVALS_FILE;
   const where = WHERE[cases.location ?? "skill"];
   if (cases.unreadable) {

@@ -21,7 +21,7 @@ import { getIndexDir } from "./config";
 import { discoverSkills } from "./installer";
 import { dedupeSkillsByName } from "./skill-dedupe";
 import { verifySkill } from "./verifier";
-import type { EvalProvider } from "./eval/types";
+import type { EvalProvider, EvalResult } from "./eval/types";
 import type { IndexedSkill } from "./utils/types";
 import { existsSync } from "fs";
 import { realpath } from "fs/promises";
@@ -702,6 +702,31 @@ describe("ingestRepo bounds the outside eval lookup by the clone (#980)", () => 
     );
     expect(report.evalCases).toMatchObject({ count: 0 });
     expect(report.evalCases).not.toHaveProperty("location");
+  });
+
+  it("bounds the provider pass too: the real quality provider reads nothing beside the clone", async () => {
+    const actual = await vi.importActual<
+      typeof import("./eval/providers/quality/v1")
+    >("./eval/providers/quality/v1");
+    const quality = actual.qualityProviderV1;
+    const results: EvalResult[] = [];
+    ingestMocks.getEvalProviders.mockReturnValue([
+      {
+        ...quality,
+        run: async (ctx, opts) => {
+          const r = await quality.run(ctx, opts);
+          results.push(r);
+          return r;
+        },
+      },
+    ]);
+    const result = await ingestRepo("github:bound-tests/rooted");
+    expect(result.success).toBe(true);
+    expect(results).toHaveLength(1);
+    const raw = results[0]!.raw as { evalCases?: Record<string, unknown> };
+    expect(raw.evalCases).toMatchObject({ count: 0 });
+    expect(raw.evalCases).not.toHaveProperty("location");
+    expect(JSON.stringify(results[0])).not.toContain("clone-docs");
   });
 });
 
