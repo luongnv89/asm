@@ -1764,8 +1764,9 @@ describe("script linter output and timeout caps (#972)", () => {
         {
           file,
           line: 0,
-          severity: "warning",
+          severity: "error",
           message: "Linter stopped: lint output truncated (exceeded 1 MiB)",
+          outputTruncated: true,
         },
       ]);
     },
@@ -1794,6 +1795,74 @@ describe("script linter output and timeout caps (#972)", () => {
     ]);
   });
 
+  it("zeroes scoreScriptLint on a single script whose lint output is truncated", async () => {
+    const skill = join(base, "skill-truncated");
+    await mkdir(join(skill, "scripts"), { recursive: true });
+    await writeFile(
+      join(skill, "SKILL.md"),
+      "---\nname: truncated\ndescription: Test skill.\n---\n# Truncated\n",
+    );
+    await writeFile(join(skill, "scripts", "noisy.sh"), "#!/bin/sh\necho hi\n");
+
+    runCommandMock.mockResolvedValue({
+      exitCode: 124,
+      stdout: '{"comments":[{"line":1,"level":"error","message":"partial"}',
+      stderr: "",
+      outputLimitExceeded: true,
+    });
+
+    const result = await scoreScriptLint(skill);
+
+    expect(result.score).toBe(0);
+    expect(result.findings).toEqual(
+      expect.arrayContaining([
+        "[ERROR] scripts/noisy.sh:* — Linter stopped: lint output truncated (exceeded 1 MiB)",
+        "Found 1 error(s) and 0 warning(s) across 1 script(s).",
+      ]),
+    );
+  });
+
+  it("preserves normal single-script scoring when lint output fits within the cap", async () => {
+    const skill = join(base, "skill-normal");
+    await mkdir(join(skill, "scripts"), { recursive: true });
+    await writeFile(
+      join(skill, "SKILL.md"),
+      "---\nname: normal\ndescription: Test skill.\n---\n# Normal\n",
+    );
+    await writeFile(join(skill, "scripts", "check.sh"), "#!/bin/sh\necho hi\n");
+
+    runCommandMock.mockResolvedValueOnce({
+      exitCode: 0,
+      stdout: "",
+      stderr: "",
+    });
+    expect((await scoreScriptLint(skill)).score).toBe(10);
+
+    runCommandMock.mockResolvedValueOnce({
+      exitCode: 1,
+      stdout: JSON.stringify({
+        comments: [
+          {
+            line: 2,
+            level: "warning",
+            message: "Double quote to prevent globbing",
+          },
+        ],
+      }),
+      stderr: "",
+    });
+    expect((await scoreScriptLint(skill)).score).toBe(9);
+
+    runCommandMock.mockResolvedValueOnce({
+      exitCode: 1,
+      stdout: JSON.stringify({
+        comments: [{ line: 2, level: "error", message: "Syntax error" }],
+      }),
+      stderr: "",
+    });
+    expect((await scoreScriptLint(skill)).score).toBe(7);
+  });
+
   it("surfaces truncation and timeout findings in scoreScriptLint", async () => {
     const skill = join(base, "skill");
     await mkdir(join(skill, "scripts"), { recursive: true });
@@ -1819,10 +1888,10 @@ describe("script linter output and timeout caps (#972)", () => {
 
     const result = await scoreScriptLint(skill);
 
-    expect(result.score).toBe(8);
+    expect(result.score).toBe(0);
     expect(result.findings).toEqual(
       expect.arrayContaining([
-        "[WARNING] scripts/noisy.sh:* — Linter stopped: lint output truncated (exceeded 1 MiB)",
+        "[ERROR] scripts/noisy.sh:* — Linter stopped: lint output truncated (exceeded 1 MiB)",
         "[WARNING] scripts/slow.py:* — Linter stopped: linter timed out after 15s",
       ]),
     );
@@ -1841,14 +1910,14 @@ describe("script linter output and timeout caps (#972)", () => {
       // Noisy linter: writes well over 1 KiB to stdout immediately.
       await writeFile(
         join(linters, "shellcheck"),
-        `#!/bin/sh\n"${process.execPath}" -e "process.stdout.write('x'.repeat(65536))"\n`,
+        `#!/bin/sh\nexec "${process.execPath}" -e "process.stdout.write('x'.repeat(65536))"\n`,
       );
       await chmod(join(linters, "shellcheck"), 0o755);
 
       // Hanging linter: sleeps well past the 200ms test timeout.
       await writeFile(
         join(linters, "python3"),
-        `#!/bin/sh\n"${process.execPath}" -e "setTimeout(() => {}, 10000)"\n`,
+        `#!/bin/sh\nexec "${process.execPath}" -e "setTimeout(() => {}, 10000)"\n`,
       );
       await chmod(join(linters, "python3"), 0o755);
 
@@ -1860,8 +1929,9 @@ describe("script linter output and timeout caps (#972)", () => {
         {
           file: SH_FILE,
           line: 0,
-          severity: "warning",
+          severity: "error",
           message: "Linter stopped: lint output truncated (exceeded 1 KiB)",
+          outputTruncated: true,
         },
       ]);
 

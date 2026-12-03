@@ -468,6 +468,8 @@ interface LintFinding {
   line: number;
   severity: "error" | "warning" | "info";
   message: string;
+  /** Set when linter output exceeded maxOutputBytes and was cut short (#972). */
+  outputTruncated?: true;
 }
 
 /** A lint that did not happen, and why (the text after "lint skipped — "). */
@@ -694,13 +696,17 @@ export async function runLinter(
     // Output and time caps (#972): runCommand kills the child with SIGKILL
     // and reports exit 124 with `outputLimitExceeded` or `timedOut`. Report
     // that directly rather than crashing or silently parsing partial output.
+    // Truncated output counts as an error and zeroes the lint score in
+    // scoreScriptLint so overflowing the cap never scores higher than a
+    // noisy script whose full diagnostics fit.
     if (result.outputLimitExceeded) {
       return [
         {
           file: filePath,
           line: 0,
-          severity: "warning",
+          severity: "error",
           message: `Linter stopped: lint output truncated (exceeded ${formatByteCap(maxOutputBytes)})`,
+          outputTruncated: true,
         },
       ];
     }
@@ -956,7 +962,8 @@ export async function scoreScriptLint(
   } else {
     const errors = allFindings.filter((f) => f.severity === "error").length;
     const warnings = allFindings.filter((f) => f.severity === "warning").length;
-    score = Math.max(0, 10 - errors * 3 - warnings);
+    const truncated = allFindings.some((f) => f.outputTruncated);
+    score = truncated ? 0 : Math.max(0, 10 - errors * 3 - warnings);
     findings.push(
       `Found ${errors} error(s) and ${warnings} warning(s) across ${lintedCount} script(s).`,
     );
