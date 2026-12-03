@@ -1090,8 +1090,9 @@ asm eval-providers list`}</CodeBlock>
             <code>&lt;skill&gt;/evals/evals.json</code>, then in the
             skill&apos;s docs folder as skill-creator picks it:{" "}
             <code>meta/&lt;name&gt;/</code> beside its parent folder when that
-            is a real folder, otherwise <code>&lt;name&gt;-docs/</code> beside
-            the skill folder. Only that one outside folder is read; an{" "}
+            is a folder (a linked one is chosen, reported as a link and not
+            read), otherwise <code>&lt;name&gt;-docs/</code> beside the skill
+            folder. Only that one outside folder is read; an{" "}
             <code>evals.json</code> in the other is named, never read. The
             report says which file it used, or the paths it looked at. The
             outside path is read only through real folders, never through a
