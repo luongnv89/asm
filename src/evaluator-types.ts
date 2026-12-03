@@ -42,8 +42,9 @@ export interface EvaluationReport {
    */
   externalSymlinks?: ExternalSymlink[];
   /**
-   * Eval cases in `evals/evals.json` inside the skill folder (#900). Set
-   * whenever the folder was walked; they earn no score.
+   * Eval cases in the skill's `evals.json` (#900, #980): in the skill
+   * folder, its `<name>-docs/` folder or `meta/<name>/`. Set whenever the
+   * folder was walked; they earn no score.
    */
   evalCases?: EvalCases;
   /**
@@ -52,7 +53,15 @@ export interface EvaluationReport {
   warnings?: EvalWarning[];
 }
 
-/** Eval cases a skill ships in `evals/evals.json` (#900). */
+/**
+ * Where a skill's `evals.json` was found (#980): `skill` is
+ * `<skill>/evals/evals.json`, `docs` is `<name>-docs/evals/evals.json` beside
+ * the skill folder, `meta` is `meta/<name>/evals/evals.json` beside its
+ * parent folder.
+ */
+export type EvalsLocation = "skill" | "docs" | "meta";
+
+/** Eval cases a skill ships in an `evals.json` (#900, #980). */
 export interface EvalCases {
   /** Cases in the file; 0 when there is none or it was not read. */
   count: number;
@@ -70,6 +79,23 @@ export interface EvalCases {
   filesTotal: number;
   /** The file exists but was not counted: malformed, too large, linked out. */
   unreadable?: true;
+  /** Which location's file was used; absent when none exists (#980). */
+  location?: EvalsLocation;
+  /**
+   * That file, relative to the skill folder and `/`-separated (#980). For a
+   * linked skill (the path given is not its real folder) it is the file's
+   * absolute real path instead, so it never names a different file.
+   */
+  file?: string;
+  /** Why the file was not opened: a link, not a regular file, too large. */
+  notRead?: string;
+  /** The files looked for, in order, when none exists (#980). */
+  searched?: string[];
+  /**
+   * An `evals/evals.json` in the other outside location, which is not this
+   * skill's docs folder: it exists, and it was not read (#980).
+   */
+  ignored?: string[];
 }
 
 /**

@@ -266,6 +266,7 @@ async function runSingleEval(target: EvalTarget): Promise<{
       skillPath: target.skillPath,
       skillMdPath: target.skillMdPath,
       ...(realPath ? { skillDir: realPath } : {}),
+      ...(target.evalsWithin ? { evalsWithin: target.evalsWithin } : {}),
     };
     const results = (
       await Promise.all(

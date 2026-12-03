@@ -14,14 +14,15 @@ import fnmatch
 import sys
 import zipfile
 from pathlib import Path
-from scripts.quick_validate import validate_skill
+from scripts.quick_validate import is_human_entry, validate_skill
 
 # Patterns to exclude when packaging skills.
 EXCLUDE_DIRS = {"__pycache__", "node_modules"}
 EXCLUDE_GLOBS = {"*.pyc"}
 EXCLUDE_FILES = {".DS_Store"}
-# Directories excluded only at the skill root (not when nested deeper).
-ROOT_EXCLUDE_DIRS = {"evals"}
+# Human and test material (README, CHANGELOG, docs/, evals/, tests/,
+# .asm-improver/; any case) is excluded only at the skill root, not when nested
+# deeper. It belongs in the skill's docs folder (scripts/docs_folder.py).
 
 
 def should_exclude(rel_path: Path) -> bool:
@@ -31,7 +32,7 @@ def should_exclude(rel_path: Path) -> bool:
         return True
     # rel_path is relative to skill_path.parent, so parts[0] is the skill
     # folder name and parts[1] (if present) is the first subdir.
-    if len(parts) > 1 and parts[1] in ROOT_EXCLUDE_DIRS:
+    if len(parts) >= 2 and is_human_entry(parts[1]):
         return True
     name = rel_path.name
     if name in EXCLUDE_FILES:
@@ -75,6 +76,13 @@ def package_skill(skill_path, output_dir=None):
         print("   Please fix the validation errors before packaging.")
         return None
     print(f"✅ {message}\n")
+
+    # Human-named root entries stay out of the package; name them so an
+    # author whose SKILL.md loads one sees it before shipping.
+    left_out = sorted(e.name for e in skill_path.iterdir() if is_human_entry(e.name))
+    if left_out:
+        print(f"ℹ️  Left out as human or test material: {', '.join(left_out)}. "
+              "If SKILL.md loads any of them, move it under references/ or assets/.")
 
     # Determine output location
     skill_name = skill_path.name

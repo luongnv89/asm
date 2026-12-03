@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "fs/promises";
-import { dirname, join } from "path";
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "fs/promises";
+import { spawnSync } from "child_process";
+import { dirname, join, resolve } from "path";
 import { tmpdir } from "os";
 import {
   countEvalCases,
@@ -16,6 +17,8 @@ import { listSkillFiles } from "./evaluator-files";
 
 /** Routing counts of a case set with no `expected_loads` (#952). */
 const ZERO_ROUTING = { routing: 0, filesCovered: 0, filesTotal: 0 };
+/** A file found in the skill folder itself (#980). */
+const IN_SKILL = { location: "skill", file: "evals/evals.json" } as const;
 
 // Eval cases a skill ships in evals/evals.json (#900).
 
@@ -51,6 +54,7 @@ describe("countEvalCases (#900)", () => {
       count: 0,
       negativeTrigger: 0,
       ...ZERO_ROUTING,
+      searched: ["evals/evals.json"],
     });
   });
 
@@ -66,6 +70,7 @@ describe("countEvalCases (#900)", () => {
       ]),
     );
     expect(await count()).toEqual({
+      ...IN_SKILL,
       count: 5,
       negativeTrigger: 1,
       ...ZERO_ROUTING,
@@ -78,6 +83,7 @@ describe("countEvalCases (#900)", () => {
       "\uFEFF" + evals([{ id: 1, kind: "negative-trigger" }]),
     );
     expect(await count()).toEqual({
+      ...IN_SKILL,
       count: 1,
       negativeTrigger: 1,
       ...ZERO_ROUTING,
@@ -94,6 +100,7 @@ describe("countEvalCases (#900)", () => {
   ])("reports %s as unreadable, never a partial count", async (_, body) => {
     await put("evals/evals.json", body);
     expect(await count()).toEqual({
+      ...IN_SKILL,
       count: 0,
       negativeTrigger: 0,
       ...ZERO_ROUTING,
@@ -105,20 +112,23 @@ describe("countEvalCases (#900)", () => {
     const big = evals([{ id: 1, prompt: "x".repeat(600 * 1024) }]);
     await put("evals/evals.json", big);
     expect(await count()).toEqual({
+      ...IN_SKILL,
       count: 0,
       negativeTrigger: 0,
       ...ZERO_ROUTING,
       unreadable: true,
+      notRead: "it is over 512 KiB",
     });
   });
 
-  it("does not see evals kept outside the skill folder (meta/<n>/evals)", async () => {
-    await put("meta/skill/evals/evals.json", evals([{ id: 1 }]), base);
+  it("looks only inside the folder when not told where the skill is", async () => {
+    await put("skill-docs/evals/evals.json", evals([{ id: 1 }]), base);
     await put("evals/evals.json", evals([{ id: 1 }]), base);
     expect(await count()).toEqual({
       count: 0,
       negativeTrigger: 0,
       ...ZERO_ROUTING,
+      searched: ["evals/evals.json"],
     });
   });
 
@@ -136,20 +146,24 @@ describe("countEvalCases (#900)", () => {
         join(skill, "evals", "evals.json"),
       );
       expect(await count()).toEqual({
+        ...IN_SKILL,
         count: 0,
         negativeTrigger: 0,
         ...ZERO_ROUTING,
         unreadable: true,
+        notRead: "it is a link out of the folder",
       });
 
       await rm(join(skill, "evals"), { recursive: true });
       await symlink(join(base, "outside", "evals"), join(skill, "evals"));
       const linked = await count();
       expect(linked).toEqual({
+        ...IN_SKILL,
         count: 0,
         negativeTrigger: 0,
         ...ZERO_ROUTING,
         unreadable: true,
+        notRead: "it is a link out of the folder",
       });
       expect(JSON.stringify(linked)).not.toContain(MARKER);
     },
@@ -197,6 +211,7 @@ describe("expected_loads routing coverage (#952)", () => {
     );
     const { evalCases, warnings } = await report();
     expect(evalCases).toEqual({
+      ...IN_SKILL,
       count: 4,
       negativeTrigger: 1,
       routing: 3,
@@ -231,6 +246,7 @@ describe("expected_loads routing coverage (#952)", () => {
     await put("evals/evals.json", evals([{ id: 1 }, { id: 2 }]));
     const { evalCases, warnings } = await report();
     expect(evalCases).toEqual({
+      ...IN_SKILL,
       count: 2,
       negativeTrigger: 0,
       ...ZERO_ROUTING,
@@ -394,6 +410,7 @@ describe("expected_loads routing coverage (#952)", () => {
       );
       expect(await report()).toEqual({
         evalCases: {
+          ...IN_SKILL,
           count: 0,
           negativeTrigger: 0,
           ...ZERO_ROUTING,
@@ -497,18 +514,23 @@ describe("findEvalCase (#953)", () => {
 });
 
 describe("evalCasesFinding (#900)", () => {
-  it("says the score is static and that evals outside the folder are not seen", () => {
+  it("says the score is static and where the cases were found", () => {
     expect(
-      evalCasesFinding({ count: 5, negativeTrigger: 1, ...ZERO_ROUTING }),
+      evalCasesFinding({
+        ...IN_SKILL,
+        count: 5,
+        negativeTrigger: 1,
+        ...ZERO_ROUTING,
+      }),
     ).toBe(
-      "Static text cues only; 5 eval cases found in evals/evals.json in this folder (1 negative-trigger). The score is not a behavioural test; evals kept outside this skill folder (e.g. meta/<n>/evals) are not seen.",
+      "Static text cues only; 5 eval cases found in evals/evals.json in this folder (1 negative-trigger). The score is not a behavioural test.",
     );
   });
 
   it("names each case: none, one, unreadable", () => {
     expect(
       describeEvalCases({ count: 0, negativeTrigger: 0, ...ZERO_ROUTING }),
-    ).toBe("no eval cases found in this folder (evals/evals.json)");
+    ).toBe("no eval cases found (looked for evals/evals.json)");
     expect(
       describeEvalCases({ count: 1, negativeTrigger: 0, ...ZERO_ROUTING }),
     ).toBe(
@@ -522,5 +544,610 @@ describe("evalCasesFinding (#900)", () => {
         unreadable: true,
       }),
     ).toBe("evals/evals.json in this folder is unreadable and was not counted");
+  });
+
+  it("names the location used, what was not read, and what was looked at (#980)", () => {
+    expect(
+      describeEvalCases({
+        location: "docs",
+        file: "../s-docs/evals/evals.json",
+        count: 2,
+        negativeTrigger: 1,
+        ...ZERO_ROUTING,
+      }),
+    ).toBe(
+      "2 eval cases found in ../s-docs/evals/evals.json in the docs folder (1 negative-trigger)",
+    );
+    expect(
+      describeEvalCases({
+        location: "meta",
+        file: "../../meta/s/evals/evals.json",
+        count: 0,
+        negativeTrigger: 0,
+        ...ZERO_ROUTING,
+      }),
+    ).toBe(
+      "0 eval cases found in ../../meta/s/evals/evals.json in the meta folder (0 negative-trigger)",
+    );
+    expect(
+      describeEvalCases({
+        location: "meta",
+        file: "../../meta/s/evals/evals.json",
+        count: 0,
+        negativeTrigger: 0,
+        ...ZERO_ROUTING,
+        unreadable: true,
+        notRead: "it is a link",
+      }),
+    ).toBe(
+      "../../meta/s/evals/evals.json in the meta folder was not read (it is a link) and was not counted",
+    );
+    expect(
+      describeEvalCases({
+        count: 0,
+        negativeTrigger: 0,
+        ...ZERO_ROUTING,
+        searched: ["evals/evals.json", "../s-docs/evals/evals.json"],
+      }),
+    ).toBe(
+      "no eval cases found (looked for evals/evals.json, then ../s-docs/evals/evals.json)",
+    );
+    // The other outside location's file is named, never read.
+    expect(
+      describeEvalCases({
+        location: "meta",
+        file: "../../meta/s/evals/evals.json",
+        count: 1,
+        negativeTrigger: 0,
+        ...ZERO_ROUTING,
+        ignored: ["../s-docs/evals/evals.json"],
+      }),
+    ).toBe(
+      "1 eval case found in ../../meta/s/evals/evals.json in the meta folder (0 negative-trigger); ../s-docs/evals/evals.json was not read: it is not this skill's docs folder",
+    );
+  });
+});
+
+// #980: evals kept beside the skill folder, in `<name>-docs/` or `meta/<name>/`.
+describe("eval lookup outside the skill folder (#980)", () => {
+  // <repo>/skills/foo is the skill; <repo>/skills/foo-docs and
+  // <repo>/meta/foo hold its evals; <repo>/elsewhere is outside both.
+  let repo: string;
+  let foo: string;
+  const DOCS = "skills/foo-docs/evals/evals.json";
+  const META = "meta/foo/evals/evals.json";
+  const DOCS_SHOWN = "../foo-docs/evals/evals.json";
+  const META_SHOWN = "../../meta/foo/evals/evals.json";
+  // skill-creator's docs folder is meta/foo/ when it is a real folder, else
+  // foo-docs/: only that one outside location is looked at.
+  const SEARCHED = ["evals/evals.json", DOCS_SHOWN];
+  const SEARCHED_META = ["evals/evals.json", META_SHOWN];
+  const posixOnly = process.platform === "win32" ? it.skip : it;
+
+  beforeEach(async () => {
+    repo = join(base, "repo");
+    foo = join(repo, "skills", "foo");
+    await put("SKILL.md", "# foo\n", foo);
+  });
+
+  const lookup = async (within?: string) =>
+    evalCasesReport(await listSkillFiles(foo), {
+      skillDir: foo,
+      ...(within ? { within } : {}),
+    });
+  const ids = (n: number) =>
+    evals(Array.from({ length: n }, (_, i) => ({ id: i })));
+
+  it("finds evals in the skill folder (location 1)", async () => {
+    await put("evals/evals.json", ids(1), foo);
+    const { evalCases } = await lookup();
+    expect(evalCases).toMatchObject({ ...IN_SKILL, count: 1 });
+  });
+
+  it("finds evals in <name>-docs/ beside the skill (location 2)", async () => {
+    await put(DOCS, ids(2), repo);
+    const { evalCases } = await lookup();
+    expect(evalCases).toEqual({
+      location: "docs",
+      file: DOCS_SHOWN,
+      count: 2,
+      negativeTrigger: 0,
+      ...ZERO_ROUTING,
+    });
+  });
+
+  it("finds evals in meta/<name>/ beside the parent folder (location 3)", async () => {
+    await put(META, ids(3), repo);
+    const { evalCases } = await lookup();
+    expect(evalCases).toEqual({
+      location: "meta",
+      file: META_SHOWN,
+      count: 3,
+      negativeTrigger: 0,
+      ...ZERO_ROUTING,
+    });
+  });
+
+  it("takes the skill folder first, then skill-creator's docs folder: meta/<name>/ when it is a real folder", async () => {
+    await put("evals/evals.json", ids(1), foo);
+    await put(DOCS, ids(2), repo);
+    await put(META, ids(3), repo);
+    expect((await lookup()).evalCases).toMatchObject({
+      location: "skill",
+      count: 1,
+    });
+    await rm(join(foo, "evals"), { recursive: true });
+    // meta/foo/ is a real folder, so it is the docs folder: foo-docs/ is
+    // named and never read.
+    expect((await lookup()).evalCases).toEqual({
+      location: "meta",
+      file: META_SHOWN,
+      count: 3,
+      negativeTrigger: 0,
+      ...ZERO_ROUTING,
+      ignored: [DOCS_SHOWN],
+    });
+    await rm(join(repo, "meta", "foo"), { recursive: true });
+    expect((await lookup()).evalCases).toEqual({
+      location: "docs",
+      file: DOCS_SHOWN,
+      count: 2,
+      negativeTrigger: 0,
+      ...ZERO_ROUTING,
+    });
+  });
+
+  it("never falls through to <name>-docs/ when meta/<name>/ exists without evals", async () => {
+    await put(DOCS, evals([{ id: 1, prompt: MARKER }]), repo);
+    await mkdir(join(repo, "meta", "foo", "docs"), { recursive: true });
+    const { evalCases } = await lookup();
+    expect(evalCases).toEqual({
+      count: 0,
+      negativeTrigger: 0,
+      ...ZERO_ROUTING,
+      searched: SEARCHED_META,
+      ignored: [DOCS_SHOWN],
+    });
+    expect(JSON.stringify(evalCases)).not.toContain(MARKER);
+    expect(describeEvalCases(evalCases)).toBe(
+      `no eval cases found (looked for ${SEARCHED_META.join(", then ")}); ${DOCS_SHOWN} was not read: it is not this skill's docs folder`,
+    );
+  });
+
+  it("names the two files it looked at when none exists", async () => {
+    const { evalCases } = await lookup();
+    expect(evalCases).toEqual({
+      count: 0,
+      negativeTrigger: 0,
+      ...ZERO_ROUTING,
+      searched: SEARCHED,
+    });
+    expect(describeEvalCases(evalCases)).toBe(
+      `no eval cases found (looked for ${SEARCHED.join(", then ")})`,
+    );
+  });
+
+  // skill-creator asks `git rev-parse --show-toplevel`; asm counts `.git` as
+  // a folder holding a regular HEAD, or a gitfile (N5).
+  for (const [kind, make] of [
+    ["a .git folder holding HEAD", () => put(".git/HEAD", "ref: x\n", foo)],
+    ["a .git file (worktree)", () => put(".git", "gitdir: ../x\n", foo)],
+  ] as const) {
+    it(`reads only the in-folder file of a repository top level: ${kind}`, async () => {
+      await put(DOCS, ids(2), repo);
+      await put(META, ids(3), repo);
+      await make();
+      expect((await lookup()).evalCases).toEqual({
+        count: 0,
+        negativeTrigger: 0,
+        ...ZERO_ROUTING,
+        searched: ["evals/evals.json"],
+      });
+    });
+  }
+
+  // A stray `.git` is not a repository: the docs folder is still read.
+  for (const [kind, make] of [
+    ["an empty .git folder", () => mkdir(join(foo, ".git"))],
+    [
+      "a .git folder whose HEAD is a folder",
+      () => mkdir(join(foo, ".git", "HEAD"), { recursive: true }),
+    ],
+    [
+      "a link named .git to a folder holding HEAD",
+      async () => {
+        await put("HEAD", "ref: x\n", join(base, "elsewhere-git"));
+        await symlink(join(base, "elsewhere-git"), join(foo, ".git"));
+      },
+    ],
+  ] as const) {
+    posixOnly(
+      `does not make the skill a repository top level: ${kind}`,
+      async () => {
+        await put(DOCS, ids(2), repo);
+        await make();
+        expect((await lookup()).evalCases).toMatchObject({
+          location: "docs",
+          count: 2,
+        });
+      },
+    );
+  }
+
+  it("passes over a docs folder without evals, or a file where a folder belongs", async () => {
+    await put("skills/foo-docs/README.md", "# docs\n", repo);
+    await put("meta/foo", "not a folder", repo);
+    // meta/foo is not a folder, so foo-docs/ is the docs folder.
+    expect((await lookup()).evalCases).toMatchObject({
+      count: 0,
+      searched: SEARCHED,
+    });
+    await rm(join(repo, "meta"), { recursive: true });
+    await put(META, ids(1), repo);
+    expect((await lookup()).evalCases).toMatchObject({
+      location: "meta",
+      count: 1,
+    });
+  });
+
+  it("does not widen the walk: the docs folder is not part of the skill's files", async () => {
+    await put(DOCS, ids(1), repo);
+    const files = await listSkillFiles(foo);
+    expect(files.files.map((f) => f.relPath).sort()).toEqual(["SKILL.md"]);
+  });
+
+  it("reads a malformed outside file as unreadable, never a partial count", async () => {
+    await put(DOCS, evals([{ id: 1 }, null]), repo);
+    expect((await lookup()).evalCases).toEqual({
+      location: "docs",
+      file: DOCS_SHOWN,
+      count: 0,
+      negativeTrigger: 0,
+      ...ZERO_ROUTING,
+      unreadable: true,
+    });
+  });
+
+  it("does not read an oversized outside file", async () => {
+    await put(DOCS, evals([{ id: 1, prompt: "x".repeat(600 * 1024) }]), repo);
+    expect((await lookup()).evalCases).toMatchObject({
+      location: "docs",
+      unreadable: true,
+      notRead: "it is over 512 KiB",
+      count: 0,
+    });
+  });
+
+  // A link at any folder on the way, or at the file itself, is not followed:
+  // the location is reported as not read and later locations are not tried.
+  describe("a link at each path component is not followed", () => {
+    const cases: [string, string, string, string][] = [
+      // [layout, link (repo-relative), what the report names, shown file]
+      ["docs", "skills/foo-docs", "../foo-docs is a link", DOCS_SHOWN],
+      [
+        "docs",
+        "skills/foo-docs/evals",
+        "../foo-docs/evals is a link",
+        DOCS_SHOWN,
+      ],
+      ["docs", DOCS, "it is a link", DOCS_SHOWN],
+      ["meta", "meta/foo/evals", "../../meta/foo/evals is a link", META_SHOWN],
+      ["meta", META, "it is a link", META_SHOWN],
+    ];
+    // A linked meta/ or meta/foo is still the docs folder, as skill-creator's
+    // `Path.is_dir()` sees it: it is chosen, reported as a link and not read,
+    // and foo-docs/ is named in `ignored` (S1').
+    for (const [link, reason] of [
+      ["meta", "../../meta is a link"],
+      ["meta/foo", "../../meta/foo is a link"],
+    ] as const) {
+      posixOnly(
+        `meta: a linked ${link} is the docs folder, not read`,
+        async () => {
+          const elsewhere = join(base, "elsewhere");
+          await put(META, evals([{ id: 1, prompt: MARKER }]), elsewhere);
+          await put(DOCS, ids(2), repo);
+          await mkdir(dirname(join(repo, link)), { recursive: true });
+          await symlink(join(elsewhere, link), join(repo, link));
+          const { evalCases } = await lookup();
+          expect(evalCases).toMatchObject({
+            location: "meta",
+            count: 0,
+            unreadable: true,
+            notRead: reason,
+            ignored: [DOCS_SHOWN],
+          });
+          expect(JSON.stringify(evalCases)).not.toContain(MARKER);
+        },
+      );
+    }
+    for (const [layout, link, reason, shown] of cases) {
+      posixOnly(`${layout}: ${link}`, async () => {
+        // The real layout lives in <base>/elsewhere; <repo> links into it.
+        const full = layout === "docs" ? DOCS : META;
+        const elsewhere = join(base, "elsewhere");
+        await put(full, evals([{ id: 1, prompt: MARKER }]), elsewhere);
+        const parent = dirname(join(repo, link));
+        await mkdir(parent, { recursive: true });
+        // The levels above the link are real folders in <repo>.
+        await symlink(join(elsewhere, link), join(repo, link));
+        const { evalCases, warnings } = await lookup();
+        expect(evalCases).toEqual({
+          location: layout,
+          file: shown,
+          count: 0,
+          negativeTrigger: 0,
+          ...ZERO_ROUTING,
+          unreadable: true,
+          notRead: reason,
+        });
+        expect(warnings).toEqual([]);
+        expect(JSON.stringify(evalCases)).not.toContain(MARKER);
+      });
+    }
+
+    posixOnly(
+      "a link inside the docs folder that stays inside it",
+      async () => {
+        await put("skills/foo-docs/evals/real.json", ids(1), repo);
+        await symlink("real.json", join(repo, DOCS));
+        expect((await lookup()).evalCases).toMatchObject({
+          location: "docs",
+          unreadable: true,
+          notRead: "it is a link",
+        });
+      },
+    );
+
+    posixOnly(
+      "a docs link to a meta folder that is not the docs folder is never followed",
+      async () => {
+        // <repo>/skills/foo-docs -> <base>/elsewhere/meta/foo: foo-docs/ is
+        // the docs folder (no meta/foo here), and its link is not followed.
+        const elsewhere = join(base, "elsewhere");
+        await put(META, evals([{ id: 1, prompt: MARKER }]), elsewhere);
+        await symlink(
+          join(elsewhere, "meta", "foo"),
+          join(repo, "skills", "foo-docs"),
+        );
+        const { evalCases } = await lookup();
+        expect(evalCases).toMatchObject({
+          location: "docs",
+          unreadable: true,
+          notRead: "../foo-docs is a link",
+        });
+        expect(JSON.stringify(evalCases)).not.toContain(MARKER);
+      },
+    );
+
+    posixOnly(
+      "a docs link to the real meta folder: meta/<name>/ is read, the link is not named",
+      async () => {
+        // <repo>/skills/foo-docs -> <repo>/meta/foo: meta/foo/ is the docs
+        // folder and is read by its own path; foo-docs/ is a link, so it is
+        // neither followed nor named.
+        await put(META, ids(1), repo);
+        await symlink(
+          join(repo, "meta", "foo"),
+          join(repo, "skills", "foo-docs"),
+        );
+        expect((await lookup()).evalCases).toEqual({
+          location: "meta",
+          file: META_SHOWN,
+          count: 1,
+          negativeTrigger: 0,
+          ...ZERO_ROUTING,
+        });
+      },
+    );
+  });
+
+  posixOnly(
+    "never opens a FIFO named evals.json: it returns at once",
+    async () => {
+      for (const [rel, shown] of [
+        [DOCS, DOCS_SHOWN],
+        [META, META_SHOWN],
+      ] as const) {
+        await rm(join(repo, "skills", "foo-docs"), {
+          recursive: true,
+          force: true,
+        });
+        await mkdir(dirname(join(repo, rel)), { recursive: true });
+        const made = spawnSync("mkfifo", [join(repo, rel)]);
+        expect(made.status).toBe(0);
+        const started = Date.now();
+        const { evalCases } = await lookup();
+        expect(Date.now() - started).toBeLessThan(2000);
+        expect(evalCases).toMatchObject({
+          file: shown,
+          unreadable: true,
+          notRead: "it is a FIFO, socket or device, not a regular file",
+          count: 0,
+        });
+        await rm(join(repo, rel));
+      }
+    },
+  );
+
+  it("resolves expected_loads paths against the skill folder, not the docs folder", async () => {
+    await put("references/a.md", "a", foo);
+    await put("skills/foo-docs/references/only-in-docs.md", "d", repo);
+    await put(
+      DOCS,
+      evals([
+        {
+          id: 1,
+          expected_loads: {
+            skill: "foo",
+            files: ["references/a.md", "references/only-in-docs.md"],
+          },
+        },
+      ]),
+      repo,
+    );
+    const { evalCases, warnings } = await lookup();
+    expect(evalCases).toMatchObject({
+      location: "docs",
+      routing: 1,
+      filesCovered: 1,
+      filesTotal: 1,
+    });
+    expect(warnings).toEqual([
+      {
+        code: MISSING_EXPECTED_LOAD,
+        message: `${DOCS_SHOWN}: expected_loads names "references/only-in-docs.md", which is not in this folder`,
+        file: DOCS_SHOWN,
+      },
+    ]);
+  });
+
+  it("stays inside `within` (a clone): a skill at its root reads nothing above it", async () => {
+    await put(DOCS, ids(1), repo);
+    await put(META, ids(2), repo);
+    // The clone is the skill folder itself: both locations are above it,
+    // so only the in-folder file is looked for.
+    expect((await lookup(foo)).evalCases).toEqual({
+      count: 0,
+      negativeTrigger: 0,
+      ...ZERO_ROUTING,
+      searched: ["evals/evals.json"],
+    });
+    // The clone is <repo>/skills: meta is outside it, so it is neither the
+    // docs folder nor named; foo-docs/ is inside and read.
+    expect((await lookup(join(repo, "skills"))).evalCases).toEqual({
+      location: "docs",
+      file: DOCS_SHOWN,
+      count: 1,
+      negativeTrigger: 0,
+      ...ZERO_ROUTING,
+    });
+    await rm(join(repo, "skills", "foo-docs"), { recursive: true });
+    expect((await lookup(join(repo, "skills"))).evalCases).toMatchObject({
+      count: 0,
+      searched: SEARCHED,
+    });
+    expect((await lookup(repo)).evalCases).toMatchObject({
+      location: "meta",
+      count: 2,
+    });
+  });
+
+  it("reads nothing outside when `within` cannot be resolved", async () => {
+    await put(DOCS, evals([{ id: 1, prompt: MARKER }]), repo);
+    const { evalCases } = await lookup(join(base, "no-such-clone"));
+    expect(evalCases).toEqual({
+      count: 0,
+      negativeTrigger: 0,
+      ...ZERO_ROUTING,
+      searched: ["evals/evals.json"],
+    });
+  });
+
+  posixOnly(
+    "an in-folder evals.json the walk did not list stops the search unread (FIFO)",
+    async () => {
+      await put(DOCS, evals([{ id: 1, prompt: MARKER }]), repo);
+      await mkdir(join(foo, "evals"));
+      expect(
+        spawnSync("mkfifo", [join(foo, "evals", "evals.json")]).status,
+      ).toBe(0);
+      const started = Date.now();
+      const { evalCases } = await lookup();
+      expect(Date.now() - started).toBeLessThan(2000);
+      expect(evalCases).toEqual({
+        ...IN_SKILL,
+        count: 0,
+        negativeTrigger: 0,
+        ...ZERO_ROUTING,
+        unreadable: true,
+        notRead: "it is a FIFO, socket or device, not a regular file",
+      });
+    },
+  );
+
+  posixOnly("strips control bytes from the file it reports", async () => {
+    const name = "fo\u001b[31mo";
+    const s = join(repo, "skills", name);
+    await put("SKILL.md", "# x\n", s);
+    await put(`skills/${name}-docs/evals/evals.json`, ids(1), repo);
+    const { evalCases } = await evalCasesReport(await listSkillFiles(s), {
+      skillDir: s,
+    });
+    expect(evalCases).toMatchObject({ location: "docs", count: 1 });
+    expect(evalCases.file).toBe("../fo?[31mo-docs/evals/evals.json");
+    expect(JSON.stringify(evalCases)).not.toContain("\u001b");
+  });
+
+  // A linked skill: a path relative to the link would name a file beside
+  // the link, not beside the real folder, so the real path is reported.
+  describe("a linked skill reports the file by its real path", () => {
+    let real: string;
+    beforeEach(async () => {
+      await put(DOCS, ids(1), repo);
+      real = join(await realpath(repo), DOCS);
+    });
+
+    posixOnly("an `asm link` install with the same name", async () => {
+      // <base>/installed/foo -> <repo>/skills/foo.
+      await mkdir(join(base, "installed"));
+      await symlink(foo, join(base, "installed", "foo"));
+      const linked = join(base, "installed", "foo");
+      const { evalCases } = await evalCasesReport(
+        await listSkillFiles(linked),
+        { skillDir: linked },
+      );
+      expect(evalCases).toMatchObject({ location: "docs", count: 1 });
+      expect(evalCases.file).toBe(real);
+    });
+
+    posixOnly("a link named differently from its target", async () => {
+      // <base>/agent/skills/bar -> <repo>/skills/foo, and a different
+      // <base>/agent/skills/foo-docs/ that `../foo-docs` would name.
+      const agent = join(base, "agent", "skills");
+      await put("foo-docs/evals/evals.json", ids(7), agent);
+      await symlink(foo, join(agent, "bar"));
+      const linked = join(agent, "bar");
+      for (const lookupArgs of [
+        { skillDir: linked },
+        // As `asm eval` passes it: the anchored real folder, shown as typed.
+        { skillDir: await realpath(foo), anchored: true, shownAs: linked },
+      ]) {
+        const { evalCases } = await evalCasesReport(
+          await listSkillFiles(lookupArgs.skillDir, lookupArgs),
+          lookupArgs,
+        );
+        expect(evalCases).toMatchObject({ location: "docs", count: 1 });
+        expect(evalCases.file).toBe(real);
+        // Resolved from what the user typed, it is the file that was read.
+        expect(resolve(linked, evalCases.file!)).toBe(real);
+      }
+    });
+
+    posixOnly("strips control bytes from the absolute real path", async () => {
+      // The real folder's ancestor holds ESC and U+202E (N6, M22b).
+      const odd = join(base, "r\u001b[31m\u202e", "skills", "foo");
+      await put("SKILL.md", "# x\n", odd);
+      await put("../foo-docs/evals/evals.json", ids(1), odd);
+      const linked = join(base, "odd-link");
+      await symlink(odd, linked);
+      const { evalCases } = await evalCasesReport(
+        await listSkillFiles(linked),
+        { skillDir: linked },
+      );
+      expect(evalCases).toMatchObject({ location: "docs", count: 1 });
+      expect(evalCases.file).not.toContain("\u001b");
+      expect(evalCases.file).not.toContain("\u202e");
+      expect(evalCases.file).toContain("r?[31m?");
+    });
+  });
+
+  it("does not name a folder called evals.json in the other location", async () => {
+    // N6, S1d3: `ignored` names a file, never a folder.
+    await put(META, ids(1), repo);
+    await mkdir(join(repo, DOCS), { recursive: true });
+    const { evalCases } = await lookup();
+    expect(evalCases).toMatchObject({ location: "meta", count: 1 });
+    expect(evalCases).not.toHaveProperty("ignored");
   });
 });

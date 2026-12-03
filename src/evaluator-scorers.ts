@@ -8,7 +8,7 @@ import type { CategoryResult } from "./evaluator-types";
  * output even when Structure is not among the lowest-scoring categories.
  */
 export const ROOT_README_SUGGESTION =
-  "Relocate `README.md` out of the skill root so SKILL.md remains the sole top-level document (e.g., move it to `docs/README.md`).";
+  "Relocate `README.md` out of the skill folder so SKILL.md remains the sole top-level document (e.g., move it to `<name>-docs/README.md` beside the skill folder, which is never installed).";
 
 const ACTION_VERBS = [
   "add",
@@ -357,7 +357,7 @@ export function scoreStructure(
     const rootReadme = rootEntries.find((e) => e.toLowerCase() === "readme.md");
     if (rootReadme) {
       findings.push(
-        `\`${rootReadme}\` found at skill root; move it to a subdirectory (e.g., \`docs/README.md\`).`,
+        `\`${rootReadme}\` found at skill root; move it out of the skill folder (e.g., \`<name>-docs/README.md\` beside it).`,
       );
       suggestions.push(ROOT_README_SUGGESTION);
     }

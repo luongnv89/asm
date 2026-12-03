@@ -48,7 +48,6 @@ import {
   describeRouting,
   evalCasesFinding,
   evalCasesReport,
-  OUTSIDE_NOT_SEEN,
 } from "./evaluator-evals";
 import { shipsMcpConfigWarnings } from "./evaluator-agent-configs";
 import {
@@ -107,6 +106,12 @@ export async function evaluateSkillContent(args: {
    * from it, as before the folder was read by its real path.
    */
   shownAs?: string;
+  /**
+   * Read the eval cases kept outside the skill folder (`<name>-docs/`,
+   * `meta/<name>/`, #980) only inside this folder: the clone of a remote
+   * source, or the repository the index reads.
+   */
+  evalsWithin?: string;
 }): Promise<EvaluationReport> {
   const { content, skillPath, skillMdPath, rootEntries, inheritedLicenseFile } =
     args;
@@ -167,7 +172,12 @@ export async function evaluateSkillContent(args: {
   const isFolder = (await stat(skillDir).catch(() => null))?.isDirectory();
   const [cases, mcpWarnings] = isFolder
     ? await Promise.all([
-        evalCasesReport(files),
+        evalCasesReport(files, {
+          skillDir,
+          anchored: args.anchored,
+          shownAs: args.shownAs,
+          within: args.evalsWithin,
+        }),
         shipsMcpConfigWarnings(skillDir, { anchored: args.anchored }),
       ])
     : [undefined, []];
@@ -366,10 +376,13 @@ export function evaluateSkillContentSync(args: {
  */
 export async function evaluateSkill(
   skillPath: string,
-  options: { skillDir?: string } = {},
+  options: { skillDir?: string; evalsWithin?: string } = {},
 ): Promise<EvaluationReport> {
   const resolved = isAbsolute(skillPath) ? skillPath : resolve(skillPath);
   const { skillDir } = options;
+  const within = options.evalsWithin
+    ? { evalsWithin: options.evalsWithin }
+    : {};
 
   let s;
   try {
@@ -401,6 +414,7 @@ export async function evaluateSkill(
       // `skillPath` is only a label here: the walks read the file's own
       // folder, never that label against the working directory (#925).
       skillDir: dirname(resolved),
+      ...within,
     });
   }
 
@@ -427,6 +441,7 @@ export async function evaluateSkill(
       skillPath: resolved,
       skillMdPath,
       ...(await readSkillDirContext(resolved)),
+      ...within,
     });
   }
   return evaluateSkillContent({
@@ -437,6 +452,7 @@ export async function evaluateSkill(
     skillDir,
     anchored: true,
     shownAs: resolved,
+    ...within,
   });
 }
 
@@ -1039,7 +1055,6 @@ export function formatReport(
     const routing = describeRouting(report.evalCases);
     if (routing)
       lines.push(`                  ${routing} (advisory, not scored)`);
-    lines.push(`                  ${OUTSIDE_NOT_SEEN}`);
   }
 
   lines.push("");

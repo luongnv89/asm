@@ -66,16 +66,22 @@ If tracked files are modified (`git status --porcelain --untracked-files=no` pri
 
 ## Workflow
 
-Follow these phases in order, except for Phase 0's early exit. **Phase 4 is a sidebar during Phase 3**, with no separate Step Completion Report. Artifacts land in `.asm-improver/` relative to the current working directory — run with cwd where you want them, and in a git repo suggest adding `.asm-improver/` to `.gitignore`.
+Follow these phases in order, except for Phase 0's early exit. **Phase 4 is a sidebar during Phase 3**, with no separate Step Completion Report. Artifacts land in the skill's docs folder, `$ART` = `<skill>-docs/.asm-improver/` (sibling of the skill folder; `meta/<skill>/.asm-improver/` in a collection), as printed by `scripts/docs_folder.py`. For a skill at a git repository root, the docs folder is the repository itself. A calling skill may set `ASM_IMPROVER_ART` (a throwaway or clone-root folder) right before this snippet; the snippet uses it once as `$ART` and unsets it, so a later retrofit in the same shell never reuses another run's folder. An `ART` left over from an earlier run is always replaced. If the snippet prints `STOP`, set `SKILL_PATH` to the skill folder and run it again. Every `.asm-improver/` path below means `$ART`. In a git repo, suggest adding `*-docs/.asm-improver/` to `.gitignore`.
 
 ### Phase 0 — Capture baseline against both gates
 
 Save the starting state so the before/after diff is auditable:
 
 ```bash
-mkdir -p .asm-improver
-asm eval "$SKILL_PATH" --json > .asm-improver/baseline.json
-"$PY" "$QV" "$SKILL_PATH" > .asm-improver/baseline-quickvalidate.txt 2>&1 || true
+if SKILL_PATH="$(cd "$SKILL_PATH" && pwd -P)" &&   # resolve `.` and `./`
+   DOCS="$("$PY" "$(dirname "$QV")/docs_folder.py" "$SKILL_PATH")"; then
+  ART="${ASM_IMPROVER_ART:-$DOCS/.asm-improver}"; unset ASM_IMPROVER_ART   # one-shot caller preset
+  mkdir -p "$ART" && echo "ART=$ART"
+  asm eval "$SKILL_PATH" --json > "$ART"/baseline.json
+  "$PY" "$QV" "$SKILL_PATH" > "$ART"/baseline-quickvalidate.txt 2>&1 || true
+else
+  echo "STOP: cannot resolve the skill folder or its docs folder" >&2
+fi
 ```
 
 Run the Frontmatter Audit (`frontmatter-rules.md` → _Frontmatter Audit on Review/Evaluation_) and save the findings to `.asm-improver/baseline-frontmatter-audit.md`.
@@ -98,7 +104,7 @@ It handles trailing whitespace, CRLF normalization, and a missing `effort`. A dr
 **Frontmatter normalization (mandatory after `--fix`).** When it does write, `--fix` adds a top-level `author:` and/or `version: 0.1.0`, both of which `quick_validate.py` rejects. Apply `frontmatter-rules.md` → _Normalizing `asm eval --fix` output_, then re-run **both** checks:
 
 ```bash
-asm eval "$SKILL_PATH" --json > .asm-improver/iter-1.json
+asm eval "$SKILL_PATH" --json > "$ART"/iter-1.json
 "$PY" "$QV" "$SKILL_PATH"
 ```
 

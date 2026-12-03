@@ -39,13 +39,13 @@ Write an `eval_metadata.json` for each test case (assertions can be empty for no
 
 ## Step 2: While runs are in progress, draft assertions
 
-Don't just wait for the runs to finish — you can use this time productively. Draft quantitative assertions for each test case and explain them to the user. If assertions already exist in `evals/evals.json`, review them and explain what they check.
+Don't just wait for the runs to finish — you can use this time productively. Draft quantitative assertions for each test case and explain them to the user. If assertions already exist in the docs folder's `evals/evals.json`, review them and explain what they check.
 
 Good assertions are objectively verifiable and have descriptive names — they should read clearly in the benchmark viewer so someone glancing at the results immediately understands what each one checks. Subjective skills (writing style, design quality) are better evaluated qualitatively — don't force assertions onto things that need human judgment.
 
 Include at least one **process assertion** per happy-path eval — one that checks the run followed the skill's mandated path (used its script, respected its step order, emitted its report format), not just that the output looks right. Output-only assertions can pass while the agent ignored the skill entirely, which hides triggering and adherence failures from the benchmark.
 
-Update the `eval_metadata.json` files and `evals/evals.json` with the assertions once drafted. Also explain to the user what they'll see in the viewer — both the qualitative outputs and the quantitative benchmark.
+Update the `eval_metadata.json` files and `<skill>-docs/evals/evals.json` with the assertions once drafted. Also explain to the user what they'll see in the viewer — both the qualitative outputs and the quantitative benchmark.
 
 Apply `human-review.md` → _Evaluate understanding alongside correctness_ when drafting assertions for runs that apply the skill. Include its four review criteria alongside correctness and process checks. Retain the existing assertion schema. Include interaction checks when the output is an interactive report.
 

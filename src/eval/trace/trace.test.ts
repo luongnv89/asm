@@ -502,6 +502,46 @@ describe("skillFromEvalsPath", () => {
     );
     expect(skillFromEvalsPath("/a/cases.json")).toBeNull();
   });
+
+  // #980: evals kept outside the skill folder, in both docs layouts.
+  describe("the three eval layouts (#980)", () => {
+    let base: string;
+    beforeEach(async () => {
+      base = await mkdtemp(join(tmpdir(), "asm-trace-980-"));
+    });
+    afterEach(async () => {
+      await rm(base, { recursive: true, force: true });
+    });
+
+    it("names the skill of <skill>/evals, <name>-docs/evals and meta/<name>/evals", () => {
+      expect(skillFromEvalsPath(join(base, "pdf-tools/evals/evals.json"))).toBe(
+        "pdf-tools",
+      );
+      expect(
+        skillFromEvalsPath(join(base, "pdf-tools-docs/evals/evals.json")),
+      ).toBe("pdf-tools");
+      expect(
+        skillFromEvalsPath(join(base, "meta/pdf-tools/evals/evals.json")),
+      ).toBe("pdf-tools");
+    });
+
+    it("keeps a skill named <x>-docs, which holds a SKILL.md", async () => {
+      await mkdir(join(base, "api-docs", "evals"), { recursive: true });
+      await writeFile(join(base, "api-docs", "SKILL.md"), "# a\n");
+      expect(skillFromEvalsPath(join(base, "api-docs/evals/evals.json"))).toBe(
+        "api-docs",
+      );
+      expect(
+        skillFromEvalsPath(join(base, "api-docs-docs/evals/evals.json")),
+      ).toBe("api-docs");
+    });
+
+    it("does not strip a bare -docs folder name to nothing", () => {
+      expect(skillFromEvalsPath(join(base, "-docs/evals/evals.json"))).toBe(
+        "-docs",
+      );
+    });
+  });
 });
 
 describe("readConfinedFile", () => {

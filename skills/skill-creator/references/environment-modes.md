@@ -32,3 +32,11 @@ Cowork has subagents but no browser, so test execution works but result viewing 
 - Feedback works differently: since there's no running server, the viewer's "Submit All Reviews" button will download `feedback.json` as a file. You can then read it from there (you may have to request access first).
 - Packaging works — `package_skill.py` just needs Python and a filesystem.
 - Description optimization (`run_loop.py` / `run_eval.py`) needs no browser, so it runs in Cowork when `claude -p` and Anthropic API credentials are available — save it until you've fully finished making the skill and the user agrees it's in good shape.
+
+## Package and Present (only if a `present_files` tool is available)
+
+Package the skill and present the resulting `.skill` file path so the user can install it. The package holds the skill folder only; the sibling `<skill>-docs/` never ships.
+
+```bash
+python -m scripts.package_skill <path/to/skill-folder>
+```

@@ -6,7 +6,7 @@ This document defines the JSON schemas used by skill-creator.
 
 ## evals.json
 
-Defines the evals for a skill. Located at `evals/evals.json` within the skill directory.
+Defines the evals for a skill. Located at `evals/evals.json` in the skill's docs folder: `<skill>-docs/evals/evals.json` (or `meta/<skill>/evals/evals.json`). A legacy `evals/evals.json` inside the skill folder is still read; move it on the next update. Paths in `files` are relative to the docs folder; paths in `expected_loads.files` are relative to the **skill** folder, since they name files the agent loads.
 
 ```json
 {
@@ -60,7 +60,7 @@ Defines the evals for a skill. Located at `evals/evals.json` within the skill di
 
 ## misfires.jsonl
 
-The misfire log — the feedback flywheel from real usage back into evals. Located at `evals/misfires.jsonl` within the skill directory; one JSON object per line. During normal use, sessions only append — never rewrite or reorder existing lines. Append a line whenever the skill misbehaves in real use: fired when it shouldn't, failed to fire, or fired and did the wrong thing. Any session can append; no tooling required. Entries are only removed or marked when Path B2 converts them into evals (below).
+The misfire log — the feedback flywheel from real usage back into evals. Located at `evals/misfires.jsonl` in the skill's docs folder (`<skill>-docs/evals/misfires.jsonl`); one JSON object per line. During normal use, sessions only append — never rewrite or reorder existing lines. Append a line whenever the skill misbehaves in real use: fired when it shouldn't, failed to fire, or fired and did the wrong thing. Any session can append; no tooling required. Entries are only removed or marked when Path B2 converts them into evals (below).
 
 ```json
 {
