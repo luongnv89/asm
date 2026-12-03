@@ -144,6 +144,37 @@ export async function promptForImportConflict(
 
 /** Print conflict diffs collected by a non-interactive import. */
 
+/**
+ * The human-readable lines for one import result: the status line, then a
+ * warning line when the import succeeded but left something to act on.
+ */
+export function importResultLines(result: ImportResult): string[] {
+  const icon =
+    result.status === "installed"
+      ? ansi.green("+++")
+      : result.status === "skipped"
+        ? ansi.yellow("---")
+        : result.status === "dry-run"
+          ? ansi.cyan("~~~")
+          : ansi.red("!!!");
+  // Manifest fields: stripped at render (#830).
+  const detail = result.reason
+    ? ` ${ansi.dim(stripControlBytes(result.reason))}`
+    : "";
+  const pathInfo = result.path
+    ? ` ${ansi.dim(stripControlBytes(result.path))}`
+    : "";
+  const lines = [
+    `  ${icon} ${stripControlBytes(`${result.skillName} (${result.provider}/${result.scope})`)}${detail}${pathInfo}`,
+  ];
+  if (result.warning) {
+    lines.push(
+      `      ${ansi.yellow("warning:")} ${stripControlBytes(result.warning)}`,
+    );
+  }
+  return lines;
+}
+
 export async function printImportConflictDiffs(
   results: ImportResult[],
   renderDiff: (
@@ -277,24 +308,7 @@ export async function cmdImport(args: ParsedArgs) {
   }
   console.error("");
   for (const result of summary.results) {
-    const icon =
-      result.status === "installed"
-        ? ansi.green("+++")
-        : result.status === "skipped"
-          ? ansi.yellow("---")
-          : result.status === "dry-run"
-            ? ansi.cyan("~~~")
-            : ansi.red("!!!");
-    // Manifest fields: stripped at render (#830).
-    const detail = result.reason
-      ? ` ${ansi.dim(stripControlBytes(result.reason))}`
-      : "";
-    const pathInfo = result.path
-      ? ` ${ansi.dim(stripControlBytes(result.path))}`
-      : "";
-    console.error(
-      `  ${icon} ${stripControlBytes(`${result.skillName} (${result.provider}/${result.scope})`)}${detail}${pathInfo}`,
-    );
+    for (const line of importResultLines(result)) console.error(line);
   }
 
   console.error("");
