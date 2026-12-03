@@ -22,6 +22,8 @@ import {
   applyListLimit,
   LARGE_LIST_THRESHOLD,
   formatDependencyDiscovery,
+  formatNoDryRun,
+  formatIgnoredFlag,
   formatDependencyAcquisition,
   formatGetProvenance,
 } from "./formatter";
@@ -1874,5 +1876,19 @@ describe("formatSkillDetail sorts eval summaries before stripping (#830)", () =>
     expect(output).toContain("62");
     // eslint-disable-next-line no-control-regex
     expect(output).not.toMatch(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/);
+  });
+});
+
+describe("refusals for flags a command would ignore (#989)", () => {
+  test("formatNoDryRun names the command and the commands that have one", () => {
+    expect(formatNoDryRun("install")).toBe(
+      '"asm install" has no dry run, so nothing was changed. --dry-run works only with asm sync, asm publish, asm eval --fix and asm deps cleanup.',
+    );
+  });
+
+  test("formatIgnoredFlag names the flag and the command", () => {
+    expect(formatIgnoredFlag("-p/--tool", "update")).toBe(
+      '-p/--tool does not apply to "asm update", so nothing was changed. Run it again without -p/--tool.',
+    );
   });
 });

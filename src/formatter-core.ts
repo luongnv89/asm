@@ -203,3 +203,15 @@ export {
   formatSearchResults,
 } from "./formatter-search";
 export type { AvailableSkillResult } from "./formatter-search";
+
+// ─── Flags a command would ignore (#989) ─────────────────────────────────────
+
+/** `--dry-run` on a command that has no dry run. */
+export function formatNoDryRun(command: string): string {
+  return `"asm ${command}" has no dry run, so nothing was changed. --dry-run works only with asm sync, asm publish, asm eval --fix and asm deps cleanup.`;
+}
+
+/** A flag that narrows a change, given to a command that would ignore it. */
+export function formatIgnoredFlag(flag: string, command: string): string {
+  return `${flag} does not apply to "asm ${command}", so nothing was changed. Run it again without ${flag}.`;
+}

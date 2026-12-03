@@ -42,6 +42,9 @@ export {
   formatDependencyAcquisition,
   formatDependencyRelease,
   formatDependencyStaleCleanup,
+  // ── Flags a command would ignore ──
+  formatNoDryRun,
+  formatIgnoredFlag,
   // ── Allowed-tools risk ──
   HIGH_RISK_TOOLS,
   MEDIUM_RISK_TOOLS,

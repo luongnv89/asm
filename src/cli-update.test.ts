@@ -323,7 +323,26 @@ describe("asm update refuses a skill whose SKILL.md is gone upstream (#814)", ()
       "c9 v2\n",
     );
   });
-  test("source unreachable: outdated and update report the fetch error and exit 1 (#822)", async () => {
+
+  // `update --yes` above changes HOME; with an ignored flag it must not (#989).
+  for (const flag of [["--dry-run"], ["-p", "codex"], ["--name", "ok"]]) {
+    test(`update --yes ${flag.join(" ")} is refused and leaves HOME byte-identical (#989)`, async () => {
+      await writeFile(join(work, "skills", "c9", "body.md"), "c9 v2\n");
+      publish("v2: c9 body only");
+      const before = await snapshot(home);
+
+      const update = await asm("update", "--yes", ...flag);
+      expect(update.exitCode).toBe(2);
+      expect(update.stderr).toContain(
+        flag[0] === "--dry-run"
+          ? '"asm update" has no dry run'
+          : `does not apply to "asm update"`,
+      );
+      expect(await snapshot(home)).toEqual(before);
+    });
+  }
+
+  test("source unreachable:outdated and update report the fetch error and exit 1 (#822)", async () => {
     await writeFile(join(work, "skills", "c9", "body.md"), "c9 v2\n");
     publish("v2: c9 body only");
     await rename(join(cwd, "skills.git"), join(cwd, "moved.git"));
