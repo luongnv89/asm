@@ -13,7 +13,8 @@
  * own `SKILL.md` is a skill, not a docs folder, and is listed as before.
  */
 
-import { lstat } from "fs/promises";
+import type { Dirent } from "fs";
+import { lstat, readdir } from "fs/promises";
 import { basename, dirname, join, resolve } from "path";
 
 const DOCS_SUFFIX = "-docs";
@@ -36,9 +37,11 @@ async function hasEntry(path: string): Promise<boolean> {
  * no `SKILL.md` of its own, because it is a skill's docs folder:
  *
  * - `<name>-docs/` whose sibling `<name>/SKILL.md` exists;
- * - `meta/<name>/` where `<meta's parent>/skills/<name>/SKILL.md` or
- *   `<meta's parent>/<name>/SKILL.md` exists. The rule applies only when
- *   `meta/` is below `root`, so nothing outside the walked tree is checked.
+ * - `meta/<name>/` where `<meta's parent>/skills/<name>/SKILL.md`,
+ *   `<meta's parent>/<name>/SKILL.md`, or `<meta's parent>/<dir>/<name>/SKILL.md`
+ *   for another real folder `<dir>` (such as `extras/`) exists. The rule
+ *   applies only when `meta/` is below `root`, so nothing outside the walked
+ *   tree is checked.
  *
  * A `<name>-docs/` with no sibling skill is walked as before.
  */
@@ -66,6 +69,25 @@ export async function isSkillDocsFolder(
       (await hasEntry(join(base, entry, "SKILL.md")))
     ) {
       return true;
+    }
+    // `asm eval` reads `meta/<name>/` for a skill at `<base>/<any>/<name>/`
+    // (#980), e.g. luongnv89/skills' `extras/<name>/`: real folders only.
+    let siblings: Dirent[];
+    try {
+      siblings = await readdir(base, { withFileTypes: true });
+    } catch {
+      return false;
+    }
+    for (const sibling of siblings) {
+      if (
+        sibling.isDirectory() &&
+        !sibling.name.startsWith(".") &&
+        sibling.name !== "meta" &&
+        sibling.name !== "skills" &&
+        (await hasEntry(join(base, sibling.name, entry, "SKILL.md")))
+      ) {
+        return true;
+      }
     }
   }
   return false;

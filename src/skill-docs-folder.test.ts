@@ -73,6 +73,32 @@ describe("isSkillDocsFolder (#986)", () => {
     expect(await isSkillDocsFolder(join(root, "meta"), "x", root)).toBe(true);
   });
 
+  it("skips meta/<name> when another sibling folder such as extras/<name>/SKILL.md exists", async () => {
+    await skill("extras", "x");
+    expect(await isSkillDocsFolder(join(root, "meta"), "x", root)).toBe(true);
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "does not follow a linked sibling folder of meta/",
+    async () => {
+      const elsewhere = await mkdtemp(join(tmpdir(), "asm-docs-elsewhere-"));
+      try {
+        await mkdir(join(elsewhere, "x"), { recursive: true });
+        await writeFile(
+          join(elsewhere, "x", "SKILL.md"),
+          "---\nname: x\n---\n",
+        );
+        await mkdir(join(root, "meta"), { recursive: true });
+        await symlink(elsewhere, join(root, "linked"));
+        expect(await isSkillDocsFolder(join(root, "meta"), "x", root)).toBe(
+          false,
+        );
+      } finally {
+        await rm(elsewhere, { recursive: true, force: true });
+      }
+    },
+  );
+
   it("walks meta/<name> with no matching skill", async () => {
     await skill("skills", "y");
     expect(await isSkillDocsFolder(join(root, "meta"), "x", root)).toBe(false);

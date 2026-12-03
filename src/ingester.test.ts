@@ -1337,4 +1337,22 @@ describe("ingestRepo skips a skill's docs folders (#986)", () => {
     ]);
     expect(result.repoIndex!.skillCount).toBe(2);
   });
+
+  it("indexes an extras/<name> skill, not the fixture in meta/<name>/ (luongnv89/skills layout)", async () => {
+    await writeIngestSkill(tempDir, join("skills", "a"), "a");
+    await writeIngestSkill(tempDir, join("extras", "b"), "b");
+    await writeIngestSkill(
+      tempDir,
+      join("meta", "b", "evals", "files", "f"),
+      "meta-fixture",
+    );
+
+    const result = await ingestRepo(`github:docs-tests/${repoName}`);
+
+    expect(result.success).toBe(true);
+    expect(result.repoIndex!.skills.map((s) => s.name).sort()).toEqual([
+      "a",
+      "b",
+    ]);
+  });
 });
