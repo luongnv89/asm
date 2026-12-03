@@ -38,28 +38,6 @@ def is_human_entry(name):
 DOCS_WALK_LIMIT = 10000
 
 
-def cited_human_entries(skill_path):
-    """Root human-named entries that SKILL.md cites as paths (e.g. `docs/api.md`).
-
-    Those are agent files despite their names: moving them to the docs folder,
-    or leaving them out of a package, would break the skill.
-    """
-    skill_path = Path(skill_path)
-    try:
-        text = (skill_path / "SKILL.md").read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return []
-    cited = []
-    for entry in sorted(skill_path.iterdir()):
-        if not is_human_entry(entry.name):
-            continue
-        tail = "/" if entry.is_dir() else r"(?![\w.-])"
-        # Fixed text with lookarounds only: linear time on any input.
-        pattern = r"(?<![\w./-])(?:\./)?" + re.escape(entry.name) + tail
-        if re.search(pattern, text):
-            cited.append(entry.name)
-    return cited
-
 def _strip_fenced_code(body):
     """Drop fenced code blocks (opener through closer) from a markdown body.
 
@@ -293,22 +271,13 @@ def validate_skill(skill_path):
             file=sys.stderr,
         )
     elif kind != "repo-root":
-        cited = set(cited_human_entries(skill_path))
         for name in legacy:
-            if name in cited:
-                print(
-                    f"WARNING: {skill_path / name} has a human or test name but "
-                    "SKILL.md cites it, so the agent loads it. Move it under "
-                    "references/ or assets/ and update the paths in SKILL.md; do "
-                    "not move it to the docs folder.",
-                    file=sys.stderr,
-                )
-                continue
             print(
                 f"WARNING: {skill_path / name} is human or test material inside "
                 f"the skill folder. Move it to {docs_target(skill_path, name)} "
-                "so it is never installed or loaded. See skill-creator SKILL.md "
-                "'Agent Files Only'.",
+                "so it is never installed or loaded; if SKILL.md loads it, move "
+                "it under references/ or assets/ instead and update the paths. "
+                "See skill-creator SKILL.md 'Agent Files Only'.",
                 file=sys.stderr,
             )
         # A SKILL.md anywhere in the docs folder makes that folder (or an eval

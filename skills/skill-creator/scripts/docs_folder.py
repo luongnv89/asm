@@ -48,20 +48,25 @@ def docs_layout(skill_path):
 
 
 def is_collection_meta(meta_root):
-    """True when meta_root already holds at least one docs folder."""
+    """True when meta_root holds at least one docs folder and no skill."""
     if not meta_root.is_dir() or meta_root.is_symlink():
         return False
+    found = False
     try:
         for n, entry in enumerate(meta_root.iterdir()):
             if n >= META_SCAN_LIMIT:
                 break
-            if entry.is_dir() and not entry.is_symlink() and (
-                (entry / "docs" / "README.md").is_file() or (entry / "evals").is_dir()
-            ):
-                return True
+            if not entry.is_dir() or entry.is_symlink():
+                continue
+            # A folder holding a SKILL.md is a skill: this meta/ is a skills
+            # category, never a collection's docs folders.
+            if (entry / "SKILL.md").exists():
+                return False
+            if (entry / "docs" / "README.md").is_file() or (entry / "evals").is_dir():
+                found = True
     except OSError:
         return False
-    return False
+    return found
 
 
 def readme_path(skill_path):

@@ -70,7 +70,7 @@ Run `python3 "$SV" state <skill-dir>`. Apply the first row that matches:
 | `downgrade` is true                             | **blocked**: ask which version is right.                                                                                                                                                                                                                                                                                           |
 | `unpaired_deletions` is not empty               | **blocked**: "`<paths>` deleted while this skill is new; if it was renamed, stage both (`git add -A <old> <new>`)".                                                                                                                                                                                                                |
 | `rename_candidate` is set                       | Ask once: "Is `<candidate.name>` (`<candidate.path>`) an earlier name of this skill?" Yes → re-run `state` with `--accept-rename`. No → continue; the boundary version counts as a first version. No user → **blocked** if `base` is null; otherwise continue with "history stops at `<candidate.path>`" in Notes and no backfill. |
-| `skill_at_repo_root` is true                    | **blocked**: ask whether `<repo>/CHANGELOG.md` is its changelog.                                                                                                                                                                                                                                                                   |
+| `skill_at_repo_root` is true                    | Ask whether `<repo>/CHANGELOG.md` is its changelog. Yes → continue; no, or no user → **blocked**.                                                                                                                                                                                                                                  |
 | `changelog_conflict` is set                     | **blocked**: quote it; leave both files as they are.                                                                                                                                                                                                                                                                               |
 | `recorded` is true                              | Write nothing. **already recorded** (add "not on top" when `recorded_on_top` is false). If `dirty_cmd` prints anything, add "edits pending without a version bump". Go to Step 6.                                                                                                                                                  |
 | Anything else                                   | Continue to Step 3.                                                                                                                                                                                                                                                                                                                |
@@ -92,7 +92,7 @@ Verify: you can name one user-visible change, or the range is maintenance only.
 ### Step 4: Write the entry
 
 1. Read `references/entry-format.md`.
-2. Write to `changelog_path`. If `legacy_changelog` is set, first run `python3 "$SV" move <skill-dir>`; else create it with that file's header.
+2. Write to `changelog_path`. If `legacy_changelog` is set, first run `python3 "$SV" move <skill-dir>` (exits 1 → **blocked**, quote it); else create it with that file's header.
 3. If `phantom_top_entry` is set (an uncommitted version that never shipped), replace that entry with the new one, keeping bullets that still apply.
 4. Otherwise insert the entry as `entry-format.md` places it. Leave every older entry unchanged.
 
@@ -107,7 +107,7 @@ Verify: `check` exits 0, or every remaining finding is in an entry you did not w
 
 Let N be the length of `missing_versions` from Step 2. Offer only when N ≥ 1, you have not offered in this conversation, and a user is present (not a subagent, scheduled or test run). An explicit backfill request counts as yes.
 
-Ask one question: "Backfill N missing versions of `<skill>` (<versions>) from git history? (yes/no)". On **yes**, follow `references/backfill.md`. On **no** or no answer, do nothing and do not ask again. When only the user is missing, report "backfill available (N: <versions>)".
+Ask one question: "Backfill N missing versions of `<skill>` (<versions>) from git history? (yes/no)". On **yes**, follow `references/backfill.md`. On **no** or no answer, do nothing. When only the user is missing, report "backfill available (N: <versions>)".
 
 ### Step 7: Report
 
@@ -129,7 +129,7 @@ Expected output: one block per skill, then the decision line.
 
 ## Edge Cases
 
-Read `references/edge-cases.md` when a run hits a rename, two bumps, a phantom entry, or a formatting-only diff; it lists the expected result for each.
+Read `references/edge-cases.md` when a run hits a rename, two bumps, a phantom entry, or a formatting-only diff.
 
 ## Self-Improve
 

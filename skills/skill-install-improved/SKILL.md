@@ -103,7 +103,7 @@ This skill does not reimplement the improvement loop, and it reads that loop onl
 Three adaptations, because the target is a throwaway copy:
 
 - Skip its "Repo Sync Before Edits" step. Log `— repo sync skipped (throwaway copy)` and continue.
-- Set `ART="$WORK/asm-improver"` before the loop's Phase 0. The loop then writes its artifacts there, inside the throwaway folder and outside the skill.
+- Set `ASM_IMPROVER_ART="$WORK/asm-improver"` right before the loop's Phase 0 snippet. The loop then uses it as `$ART` and writes its artifacts there, inside the throwaway folder and outside the skill.
 - If the loop asks how to handle a target with no frontmatter, answer "abort" (see Edge Cases). If it offers a Subpath B3 delegation conversion, decline: this run installs, it does not restructure.
 
 If the baseline already clears both gates, the retrofit loop stops without editing — a valid outcome, see Edge Cases.
@@ -117,7 +117,8 @@ Then remove the artifacts that must not ship (`asm install` copies the source re
 ```bash
 : "${WORK:?}" "${SKILL_PATH:?}"
 case "$SKILL_PATH" in "$WORK"/?*) ;; *) echo "SKILL_PATH is not inside WORK" >&2; exit 1 ;; esac
-case "${ART:?}" in "$WORK"/?*) ;; *) echo "ART is not inside WORK" >&2; exit 1 ;; esac
+ART="$(realpath -m "${ART:-$WORK/asm-improver}")"
+case "$ART" in "$(realpath -m "$WORK")"/?*) ;; *) echo "ART is not inside WORK" >&2; exit 1 ;; esac
 rm -f "$SKILL_PATH/SKILL.md.bak"
 rm -rf "$ART" "$SKILL_PATH/.asm-improver" "$SKILL_PATH/.git"
 ```

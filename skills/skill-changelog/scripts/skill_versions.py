@@ -112,9 +112,10 @@ def semver_key(v: str | None) -> tuple[int, int, int] | None:
 
 
 def skill_dir_arg(argv: list[str]) -> Path:
-    if len(argv) not in (3, 4) or (len(argv) == 4 and argv[3] != "--accept-rename"):
+    renames = argv[1] in ("state", "history")
+    if len(argv) not in (3, 4) or (len(argv) == 4 and (argv[3] != "--accept-rename" or not renames)):
         fail("wrong arguments", " ".join(argv[1:]) or "none",
-             "use: skill_versions.py state|history|check <skill-dir>")
+             "use: skill_versions.py state|history [--accept-rename] | check|move <skill-dir>")
     d = Path(argv[2]).expanduser().resolve()
     if not (d / "SKILL.md").is_file():
         fail("no SKILL.md found", str(d), "pass the skill folder that holds SKILL.md")
@@ -191,7 +192,10 @@ def docs_folder(d: Path) -> Path:
     """The skill's docs folder. Same rules as skill-creator scripts/docs_folder.py
     (keep the two in step): meta/<n>/ when it exists, or when <n>-docs/ does not
     and meta/ already holds a docs folder (meta/*/docs/README.md or meta/*/evals/);
-    otherwise the sibling <n>-docs/. A repo-root skill is blocked in Step 2."""
+    otherwise the sibling <n>-docs/. A skill at a git repository root keeps its
+    changelog in the repository itself (<repo>/CHANGELOG.md); Step 2 asks first."""
+    if (d / ".git").exists():
+        return d
     sibling = d.parent / f"{d.name}-docs"
     meta_root = d.parent.parent / "meta"
     meta = meta_root / d.name
@@ -203,16 +207,20 @@ def docs_folder(d: Path) -> Path:
 def is_collection_meta(meta_root: Path) -> bool:
     if not meta_root.is_dir() or meta_root.is_symlink():
         return False
+    found = False
     try:
         for n, entry in enumerate(meta_root.iterdir()):
             if n >= META_SCAN_LIMIT:
                 break
-            if entry.is_dir() and not entry.is_symlink() and (
-                    (entry / "docs" / "README.md").is_file() or (entry / "evals").is_dir()):
-                return True
+            if not entry.is_dir() or entry.is_symlink():
+                continue
+            if (entry / "SKILL.md").exists():  # a skills category, not a collection
+                return False
+            if (entry / "docs" / "README.md").is_file() or (entry / "evals").is_dir():
+                found = True
     except OSError:
         return False
-    return False
+    return found
 
 
 def changelog_target(d: Path) -> Path:
@@ -264,15 +272,33 @@ def move_legacy(d: Path) -> dict:
         fail("changelog conflict", conflict, "merge the files by hand, then re-run")
     if legacy is None:
         return {"moved": False, "changelog_path": str(target)}
-    target.parent.mkdir(parents=True, exist_ok=True)
+    docs = target.parent
+    if docs.exists() and not docs.is_dir():
+        fail("docs folder is not a folder", str(docs), "move that file away, then re-run")
+    # Never move a changelog out of the repository (symlinked parents included).
+    root = Path(git(d, "rev-parse", "--show-toplevel").strip()).resolve()
+    if root not in docs.resolve().parents and docs.resolve() != root:
+        fail("docs folder is outside the repository", str(docs), "move the changelog by hand")
     try:
+        docs.mkdir(parents=True, exist_ok=True)
         os.link(legacy, target)          # fails if target exists: no overwrite
     except FileExistsError:
         fail("changelog conflict", f"{target} appeared", "merge the files by hand, then re-run")
     except OSError:
-        with open(legacy, "rb") as src, open(target, "xb") as dst:
-            dst.write(src.read())
-    legacy.unlink()
+        try:
+            with open(legacy, "rb") as src, open(target, "xb") as dst:
+                dst.write(src.read())
+        except FileExistsError:
+            fail("changelog conflict", f"{target} appeared", "merge the files by hand, then re-run")
+        except OSError as e:
+            if target.is_file():
+                target.unlink()          # never leave a partial copy behind
+            fail("cannot copy the changelog", f"{target}: {e.strerror}", "fix the folder, then re-run")
+    try:
+        legacy.unlink()
+    except OSError as e:
+        fail("moved, but cannot remove the old file", f"{legacy}: {e.strerror}",
+             f"delete {legacy} by hand (its content is now in {target})")
     return {"moved": True, "from": str(legacy), "changelog_path": str(target)}
 
 

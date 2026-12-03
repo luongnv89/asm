@@ -4,7 +4,7 @@ Phases 2–4 in detail: what to harvest, how to install, and what the user must 
 
 ## Harvest before cleanup
 
-skill-creator's retrofit loop writes its artifacts to `$ART`, which SKILL.md Phase 1 sets to `$WORK/asm-improver` before the loop starts. Everything below lives in a temp directory and is gone the moment `$WORK` is removed — read it first.
+skill-creator's retrofit loop writes its artifacts to `$ART`, which SKILL.md Phase 1 points at `$WORK/asm-improver` (through `ASM_IMPROVER_ART`) before the loop starts. Everything below lives in a temp directory and is gone the moment `$WORK` is removed — read it first.
 
 | File                                        | What to take from it                                                 |
 | ------------------------------------------- | -------------------------------------------------------------------- |
