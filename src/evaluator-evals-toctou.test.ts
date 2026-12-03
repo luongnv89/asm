@@ -2,7 +2,8 @@
 // `meta/<name>/`) is read only through real folders. A folder on the way
 // swapped for a link between the checks and the read reads nothing. A
 // separate file because `vi.mock` is hoisted to the whole file: `lstat`,
-// `open` and `realpath` are wrapped so the swap happens at a set moment,
+// `open`, `realpath` and `stat` are wrapped so the swap happens at a set
+// moment,
 // which makes the race deterministic. `open` also records each inode it
 // opened and how many bytes were read from it, and `realpath` can be
 // pointed elsewhere, to test the guards no outcome alone would show.
@@ -22,7 +23,7 @@ import { spawnSync } from "child_process";
 import { join } from "path";
 import { tmpdir } from "os";
 
-type Hook = "lstat" | "open" | "realpath";
+type Hook = "lstat" | "open" | "realpath" | "stat";
 const swap: {
   at: Hook | null;
   path: string;
@@ -75,6 +76,10 @@ vi.mock("fs/promises", async (importOriginal) => {
       const fake = fakeReal.get(String(args[0]));
       if (fake !== undefined) return fake;
       return mod.realpath(...args);
+    },
+    stat: async (...args: Parameters<typeof mod.stat>) => {
+      await fire("stat", args[0]);
+      return mod.stat(...args);
     },
   };
 });
@@ -224,6 +229,41 @@ describe("outside eval lookup: a folder swapped for a link mid-read (#980)", () 
         notRead: "it changed while it was read",
       });
       expect(JSON.stringify(out)).not.toContain(OUTSIDE_MARKER);
+    },
+  );
+
+  posixOnly(
+    "a folder swapped to a link, back, and to a link again reads nothing",
+    async () => {
+      // A link at the file's lstat and open, a real folder at the real-path
+      // check, a link again at the stat: both path checks pass and name the
+      // outside inode. Only the descriptor's own path (one kernel lookup)
+      // tells them apart (#985 round 2, B2').
+      swap.at = "lstat";
+      swap.path = file;
+      swap.fn = async () => {
+        await swapEvalsForLink();
+        swap.at = "realpath";
+        swap.path = file;
+        swap.fn = async () => {
+          await rm(evalsDir);
+          await rename(`${evalsDir}.moved`, evalsDir);
+          swap.at = "stat";
+          swap.path = file;
+          swap.fn = swapEvalsForLink;
+        };
+      };
+      const out = await report();
+      expect(swap.fn).toBeNull();
+      expect(out.evalCases).toMatchObject({
+        location: "docs",
+        count: 0,
+        unreadable: true,
+        notRead: "it changed while it was read",
+      });
+      expect(JSON.stringify(out)).not.toContain(OUTSIDE_MARKER);
+      expect(opened.map((o) => o.ino)).toContain(statSync(outsideFile()).ino);
+      expect(bytesReadFrom(outsideFile())).toBe(0);
     },
   );
 

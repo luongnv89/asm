@@ -22,7 +22,7 @@
  */
 
 import { constants as fsConstants, type Stats } from "fs";
-import { lstat, open, realpath, stat } from "fs/promises";
+import { lstat, open, readlink, realpath, stat } from "fs/promises";
 import { basename, dirname, join, resolve } from "path";
 import { readSkillFile, type SkillFiles } from "./evaluator-files";
 import { isOnDemandFile } from "./evaluator-scorers";
@@ -269,10 +269,17 @@ export async function readOutsideEvals(
     const opened = await handle.stat();
     if (!opened.isFile() || !sameFile(opened, seen)) return CHANGED;
     // Before any byte is read: every folder on the way is still real and the
-    // path still names the opened inode, so the descriptor is the file at
-    // this fixed path and no byte is read through a folder swapped for a link.
+    // path still names the opened inode.
     if ((await realpath(path)) !== path) return CHANGED;
     if (!sameFile(await stat(path), opened)) return CHANGED;
+    // The two checks above are two lookups: a folder swapped to a link, back,
+    // and to a link again passes both. The kernel's own path for the
+    // descriptor is one lookup no swap can fool. Linux only: without /proc
+    // the two checks above are the only guard.
+    const fdPath = await readlink(`/proc/self/fd/${handle.fd}`).catch(
+      () => null,
+    );
+    if (fdPath !== null && fdPath !== path) return CHANGED;
     const buf = Buffer.alloc(MAX_FILE_SIZE + 1);
     let total = 0;
     while (total < buf.length) {
