@@ -112,7 +112,7 @@ def semver_key(v: str | None) -> tuple[int, int, int] | None:
 
 
 def skill_dir_arg(argv: list[str]) -> Path:
-    renames = argv[1] in ("state", "history")
+    renames = argv[1] != "move"
     if len(argv) not in (3, 4) or (len(argv) == 4 and (argv[3] != "--accept-rename" or not renames)):
         fail("wrong arguments", " ".join(argv[1:]) or "none",
              "use: skill_versions.py state|history [--accept-rename] | check|move <skill-dir>")
@@ -194,7 +194,7 @@ def docs_folder(d: Path) -> Path:
     and meta/ already holds a docs folder (meta/*/docs/README.md or meta/*/evals/);
     otherwise the sibling <n>-docs/. A skill at a git repository root keeps its
     changelog in the repository itself (<repo>/CHANGELOG.md); Step 2 asks first."""
-    if (d / ".git").exists():
+    if is_repo_root(d):
         return d
     sibling = d.parent / f"{d.name}-docs"
     meta_root = d.parent.parent / "meta"
@@ -209,7 +209,7 @@ def is_collection_meta(meta_root: Path) -> bool:
         return False
     found = False
     try:
-        for n, entry in enumerate(meta_root.iterdir()):
+        for n, entry in enumerate(sorted(meta_root.iterdir())):
             if n >= META_SCAN_LIMIT:
                 break
             if not entry.is_dir() or entry.is_symlink():
@@ -221,6 +221,14 @@ def is_collection_meta(meta_root: Path) -> bool:
     except OSError:
         return False
     return found
+
+
+def is_repo_root(d: Path) -> bool:
+    """True when the skill folder is its git repository's top level."""
+    if not (d / ".git").exists():
+        return False
+    out = run_git(d, "rev-parse", "--show-toplevel")
+    return out.returncode == 0 and Path(out.stdout.strip()).resolve() == d.resolve()
 
 
 def changelog_target(d: Path) -> Path:
@@ -237,8 +245,11 @@ def changelog_layout(d: Path) -> tuple[Path, Path | None, str | None]:
     """
     target = changelog_target(d)
     docs = target.parent
-    others = [d / "CHANGELOG.md", d.parent / f"{d.name}-docs" / "CHANGELOG.md",
-              d.parent.parent / "meta" / d.name / "CHANGELOG.md"]
+    # A repo-root skill's docs folder is the repository itself: never look at
+    # (or move from) folders outside it.
+    others = [] if docs == d else [
+        d / "CHANGELOG.md", d.parent / f"{d.name}-docs" / "CHANGELOG.md",
+        d.parent.parent / "meta" / d.name / "CHANGELOG.md"]
     found = [o for o in dict.fromkeys(others)
              if o != target and (o.is_file() or o.is_symlink())]
     if docs.is_symlink():
@@ -458,7 +469,7 @@ def check(d: Path) -> dict:
 def main(argv: list[str]) -> int:
     if len(argv) < 2 or argv[1] not in {"state", "history", "check", "move"}:
         fail("unknown or missing subcommand", " ".join(argv[1:]) or "none",
-             "use: skill_versions.py state|history|check|move <skill-dir>")
+             "use: skill_versions.py state|history [--accept-rename] | check|move <skill-dir>")
     d = skill_dir_arg(argv)
     accept = len(argv) == 4
     if argv[1] == "state":

@@ -116,11 +116,14 @@ Then remove the artifacts that must not ship (`asm install` copies the source re
 
 ```bash
 : "${WORK:?}" "${SKILL_PATH:?}"
-case "$SKILL_PATH" in "$WORK"/?*) ;; *) echo "SKILL_PATH is not inside WORK" >&2; exit 1 ;; esac
-ART="$(realpath -m "${ART:-$WORK/asm-improver}")"
-case "$ART" in "$(realpath -m "$WORK")"/?*) ;; *) echo "ART is not inside WORK" >&2; exit 1 ;; esac
-rm -f "$SKILL_PATH/SKILL.md.bak"
-rm -rf "$ART" "$SKILL_PATH/.asm-improver" "$SKILL_PATH/.git"
+W="$(cd -P "$WORK" && pwd)" && SP="$(cd -P "$SKILL_PATH" && pwd)" || exit 1
+case "$SP" in "$W"/?*) ;; *) echo "SKILL_PATH is not inside WORK" >&2; exit 1 ;; esac
+ART="${ART:-$WORK/asm-improver}"
+case "/$ART/" in */../*) echo "ART must not contain .." >&2; exit 1 ;; esac
+if [ -e "$ART" ]; then ART="$(cd -P "$ART" && pwd)" || exit 1; fi
+case "$ART" in "$W"/?*|"$WORK"/?*) ;; *) echo "ART is not inside WORK" >&2; exit 1 ;; esac
+rm -f "$SP/SKILL.md.bak"
+rm -rf "$ART" "$SP/.asm-improver" "$SP/.git"
 ```
 
 Never point either command at a user-supplied path.

@@ -53,7 +53,7 @@ def is_collection_meta(meta_root):
         return False
     found = False
     try:
-        for n, entry in enumerate(meta_root.iterdir()):
+        for n, entry in enumerate(sorted(meta_root.iterdir())):
             if n >= META_SCAN_LIMIT:
                 break
             if not entry.is_dir() or entry.is_symlink():
