@@ -3909,3 +3909,77 @@ describe("discoverSkills deprecation (#907)", () => {
     expect(byName.plain).not.toHaveProperty("supersededBy");
   });
 });
+
+describe("discoverSkills skips a skill's docs folders (#986)", () => {
+  let dir: string;
+  const md = (name: string) =>
+    `---\nname: ${name}\nversion: 1.0.0\ndescription: d\n---\n# ${name}\n`;
+  async function put(rel: string, name: string): Promise<void> {
+    await mkdir(join(dir, rel), { recursive: true });
+    await writeFile(join(dir, rel, "SKILL.md"), md(name));
+  }
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), "asm-discover-986-"));
+  });
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  test("does not list a fixture under <name>-docs/evals/files/", async () => {
+    await put("skills/x", "x");
+    await put("skills/x-docs/evals/files/fixture", "fixture");
+    const found = await discoverSkills(dir);
+    expect(found.map((s) => s.relPath)).toEqual(["skills/x"]);
+  });
+
+  test("does not list a fixture under meta/<name>/evals/files/ next to skills/<name>", async () => {
+    await put("skills/x", "x");
+    await put("meta/x/evals/files/f", "meta-fixture");
+    const found = await discoverSkills(dir);
+    expect(found.map((s) => s.relPath)).toEqual(["skills/x"]);
+  });
+
+  test("lists a skill in a meta/<group>/ category next to a <group>/ skill", async () => {
+    await put("skills/git", "git");
+    await put("skills/meta/git/commit-helper", "commit-helper");
+    const found = await discoverSkills(dir);
+    expect(found.map((s) => s.relPath).sort()).toEqual([
+      "skills/git",
+      "skills/meta/git/commit-helper",
+    ]);
+  });
+
+  test("still lists a stand-alone foo-docs/SKILL.md and skills under a foo-docs with no sibling", async () => {
+    await put("foo-docs", "foo-docs");
+    await put("bar-docs/inner", "inner");
+    await put("meta/orphan/evals/files/f", "orphan-fixture");
+    const found = await discoverSkills(dir);
+    expect(found.map((s) => s.relPath).sort()).toEqual([
+      "bar-docs/inner",
+      "foo-docs",
+      "meta/orphan/evals/files/f",
+    ]);
+  });
+
+  test("lists a <name>-docs folder that holds its own SKILL.md beside <name>", async () => {
+    await put("api", "api");
+    await put("api-docs", "api-docs");
+    const found = await discoverSkills(dir);
+    expect(found.map((s) => s.relPath).sort()).toEqual(["api", "api-docs"]);
+  });
+
+  test("includeDocsFolders walks docs folders too", async () => {
+    await put("skills/x", "x");
+    await put("skills/x-docs/evals/files/fixture", "fixture");
+    await put("meta/x/evals/files/f", "meta-fixture");
+    const found = await discoverSkills(dir, 5, undefined, {
+      includeDocsFolders: true,
+    });
+    expect(found.map((s) => s.relPath).sort()).toEqual([
+      "meta/x/evals/files/f",
+      "skills/x",
+      "skills/x-docs/evals/files/fixture",
+    ]);
+  });
+});

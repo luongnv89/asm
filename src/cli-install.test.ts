@@ -1477,6 +1477,83 @@ describe("CLI integration: install --path/--all subpath discovery", () => {
     },
   );
 
+  test.skipIf(process.platform === "win32")(
+    "--method vercel still refuses an outside-linked SKILL.md inside a docs folder (#986)",
+    async () => {
+      const tmpDir = await mkdtemp(join(tmpdir(), "asm-install-986-vercel-"));
+      try {
+        const outsideMd = await writeOutsideSkillMd(tmpDir);
+        const src = join(tmpDir, "src");
+        await mkdir(join(src, "skills", "x"), { recursive: true });
+        await writeFile(
+          join(src, "skills", "x", "SKILL.md"),
+          "---\nname: x\nversion: 1.0.0\ndescription: X\n---\n# X\n",
+        );
+        const fixture = join(src, "skills", "x-docs", "evals", "files", "f");
+        await mkdir(fixture, { recursive: true });
+        await symlink(outsideMd, join(fixture, "SKILL.md"));
+
+        const { stdout, stderr, exitCode } = await runCLIWithHome(
+          tmpDir,
+          "install",
+          src,
+          "--method",
+          "vercel",
+          "-y",
+          "-p",
+          "claude",
+          "--scope",
+          "global",
+        );
+        const all = stdout + "\n" + stderr;
+        expect(exitCode).not.toBe(0);
+        expect(all).toContain("asm reads nothing outside the skill folder");
+        expect(all).not.toContain("Installing via Vercel skills CLI");
+      } finally {
+        await rm(tmpDir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  test("--all does not install fixture skills from <name>-docs/ or meta/<name>/ (#986)", async () => {
+    const tmpDir = await mkdtemp(join(tmpdir(), "asm-install-986-"));
+    try {
+      const src = join(tmpDir, "src");
+      const md = (name: string) =>
+        `---\nname: ${name}\nversion: 1.0.0\ndescription: ${name} skill\n---\n# ${name}\n`;
+      for (const [rel, name] of [
+        ["skills/x", "x"],
+        ["skills/x-docs/evals/files/fixture", "docs-fixture"],
+        ["meta/x/evals/files/f", "meta-fixture"],
+        ["skills/foo-docs", "foo-docs"],
+      ]) {
+        await mkdir(join(src, rel), { recursive: true });
+        await writeFile(join(src, rel, "SKILL.md"), md(name));
+      }
+
+      const { stdout, stderr, exitCode } = await runCLIWithHome(
+        tmpDir,
+        "install",
+        src,
+        "--all",
+        "-y",
+        "-p",
+        "claude",
+        "--scope",
+        "global",
+      );
+      const all = stdout + "\n" + stderr;
+      expect(exitCode).toBe(0);
+      expect(all).toContain("Found 2 skill(s)");
+      expect(all).not.toContain("docs-fixture");
+      expect(all).not.toContain("meta-fixture");
+      await access(join(tmpDir, ".claude", "skills", "x", "SKILL.md"));
+      await access(join(tmpDir, ".claude", "skills", "foo-docs", "SKILL.md"));
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
   test("--all on subpath collection (no SKILL.md at subpath, but skills in subdirs) discovers them (issue #251)", async () => {
     const tmpDir = await mkdtemp(join(tmpdir(), "asm-install-251-"));
     try {

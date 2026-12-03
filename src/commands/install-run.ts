@@ -303,9 +303,15 @@ export async function cmdInstall(args: ParsedArgs) {
       // (#869). A remote source is cloned by that CLI, out of asm's reach.
       if (source.isLocal) {
         let refused: SkillMdOutsideFolderError | undefined;
-        await discoverSkills(source.localPath!, 5, (_rel, link) => {
-          refused ??= new SkillMdOutsideFolderError(link);
-        });
+        // Docs folders too: the Vercel CLI walks the whole source (#986).
+        await discoverSkills(
+          source.localPath!,
+          5,
+          (_rel, link) => {
+            refused ??= new SkillMdOutsideFolderError(link);
+          },
+          { includeDocsFolders: true },
+        );
         if (refused) throw refused;
       }
       console.info(stepHeader("Installing via Vercel skills CLI"));
