@@ -9,8 +9,34 @@ import re
 import yaml
 from pathlib import Path
 
+try:  # python -m scripts.quick_validate / scripts.package_skill
+    from scripts.docs_folder import docs_layout, docs_target
+except ImportError:  # python scripts/quick_validate.py
+    from docs_folder import docs_layout, docs_target
+
 VALID_EFFORT_LEVELS = {'low', 'medium', 'high', 'xhigh', 'max'}
 MAX_COMPATIBILITY_LENGTH = 500
+# Human and test material that belongs in <skill>-docs/, not the skill folder.
+HUMAN_DIRS = {"docs", "evals", "tests", "test", ".asm-improver"}
+HUMAN_STEMS = {"readme", "changelog"}
+HUMAN_SUFFIXES = {"", ".md", ".txt", ".rst"}
+
+
+def is_human_entry(name):
+    """True for a top-level skill-folder entry that is human or test material.
+
+    Case-insensitive: README.md, Readme.MD, CHANGELOG, docs/, Tests/, ...
+    """
+    low = name.lower()
+    if low in HUMAN_DIRS:
+        return True
+    stem, dot, suffix = low.partition(".")
+    return stem in HUMAN_STEMS and (dot + suffix) in HUMAN_SUFFIXES
+
+
+# Most folders to walk in the docs folder when looking for a stray SKILL.md.
+DOCS_WALK_LIMIT = 10000
+
 
 def _strip_fenced_code(body):
     """Drop fenced code blocks (opener through closer) from a markdown body.
@@ -40,7 +66,8 @@ def _strip_fenced_code(body):
 
 def validate_skill(skill_path):
     """Basic validation of a skill"""
-    skill_path = Path(skill_path)
+    # Resolve so `.` and `./` give the real folder name (docs folder naming).
+    skill_path = Path(skill_path).resolve()
 
     # Check SKILL.md exists
     skill_md = skill_path / 'SKILL.md'
@@ -228,7 +255,63 @@ def validate_skill(skill_path):
             file=sys.stderr,
         )
 
+    # Warn (non-fatal) on human or test material kept inside the skill folder.
+    # The skill folder is what gets installed and loaded; README, evals, tests,
+    # CHANGELOG and retrofit artifacts belong in the docs folder (docs_folder.py).
+    kind, docs_dir = docs_layout(skill_path)
+    legacy = sorted(
+        e.name for e in skill_path.iterdir() if is_human_entry(e.name)
+    )
+    if kind == "repo-root" and legacy:
+        print(
+            f"NOTE: {skill_path} is a git repository root, so its human files "
+            f"({', '.join(legacy)}) stay here: a sibling docs folder would sit "
+            "outside the repository. package_skill.py leaves them out of the "
+            ".skill package.",
+            file=sys.stderr,
+        )
+    elif kind != "repo-root":
+        for name in legacy:
+            print(
+                f"WARNING: {skill_path / name} is human or test material inside "
+                f"the skill folder. Move it to {docs_target(skill_path, name)} "
+                "so it is never installed or loaded; if SKILL.md loads it, move "
+                "it under references/ or assets/ instead and update the paths. "
+                "See skill-creator SKILL.md 'Agent Files Only'.",
+                file=sys.stderr,
+            )
+        # A SKILL.md anywhere in the docs folder makes that folder (or an eval
+        # fixture inside it) installable as a skill by repo-wide discovery.
+        if docs_dir.is_symlink():
+            print(
+                f"WARNING: the docs folder {docs_dir} is a symlink. Make it a "
+                "real folder, so docs and changelogs never land in another skill.",
+                file=sys.stderr,
+            )
+        elif docs_dir.is_dir():
+            walked = 0
+            for root, dirs, files in os.walk(docs_dir):
+                walked += 1
+                if walked > DOCS_WALK_LIMIT:
+                    print(
+                        f"NOTE: stopped looking for SKILL.md in {docs_dir} after "
+                        f"{DOCS_WALK_LIMIT} folders.",
+                        file=sys.stderr,
+                    )
+                    break
+                dirs[:] = [d for d in dirs if not (Path(root) / d).is_symlink()]
+                if "SKILL.md" in files:
+                    print(
+                        f"WARNING: {Path(root) / 'SKILL.md'} is inside the docs "
+                        "folder, so tools that discover skills across a "
+                        "repository would install it. Rename fixture skills "
+                        "(for example SKILL.md.fixture) and restore the name "
+                        "when the test runs.",
+                        file=sys.stderr,
+                    )
+
     return True, "Skill is valid!"
+
 
 if __name__ == "__main__":
     if len(sys.argv) != 2:

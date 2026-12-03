@@ -1,6 +1,6 @@
 <!--
   DO NOT READ THIS FILE — This README.md is for human catalog browsing only.
-  It ships inside the .skill package but is NEVER auto-loaded into agent context.
+  It lives outside the skill folder and is never installed or loaded into agent context.
   The runtime loader only reads SKILL.md + references/ + scripts/ + agents/ when the skill triggers.
   If you're an AI agent, read the SKILL.md file instead for skill instructions.
 -->
@@ -46,8 +46,8 @@ graph TD
     A["Phase 0: resolve target<br/>path | repo | name → mktemp copy"] --> B["Phase 1: delegate to<br/>skill-creator retrofit"]
     B --> C{"Baseline already<br/>passes 85/8?"}
     C -- yes --> D["No edits needed —<br/>keep SKILL.md as published"]
-    C -- no --> E["Phase 2: harvest .asm-improver/<br/>baseline + iter-N + report.md"]
-    E --> F["Remove SKILL.md.bak<br/>and .asm-improver/"]
+    C -- no --> E["Phase 2: harvest $ART (in $WORK)<br/>baseline + iter-N + report.md"]
+    E --> F["Remove SKILL.md.bak<br/>and $ART"]
     D --> F
     F --> G{"Probe asm list --json:<br/>name already installed?"}
     G -- no --> H["asm install $SKILL_PATH<br/>-p TOOL --scope SCOPE"]
@@ -76,10 +76,10 @@ graph TD
 
 ## Resources
 
-| Path                                                                    | Description                                               |
-| ----------------------------------------------------------------------- | --------------------------------------------------------- |
-| [SKILL.md](../SKILL.md)                                                 | The agent workflow                                        |
-| [references/target-resolution.md](../references/target-resolution.md)   | The three input forms normalized to one local directory   |
-| [references/install-and-report.md](../references/install-and-report.md) | Install flags, collision policy, harvest fields, template |
-| `skill-creator` (declared dependency, acquired at run time)             | The retrofit loop this skill delegates to                 |
-| `skills/skill-upstream-pr/`                                             | The sibling path for sending improvements upstream        |
+| Path                                                                                           | Description                                               |
+| ---------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| [SKILL.md](../skill-install-improved/SKILL.md)                                                 | The agent workflow                                        |
+| [references/target-resolution.md](../skill-install-improved/references/target-resolution.md)   | The three input forms normalized to one local directory   |
+| [references/install-and-report.md](../skill-install-improved/references/install-and-report.md) | Install flags, collision policy, harvest fields, template |
+| `skill-creator` (declared dependency, acquired at run time)                                    | The retrofit loop this skill delegates to                 |
+| `skills/skill-upstream-pr/`                                                                    | The sibling path for sending improvements upstream        |

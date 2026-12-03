@@ -1,6 +1,6 @@
 <!--
   DO NOT READ THIS FILE — This README.md is for human catalog browsing only.
-  It ships inside the .skill package but is NEVER auto-loaded into agent context.
+  It lives outside the skill folder and is never installed or loaded into agent context.
   The runtime loader only reads SKILL.md + references/ + scripts/ + agents/ when the skill triggers.
   If you're an AI agent, read the SKILL.md file instead for skill instructions.
 -->
@@ -12,7 +12,7 @@
 ## Highlights
 
 - Builds the entry from the skill's git diff and commit subjects since the previous version, not from memory
-- Keep a Changelog 1.1.0 format, newest first, in `CHANGELOG.md` inside the skill folder, so the history ships with every install
+- Keep a Changelog 1.1.0 format, newest first, in `<skill>-docs/CHANGELOG.md` beside the skill folder (or `meta/<skill>/CHANGELOG.md`), never inside the skill folder, which holds agent files only; a changelog left inside is moved there
 - Offers once to backfill missing versions from git history, or backfills on request
 - Stops or asks instead of guessing: shallow clones, unstaged or ambiguous renames; never writes a version twice
 - Writes files only; never commits
@@ -57,4 +57,4 @@ graph TD
 
 ## Output
 
-An updated (or new) `<skill-dir>/CHANGELOG.md`, left uncommitted, and a short report: result, range, sections written, the check result, and what was inferred.
+An updated (or new) `<skill>-docs/CHANGELOG.md`, left uncommitted, and a short report: result, range, sections written, the check result, and what was inferred.

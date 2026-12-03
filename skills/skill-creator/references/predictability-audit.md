@@ -41,4 +41,4 @@ If a finding also fails one of the five target checks in `human-review-audit.md`
 
 ## Output
 
-Save the walk to `.asm-improver/predictability-audit.md` as a 7-row table (item → `pass`/`advisory` → note). The report's advisory section (see `report-template.md`) lifts from this file.
+Save the walk to `<skill>-docs/.asm-improver/predictability-audit.md` as a 7-row table (item → `pass`/`advisory` → note). The report's advisory section (see `report-template.md`) lifts from this file.

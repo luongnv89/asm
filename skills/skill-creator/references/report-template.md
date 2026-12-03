@@ -1,6 +1,6 @@
 # Report template
 
-The final `.asm-improver/report.md` written by `retrofit-loop.md` Phase 7 — on Subpath B1 and on the Path A closing check. PASS layout first, BLOCKER layout second. These examples define the information to preserve, not a minimum report length. Use compact text for quick operations, a diagram for relationships, or interactive HTML for repeated filtering and evidence inspection, following `human-review-audit.md`. Keep report.md as the audit record linking to any additional artifact.
+The final `<skill>-docs/.asm-improver/report.md` (`$ART` in `retrofit-loop.md`) written by `retrofit-loop.md` Phase 7 — on Subpath B1 and on the Path A closing check. PASS layout first, BLOCKER layout second. These examples define the information to preserve, not a minimum report length. Use compact text for quick operations, a diagram for relationships, or interactive HTML for repeated filtering and evidence inspection, following `human-review-audit.md`. Keep report.md as the audit record linking to any additional artifact.
 
 Keep these sections visually distinct:
 
@@ -41,7 +41,7 @@ Target version: 0.2.0 → 1.0.0
 | Description ≤250 chars               | √           | √     |
 | Negative-trigger clause              | × (warning) | √     |
 | SKILL.md body <500 lines             | √ (290)     | √ (290)|
-| docs/README.md AI-skip notice        | √           | √     |
+| docs-folder README AI-skip notice    | √           | √     |
 | Bundled scripts have descriptive errors | n/a      | n/a   |
 | Dependency preflight (invokes 1 skill)  | ×        | √     |
 | Self-Improve section                 | × (warning) | √     |
@@ -92,7 +92,7 @@ Replace these illustrative locations with actual target evidence. No behavioral 
 - SKILL.md
 - references/examples.md (new)
 - references/prerequisites.md (new)
-- docs/README.md (added AI-skip notice)
+- skill-name-docs/README.md (added AI-skip notice)
 - references/dependency-preflight.md (new — gate for the skill it invokes)
 
   ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄

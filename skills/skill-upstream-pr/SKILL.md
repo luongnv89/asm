@@ -8,7 +8,7 @@ effort: high
 dependencies:
   - skill-creator
 metadata:
-  version: 1.2.1
+  version: 1.2.2
   author: luongnv89
 ---
 
@@ -118,7 +118,7 @@ Set `SKILL_PATH` to the **directory** containing the chosen SKILL.md (not the fi
 
 ### Phase 2 — Delegate to skill-creator's retrofit loop
 
-This skill does not reimplement the improvement loop, and it reads that loop only now, so the loop's references stay out of the context budget until Phase 2. Follow `$SKILL_CREATOR_DIR/references/retrofit-loop.md` (acquired in the Dependency Preflight) with `$SKILL_PATH` as the target:
+This skill does not reimplement the improvement loop, and it reads that loop only now, so the loop's references stay out of the context budget until Phase 2. Follow `$SKILL_CREATOR_DIR/references/retrofit-loop.md` (acquired in the Dependency Preflight) with `$SKILL_PATH` as the target. First set `ASM_IMPROVER_ART="$PWD/.asm-improver"` in the clone root, so every `.asm-improver/` path below holds and no `<skill>-docs/` folder appears upstream. Keep the upstream file layout: list the loop's layout warnings (README or evals inside the skill folder) in the PR body instead of moving files. They are reported, not counted as Gate 1 findings, so the already-passes stop below still applies:
 
 1. Phase 0: capture `.asm-improver/baseline.json`
 2. Phase 1: `asm eval --fix` plus frontmatter normalization

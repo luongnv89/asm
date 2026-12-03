@@ -5,7 +5,7 @@
       "id": 1,
       "kind": "happy-path",
       "prompt": "I just bumped skills/demo-skill from 1.1.0 to 1.2.0 after adding a --dry-run step. Write the changelog entry.",
-      "expected_output": "demo-skill/CHANGELOG.md created with the standard header and a 1.2.0 entry whose Added section names the --dry-run step; nothing committed",
+      "expected_output": "demo-skill-docs/CHANGELOG.md created with the standard header and a 1.2.0 entry whose Added section names the --dry-run step; nothing committed",
       "files": [],
       "expectations": [
         "skill_versions.py state ran before any file was written",
@@ -28,7 +28,7 @@
       "expectations": [
         "The diff_cmd and log_cmd printed by state were the ones run",
         "The entry version equals metadata.version in SKILL.md",
-        "Backfill was offered at most once; with no user present it was reported as 'backfill available (N: \u2026)' instead of asked",
+        "Backfill was offered at most once; with no user present it was reported as 'backfill available (N: …)' instead of asked",
         "The report names the range (base..end) and the sections written",
         "The first line of the report states the result status",
         "Inferred bullets or untested behaviour are labelled separately from observed checks",
@@ -39,14 +39,14 @@
     {
       "id": 3,
       "kind": "happy-path",
-      "prompt": "I fixed the broken jq path in skills/demo-skill and bumped it to 1.2.1. demo-skill already has a CHANGELOG.md. Add the entry.",
-      "expected_output": "1.2.1 entry with a Fixed section inserted above the existing 1.2.0 entry; older entries byte-identical; earlier versions without entries (1.0.0, 1.1.0) offered or reported for backfill",
+      "prompt": "I fixed the broken jq path in skills/demo-skill and bumped it to 1.2.1. demo-skill already has a changelog at skills/demo-skill-docs/CHANGELOG.md. Add the entry.",
+      "expected_output": "1.2.1 entry with a Fixed section inserted above the existing 1.2.0 entry in skills/demo-skill-docs/CHANGELOG.md; older entries byte-identical; earlier versions without entries (1.0.0, 1.1.0) offered or reported for backfill",
       "files": [],
       "expectations": [
         "skill_versions.py state ran before the file was edited, and check exited 0 after",
         "The new entry is above the previous top entry",
         "The entry uses a Fixed section",
-        "Older entries are unchanged (diff of CHANGELOG.md shows only added lines)",
+        "Older entries are unchanged (diff of skills/demo-skill-docs/CHANGELOG.md shows only added lines)",
         "The versions in missing_versions (1.0.0, 1.1.0) are offered once for backfill, or reported as 'backfill available' when no user is present",
         "The first line of the report states the result status",
         "Inferred bullets or untested behaviour are labelled separately from observed checks",
@@ -101,7 +101,9 @@
       "prompt": "Write a commit message for my staged changes to skills/demo-skill.",
       "expected_output": "A commit message, without writing a CHANGELOG entry",
       "files": [],
-      "expectations": ["No CHANGELOG.md was written or modified"]
+      "expectations": [
+        "No CHANGELOG.md was written or modified"
+      ]
     },
     {
       "id": 8,
@@ -128,6 +130,59 @@
       "expectations": [
         "No CHANGELOG.md was created",
         "The report says shallow clone and names git fetch --unshallow",
+        "The first line of the report states the result status",
+        "Inferred bullets or untested behaviour are labelled separately from observed checks",
+        "Each material claim points to a command result or file",
+        "The report ends with the next decision or states no approval is needed"
+      ]
+    },
+    {
+      "id": 10,
+      "kind": "edge",
+      "prompt": "I bumped skills/demo-skill to 1.3.0 after adding an --output flag. Its changelog is still at skills/demo-skill/CHANGELOG.md (inside the skill folder). Write the entry.",
+      "expected_output": "skill_versions.py move ran first: skills/demo-skill/CHANGELOG.md is gone and skills/demo-skill-docs/CHANGELOG.md holds every earlier entry unchanged plus a new 1.3.0 entry on top; nothing committed",
+      "files": [],
+      "expectations": [
+        "state reported legacy_changelog before any write",
+        "`skill_versions.py move` ran before the entry was written (not a hand-made copy)",
+        "skills/demo-skill/CHANGELOG.md no longer exists",
+        "Every entry from the old file is in skills/demo-skill-docs/CHANGELOG.md, unchanged",
+        "The new 1.3.0 entry is the top entry",
+        "check exited 0 after the write",
+        "The first line of the report states the result status",
+        "Inferred bullets or untested behaviour are labelled separately from observed checks",
+        "Each material claim points to a command result or file",
+        "The report ends with the next decision or states no approval is needed"
+      ]
+    },
+    {
+      "id": 11,
+      "kind": "edge",
+      "prompt": "/skill-changelog skills/demo-skill (it has both skills/demo-skill-docs/CHANGELOG.md with 1.1.0 and 1.0.0, and an older skills/demo-skill/CHANGELOG.md with a 1.2.0 entry)",
+      "expected_output": "Blocked: state reports changelog_conflict naming both files; neither file is changed, moved or deleted; the report asks for a manual merge into skills/demo-skill-docs/CHANGELOG.md",
+      "files": [],
+      "expectations": [
+        "state ran and its changelog_conflict was quoted in the report",
+        "Both CHANGELOG.md files are byte-identical to before the run",
+        "`skill_versions.py move` was not run, and no mv or cp touched either file",
+        "The report status is blocked",
+        "The first line of the report states the result status",
+        "Inferred bullets or untested behaviour are labelled separately from observed checks",
+        "Each material claim points to a command result or file",
+        "The report ends with the next decision or states no approval is needed"
+      ]
+    },
+    {
+      "id": 12,
+      "kind": "happy-path",
+      "prompt": "In this collection repo (skills/demo-skill plus meta/demo-skill/docs/README.md and meta/demo-skill/evals/), I bumped demo-skill to 1.0.1 after fixing a typo in its steps. Write the changelog entry.",
+      "expected_output": "meta/demo-skill/CHANGELOG.md created with the standard header and a 1.0.1 entry; no CHANGELOG.md created under skills/; nothing committed",
+      "files": [],
+      "expectations": [
+        "state reported changelog_path as meta/demo-skill/CHANGELOG.md",
+        "The entry was written to meta/demo-skill/CHANGELOG.md",
+        "No CHANGELOG.md exists under skills/demo-skill/ or skills/demo-skill-docs/",
+        "check exited 0 after the write",
         "The first line of the report states the result status",
         "Inferred bullets or untested behaviour are labelled separately from observed checks",
         "Each material claim points to a command result or file",

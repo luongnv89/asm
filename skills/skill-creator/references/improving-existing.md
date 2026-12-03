@@ -6,7 +6,7 @@ Path B from the entry-paths block in SKILL.md. Pick the subpath from what the us
 
 Use this when the user says "update this skill to match the standard," "fix this skill," "improve," "level up," "review and improve," or invokes `/skill-creator` on a skill that hasn't been touched in a while. Any ambiguous improvement request is B1. The goal is conformance, not behavioral redesign. **Do not interview the user about purpose, triggers, or output format** — those are encoded in the existing SKILL.md.
 
-Follow `retrofit-loop.md` end to end: prerequisites, repo sync, Phases 0–7, the 8-iteration / 3-no-move / 2-regression caps, and the `.asm-improver/` artifacts (`baseline.json`, `iter-N.json`, `report.md`).
+Follow `retrofit-loop.md` end to end: prerequisites, repo sync, Phases 0–7, the 8-iteration / 3-no-move / 2-regression caps, and the `<skill>-docs/.asm-improver/` artifacts (`baseline.json`, `iter-N.json`, `report.md`).
 
 **Review-only** request ("just review this skill"): run Phase 0 and report the findings as before/after suggestions. Make no edits.
 
@@ -16,7 +16,7 @@ This subpath does **not** require running evals. Move to Subpath B2 only if body
 
 Use this when the user has eval results (or wants to run evals) and wants the skill revised based on what the evals show. The opening move is the **eval loop**, not interviewing.
 
-1. Read `evals/misfires.jsonl` first if present — logged real-world failures are the highest-signal evals; convert them into test cases (schema in `schemas.md`). Then, if evals already exist, read the latest results and the user's `feedback.json`; if not, run them per SKILL.md → _Running and evaluating test cases_.
+1. Read `<skill>-docs/evals/misfires.jsonl` first if present (legacy: `evals/` inside the skill folder) — logged real-world failures are the highest-signal evals; convert them into test cases (schema in `schemas.md`). Then, if evals already exist, read the latest results and the user's `feedback.json`; if not, run them per SKILL.md → _Running and evaluating test cases_.
 2. Read `iteration.md` for the five principles of revision (generalize, stay lean, explain the why, spot repeated work, consider subagents) and the iteration loop (apply → rerun → review → repeat).
 3. Run the **Frontmatter Audit** alongside content revision — a polished body on top of broken frontmatter still fails validation.
 4. Bump `metadata.version` per Version Management — minor for new capabilities or expanded triggers, patch for wording fixes.
