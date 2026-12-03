@@ -8,7 +8,8 @@ retrofit loop's $ART:
   docs_folder.py <skill-dir> --kind   print "sibling", "meta" or "repo-root"
 
 Layouts, checked in this order:
-  repo-root  the skill folder is a git repository root (<skill>/.git exists).
+  repo-root  the skill folder is a git repository's top level (checked with
+             `git rev-parse --show-toplevel`; a stray .git folder does not count).
              A sibling folder would sit outside the repository, so the human
              files stay in the repository root and package_skill.py leaves
              them out of the .skill package.
@@ -24,6 +25,7 @@ evals/, tests/, CHANGELOG.md and .asm-improver/ sit directly in the docs folder
 in every layout.
 """
 
+import subprocess
 import sys
 from pathlib import Path
 
@@ -37,7 +39,7 @@ def docs_layout(skill_path):
     if not str(skill_path).strip():
         raise ValueError("empty skill path")
     skill = Path(skill_path).resolve()
-    if (skill / ".git").exists():
+    if is_repo_root(skill):
         return "repo-root", skill
     sibling = skill.parent / f"{skill.name}-docs"
     meta_root = skill.parent.parent / "meta"
@@ -45,6 +47,19 @@ def docs_layout(skill_path):
     if meta.is_dir() or (not sibling.exists() and is_collection_meta(meta_root)):
         return "meta", meta
     return "sibling", sibling
+
+
+def is_repo_root(skill):
+    """True when the skill folder is its git repository's top level (same
+    check as skill-changelog's skill_versions.py; a stray .git does not count)."""
+    if not (skill / ".git").exists():
+        return False
+    try:
+        out = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=skill,
+                             capture_output=True, text=True, check=False)
+    except OSError:
+        return True  # no git: fall back to the .git check
+    return out.returncode == 0 and Path(out.stdout.strip()).resolve() == skill
 
 
 def is_collection_meta(meta_root):

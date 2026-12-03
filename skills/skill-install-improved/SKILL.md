@@ -120,7 +120,8 @@ W="$(cd -P "$WORK" && pwd)" && SP="$(cd -P "$SKILL_PATH" && pwd)" || exit 1
 case "$SP" in "$W"/?*) ;; *) echo "SKILL_PATH is not inside WORK" >&2; exit 1 ;; esac
 ART="${ART:-$WORK/asm-improver}"
 case "/$ART/" in */../*) echo "ART must not contain .." >&2; exit 1 ;; esac
-if [ -e "$ART" ]; then ART="$(cd -P "$ART" && pwd)" || exit 1; fi
+if [ -e "$ART" ]; then ART="$(cd -P "$ART" && pwd)" || exit 1
+else ART="$(cd -P "$(dirname "$ART")" 2>/dev/null && pwd)/${ART##*/}" || exit 1; fi
 case "$ART" in "$W"/?*|"$WORK"/?*) ;; *) echo "ART is not inside WORK" >&2; exit 1 ;; esac
 rm -f "$SP/SKILL.md.bak"
 rm -rf "$ART" "$SP/.asm-improver" "$SP/.git"
