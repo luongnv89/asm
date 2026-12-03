@@ -1006,6 +1006,22 @@ export interface PushControl {
   tempDir?: string | null;
 }
 
+/**
+ * Re-check the remote inventory before installing a skill (#979). When
+ * `initial` is provided (the pre-push inventory already read before the
+ * first skill), it is reused until a remote upload or install runs, so the
+ * first skill does not duplicate that `asm export` call and consecutive
+ * skips share one read.
+ */
+export interface PushRecheck {
+  /** Host label for skip reasons (matches the comparison). */
+  host: string;
+  /** Remote asm version for `remote.inventory()` error messages. */
+  remoteVersion: string;
+  /** Remote skills already read right before `pushSkills` started. */
+  initial?: readonly ExportedSkill[];
+}
+
 /** The only temp-folder suffix makeTempDir and removeTempBySuffix take. */
 const TEMP_SUFFIX = /^[0-9a-f]{16}$/;
 
@@ -1037,6 +1053,7 @@ export async function pushSkills(
   lock: LockFile,
   onProgress: (result: SyncResult) => void = () => {},
   control: PushControl = {},
+  recheck?: PushRecheck,
 ): Promise<PushOutcome> {
   const results: SyncResult[] = [];
   let tempDir: string | null = null;
@@ -1044,6 +1061,9 @@ export async function pushSkills(
   let aborted: SshConnectionError | null = null;
   let tempDirRemoved: boolean | null = null;
   let copies = 0;
+  // Latest remote inventory; cleared whenever a remote upload or install
+  // starts so every later skill re-checks before replacing anything (#979).
+  let freshRemote: readonly ExportedSkill[] | null = recheck?.initial ?? null;
   const done = (r: SyncResult) => {
     results.push(r);
     onProgress(r);
@@ -1075,6 +1095,30 @@ export async function pushSkills(
         // Refuse a name the remote shell cannot take (a backslash, a `!`, a
         // control character) before anything runs for this skill.
         shellCommand([skill.provider, skill.dirName]);
+        if (recheck) {
+          if (freshRemote === null) {
+            freshRemote = (await remote.inventory(recheck.remoteVersion))
+              .skills;
+            if (control.stop) {
+              done({ ...base, status: "skipped", reason: "interrupted" });
+              continue;
+            }
+          }
+          const drift = changedOnRemote([entry], freshRemote, recheck.host).get(
+            entry,
+          );
+          if (drift) {
+            done({
+              key: entry.key,
+              name: entry.name,
+              provider: entry.provider,
+              status: "skipped",
+              method: null,
+              reason: drift,
+            });
+            continue;
+          }
+        }
         let target: string;
         if (plan.method === "github") {
           target = plan.source;
@@ -1110,12 +1154,14 @@ export async function pushSkills(
           }
           copies++;
           target = `${tempDir}/${copies}`;
+          freshRemote = null;
           await remote.upload(target, archive);
         }
         if (control.stop) {
           done({ ...base, status: "skipped", reason: "interrupted" });
           continue;
         }
+        freshRemote = null;
         const reason = await remote.install(target, skill, force);
         done(
           reason === null
