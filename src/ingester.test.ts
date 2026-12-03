@@ -1287,3 +1287,54 @@ describe("ingester eval reads the skill folder like asm eval (#842)", () => {
     }
   });
 });
+
+describe("ingestRepo skips a skill's docs folders (#986)", () => {
+  let tempDir: string;
+  const repoName = "docs-folders-986";
+
+  beforeEach(async () => {
+    sandboxIndexDir = await mkdtemp(join(tmpdir(), "asm-index-sandbox-"));
+    tempDir = await mkdtemp(join(tmpdir(), "asm-ingest-986-"));
+    ingestMocks.checkGitAvailable.mockReset();
+    ingestMocks.checkGitAvailable.mockResolvedValue(undefined);
+    ingestMocks.cloneToTemp.mockReset();
+    ingestMocks.cloneToTemp.mockResolvedValue(tempDir);
+    ingestMocks.cleanupTemp.mockReset();
+    ingestMocks.cleanupTemp.mockResolvedValue(undefined);
+    ingestMocks.getEvalProviders.mockReset();
+    ingestMocks.getEvalProviders.mockReturnValue([]);
+  });
+
+  afterEach(async () => {
+    await removeRepoIndex("docs-tests", repoName);
+    await rm(tempDir, { recursive: true, force: true });
+    if (sandboxIndexDir) {
+      await rm(sandboxIndexDir, { recursive: true, force: true });
+      sandboxIndexDir = null;
+    }
+  });
+
+  it("indexes the skill, not the fixtures in <name>-docs/ or meta/<name>/", async () => {
+    await writeIngestSkill(tempDir, join("skills", "x"), "x");
+    await writeIngestSkill(
+      tempDir,
+      join("skills", "x-docs", "evals", "files", "fixture"),
+      "fixture",
+    );
+    await writeIngestSkill(
+      tempDir,
+      join("meta", "x", "evals", "files", "f"),
+      "meta-fixture",
+    );
+    await writeIngestSkill(tempDir, join("skills", "foo-docs"), "foo-docs");
+
+    const result = await ingestRepo(`github:docs-tests/${repoName}`);
+
+    expect(result.success).toBe(true);
+    expect(result.repoIndex!.skills.map((s) => s.name).sort()).toEqual([
+      "foo-docs",
+      "x",
+    ]);
+    expect(result.repoIndex!.skillCount).toBe(2);
+  });
+});

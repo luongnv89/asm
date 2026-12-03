@@ -34,6 +34,7 @@ import { estimateTokenCount } from "./utils/token-count";
 import { absolutePathEnv, untrustedRepoGitEnv } from "./utils/spawn";
 import { resolveProviderPath } from "./config";
 import { debug } from "./logger";
+import { isSkillDocsFolder } from "./skill-docs-folder";
 import {
   copySkillTree,
   createDirSymlink,
@@ -624,12 +625,16 @@ export async function validateSkill(tempDir: string): Promise<{
  * Discover the skills in `tempDir`: its own SKILL.md, then nested skill
  * folders. A SKILL.md that links out of its folder is skipped unread and not
  * recursed into; `onRefused` gets its relPath ("" for the root) and the link
- * (#869).
+ * (#869). A skill's docs folder (`<name>-docs/`, `meta/<name>/`) is not
+ * walked, so fixture skills kept there are never listed (#986);
+ * `includeDocsFolders` walks them too, for a sweep that must see every
+ * SKILL.md in the tree.
  */
 export async function discoverSkills(
   tempDir: string,
   maxDepth: number = 5,
   onRefused?: (relPath: string, link: ExternalSymlink) => void,
+  options: { includeDocsFolders?: boolean } = {},
 ): Promise<DiscoveredSkill[]> {
   const skills: DiscoveredSkill[] = [];
 
@@ -721,8 +726,13 @@ export async function discoverSkills(
         });
         // Don't recurse into directories that have SKILL.md
       } catch {
-        // No SKILL.md here — recurse deeper if within depth limit
-        if (childDepth < maxDepth) {
+        // No SKILL.md here — recurse deeper if within depth limit, unless it
+        // is a skill's docs folder (#986).
+        if (
+          childDepth < maxDepth &&
+          (options.includeDocsFolders ||
+            !(await isSkillDocsFolder(dir, entry, tempDir)))
+        ) {
           await walk(fullPath, relPath, childDepth);
         }
       }

@@ -2341,3 +2341,31 @@ describe("skillFieldsFromSkillMd deprecation (#907)", () => {
     expect(fields).not.toHaveProperty("supersededBy");
   });
 });
+
+describe("scanPluginMarketplaces skips a skill's docs folders (#986)", () => {
+  let base: string;
+  beforeEach(async () => {
+    base = await mkdtemp(join(tmpdir(), "scanner-plugins-986-"));
+  });
+  afterEach(async () => {
+    await rm(base, { recursive: true, force: true });
+  });
+
+  it("lists neither <name>-docs nor meta/<name> fixtures, and keeps a stand-alone foo-docs", async () => {
+    const mp = join(base, "mp");
+    for (const rel of [
+      "skills/x",
+      "skills/x-docs/evals/files/fixture",
+      "meta/x/evals/files/f",
+      "skills/foo-docs/evals/files/kept",
+    ]) {
+      await mkdir(join(mp, rel), { recursive: true });
+      await writeFile(
+        join(mp, rel, "SKILL.md"),
+        `---\nname: ${rel.split("/").pop()}\n---\n`,
+      );
+    }
+    const skills = await scanPluginMarketplaces(base);
+    expect(skills.map((s) => s.name).sort()).toEqual(["kept", "x"]);
+  });
+});
