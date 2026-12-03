@@ -651,9 +651,11 @@ function hasDryRun(args: ParsedArgs): boolean {
   switch (args.command) {
     case "sync":
     case "publish":
-    case "eval":
     case "cleanup":
       return true;
+    case "eval":
+      // `eval trace` refuses --dry-run itself.
+      return args.flags.fix || args.subcommand === "trace";
     case "deps":
       return args.subcommand === "cleanup";
     default:
@@ -662,9 +664,12 @@ function hasDryRun(args: ParsedArgs): boolean {
 }
 
 function dryRunCommandName(args: ParsedArgs): string {
-  return args.command === "deps" && args.subcommand
-    ? `deps ${args.subcommand}`
-    : (args.command ?? "");
+  const command = args.command ?? "";
+  const withSub = `${command} ${args.subcommand ?? ""}`;
+  return (args.command === "deps" && args.subcommand) ||
+    Object.hasOwn(NARROWING_FLAGS_READ, withSub)
+    ? withSub
+    : command;
 }
 
 type Flags = ParsedArgs["flags"];

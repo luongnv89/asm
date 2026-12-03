@@ -147,6 +147,7 @@ const OTHERS: Record<string, () => string[]> = {
   "deps acquire": () => ["deps", "acquire", "demo", "--session", "s1"],
   "deps release": () => ["deps", "release", "--session", "s1"],
   get: () => ["get", "demo", "--path"],
+  eval: () => ["eval", fresh],
   list: () => ["list"],
 };
 
@@ -168,11 +169,7 @@ describe("--dry-run on a command without a dry run is refused (#989)", () => {
       const before = await snapshot(root);
       const res = await asm(...argv(), "--dry-run");
       expect(res.exitCode).toBe(2);
-      const command =
-        label === "deps acquire" || label === "deps release"
-          ? label
-          : label.split(" ")[0];
-      expect(res.stderr).toContain(`"asm ${command}" has no dry run`);
+      expect(res.stderr).toContain(`"asm ${label}" has no dry run`);
       expect(res.stdout).toBe("");
       expect(await snapshot(root)).toEqual(before);
     });
