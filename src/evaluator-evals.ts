@@ -184,6 +184,11 @@ const CHANGED: Located = {
 const TOO_LARGE_REASON = "it is over 512 KiB";
 const TOO_LARGE: Located = { kind: "notRead", reason: TOO_LARGE_REASON };
 
+const errCode = (err: unknown) =>
+  String((err as NodeJS.ErrnoException | null)?.code);
+/** readlink errors that mean the host has no usable /proc/self/fd. */
+const NO_FD_PATH = new Set(["ENOENT", "ENOTDIR", "EACCES", "EPERM"]);
+
 const isMissing = (err: unknown) => {
   const code = (err as NodeJS.ErrnoException | null)?.code;
   return code === "ENOENT" || code === "ENOTDIR";
@@ -276,9 +281,11 @@ export async function readOutsideEvals(
     // The two checks above are two lookups: a folder swapped to a link, back,
     // and to a link again passes both. The kernel's own path for the
     // descriptor is one lookup no swap can fool. Linux only: without /proc
-    // the two checks above are the only guard.
+    // (or with it denied) the two checks above are the only guard. Any other
+    // error is a change: ENAMETOOLONG means the open file's real path is
+    // longer than PATH_MAX, so it is not `path`.
     const fdPath = await readlink(`/proc/self/fd/${handle.fd}`).catch(
-      () => null,
+      (err: unknown) => (NO_FD_PATH.has(errCode(err)) ? null : ""),
     );
     if (fdPath !== null && fdPath !== path) return CHANGED;
     const buf = Buffer.alloc(MAX_FILE_SIZE + 1);

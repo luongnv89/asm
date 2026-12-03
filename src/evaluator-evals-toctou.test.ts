@@ -44,8 +44,12 @@ const opened: { ino: number; bytes: number }[] = [];
 const lstatted: string[] = [];
 /** `realpath` answers for these paths. */
 const fakeReal = new Map<string, string>();
-/** Act as a host without `/proc` (macOS, Windows): no descriptor path. */
-let noProc = false;
+/**
+ * The error `readlink` on `/proc/self/fd/N` throws, if any: ENOENT acts as a
+ * host without `/proc` (macOS, Windows), ENAMETOOLONG as an open file whose
+ * real path is longer than a page.
+ */
+let readlinkError: string | null = null;
 
 vi.mock("fs/promises", async (importOriginal) => {
   const mod = await importOriginal<typeof import("fs/promises")>();
@@ -84,8 +88,8 @@ vi.mock("fs/promises", async (importOriginal) => {
       return mod.stat(...args);
     },
     readlink: async (...args: Parameters<typeof mod.readlink>) => {
-      if (noProc && String(args[0]).startsWith("/proc/self/fd/")) {
-        throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+      if (readlinkError && String(args[0]).startsWith("/proc/self/fd/")) {
+        throw Object.assign(new Error(readlinkError), { code: readlinkError });
       }
       return mod.readlink(...args);
     },
@@ -138,7 +142,7 @@ describe("outside eval lookup: a folder swapped for a link mid-read (#980)", () 
     swap.at = null;
     swap.fn = null;
     fakeReal.clear();
-    noProc = false;
+    readlinkError = null;
     // Release an open() blocked on a FIFO, should a guard be missing.
     try {
       closeSync(openSync(file, constants.O_WRONLY | constants.O_NONBLOCK));
@@ -241,6 +245,24 @@ describe("outside eval lookup: a folder swapped for a link mid-read (#980)", () 
     },
   );
 
+  /** Link at the lstat and open, real folder at the realpath, link at the stat. */
+  const tripleSwap = () => {
+    swap.at = "lstat";
+    swap.path = file;
+    swap.fn = async () => {
+      await swapEvalsForLink();
+      swap.at = "realpath";
+      swap.path = file;
+      swap.fn = async () => {
+        await rm(evalsDir);
+        await rename(`${evalsDir}.moved`, evalsDir);
+        swap.at = "stat";
+        swap.path = file;
+        swap.fn = swapEvalsForLink;
+      };
+    };
+  };
+
   posixOnly(
     "a folder swapped to a link, back, and to a link again reads nothing",
     async () => {
@@ -248,20 +270,7 @@ describe("outside eval lookup: a folder swapped for a link mid-read (#980)", () 
       // check, a link again at the stat: both path checks pass and name the
       // outside inode. Only the descriptor's own path (one kernel lookup)
       // tells them apart (#985 round 2, B2').
-      swap.at = "lstat";
-      swap.path = file;
-      swap.fn = async () => {
-        await swapEvalsForLink();
-        swap.at = "realpath";
-        swap.path = file;
-        swap.fn = async () => {
-          await rm(evalsDir);
-          await rename(`${evalsDir}.moved`, evalsDir);
-          swap.at = "stat";
-          swap.path = file;
-          swap.fn = swapEvalsForLink;
-        };
-      };
+      tripleSwap();
       const out = await report();
       expect(swap.fn).toBeNull();
       expect(out.evalCases).toMatchObject({
@@ -276,11 +285,47 @@ describe("outside eval lookup: a folder swapped for a link mid-read (#980)", () 
     },
   );
 
+  // On Linux, `readlink` fails with ENAMETOOLONG when the open file's real
+  // path is a page or longer, which a link to a deep folder makes possible.
+  // That is not a missing /proc: it is a change, so the triple swap above
+  // still reads nothing (#985 round 3, B3).
+  posixOnly(
+    "a triple swap whose descriptor path is too long to name reads nothing",
+    async () => {
+      readlinkError = "ENAMETOOLONG";
+      tripleSwap();
+      const out = await report();
+      expect(swap.fn).toBeNull();
+      expect(out.evalCases).toMatchObject({
+        location: "docs",
+        count: 0,
+        unreadable: true,
+        notRead: "it changed while it was read",
+      });
+      expect(JSON.stringify(out)).not.toContain(OUTSIDE_MARKER);
+      expect(opened.map((o) => o.ino)).toContain(statSync(outsideFile()).ino);
+      expect(bytesReadFrom(outsideFile())).toBe(0);
+    },
+  );
+
+  // A missing (ENOENT) or denied (EACCES) /proc is no descriptor path, not
+  // a change: a file nothing moves is still read.
+  it.each(["ENOENT", "EACCES"])(
+    "reads the docs folder's file when nothing moves and readlink fails with %s",
+    async (code) => {
+      readlinkError = code;
+      expect((await report()).evalCases).toMatchObject({
+        location: "docs",
+        count: 2,
+      });
+    },
+  );
+
   // Off Linux there is no descriptor path: the two path checks alone must
   // still stop a single swap, and a file nothing moves is still read.
   describe("without /proc", () => {
     beforeEach(() => {
-      noProc = true;
+      readlinkError = "ENOENT";
     });
 
     it("reads the docs folder's file when nothing moves", async () => {
