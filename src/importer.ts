@@ -11,8 +11,9 @@ import {
   chmod,
   readdir,
   open,
+  type FileHandle,
 } from "fs/promises";
-import { constants } from "fs";
+import { constants, type Stats } from "fs";
 import { join, basename, dirname, isAbsolute, resolve } from "path";
 import { resolveProviderPath, loadConfig, getLibraryDir } from "./config";
 import { scanAllSkills } from "./scanner";
@@ -503,12 +504,24 @@ const O_PATH_LINUX = 0o10000000;
 
 /**
  * Give the owner rwx on one backup folder without following a link put in its
- * place. The folder is opened with O_NOFOLLOW | O_DIRECTORY and changed
- * through that handle, so a link swapped in after a check is never chmodded
- * through (a separate lstat then chmod(path) would follow it). Returns false
- * for anything that is not a real folder. A link swapped in for a folder
- * higher up still redirects the next open by path; only someone who can
- * already write the user's skills folder can do that.
+ * place. Returns false for anything that is not a real folder. A folder that
+ * already has u+rwx is left alone, so the common case needs no handle and no
+ * /proc. Otherwise the folder is opened with O_NOFOLLOW | O_DIRECTORY and
+ * changed through that handle, so a link swapped in after the lstat is never
+ * chmodded through (chmod(path) would follow it).
+ *
+ * When no such handle can change it — off Linux a folder without the read bit
+ * cannot be opened O_RDONLY (EACCES), and on Linux /proc may be missing — it
+ * falls back to chmod(path) for that folder only, between two lstats that
+ * must each show the same real folder (dev and ino) as the first one. A link
+ * swapped in between the second lstat and the chmod is still followed (one
+ * syscall wide, versus the whole cleanup for a bare chmod(path)); the lstat
+ * after it then sees the link and stops the cleanup, so the backup is kept
+ * with a warning and the walk never goes through it.
+ *
+ * A link swapped in for a folder higher up still redirects the next open,
+ * readdir or chmod by path; only someone who can already write the user's
+ * skills folder, while the import runs, can do that.
  */
 async function ownerRwx(path: string): Promise<boolean> {
   if (process.platform === "win32") {
@@ -518,30 +531,67 @@ async function ownerRwx(path: string): Promise<boolean> {
     await chmod(path, (s.mode & 0o777) | 0o700);
     return true;
   }
+  const first = await lstat(path);
+  if (!first.isDirectory()) return false;
+  if ((first.mode & 0o700) === 0o700) return true;
+  const mode = (first.mode & 0o777) | 0o700;
   const linux = process.platform === "linux";
-  const handle = await open(
-    path,
-    (linux ? O_PATH_LINUX : constants.O_RDONLY) |
-      constants.O_DIRECTORY |
-      constants.O_NOFOLLOW,
-  ).catch((err) => {
-    if (err?.code === "ENOTDIR" || err?.code === "ELOOP") return null;
-    throw err;
-  });
-  if (handle === null) return false;
+  let handle: FileHandle;
+  try {
+    handle = await open(
+      path,
+      (linux ? O_PATH_LINUX : constants.O_RDONLY) |
+        constants.O_DIRECTORY |
+        constants.O_NOFOLLOW,
+    );
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code === "ENOTDIR" || code === "ELOOP") return false;
+    if (code !== "EACCES") throw err;
+    await chmodSameFolder(path, first, mode);
+    return true;
+  }
   try {
     const s = await handle.stat();
     if (!s.isDirectory()) return false;
-    const mode = (s.mode & 0o777) | 0o700;
+    const fdMode = (s.mode & 0o777) | 0o700;
+    if (!linux) {
+      await handle.chmod(fdMode);
+      return true;
+    }
     // An O_PATH handle cannot fchmod; its /proc/self/fd entry names the
-    // opened folder itself, with no path to look up again.
-    await (linux
-      ? chmod(`/proc/self/fd/${handle.fd}`, mode)
-      : handle.chmod(mode));
+    // opened folder itself, with no path to look up again. The fd is held,
+    // so ENOENT there means /proc itself is missing.
+    try {
+      await chmod(`/proc/self/fd/${handle.fd}`, fdMode);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") throw err;
+      await chmodSameFolder(path, first, fdMode);
+    }
     return true;
   } finally {
     await handle.close();
   }
+}
+
+/**
+ * chmod(path) for the fallback in `ownerRwx`: path must be the same real
+ * folder as `first` just before and just after, or the cleanup stops.
+ */
+async function chmodSameFolder(
+  path: string,
+  first: Stats,
+  mode: number,
+): Promise<void> {
+  const check = async (): Promise<void> => {
+    const s = await lstat(path);
+    if (!s.isDirectory() || s.dev !== first.dev || s.ino !== first.ino) {
+      throw new Error(`${path} was replaced while it was being made writable`);
+    }
+  };
+  await check();
+  await chmod(path, mode);
+  await check();
 }
 
 /**

@@ -118,6 +118,20 @@ function makeDeps(overrides?: {
   };
 }
 
+/**
+ * Plant a path longer than PATH_MAX in `dir`, built by wrapping one short
+ * folder in a new parent 25 times: lstat and rm cannot reach its end, so the
+ * folder cannot be removed. Returns the shell's exit status.
+ */
+function plantDeepPath(dir: string): number | null {
+  return spawnSync("sh", [
+    "-c",
+    'cd "$1" && mkdir c && echo deep > c/f && i=0 && while [ $i -lt 25 ]; do mkdir p && mv c "p/$(printf "%0200d" 0)" && mv p c || exit 1; i=$((i+1)); done',
+    "sh",
+    dir,
+  ]).status;
+}
+
 // ─── Tests ───────────────────────────────────────────────────────────────────
 
 describe("importSkills", () => {
@@ -640,6 +654,43 @@ describe("importSkills conflicts", () => {
       "# Imported",
     );
   });
+
+  (process.platform === "win32" ? it.skip : it)(
+    "use-imported warns when the old local copy cannot be removed (#978)",
+    async () => {
+      const targetDir = join(globalSkillsDir, "test-skill");
+      const srcDir = join(sourceSkillsDir, "test-skill");
+      await makeSkillDir(targetDir, "# Local");
+      await makeSkillDir(srcDir, "# Imported");
+      try {
+        expect(plantDeepPath(targetDir)).toBe(0);
+        const summary = await importSkills(
+          makeManifest(),
+          {
+            force: false,
+            dryRun: false,
+            scopeFilter: "both",
+            onConflict: async () => "use-imported",
+          },
+          makeDeps({ installedSkills: [makeSkillInfo({ realPath: srcDir })] }),
+        );
+        expect(summary.results[0].status).toBe("installed");
+        expect(summary.results[0].reason).toContain("used imported version");
+        await expect(
+          readFile(join(targetDir, "SKILL.md"), "utf-8"),
+        ).resolves.toBe("# Imported");
+        const left = (await readdir(globalSkillsDir)).filter((n) =>
+          n.startsWith("test-skill.import-backup-"),
+        );
+        expect(left).toHaveLength(1);
+        expect(summary.results[0].warning).toContain(
+          `left at ${join(globalSkillsDir, left[0])}; agents will load it as a second skill`,
+        );
+      } finally {
+        spawnSync("rm", ["-rf", globalSkillsDir]);
+      }
+    },
+  );
 
   it("keeps the local version when the callback answers keep-local", async () => {
     const targetDir = join(globalSkillsDir, "test-skill");
@@ -1657,7 +1708,18 @@ describe("importSkills installs only what stays inside the skill folder (#973)",
         await mkdir(join(targetDir, "zero", "inner"), { recursive: true });
         await chmod(join(targetDir, "zero", "inner"), 0o000);
         await chmod(join(targetDir, "zero"), 0o000);
+        // Every handle the cleanup opens is closed again.
+        const fdDir =
+          process.platform === "linux"
+            ? "/proc/self/fd"
+            : process.platform === "darwin"
+              ? "/dev/fd"
+              : null;
+        const fdsBefore = fdDir ? (await readdir(fdDir)).length : 0;
         const second = await runImport(true);
+        if (fdDir) {
+          expect((await readdir(fdDir)).length).toBeLessThanOrEqual(fdsBefore);
+        }
         expect(second.results[0].status).toBe("installed");
         expect(second.results[0].warning).toBeUndefined();
         expect((await stat(join(outside, "ro"))).mode & 0o777).toBe(0o555);
@@ -1673,15 +1735,7 @@ describe("importSkills installs only what stays inside the skill folder (#973)",
     async () => {
       expect((await runImport(true)).results[0].status).toBe("installed");
       try {
-        // A path longer than PATH_MAX, built by wrapping one short folder in
-        // a new parent 25 times: lstat and rm cannot reach its end.
-        const deep = spawnSync("sh", [
-          "-c",
-          'cd "$1" && mkdir c && echo deep > c/f && i=0 && while [ $i -lt 25 ]; do mkdir p && mv c "p/$(printf "%0200d" 0)" && mv p c || exit 1; i=$((i+1)); done',
-          "sh",
-          targetDir,
-        ]);
-        expect(deep.status).toBe(0);
+        expect(plantDeepPath(targetDir)).toBe(0);
         await writeFile(join(srcDir, "new.md"), "new\n");
         const second = await runImport(true);
         expect(second.results[0].status).toBe("installed");
