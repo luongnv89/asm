@@ -727,15 +727,31 @@ describe("eval lookup outside the skill folder (#980)", () => {
     );
   });
 
-  it("reads only the in-folder file of a skill that is its repository's top level", async () => {
+  // skill-creator asks `git rev-parse --show-toplevel`; asm counts `.git` as
+  // a folder holding a regular HEAD, or a gitfile (N5).
+  for (const [kind, make] of [
+    ["a .git folder holding HEAD", () => put(".git/HEAD", "ref: x\n", foo)],
+    ["a .git file (worktree)", () => put(".git", "gitdir: ../x\n", foo)],
+  ] as const) {
+    it(`reads only the in-folder file of a repository top level: ${kind}`, async () => {
+      await put(DOCS, ids(2), repo);
+      await put(META, ids(3), repo);
+      await make();
+      expect((await lookup()).evalCases).toEqual({
+        count: 0,
+        negativeTrigger: 0,
+        ...ZERO_ROUTING,
+        searched: ["evals/evals.json"],
+      });
+    });
+  }
+
+  it("a stray empty .git folder does not make the skill a repository top level", async () => {
     await put(DOCS, ids(2), repo);
-    await put(META, ids(3), repo);
     await mkdir(join(foo, ".git"));
-    expect((await lookup()).evalCases).toEqual({
-      count: 0,
-      negativeTrigger: 0,
-      ...ZERO_ROUTING,
-      searched: ["evals/evals.json"],
+    expect((await lookup()).evalCases).toMatchObject({
+      location: "docs",
+      count: 2,
     });
   });
 
@@ -799,20 +815,26 @@ describe("eval lookup outside the skill folder (#980)", () => {
       ["meta", "meta/foo/evals", "../../meta/foo/evals is a link", META_SHOWN],
       ["meta", META, "it is a link", META_SHOWN],
     ];
-    // A linked meta/ or meta/foo is not a real folder: foo-docs/ is then the
-    // docs folder, and the link is neither followed nor taken for one.
-    for (const link of ["meta", "meta/foo"]) {
-      posixOnly(`meta: ${link} is not taken for the docs folder`, async () => {
+    // A linked meta/ or meta/foo is still the docs folder, as skill-creator's
+    // `Path.is_dir()` sees it: it is chosen, reported as a link and not read,
+    // and foo-docs/ is named in `ignored` (S1').
+    for (const [link, reason] of [
+      ["meta", "../../meta is a link"],
+      ["meta/foo", "../../meta/foo is a link"],
+    ] as const) {
+      posixOnly(`meta: a linked ${link} is the docs folder, not read`, async () => {
         const elsewhere = join(base, "elsewhere");
         await put(META, evals([{ id: 1, prompt: MARKER }]), elsewhere);
+        await put(DOCS, ids(2), repo);
         await mkdir(dirname(join(repo, link)), { recursive: true });
         await symlink(join(elsewhere, link), join(repo, link));
         const { evalCases } = await lookup();
-        expect(evalCases).toEqual({
+        expect(evalCases).toMatchObject({
+          location: "meta",
           count: 0,
-          negativeTrigger: 0,
-          ...ZERO_ROUTING,
-          searched: SEARCHED,
+          unreadable: true,
+          notRead: reason,
+          ignored: [DOCS_SHOWN],
         });
         expect(JSON.stringify(evalCases)).not.toContain(MARKER);
       });

@@ -10,8 +10,9 @@
  * The file is looked for in two places, and the first that exists wins
  * (#980): `<skill>/evals/evals.json`, read from the confined
  * `listSkillFiles` walk; then `evals/evals.json` in the skill's docs folder.
- * The docs folder is chosen by skill-creator's rule (`docs_folder.py`):
- * `<parent of parent>/meta/<name>/` when that is a real folder, otherwise
+ * The docs folder is chosen as skill-creator's `docs_folder.py` chooses it:
+ * `<parent of parent>/meta/<name>/` when that is a folder (a link to one
+ * counts for the choice, and is then reported, not read), otherwise
  * `<parent>/<name>-docs/`; a skill that is its git repository's top level
  * has none. Only that one outside location is ever read: an `evals.json` in
  * the other is named in `ignored`, never read. Reading it is the one
@@ -321,17 +322,31 @@ function ancestor(path: string, levels: number): string | null {
   return out;
 }
 
-/** `path` is a real folder by `lstat`: a link to one is not. */
-const isRealFolder = (path: string) =>
-  lstat(path)
+/**
+ * `path` is a folder, as skill-creator's `Path.is_dir()` sees it: a link to
+ * one counts. Only the choice of docs folder uses this; the read then refuses
+ * the link and names it, so no byte is read through it.
+ */
+const isFolder = (path: string) =>
+  stat(path)
     .then((st) => st.isDirectory())
     .catch(() => false);
 
-/** The entry exists by `lstat` (a link, FIFO or anything). */
-const exists = (path: string) =>
-  lstat(path)
-    .then(() => true)
+/**
+ * The skill folder is its git repository's top level: `.git` is a folder
+ * holding a regular `HEAD`, or a gitfile (a worktree or submodule). A stray
+ * or empty `.git` folder, or a link, does not count. skill-creator asks
+ * `git rev-parse --show-toplevel`; this spawns nothing and reads no file.
+ */
+async function isRepoTopLevel(dir: string): Promise<boolean> {
+  const st = await lstat(join(dir, ".git")).catch(() => null);
+  if (st === null) return false;
+  if (st.isFile()) return true;
+  if (!st.isDirectory()) return false;
+  return lstat(join(dir, ".git", "HEAD"))
+    .then((h) => h.isFile())
     .catch(() => false);
+}
 
 /**
  * `evals/evals.json` in the skill folder when the confined walk did not list
@@ -354,9 +369,10 @@ async function unlistedInSkill(skillDir: string): Promise<string | null> {
 
 /**
  * The in-folder file, else the file in the skill's docs folder (#980), or
- * the paths looked at when neither exists. The docs folder is skill-creator's
- * (`docs_folder.py`): `meta/<name>/` above the parent when it and `meta/` are
- * real folders, otherwise `<name>-docs/` beside the skill; a skill whose
+ * the paths looked at when neither exists. The docs folder is chosen as
+ * skill-creator's `docs_folder.py` does: `meta/<name>/` above the parent when
+ * it is a folder by `stat` (a link to one counts for the choice only; the
+ * read refuses it), otherwise `<name>-docs/` beside the skill; a skill whose
  * folder is its git repository's top level has none. Only that location is
  * read; an `evals.json` in the other one is named in `ignored`. Nothing
  * outside `lookup.within` is looked at.
@@ -398,7 +414,7 @@ async function findEvals(
   const unlisted = await unlistedInSkill(real);
   if (unlisted !== null) return inSkill({ content: null, notRead: unlisted });
   // The skill is its repository's top level: its docs folder is itself.
-  if (await exists(join(real, ".git"))) return { searched: [EVALS_FILE] };
+  if (await isRepoTopLevel(real)) return { searched: [EVALS_FILE] };
 
   const within =
     lookup.within === undefined
@@ -428,8 +444,7 @@ async function findEvals(
   const metaPlace = place(meta);
   const metaIsDocs =
     metaPlace !== null &&
-    (await isRealFolder(join(metaPlace.start, "meta"))) &&
-    (await isRealFolder(join(metaPlace.start, "meta", meta.folders[1])));
+    (await isFolder(join(metaPlace.start, "meta", meta.folders[1])));
   const chosen = metaIsDocs ? metaPlace : place(docs);
   const other = metaIsDocs ? place(docs) : metaPlace;
 
