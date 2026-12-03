@@ -1,4 +1,4 @@
-import { ansi } from "./formatter";
+import { ansi, formatIgnoredFlag, formatNoDryRun } from "./formatter";
 import { stripControlBytes } from "./utils/control-chars";
 import type { InstallMethod } from "./utils/types";
 import { getVersionString } from "./utils/version";
@@ -645,6 +645,116 @@ export {
   printImportConflictDiffs,
 } from "./commands/export-import";
 
+// ─── Flags a command would ignore (#989) ────────────────────────────────────
+
+function hasDryRun(args: ParsedArgs): boolean {
+  switch (args.command) {
+    case "sync":
+    case "publish":
+    case "cleanup":
+      return true;
+    case "eval":
+      // `eval trace` refuses --dry-run itself.
+      return args.flags.fix || args.subcommand === "trace";
+    case "deps":
+      return args.subcommand === "cleanup";
+    default:
+      return false;
+  }
+}
+
+function dryRunCommandName(args: ParsedArgs): string {
+  const command = args.command ?? "";
+  const withSub = `${command} ${args.subcommand ?? ""}`;
+  return (args.command === "deps" && args.subcommand) ||
+    Object.hasOwn(NARROWING_FLAGS_READ, withSub)
+    ? withSub
+    : command;
+}
+
+type Flags = ParsedArgs["flags"];
+
+/** Flags that narrow which skills a command changes, or where. */
+const NARROWING_FLAGS = {
+  provider: { flag: "-p/--tool", given: (f: Flags) => f.provider !== null },
+  scope: { flag: "-s/--scope", given: (f: Flags) => f.scope !== "both" },
+  name: { flag: "--name", given: (f: Flags) => f.name !== null },
+  path: { flag: "--path/--skill", given: (f: Flags) => f.path !== null },
+  library: { flag: "--library", given: (f: Flags) => f.library },
+  tag: { flag: "--tag", given: (f: Flags) => f.tagFilters.length > 0 },
+  has: { flag: "--has", given: (f: Flags) => f.has.length > 0 },
+  missing: { flag: "--missing", given: (f: Flags) => f.missing.length > 0 },
+  installed: { flag: "--installed", given: (f: Flags) => f.installed },
+  available: { flag: "--available", given: (f: Flags) => f.available },
+  modelInvocable: {
+    flag: "--model-invocable",
+    given: (f: Flags) => f.modelInvocable,
+  },
+  userInvocable: {
+    flag: "--user-invocable",
+    given: (f: Flags) => f.userInvocable,
+  },
+} as const;
+
+type NarrowingFlag = keyof typeof NARROWING_FLAGS;
+
+/**
+ * Every command (or `command subcommand`) that changes state on each run,
+ * with the narrowing flags its module reads. Commands that change state only
+ * with a flag (`get --path`, `eval --fix`) and read-only commands are absent:
+ * a flag they ignore cannot widen a change.
+ */
+const NARROWING_FLAGS_READ: Record<string, readonly NarrowingFlag[]> = {
+  install: ["provider", "scope", "name", "path", "library"],
+  uninstall: ["provider", "scope"],
+  update: [],
+  import: ["scope"],
+  link: ["provider", "name"],
+  activate: ["provider", "scope", "name"],
+  deactivate: ["provider", "scope", "name"],
+  disable: ["provider", "scope"],
+  enable: ["provider", "scope"],
+  init: ["provider", "path"],
+  sync: ["scope"],
+  publish: [],
+  cleanup: [],
+  "bundle install": ["provider", "scope"],
+  "bundle create": ["provider", "scope"],
+  "bundle modify": ["provider", "scope"],
+  "bundle remove": ["provider", "scope"],
+  "index ingest": ["has", "missing", "modelInvocable", "userInvocable"],
+  "index remove": ["has", "missing", "modelInvocable", "userInvocable"],
+  "tag add": ["provider", "scope"],
+  "tag remove": ["provider", "scope"],
+  "library update": [],
+  "deps acquire": ["scope"],
+  "deps release": ["scope"],
+  "deps cleanup": ["scope"],
+  "papercut add": [],
+  "config reset": [],
+  "config edit": [],
+};
+
+function ignoredNarrowingFlag(
+  args: ParsedArgs,
+): { flag: string; command: string } | null {
+  if (args.command === null) return null;
+  const withSub = `${args.command} ${args.subcommand ?? ""}`;
+  const command = Object.hasOwn(NARROWING_FLAGS_READ, withSub)
+    ? withSub
+    : Object.hasOwn(NARROWING_FLAGS_READ, args.command)
+      ? args.command
+      : null;
+  if (command === null) return null;
+  const read = NARROWING_FLAGS_READ[command];
+  for (const [key, { flag, given }] of Object.entries(NARROWING_FLAGS)) {
+    if (!read.includes(key as NarrowingFlag) && given(args.flags)) {
+      return { flag, command };
+    }
+  }
+  return null;
+}
+
 export async function runCLI(argv: string[]): Promise<void> {
   const args = parseArgs(argv);
 
@@ -710,6 +820,21 @@ export async function runCLI(argv: string[]): Promise<void> {
       error(`${papercutFlag} applies only to "asm papercut".`);
       process.exit(2);
     }
+  }
+
+  // --dry-run is parsed globally but only these commands have one (#989);
+  // `cleanup` refuses it itself, in its own --machine envelope.
+  if (args.flags.dryRun && args.command !== null && !hasDryRun(args)) {
+    error(formatNoDryRun(dryRunCommandName(args)));
+    process.exit(2);
+  }
+
+  // A flag that narrows a change, given to a command that would ignore it,
+  // must not widen the change silently (#989).
+  const ignored = ignoredNarrowingFlag(args);
+  if (ignored) {
+    error(formatIgnoredFlag(ignored.flag, ignored.command));
+    process.exit(2);
   }
 
   // --all-enabled widens `-p all` to every enabled provider (#908); alone it

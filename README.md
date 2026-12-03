@@ -917,6 +917,14 @@ not installed.
 -V, --verbose          Show debug output
 ```
 
+A flag is refused (exit 2, nothing changed) rather than ignored when ignoring
+it could change more than you asked. `--dry-run` works only with `asm sync`,
+`asm publish`, `asm eval --fix` and `asm deps cleanup`. A narrowing flag (`-p`,
+`-s`, `--name`, `--skill`/`--path`, `--library`, `--tag` and the other list
+filters) given to a command that changes skills but does not read it, such as
+`asm update -p claude`, is refused too. Read-only commands still ignore flags
+they do not use.
+
 ### Examples
 
 ```bash
