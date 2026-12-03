@@ -267,10 +267,11 @@ exists winning ([#980](https://github.com/luongnv89/asm/issues/980)):
    A skill folder that is its git repository's top level (`.git` is a
    folder holding a regular `HEAD`, or a gitfile) has no outside location.
    asm thus picks the folder skill-creator writes to; a link chosen this way
-   is reported, never read (below). The one known difference: a `.git` file
-   whose `gitdir:` names no repository counts as a top level for asm, while
-   skill-creator's `git rev-parse` falls back to the docs folder; asm then
-   reads nothing outside the skill folder.
+   is reported, never read (below). Two known differences, both from asm
+   not asking git: a `.git` file whose `gitdir:` names no repository is a
+   top level for asm but not for git (asm then reads nothing outside the
+   skill folder), and a `.git` link to a real git folder is a top level for
+   git but not for asm (asm then reads the docs folder, by the rules below).
 
 `<name>` is the skill folder's name and `<parent>` the folder holding it,
 both taken from the skill folder's real path. Location 2 is the exception

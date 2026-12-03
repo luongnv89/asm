@@ -44,6 +44,8 @@ const opened: { ino: number; bytes: number }[] = [];
 const lstatted: string[] = [];
 /** `realpath` answers for these paths. */
 const fakeReal = new Map<string, string>();
+/** Act as a host without `/proc` (macOS, Windows): no descriptor path. */
+let noProc = false;
 
 vi.mock("fs/promises", async (importOriginal) => {
   const mod = await importOriginal<typeof import("fs/promises")>();
@@ -80,6 +82,12 @@ vi.mock("fs/promises", async (importOriginal) => {
     stat: async (...args: Parameters<typeof mod.stat>) => {
       await fire("stat", args[0]);
       return mod.stat(...args);
+    },
+    readlink: async (...args: Parameters<typeof mod.readlink>) => {
+      if (noProc && String(args[0]).startsWith("/proc/self/fd/")) {
+        throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+      }
+      return mod.readlink(...args);
     },
   };
 });
@@ -130,6 +138,7 @@ describe("outside eval lookup: a folder swapped for a link mid-read (#980)", () 
     swap.at = null;
     swap.fn = null;
     fakeReal.clear();
+    noProc = false;
     // Release an open() blocked on a FIFO, should a guard be missing.
     try {
       closeSync(openSync(file, constants.O_WRONLY | constants.O_NONBLOCK));
@@ -266,6 +275,61 @@ describe("outside eval lookup: a folder swapped for a link mid-read (#980)", () 
       expect(bytesReadFrom(outsideFile())).toBe(0);
     },
   );
+
+  // Off Linux there is no descriptor path: the two path checks alone must
+  // still stop a single swap, and a file nothing moves is still read.
+  describe("without /proc", () => {
+    beforeEach(() => {
+      noProc = true;
+    });
+
+    it("reads the docs folder's file when nothing moves", async () => {
+      expect((await report()).evalCases).toMatchObject({
+        location: "docs",
+        count: 2,
+      });
+    });
+
+    posixOnly(
+      "a folder swapped after its check and before the file's lstat is not read",
+      async () => {
+        swap.at = "lstat";
+        swap.path = file;
+        swap.fn = swapEvalsForLink;
+        const out = await report();
+        expect(swap.fn).toBeNull();
+        expect(out.evalCases).toMatchObject({
+          count: 0,
+          notRead: "it changed while it was read",
+        });
+        expect(bytesReadFrom(outsideFile())).toBe(0);
+      },
+    );
+
+    posixOnly(
+      "a folder swapped before the open and back before the check is not read",
+      async () => {
+        swap.at = "lstat";
+        swap.path = file;
+        swap.fn = async () => {
+          await swapEvalsForLink();
+          swap.at = "realpath";
+          swap.path = file;
+          swap.fn = async () => {
+            await rm(evalsDir);
+            await rename(`${evalsDir}.moved`, evalsDir);
+          };
+        };
+        const out = await report();
+        expect(swap.fn).toBeNull();
+        expect(out.evalCases).toMatchObject({
+          count: 0,
+          notRead: "it changed while it was read",
+        });
+        expect(bytesReadFrom(outsideFile())).toBe(0);
+      },
+    );
+  });
 
   posixOnly(
     "a file swapped for a link after its lstat is not followed",

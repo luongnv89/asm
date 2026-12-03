@@ -746,14 +746,33 @@ describe("eval lookup outside the skill folder (#980)", () => {
     });
   }
 
-  it("a stray empty .git folder does not make the skill a repository top level", async () => {
-    await put(DOCS, ids(2), repo);
-    await mkdir(join(foo, ".git"));
-    expect((await lookup()).evalCases).toMatchObject({
-      location: "docs",
-      count: 2,
-    });
-  });
+  // A stray `.git` is not a repository: the docs folder is still read.
+  for (const [kind, make] of [
+    ["an empty .git folder", () => mkdir(join(foo, ".git"))],
+    [
+      "a .git folder whose HEAD is a folder",
+      () => mkdir(join(foo, ".git", "HEAD"), { recursive: true }),
+    ],
+    [
+      "a link named .git to a folder holding HEAD",
+      async () => {
+        await put("HEAD", "ref: x\n", join(base, "elsewhere-git"));
+        await symlink(join(base, "elsewhere-git"), join(foo, ".git"));
+      },
+    ],
+  ] as const) {
+    posixOnly(
+      `does not make the skill a repository top level: ${kind}`,
+      async () => {
+        await put(DOCS, ids(2), repo);
+        await make();
+        expect((await lookup()).evalCases).toMatchObject({
+          location: "docs",
+          count: 2,
+        });
+      },
+    );
+  }
 
   it("passes over a docs folder without evals, or a file where a folder belongs", async () => {
     await put("skills/foo-docs/README.md", "# docs\n", repo);
@@ -822,22 +841,25 @@ describe("eval lookup outside the skill folder (#980)", () => {
       ["meta", "../../meta is a link"],
       ["meta/foo", "../../meta/foo is a link"],
     ] as const) {
-      posixOnly(`meta: a linked ${link} is the docs folder, not read`, async () => {
-        const elsewhere = join(base, "elsewhere");
-        await put(META, evals([{ id: 1, prompt: MARKER }]), elsewhere);
-        await put(DOCS, ids(2), repo);
-        await mkdir(dirname(join(repo, link)), { recursive: true });
-        await symlink(join(elsewhere, link), join(repo, link));
-        const { evalCases } = await lookup();
-        expect(evalCases).toMatchObject({
-          location: "meta",
-          count: 0,
-          unreadable: true,
-          notRead: reason,
-          ignored: [DOCS_SHOWN],
-        });
-        expect(JSON.stringify(evalCases)).not.toContain(MARKER);
-      });
+      posixOnly(
+        `meta: a linked ${link} is the docs folder, not read`,
+        async () => {
+          const elsewhere = join(base, "elsewhere");
+          await put(META, evals([{ id: 1, prompt: MARKER }]), elsewhere);
+          await put(DOCS, ids(2), repo);
+          await mkdir(dirname(join(repo, link)), { recursive: true });
+          await symlink(join(elsewhere, link), join(repo, link));
+          const { evalCases } = await lookup();
+          expect(evalCases).toMatchObject({
+            location: "meta",
+            count: 0,
+            unreadable: true,
+            notRead: reason,
+            ignored: [DOCS_SHOWN],
+          });
+          expect(JSON.stringify(evalCases)).not.toContain(MARKER);
+        },
+      );
     }
     for (const [layout, link, reason, shown] of cases) {
       posixOnly(`${layout}: ${link}`, async () => {
@@ -1101,5 +1123,31 @@ describe("eval lookup outside the skill folder (#980)", () => {
         expect(resolve(linked, evalCases.file!)).toBe(real);
       }
     });
+
+    posixOnly("strips control bytes from the absolute real path", async () => {
+      // The real folder's ancestor holds ESC and U+202E (N6, M22b).
+      const odd = join(base, "r\u001b[31m\u202e", "skills", "foo");
+      await put("SKILL.md", "# x\n", odd);
+      await put("../foo-docs/evals/evals.json", ids(1), odd);
+      const linked = join(base, "odd-link");
+      await symlink(odd, linked);
+      const { evalCases } = await evalCasesReport(
+        await listSkillFiles(linked),
+        { skillDir: linked },
+      );
+      expect(evalCases).toMatchObject({ location: "docs", count: 1 });
+      expect(evalCases.file).not.toContain("\u001b");
+      expect(evalCases.file).not.toContain("\u202e");
+      expect(evalCases.file).toContain("r?[31m?");
+    });
+  });
+
+  it("does not name a folder called evals.json in the other location", async () => {
+    // N6, S1d3: `ignored` names a file, never a folder.
+    await put(META, ids(1), repo);
+    await mkdir(join(repo, DOCS), { recursive: true });
+    const { evalCases } = await lookup();
+    expect(evalCases).toMatchObject({ location: "meta", count: 1 });
+    expect(evalCases).not.toHaveProperty("ignored");
   });
 });

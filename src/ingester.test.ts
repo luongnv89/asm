@@ -704,7 +704,8 @@ describe("ingestRepo bounds the outside eval lookup by the clone (#980)", () => 
     expect(report.evalCases).not.toHaveProperty("location");
   });
 
-  it("bounds the provider pass too: the real quality provider reads nothing beside the clone", async () => {
+  /** Run the real quality provider in the index build's provider pass. */
+  const withQualityProvider = async () => {
     const actual = await vi.importActual<
       typeof import("./eval/providers/quality/v1")
     >("./eval/providers/quality/v1");
@@ -720,6 +721,11 @@ describe("ingestRepo bounds the outside eval lookup by the clone (#980)", () => 
         },
       },
     ]);
+    return results;
+  };
+
+  it("bounds the provider pass too: the real quality provider reads nothing beside the clone", async () => {
+    const results = await withQualityProvider();
     const result = await ingestRepo("github:bound-tests/rooted");
     expect(result.success).toBe(true);
     expect(results).toHaveLength(1);
@@ -727,6 +733,27 @@ describe("ingestRepo bounds the outside eval lookup by the clone (#980)", () => 
     expect(raw.evalCases).toMatchObject({ count: 0 });
     expect(raw.evalCases).not.toHaveProperty("location");
     expect(JSON.stringify(results[0])).not.toContain("clone-docs");
+  });
+
+  it("bounds the provider pass for a nested skill: meta/<name>/ above the clone is not read", async () => {
+    // <clone>/rooted is a nested skill, so its meta docs folder would be
+    // <outer>/meta/rooted/, outside the clone.
+    const nested = join(outer, "nested-clone");
+    await writeIngestSkill(nested, "rooted", "rooted");
+    await mkdir(join(outer, "meta", "rooted", "evals"), { recursive: true });
+    await writeFile(
+      join(outer, "meta", "rooted", "evals", "evals.json"),
+      JSON.stringify({ evals: [{ id: 1 }, { id: 2 }] }),
+    );
+    ingestMocks.cloneToTemp.mockResolvedValue(nested);
+    const results = await withQualityProvider();
+    const result = await ingestRepo("github:bound-tests/rooted");
+    expect(result.success).toBe(true);
+    expect(results).toHaveLength(1);
+    const raw = results[0]!.raw as { evalCases?: Record<string, unknown> };
+    expect(raw.evalCases).toMatchObject({ count: 0 });
+    expect(raw.evalCases).not.toHaveProperty("location");
+    expect(JSON.stringify(results[0])).not.toContain("meta/rooted");
   });
 });
 
