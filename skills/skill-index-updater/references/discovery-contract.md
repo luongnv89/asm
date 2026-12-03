@@ -39,6 +39,11 @@ find "$TEMP_DIR/<repo>" -maxdepth 6 -name "SKILL.md" -type f \
   -not -path "*/.git/*" -not -path "*/node_modules/*"
 ```
 
+Drop a hit inside a skill's docs folder, as `discoverSkills` does: under
+`<name>-docs/` when `<name>/SKILL.md` sits beside it, or under `meta/<name>/`
+when a folder next to `meta/` holds `<name>/SKILL.md` (or `<name>/SKILL.md` sits
+next to `meta/`). Those are eval fixtures, not skills.
+
 Each hit is the `SKILL.md` **file**; the skill is its **parent directory**.
 Record that directory, relative to the clone root, as the skill's `relPath` —
 the Output section below pins that value.
