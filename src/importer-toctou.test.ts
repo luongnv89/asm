@@ -53,7 +53,7 @@ vi.mock("./exporter", async (importOriginal) => {
 // open of a backup folder fail with EACCES, as an O_RDONLY open of a folder
 // without the read bit does off Linux; `failProc` makes a chmod through
 // /proc/self/fd fail with ENOENT, as it does on Linux without /proc. Both
-// force the chmod(path) fallback.
+// force the chmod(path) fallback. `pathChmods` counts chmods of backup paths.
 const backupSwap: {
   name: string;
   at: number;
@@ -62,6 +62,7 @@ const backupSwap: {
   failOpen: boolean;
   failProc: boolean;
   failed: number;
+  pathChmods: number;
 } = {
   name: "",
   at: 1,
@@ -70,6 +71,7 @@ const backupSwap: {
   failOpen: false,
   failProc: false,
   failed: 0,
+  pathChmods: 0,
 };
 
 const inBackup = (path: unknown): path is string =>
@@ -116,6 +118,7 @@ vi.mock("fs/promises", async (importOriginal) => {
       ) {
         throw fail("ENOENT", "no such file or directory, chmod", path);
       }
+      if (inBackup(path)) backupSwap.pathChmods++;
       return mod.chmod(path, ...rest);
     }) as typeof mod.chmod,
   };
@@ -234,6 +237,7 @@ describe("import --force: a backup folder swapped for a link mid-cleanup (#978)"
       failOpen: false,
       failProc: false,
       failed: 0,
+      pathChmods: 0,
     });
     await chmod(ro, 0o755).catch(() => {});
     await chmod(join(ro, "inner"), 0o755).catch(() => {});
@@ -433,6 +437,22 @@ describe("import --force: a backup folder swapped for a link mid-cleanup (#978)"
         "was replaced while it was being made writable",
       );
       expect(await backupsLeft()).toHaveLength(1);
+    },
+  );
+
+  (process.platform === "linux" && process.getuid?.() !== 0 ? it : it.skip)(
+    "on Linux a 000 folder is changed through its handle, never by path",
+    async () => {
+      const run = await installed();
+      const sub = join(skills, "demo", "sub");
+      await chmod(sub, 0o700);
+      await mkdir(join(sub, "inner"));
+      await chmod(join(sub, "inner"), 0o000);
+      await chmod(sub, 0o000);
+      const second = await run();
+      expect(second.warning).toBeUndefined();
+      expect(await readdir(skills)).toEqual(["demo"]);
+      expect(backupSwap.pathChmods).toBe(0);
     },
   );
 
