@@ -56,7 +56,8 @@ def is_repo_root(skill):
         return False
     try:
         out = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=skill,
-                             capture_output=True, text=True, check=False)
+                             capture_output=True, text=True, errors="surrogateescape",
+                             check=False)
     except OSError:
         return True  # no git: fall back to the .git check
     return out.returncode == 0 and Path(out.stdout.strip()).resolve() == skill

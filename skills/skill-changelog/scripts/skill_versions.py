@@ -42,7 +42,7 @@ def fail(what: str, where: str, fix: str) -> None:
 def run_git(cwd: Path, *args: str) -> subprocess.CompletedProcess:
     try:
         return subprocess.run(["git", *args], cwd=cwd, capture_output=True,
-                              text=True, check=False)
+                              text=True, errors="surrogateescape", check=False)
     except FileNotFoundError:
         fail("git is not installed", "PATH", "install git, then re-run")
         raise
