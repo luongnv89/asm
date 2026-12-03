@@ -3940,11 +3940,14 @@ describe("discoverSkills skips a skill's docs folders (#986)", () => {
     expect(found.map((s) => s.relPath)).toEqual(["skills/x"]);
   });
 
-  test("does not list a fixture under meta/<name>/ next to <name>/", async () => {
-    await put("x", "x");
-    await put("meta/x/evals/files/f", "meta-fixture");
+  test("lists a skill in a meta/<group>/ category next to a <group>/ skill", async () => {
+    await put("skills/git", "git");
+    await put("skills/meta/git/commit-helper", "commit-helper");
     const found = await discoverSkills(dir);
-    expect(found.map((s) => s.relPath)).toEqual(["x"]);
+    expect(found.map((s) => s.relPath).sort()).toEqual([
+      "skills/git",
+      "skills/meta/git/commit-helper",
+    ]);
   });
 
   test("still lists a stand-alone foo-docs/SKILL.md and skills under a foo-docs with no sibling", async () => {

@@ -52,10 +52,12 @@ async function hasSkillMd(base: string, folders: string[]): Promise<boolean> {
  * no `SKILL.md` of its own, because it is a skill's docs folder:
  *
  * - `<name>-docs/` whose sibling `<name>/SKILL.md` exists;
- * - `meta/<name>/` where `<meta's parent>/skills/<name>/SKILL.md`,
- *   `<meta's parent>/extras/<name>/SKILL.md` or
- *   `<meta's parent>/<name>/SKILL.md` exists. The rule applies only when
- *   `meta/` is below `root`, so nothing outside the walked tree is checked.
+ * - `meta/<name>/` where `<meta's parent>/skills/<name>/SKILL.md` or
+ *   `<meta's parent>/extras/<name>/SKILL.md` exists. Only those two folders
+ *   own `meta/<name>/`: a skill at `<meta's parent>/<name>/` keeps its docs
+ *   one level higher, so a `meta/<name>/` beside it is a category of skills
+ *   and is walked. The rule applies only when `meta/` is below `root`, so
+ *   nothing outside the walked tree is checked.
  *
  * A `<name>-docs/` with no sibling skill is walked as before, and so is one
  * whose sibling is reached through a link.
@@ -80,10 +82,7 @@ export async function isSkillDocsFolder(
   }
   if (basename(parentDir) === "meta" && resolve(parentDir) !== resolve(root)) {
     const base = dirname(parentDir);
-    for (const owner of [
-      ...META_OWNER_FOLDERS.map((f) => [f, entry]),
-      [entry],
-    ]) {
+    for (const owner of META_OWNER_FOLDERS.map((f) => [f, entry])) {
       if (await hasSkillMd(base, owner)) {
         debug(
           `discovery: skip ${join(parentDir, entry)} — docs of ${owner.join("/")}/`,

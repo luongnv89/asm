@@ -68,9 +68,10 @@ describe("isSkillDocsFolder (#986)", () => {
     expect(await isSkillDocsFolder(join(root, "meta"), "x", root)).toBe(true);
   });
 
-  it("skips meta/<name> when <meta's parent>/<name>/SKILL.md exists", async () => {
+  it("walks meta/<name> when only <meta's parent>/<name>/SKILL.md exists (a meta/ category)", async () => {
     await skill("x");
-    expect(await isSkillDocsFolder(join(root, "meta"), "x", root)).toBe(true);
+    await mkdir(join(root, "meta", "x"), { recursive: true });
+    expect(await isSkillDocsFolder(join(root, "meta"), "x", root)).toBe(false);
   });
 
   it("skips meta/<name> when <meta's parent>/extras/<name>/SKILL.md exists", async () => {
@@ -111,14 +112,6 @@ describe("isSkillDocsFolder (#986)", () => {
       it("a linked skills/ folder beside meta/", async () => {
         await mkdir(join(root, "meta", "x"), { recursive: true });
         await symlink(elsewhere, join(root, "skills"));
-        expect(await isSkillDocsFolder(join(root, "meta"), "x", root)).toBe(
-          false,
-        );
-      });
-
-      it("a linked <name> folder beside meta/", async () => {
-        await mkdir(join(root, "meta", "x"), { recursive: true });
-        await symlink(join(elsewhere, "x"), join(root, "x"));
         expect(await isSkillDocsFolder(join(root, "meta"), "x", root)).toBe(
           false,
         );
