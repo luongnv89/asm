@@ -297,9 +297,12 @@ to the rule above, and it is kept narrow:
   kernel's own path for the descriptor (`readlink /proc/self/fd/<fd>`) must
   be that path. That last check is one lookup, so a folder on the way
   swapped for a link around the open, or swapped back and forth between the
-  checks, reads nothing, not even bytes that are then discarded. Without
-  `/proc` (macOS, Windows) only the two path checks guard the read; see
-  "Known limits".
+  checks, reads nothing, not even bytes that are then discarded. Nothing is
+  read either when that path differs, or `readlink` fails for a reason other
+  than a missing `/proc`, which is a change (`ENAMETOOLONG`: the open file's
+  real path is a page or longer, so it is not that path). Without `/proc`
+  (macOS, Windows), or with it denied, only the two path checks guard the
+  read; see "Known limits".
   The read is bounded: at most `MAX_FILE_SIZE + 1` bytes (512 KiB + 1) are
   read, and a file larger than `MAX_FILE_SIZE` is refused, not counted.
 - **A link, FIFO, socket or device is ignored and reported as not read**:
@@ -353,13 +356,20 @@ full.
   racing the scan inside the folder. A `SKILL.md` read by `asm install` or
   `asm get` is the exception: it is read through a descriptor checked to be
   inside its folder, so a swap after the check reads nothing.
-- Off Linux (no `/proc`), the outside eval location's pre-read guard is two
+- Off Linux (no `/proc`, or `/proc` denied), the outside eval location's
+  pre-read guard is two
   separate path lookups (`realpath`, then `stat`). A folder on the way that a
   racing writer swaps to a link, back to a real folder, and to a link again
   between them passes both, and the outside file is read and counted (its
   case counts, never its text). It needs a writer in the parent of
   `<name>-docs/` or `meta/<name>/` racing the scan; on Linux the
   descriptor-path check closes it.
+- On a case-insensitive filesystem (macOS, Windows, or a Linux casefold
+  folder on ext4 or tmpfs), a `<Name>-Docs` folder whose case differs from
+  the skill folder's, or a skill path typed in another case, can fail the
+  pre-read real-path or descriptor-path check. It is then reported as "it
+  changed while it was read" and not read: safe, but a confusing message.
+  The Linux casefold case is untested.
 - `asm install --method vercel` hands the source to the Vercel skills CLI. A
   local source is checked first and refused when any `SKILL.md` in it links
   outside its folder; a remote source is cloned by that CLI, out of asm's
