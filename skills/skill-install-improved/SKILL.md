@@ -119,6 +119,7 @@ Then remove the artifacts that must not ship (`asm install` copies the source re
 W="$(cd -P "$WORK" && pwd)" && SP="$(cd -P "$SKILL_PATH" && pwd)" || exit 1
 case "$SP" in "$W"/?*) ;; *) echo "SKILL_PATH is not inside WORK" >&2; exit 1 ;; esac
 ART="${ART:-$WORK/asm-improver}"; ART="${ART%/}"
+case "$ART" in "" | */) echo "ART must name a folder" >&2; exit 1 ;; esac
 case "/$ART/" in */../*) echo "ART must not contain .." >&2; exit 1 ;; esac
 if [ -e "$ART" ]; then ART="$(cd -P "$ART" && pwd)" || exit 1
 else ART="$(cd -P "$(dirname -- "$ART")" 2>/dev/null && pwd)/${ART##*/}" || { echo "ART's parent folder does not exist" >&2; exit 1; }; fi
