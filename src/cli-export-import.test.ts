@@ -5,6 +5,7 @@ import { mkdtemp, rm, writeFile, mkdir, readFile } from "fs/promises";
 import { tmpdir } from "os";
 import { runCLI, runCliInProcess, CLI_BIN } from "./cli-test-harness";
 import type { ImportConflict, ImportResult } from "./utils/types";
+import { importResultLines } from "./commands/export-import";
 
 // `asm export`/`asm import` CLI tests — split from cli.test.ts (issue #678).
 // ─── CLI integration: export ────────────────────────────────────────────────
@@ -256,6 +257,34 @@ describe("non-interactive import conflict diffs", () => {
     expect(out).toContain("Conflict diff: n?[31m???");
     // eslint-disable-next-line no-control-regex
     expect(out).not.toMatch(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/);
+  });
+});
+
+describe("import result lines", () => {
+  test("show a left backup as a warning under the installed line (#978)", () => {
+    const H = "\x1b[31m\x07";
+    const lines = importResultLines({
+      skillName: "demo",
+      provider: "claude",
+      scope: "global",
+      status: "installed",
+      path: "/skills/demo",
+      warning: `The old copy could not be removed and is left at /skills/demo.import-backup-1${H}; agents will load it as a second skill, so remove it by hand (ENAMETOOLONG).`,
+    });
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toContain("demo (claude/global)");
+    expect(lines[1]).toContain("warning:");
+    expect(lines[1]).toContain(
+      "left at /skills/demo.import-backup-1?[31m?; agents will load it as a second skill, so remove it by hand",
+    );
+    expect(
+      importResultLines({
+        skillName: "demo",
+        provider: "claude",
+        scope: "global",
+        status: "installed",
+      }),
+    ).toHaveLength(1);
   });
 });
 
