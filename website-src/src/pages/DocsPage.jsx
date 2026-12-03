@@ -1086,16 +1086,17 @@ asm eval-providers list`}</CodeBlock>
           <h3>Eval cases</h3>
           <p>
             <code>asm eval</code> counts the cases in a skill&apos;s{" "}
-            <code>evals.json</code> without changing the score. It looks in
-            three places and uses the first that exists:{" "}
-            <code>&lt;skill&gt;/evals/evals.json</code>, then{" "}
-            <code>&lt;name&gt;-docs/evals/evals.json</code> beside the skill
-            folder, then <code>meta/&lt;name&gt;/evals/evals.json</code> beside
-            its parent folder. The report says which one it used, and names all
-            three when there is none. The two outside paths are read only
-            through real folders, never through a link, and paths in{" "}
-            <code>expected_loads.files</code> still resolve against the skill
-            folder.
+            <code>evals.json</code> without changing the score. It looks in{" "}
+            <code>&lt;skill&gt;/evals/evals.json</code>, then in the
+            skill&apos;s docs folder as skill-creator picks it:{" "}
+            <code>meta/&lt;name&gt;/</code> beside its parent folder when that
+            is a real folder, otherwise <code>&lt;name&gt;-docs/</code> beside
+            the skill folder. Only that one outside folder is read; an{" "}
+            <code>evals.json</code> in the other is named, never read. The
+            report says which file it used, or the paths it looked at. The
+            outside path is read only through real folders, never through a
+            link, and paths in <code>expected_loads.files</code> still resolve
+            against the skill folder.
           </p>
 
           <h3>Pluggable provider framework</h3>
