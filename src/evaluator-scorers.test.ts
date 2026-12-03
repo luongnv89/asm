@@ -5,6 +5,7 @@ import {
   scorePromptEngineering,
   scoreContextEfficiency,
   bodyLineCount,
+  ROOT_README_SUGGESTION,
 } from "./evaluator-scorers";
 import {
   COMPLETE_FM,
@@ -80,6 +81,33 @@ describe("scoreStructure", () => {
     expect(withReadme.suggestions.some((s) => s.includes("Relocate"))).toBe(
       true,
     );
+  });
+
+  // #980: human docs belong in `<name>-docs/`, outside the skill folder.
+  it("points a root README to <name>-docs/README.md, outside the skill", () => {
+    const result = scoreStructure(COMPLETE_FM, STRUCTURED_BODY, "name: x", [
+      "SKILL.md",
+      "README.md",
+    ]);
+    expect(result.findings).toContain(
+      "`README.md` found at skill root; move it out of the skill folder (e.g., `<name>-docs/README.md` beside it).",
+    );
+    expect(result.suggestions).toContain(ROOT_README_SUGGESTION);
+    expect(ROOT_README_SUGGESTION).toContain("`<name>-docs/README.md`");
+    expect(ROOT_README_SUGGESTION).not.toContain("`docs/README.md`");
+  });
+
+  it("does not penalise an existing docs/README.md inside the skill", () => {
+    const withDocs = scoreStructure(COMPLETE_FM, STRUCTURED_BODY, "name: x", [
+      "SKILL.md",
+      "docs",
+    ]);
+    const bare = scoreStructure(COMPLETE_FM, STRUCTURED_BODY, "name: x", [
+      "SKILL.md",
+    ]);
+    expect(withDocs.score).toBe(bare.score);
+    expect(withDocs.findings.some((f) => /README/i.test(f))).toBe(false);
+    expect(withDocs.suggestions).not.toContain(ROOT_README_SUGGESTION);
   });
 });
 

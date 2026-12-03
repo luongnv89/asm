@@ -22,8 +22,9 @@
  * - No network, no model call, no write.
  */
 
+import { lstatSync } from "fs";
 import { realpath, stat } from "fs/promises";
-import { basename, dirname, resolve as resolvePath } from "path";
+import { basename, dirname, join, resolve as resolvePath } from "path";
 import { readBoundedFile, isPathInside } from "../../utils/fs";
 import type { ExpectedLoads } from "../../evaluator-types";
 import { claudeCodeAdapter } from "./claude-code-adapter";
@@ -396,8 +397,29 @@ export function gradeTrace(
   return { constraints, passed, failed: constraints.length - passed };
 }
 
-/** The skill an eval file belongs to, from `<skill>/evals/evals.json`. */
+/**
+ * The skill an eval file belongs to, from its path (#953, #980):
+ * `<skill>/evals/evals.json`, `<name>-docs/evals/evals.json` or
+ * `meta/<name>/evals/evals.json`. A `<x>-docs` folder that holds a
+ * `SKILL.md` is a skill of that name, not a docs folder.
+ */
 export function skillFromEvalsPath(path: string): string | null {
   const dir = dirname(resolvePath(path));
-  return basename(dir) === "evals" ? basename(dirname(dir)) || null : null;
+  if (basename(dir) !== "evals") return null;
+  const owner = dirname(dir);
+  const name = basename(owner);
+  if (!name) return null;
+  const docsOf = name.endsWith("-docs") ? name.slice(0, -"-docs".length) : "";
+  if (docsOf && !isFileNoFollow(join(owner, "SKILL.md"))) return docsOf;
+  return name;
+}
+
+/** `path` is a regular file or a link (only `lstat`: nothing is read). */
+function isFileNoFollow(path: string): boolean {
+  try {
+    const st = lstatSync(path);
+    return st.isFile() || st.isSymbolicLink();
+  } catch {
+    return false;
+  }
 }

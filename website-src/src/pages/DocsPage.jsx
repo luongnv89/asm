@@ -1083,6 +1083,23 @@ asm eval-providers list`}</CodeBlock>
             ]}
           />
 
+          <h3>Eval cases</h3>
+          <p>
+            <code>asm eval</code> counts the cases in a skill&apos;s{" "}
+            <code>evals.json</code> without changing the score. It looks in{" "}
+            <code>&lt;skill&gt;/evals/evals.json</code>, then in the
+            skill&apos;s docs folder as skill-creator picks it:{" "}
+            <code>meta/&lt;name&gt;/</code> beside its parent folder when that
+            is a folder (a linked one is chosen, reported as a link and not
+            read), otherwise <code>&lt;name&gt;-docs/</code> beside the skill
+            folder. Only that one outside folder is read; an{" "}
+            <code>evals.json</code> in the other is named, never read. The
+            report says which file it used, or the paths it looked at. The
+            outside path is read only through real folders, never through a
+            link, and paths in <code>expected_loads.files</code> still resolve
+            against the skill folder.
+          </p>
+
           <h3>Pluggable provider framework</h3>
           <p>
             Every evaluator implements a common <code>EvalProvider</code>{" "}

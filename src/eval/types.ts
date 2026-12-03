@@ -133,6 +133,11 @@ export interface SkillContext {
    * `skillPath`/`skillMdPath`, which are only what reports show.
    */
   skillDir?: string;
+  /**
+   * The clone of a remote source (#980): eval cases kept outside the skill
+   * folder (`<name>-docs/`, `meta/<name>/`) are read only inside it.
+   */
+  evalsWithin?: string;
   /** Optional skill name (falls back to directory basename). */
   skillName?: string;
 }
