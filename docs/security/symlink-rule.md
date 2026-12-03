@@ -23,6 +23,7 @@ symlink that leaves the folder is a finding and is never followed
 | `asm eval github:…`                                        | each skill's folder, and the skill must sit inside the temporary clone          |
 | `asm inspect <path>`                                       | the folder you name                                                             |
 | `asm import`: conflict check, `--diff`, interactive diff   | the local skill folder and the imported source folder, each on its own          |
+| `asm import`: the install (copy or linked install)         | the imported source folder; a linked install, the known skill locations         |
 | Finding skills: `asm list`, `inspect`, `search`, the TUI   | each skill's `SKILL.md` must resolve inside the skill's real folder             |
 
 The boundary of a remote source is the whole checkout for `audit`, `get`,
@@ -48,6 +49,45 @@ installed". Every file compared is read through a bounded, non-blocking
 descriptor, and a file over 64 MiB is not read at all: the folders are
 called different, so two copies sharing an identical file that large also
 report a conflict. An in-folder link is compared as the file it names.
+The install step makes no link out of the skill folder either
+([#973](https://github.com/luongnv89/asm/issues/973)). It copies the
+source folder on the same confined walk instead of `fs.cp`, which copied
+every link as a link and rewrote relative links into absolute links into
+the source. It copies folders, regular files and in-folder relative links.
+A regular file is opened without following a link, must be the same file
+the walk saw and no larger, and keeps its permission bits less the umask;
+setuid, setgid and sticky bits are dropped, and no file or folder is
+installed world-writable. A file the user cannot read fails the import with
+`could not be read (EACCES)`. A hard link is a regular file to the walk, so
+a file hard-linked to one outside the folder is copied with that content,
+as `asm sync` copies it (see the hard-link bullet below). There is no size
+cap on the copy, and a sparse file is written out in full: the source is a
+skill already installed on this machine. An in-folder link keeps its
+relative text, and only when that text never climbs above the folder or
+passes through another link, so it resolves the same in the copy. `.git` is
+passed over. A source folder holding anything else is refused as a whole,
+as `asm sync` refuses it, and nothing is written; an existing install is
+left as it was. The import fails for that skill with a `not copied:` reason,
+in text and in `--json`, that names each such entry: a link that leaves the
+folder, dangles or loops, a FIFO, socket or device, an entry that cannot be
+read, an absolute link (even one into the folder), a relative link that
+steps above the folder or through another link, or a link into `.git`. A
+copy that fails part-way (a file swapped after the walk) removes what it
+wrote, and an existing install is restored. A manifest entry with
+`isSymlink` and `symlinkTarget` is recreated as a link only when the target,
+resolved against the link's own folder, is a folder holding a `SKILL.md`
+inside a known skill location: a configured provider's global or project
+skills folder, a custom path, or the asm library (not the location itself).
+A project skills folder, resolved from the current folder, counts only while
+its real path stays inside the current folder, so a cloned repo that commits
+`.agents/skills -> /` does not make every folder a known location. The
+target is resolved again after the link is made, and a link that leads
+anywhere else (a `..` after a link in the path) is removed and refused.
+Anything else (`~/.ssh`, `/`, a file, a folder with no `SKILL.md`, a folder
+outside those locations) is refused with a reason. There is no override
+flag: to link a folder elsewhere, run `asm link <path>` yourself. A target
+that does not exist on this machine is copied from the installed source, as
+before.
 `asm inspect <path>` (a folder that is not installed,
 [#829](https://github.com/luongnv89/asm/issues/829)) reads only that folder's
 `SKILL.md`, and refuses one that links outside the folder as `asm eval` does
