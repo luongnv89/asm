@@ -185,10 +185,10 @@ These change no score, grade or gate:
 - **Eval cases** (`evalCases` in `--json`). `asm eval` counts the cases in the skill's `evals.json` (the [skill-creator schema](../skills/skill-creator/references/schemas.md)), looked for in this order, the first that exists winning:
 
   1. `<skill>/evals/evals.json`, inside the skill folder (`location: "skill"`);
-  2. `evals/evals.json` in the skill's docs folder, chosen by the same rule as skill-creator's `scripts/docs_folder.py` and skill-changelog's `scripts/skill_versions.py`:
-     - `<parent of parent>/meta/<name>/` when `meta/` and `meta/<name>/` there are real folders by `lstat`, not links (`location: "meta"`, the `skills/<name>` or `extras/<name>` next to `meta/<name>` layout);
+  2. `evals/evals.json` in the skill's docs folder, chosen as skill-creator's `scripts/docs_folder.py` chooses it:
+     - `<parent of parent>/meta/<name>/` when it is a folder (`location: "meta"`, the `skills/<name>` or `extras/<name>` next to `meta/<name>` layout). As in `docs_folder.py`'s `Path.is_dir()`, a linked `meta/` or `meta/<name>/` counts for this choice; asm then reports it as a link (`notRead: "../../meta/<name> is a link"`) and never reads through it;
      - otherwise `<parent>/<name>-docs/`, where `<parent>` holds the skill folder and `<name>` is the skill folder's name (`location: "docs"`, the skill-creator layout);
-     - none when the skill folder is its git repository's top level (it holds `.git`): its docs folder is the folder itself, so only location 1 is looked at.
+     - none when the skill folder is its git repository's top level: its docs folder is the folder itself, so only location 1 is looked at. skill-creator asks `git rev-parse --show-toplevel`; asm spawns nothing and counts `.git` only as a folder holding a regular `HEAD`, or as a gitfile (a worktree or submodule). A stray or empty `.git` folder, or a link, does not count. The two differ on a `.git` file whose `gitdir:` names no repository: skill-creator then uses the docs folder, asm looks only in the skill folder and reads nothing outside it.
 
   asm reads at most this one outside location and never falls through to the other one. When the other one also holds an `evals/evals.json` (reached through real folders), it is named in `evalCases.ignored` and in the report line (`…; ../my-skill-docs/evals/evals.json was not read: it is not this skill's docs folder`), and never read. skill-creator's extra "collection `meta/`" check only picks a folder that does not exist yet, so it changes nothing here.
 

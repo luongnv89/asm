@@ -260,13 +260,17 @@ exists winning ([#980](https://github.com/luongnv89/asm/issues/980)):
 
 1. `<skill>/evals/evals.json`, read from the confined walk like every other
    file in the folder;
-2. `evals/evals.json` in the skill's docs folder, which is
-   `<parent of parent>/meta/<name>/` when `meta/` and `meta/<name>/` there
-   are real folders by `lstat` (not links), and otherwise
-   `<parent>/<name>-docs/`. This is skill-creator's rule
-   (`scripts/docs_folder.py`), so asm reads the file skill-creator writes. A
-   skill folder that is its git repository's top level (it holds `.git`)
-   has no outside location.
+2. `evals/evals.json` in the skill's docs folder, chosen as skill-creator's
+   `scripts/docs_folder.py` chooses it: `<parent of parent>/meta/<name>/`
+   when that is a folder by `stat` (a linked `meta/` or `meta/<name>/`
+   counts, as with `Path.is_dir()`), and otherwise `<parent>/<name>-docs/`.
+   A skill folder that is its git repository's top level (`.git` is a
+   folder holding a regular `HEAD`, or a gitfile) has no outside location.
+   asm thus picks the folder skill-creator writes to; a link chosen this way
+   is reported, never read (below). The one known difference: a `.git` file
+   whose `gitdir:` names no repository counts as a top level for asm, while
+   skill-creator's `git rev-parse` falls back to the docs folder; asm then
+   reads nothing outside the skill folder.
 
 `<name>` is the skill folder's name and `<parent>` the folder holding it,
 both taken from the skill folder's real path. Location 2 is the exception
@@ -281,8 +285,10 @@ to the rule above, and it is kept narrow:
 - **Every folder on the way must be a real folder** by `lstat`
   (`<name>-docs`, `evals`; `meta`, `<name>`, `evals`). A link at any of them
   is not followed. A missing folder, or a file where a folder belongs, means
-  the location does not exist. A linked `meta/` or `meta/<name>/` is not
-  taken for the docs folder at all.
+  the location does not exist. A linked `meta/` or `meta/<name>/` is still
+  chosen as the docs folder (the choice is one `stat`, a metadata check
+  inside the same bounds), then reported as a link and not read; the other
+  location's `evals/evals.json` is named in `ignored`.
 - **The file must be a regular file**, by `lstat`, opened with `O_NOFOLLOW`
   and `O_NONBLOCK`; its descriptor's `fstat` must be the inode `lstat` saw.
   Then, before any byte is read, the path must still resolve to itself
