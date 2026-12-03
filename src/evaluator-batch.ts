@@ -69,6 +69,12 @@ export interface EvalTarget {
    * `skillPath` stays what the report shows.
    */
   realPath?: string;
+  /**
+   * The clone of a remote source (#980): the eval cases kept outside the
+   * skill folder are read only inside it. Unset for a local path, whose
+   * `<name>-docs/` and `meta/<name>/` may sit outside the folder named.
+   */
+  evalsWithin?: string;
 }
 
 export interface EvalProvenance {
@@ -275,6 +281,7 @@ export async function resolveEvalInput(
           {
             ...buildTargetFromSkillDir(remote.rootDir, boundary),
             label: relative(boundary, remote.rootDir) || ".",
+            evalsWithin: boundary,
           },
         ],
         isCollection: false,
@@ -297,9 +304,10 @@ export async function resolveEvalInput(
     }
     return {
       targets: await Promise.all(
-        classification.skillDirs.map((dir) =>
-          withRealPath(buildTargetFromSkillDir(dir, boundary)),
-        ),
+        classification.skillDirs.map(async (dir) => ({
+          ...(await withRealPath(buildTargetFromSkillDir(dir, boundary))),
+          evalsWithin: boundary,
+        })),
       ),
       isCollection: classification.kind === "collection",
       cleanup: remote.cleanup,

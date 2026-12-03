@@ -1943,9 +1943,12 @@ describe("report-only eval cases and warnings (#900, #903)", () => {
       count: 0,
       negativeTrigger: 0,
       ...ZERO_ROUTING,
+      searched: ["evals/evals.json", "../plain-docs/evals/evals.json"],
     });
     expect(a).not.toHaveProperty("warnings");
     expect(b.evalCases).toEqual({
+      location: "skill",
+      file: "evals/evals.json",
       count: 5,
       negativeTrigger: 1,
       ...ZERO_ROUTING,
@@ -1981,6 +1984,8 @@ describe("report-only eval cases and warnings (#900, #903)", () => {
     const folder = await evaluateSkill(dir);
     const report = await evaluateSkill(p);
     expect(report.evalCases).toEqual({
+      location: "skill",
+      file: "evals/evals.json",
       count: 2,
       negativeTrigger: 1,
       ...ZERO_ROUTING,
@@ -2008,7 +2013,56 @@ describe("report-only eval cases and warnings (#900, #903)", () => {
     expect(lines.join("\n")).not.toContain("Warnings (");
   });
 
-  it("formatReport shows eval cases, the outside-folder caveat and warnings", () => {
+  // #980: evals beside the skill are counted, and still move no score.
+  it("finds evals in <name>-docs/ and meta/<name>/ without moving the score", async () => {
+    const { mkdir, rm } = await import("fs/promises");
+    const repo = skillDir("repo-980");
+    const dir = join(repo, "skills", "foo");
+    await mkdir(dir, { recursive: true });
+    await writeSkillMd(dir, HIGH_QUALITY_SKILL);
+    const none = await evaluateSkill(dir);
+    const cases = JSON.stringify({
+      evals: [{ id: 1 }, { id: 2, kind: "negative-trigger" }],
+    });
+    await mkdir(join(repo, "meta", "foo", "evals"), { recursive: true });
+    await writeFile(join(repo, "meta", "foo", "evals", "evals.json"), cases);
+    await mkdir(join(repo, "skills", "foo-docs", "evals"), { recursive: true });
+    await writeFile(
+      join(repo, "skills", "foo-docs", "evals", "evals.json"),
+      JSON.stringify({ evals: [{ id: 1 }] }),
+    );
+    // meta/foo/ is a real folder, so it is the docs folder (skill-creator's
+    // rule): foo-docs/ is named and not read.
+    const meta = await evaluateSkill(dir);
+    await rm(join(repo, "meta"), { recursive: true });
+    const docs = await evaluateSkill(dir);
+    expect(scores(meta)).toEqual(scores(none));
+    expect(scores(docs)).toEqual(scores(none));
+    expect(meta.evalCases).toMatchObject({
+      location: "meta",
+      file: "../../meta/foo/evals/evals.json",
+      count: 2,
+      negativeTrigger: 1,
+      ignored: ["../foo-docs/evals/evals.json"],
+    });
+    expect(formatReport(meta)).toContain(
+      "Eval cases:       2 eval cases found in ../../meta/foo/evals/evals.json in the meta folder (1 negative-trigger); ../foo-docs/evals/evals.json was not read: it is not this skill's docs folder",
+    );
+    expect(docs.evalCases).toMatchObject({
+      location: "docs",
+      file: "../foo-docs/evals/evals.json",
+      count: 1,
+    });
+    expect(docs.evalCases).not.toHaveProperty("ignored");
+    expect(formatReport(docs)).toContain(
+      "Eval cases:       1 eval case found in ../foo-docs/evals/evals.json in the docs folder (0 negative-trigger)",
+    );
+    // A direct SKILL.md target looks beside its folder too.
+    const direct = await evaluateSkill(join(dir, "SKILL.md"));
+    expect(direct.evalCases).toEqual(docs.evalCases);
+  });
+
+  it("formatReport shows eval cases and warnings", () => {
     const text = formatReport({
       ...virtual(),
       evalCases: {
@@ -2027,9 +2081,9 @@ describe("report-only eval cases and warnings (#900, #903)", () => {
       ],
     });
     expect(text).toContain(
-      "Eval cases:       evals/evals.json in this folder is unreadable and was not counted\n" +
-        "                  evals kept outside this skill folder (e.g. meta/<n>/evals) are not seen",
+      "Eval cases:       evals/evals.json in this folder is unreadable and was not counted\n",
     );
+    expect(text).not.toContain("are not seen");
     expect(text).toContain(
       'Warnings (1):\n  ⚠ [ships-mcp-config] MCP server "x?[31m" (.mcp.json:1): advice',
     );

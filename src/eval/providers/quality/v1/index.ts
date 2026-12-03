@@ -130,7 +130,7 @@ export const qualityProviderV1: EvalProvider = {
       resolve(ctx.skillMdPath) !== resolve(ctx.skillPath, "SKILL.md");
     const report = await evaluateSkill(
       direct ? ctx.skillMdPath : ctx.skillPath,
-      { skillDir: ctx.skillDir },
+      { skillDir: ctx.skillDir, evalsWithin: ctx.evalsWithin },
     );
     return {
       providerId: PROVIDER_ID,

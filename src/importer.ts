@@ -2,14 +2,20 @@ import {
   readFile,
   access,
   mkdir,
-  cp,
   rm,
   rename,
   realpath,
   stat,
+  unlink,
+  lstat,
+  chmod,
+  readdir,
+  open,
+  type FileHandle,
 } from "fs/promises";
-import { join, basename, resolve } from "path";
-import { resolveProviderPath, loadConfig } from "./config";
+import { constants, type Stats } from "fs";
+import { join, basename, dirname, isAbsolute, resolve } from "path";
+import { resolveProviderPath, loadConfig, getLibraryDir } from "./config";
 import { scanAllSkills } from "./scanner";
 import { unifiedDiff } from "./evaluator";
 import { walkSkillTree, type UnreadEntry } from "./exporter";
@@ -17,11 +23,18 @@ import {
   BINARY_EXTENSIONS,
   MAX_FILE_SIZE,
   createDirSymlink,
+  isPathInside,
   readBoundedFile,
   type WalkedFile,
 } from "./utils/fs";
 import { debug } from "./logger";
 import { errorMessage } from "./utils/errors";
+import {
+  applyImportCopy,
+  notCopiedReason,
+  planImportCopy,
+  type ImportCopyPlan,
+} from "./import-copy";
 import type {
   ExportManifest,
   ExportedSkill,
@@ -447,12 +460,11 @@ export async function renderConflictDiff(
 async function replaceTarget(
   targetDir: string,
   apply: () => Promise<void>,
-): Promise<void> {
+): Promise<string | undefined> {
   const backupDir = `${targetDir}.import-backup-${Date.now()}`;
   await rename(targetDir, backupDir);
   try {
     await apply();
-    await rm(backupDir, { recursive: true, force: true });
   } catch (err) {
     try {
       await rm(targetDir, { recursive: true, force: true });
@@ -463,6 +475,125 @@ async function replaceTarget(
     }
     throw err;
   }
+  // The new install is in place: a backup that cannot be removed must never
+  // roll back over it (#978). It is a whole skill folder beside the install,
+  // which agents load as a second skill, so it is returned as a warning for
+  // the result rather than only logged.
+  try {
+    await removeBackup(backupDir);
+    return undefined;
+  } catch (err) {
+    return `The old copy could not be removed and is left at ${backupDir}; agents will load it as a second skill, so remove it by hand (${errorMessage(err)}).`;
+  }
+}
+
+/** Remove a backup, making its folders writable first so `rm` can empty them. */
+async function removeBackup(dir: string): Promise<void> {
+  const makeWritable = async (path: string): Promise<void> => {
+    if (!(await ownerRwx(path))) return;
+    for (const name of await readdir(path))
+      await makeWritable(join(path, name));
+  };
+  await makeWritable(dir);
+  await rm(dir, { recursive: true, force: true });
+}
+
+// Linux's O_PATH, which fs.constants does not export: it opens a folder
+// without read permission, so a 000 folder can be opened too.
+const O_PATH_LINUX = 0o10000000;
+
+/**
+ * Give the owner rwx on one backup folder without following a link put in its
+ * place. Returns false for anything that is not a real folder. A folder that
+ * already has u+rwx is left alone, so the common case needs no handle and no
+ * /proc. Otherwise the folder is opened with O_NOFOLLOW | O_DIRECTORY and
+ * changed through that handle, so a link swapped in after the lstat is never
+ * chmodded through (chmod(path) would follow it).
+ *
+ * When no such handle can change it — off Linux a folder without the read bit
+ * cannot be opened O_RDONLY (EACCES), and on Linux /proc may be missing — it
+ * falls back to chmod(path) for that folder only, between two lstats that
+ * must each show the same real folder (dev and ino) as the first one. A link
+ * swapped in between the second lstat and the chmod is still followed: the
+ * folder it names gets this folder's mode plus u+rwx. The window is two
+ * awaits wide, versus the whole cleanup for a bare chmod(path). If the link
+ * is still there, the lstat after the chmod stops the cleanup and keeps the
+ * backup with a warning. If the original folder was put back first, nothing
+ * detects it.
+ *
+ * A link swapped in for a folder higher up still redirects the next open,
+ * readdir or chmod by path; only someone who can already write the user's
+ * skills folder, while the import runs, can do that.
+ */
+async function ownerRwx(path: string): Promise<boolean> {
+  if (process.platform === "win32") {
+    // No O_NOFOLLOW there, and chmod only flips the read-only attribute.
+    const s = await lstat(path);
+    if (!s.isDirectory()) return false;
+    await chmod(path, (s.mode & 0o777) | 0o700);
+    return true;
+  }
+  const first = await lstat(path);
+  if (!first.isDirectory()) return false;
+  if ((first.mode & 0o700) === 0o700) return true;
+  const mode = (first.mode & 0o777) | 0o700;
+  const linux = process.platform === "linux";
+  let handle: FileHandle;
+  try {
+    handle = await open(
+      path,
+      (linux ? O_PATH_LINUX : constants.O_RDONLY) |
+        constants.O_DIRECTORY |
+        constants.O_NOFOLLOW,
+    );
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code === "ENOTDIR" || code === "ELOOP") return false;
+    if (code !== "EACCES") throw err;
+    await chmodSameFolder(path, first, mode);
+    return true;
+  }
+  try {
+    const s = await handle.stat();
+    if (!s.isDirectory()) return false;
+    const fdMode = (s.mode & 0o777) | 0o700;
+    if (!linux) {
+      await handle.chmod(fdMode);
+      return true;
+    }
+    // An O_PATH handle cannot fchmod; its /proc/self/fd entry names the
+    // opened folder itself, with no path to look up again. The fd is held,
+    // so ENOENT there means /proc itself is missing.
+    try {
+      await chmod(`/proc/self/fd/${handle.fd}`, fdMode);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") throw err;
+      await chmodSameFolder(path, first, fdMode);
+    }
+    return true;
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
+ * chmod(path) for the fallback in `ownerRwx`: path must be the same real
+ * folder as `first` just before and just after, or the cleanup stops.
+ */
+async function chmodSameFolder(
+  path: string,
+  first: Stats,
+  mode: number,
+): Promise<void> {
+  const check = async (): Promise<void> => {
+    const s = await lstat(path);
+    if (!s.isDirectory() || s.dev !== first.dev || s.ino !== first.ino) {
+      throw new Error(`${path} was replaced while it was being made writable`);
+    }
+  };
+  await check();
+  await chmod(path, mode);
+  await check();
 }
 
 /**
@@ -517,6 +648,112 @@ function findInstalledSkill(
 }
 
 /**
+ * The folders a linked install may point into (#973): every configured
+ * provider's global and project skills folder, each custom path, and the
+ * asm library. Real paths of those that exist.
+ */
+async function knownSkillRoots(config: AppConfig): Promise<string[]> {
+  const templates = [
+    ...config.providers.flatMap((p) => [p.global, p.project]),
+    ...config.customPaths.map((c) => c.path),
+  ];
+  // A folder resolved from the cwd (a project's `.agents/skills`) counts only
+  // while its real path stays inside the project: a cloned repo can commit
+  // `.agents/skills -> /`, which would make every folder a known location.
+  const cwdReal = await realpath(process.cwd()).catch(() => null);
+  const roots = await Promise.all(
+    templates.map(async (t) => {
+      const real = await realpath(resolveProviderPath(t)).catch(() => null);
+      if (real === null) return null;
+      const fromCwd = !t.startsWith("~/") && !isAbsolute(t);
+      if (fromCwd && (cwdReal === null || !isPathInside(cwdReal, real))) {
+        return null;
+      }
+      return real;
+    }),
+  );
+  roots.push(await realpath(getLibraryDir()).catch(() => null));
+  return roots.filter((r): r is string => r !== null);
+}
+
+/**
+ * What a manifest's `symlinkTarget` may become at `targetDir` (#973). The
+ * text is resolved as the link will resolve it (against the link's own
+ * folder). `missing`: nothing there on this machine, so the skill is copied
+ * instead, as before. `link`: a skill folder (it holds a `SKILL.md`) inside a
+ * known skill location, not the target itself. Anything else is refused
+ * with a reason: a shared manifest must not choose where an installed skill
+ * points (`~/.ssh`, `/`, a file, a folder outside the known locations).
+ */
+type LinkedInstall =
+  | { kind: "missing" }
+  | { kind: "link"; real: string }
+  | { kind: "refused"; reason: string };
+
+async function checkLinkedInstall(
+  symlinkTarget: string,
+  targetDir: string,
+  config: AppConfig,
+): Promise<LinkedInstall> {
+  const refused = (why: string): LinkedInstall => ({
+    kind: "refused",
+    reason: `Refused link to ${symlinkTarget}: ${why}. asm import links only to a skill folder (one holding SKILL.md) inside a known skill location; to link another folder, run: asm link <path>`,
+  });
+  let real: string;
+  try {
+    real = await realpath(resolve(dirname(targetDir), symlinkTarget));
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | null)?.code;
+    if (code === "ENOENT" || code === "ENOTDIR") return { kind: "missing" };
+    return refused("the path cannot be resolved");
+  }
+  const roots = await knownSkillRoots(config);
+  if (!roots.some((root) => root !== real && isPathInside(root, real))) {
+    return refused("it is outside the known skill locations");
+  }
+  const targetParent = await realpath(dirname(targetDir)).catch(() => null);
+  if (
+    targetParent !== null &&
+    isPathInside(join(targetParent, basename(targetDir)), real)
+  ) {
+    return refused("it is the import target itself");
+  }
+  try {
+    if (!(await stat(real)).isDirectory()) return refused("it is not a folder");
+    const skillMd = join(real, "SKILL.md");
+    const skillMdReal = await realpath(skillMd);
+    if (
+      !isPathInside(real, skillMdReal) ||
+      !(await stat(skillMdReal)).isFile()
+    ) {
+      return refused("it holds no SKILL.md");
+    }
+  } catch {
+    return refused("it holds no SKILL.md");
+  }
+  return { kind: "link", real };
+}
+
+/** A linked install whose created link does not lead to the checked folder. */
+class RefusedLinkError extends Error {}
+
+/** The failed result for a skill whose folder holds entries not copied. */
+function refusedCopy(
+  skill: ExportedSkill,
+  plan: ImportCopyPlan,
+  conflict?: ImportConflict,
+): ImportResult {
+  return {
+    skillName: skill.name,
+    provider: skill.provider,
+    scope: skill.scope,
+    status: "failed",
+    reason: notCopiedReason(plan.notCopied),
+    ...(conflict ? { conflict } : {}),
+  };
+}
+
+/**
  * Import skills from a manifest into the local environment.
  *
  * Strategy:
@@ -528,6 +765,13 @@ function findInstalledSkill(
  *   newer. `force` overwrites without asking.
  * - Overwrites go through a backup-and-swap so a failed copy never destroys
  *   the existing install.
+ * - The copy is confined (#973): folders, regular files and in-folder
+ *   relative links only. A source folder holding a link that leaves it,
+ *   dangles or loops, a FIFO, socket or device, or an unreadable entry is
+ *   refused as a whole, as `asm sync` refuses it, and each such entry is
+ *   named in the reason; nothing is written.
+ * - A manifest `symlinkTarget` is recreated only when it is a skill folder
+ *   inside a known skill location; otherwise the skill is refused.
  * - If a matching skill is found in any installed location, copy it to the target.
  * - If no source is found, report as failed with guidance.
  */
@@ -619,9 +863,14 @@ export async function importSkills(
         : "skip";
 
       if (choice === "use-imported") {
+        const plan = await planImportCopy(source.realPath);
+        if (plan.notCopied.length > 0) {
+          results.push(refusedCopy(skill, plan, conflict));
+          continue;
+        }
         try {
-          await replaceTarget(targetDir, () =>
-            cp(source.realPath, targetDir, { recursive: true }),
+          const warning = await replaceTarget(targetDir, () =>
+            applyImportCopy(plan, targetDir),
           );
           debug(
             `import: conflict resolved, copied "${skill.name}" from ${source.realPath} to ${targetDir}`,
@@ -634,6 +883,7 @@ export async function importSkills(
             reason: "Conflict resolved: used imported version.",
             path: targetDir,
             conflict,
+            ...(warning ? { warning } : {}),
           });
         } catch (err) {
           results.push({
@@ -722,38 +972,69 @@ export async function importSkills(
       continue;
     }
 
-    // Copy skill to target (or recreate symlink)
+    // Recreate the symlink when the manifest names an acceptable one, else
+    // copy. Both are decided before the existing install is touched.
+    let linked: { text: string; real: string } | null = null;
+    if (skill.isSymlink && skill.symlinkTarget) {
+      const check = await checkLinkedInstall(
+        skill.symlinkTarget,
+        targetDir,
+        config,
+      );
+      if (check.kind === "refused") {
+        results.push({
+          skillName: skill.name,
+          provider: skill.provider,
+          scope: skill.scope,
+          status: "failed",
+          reason: check.reason,
+        });
+        continue;
+      }
+      if (check.kind === "link") {
+        linked = { text: skill.symlinkTarget, real: check.real };
+      }
+      // "missing": the link target is not on this machine — copy instead.
+    }
+    let plan: ImportCopyPlan | null = null;
+    if (linked === null) {
+      plan = await planImportCopy(source.realPath);
+      if (plan.notCopied.length > 0) {
+        results.push(refusedCopy(skill, plan));
+        continue;
+      }
+    }
+
     try {
       await mkdir(join(targetDir, ".."), { recursive: true });
 
       const apply = async () => {
-        if (skill.isSymlink && skill.symlinkTarget) {
-          // Recreate the symlink; fall back to copy if the target doesn't exist
-          try {
-            await access(skill.symlinkTarget);
-            await createDirSymlink(skill.symlinkTarget, targetDir);
-            debug(
-              `import: symlinked "${skill.name}" -> ${skill.symlinkTarget} at ${targetDir}`,
-            );
-          } catch {
-            // Symlink target unreachable on this machine – fall back to copy
-            await cp(source.realPath, targetDir, { recursive: true });
-            debug(
-              `import: symlink target unreachable, copied "${skill.name}" from ${source.realPath} to ${targetDir}`,
+        if (linked !== null) {
+          await createDirSymlink(linked.text, targetDir);
+          // The link must lead where it was checked to lead: the check
+          // resolves `..` in the text lexically, the kernel after a link.
+          if ((await realpath(targetDir).catch(() => null)) !== linked.real) {
+            await unlink(targetDir);
+            throw new RefusedLinkError(
+              `Refused link to ${linked.text}: it does not lead to ${linked.real}, the skill folder that was checked (a ".." after a link in the path, or a change during import)`,
             );
           }
+          debug(
+            `import: symlinked "${skill.name}" -> ${linked.text} at ${targetDir}`,
+          );
         } else {
-          await cp(source.realPath, targetDir, { recursive: true });
+          await applyImportCopy(plan!, targetDir);
           debug(
             `import: copied "${skill.name}" from ${source.realPath} to ${targetDir}`,
           );
         }
       };
 
+      let warning: string | undefined;
       if (exists) {
         // Overwrite via backup-and-swap so a failed copy can't destroy the
         // existing install (the old code removed it first).
-        await replaceTarget(targetDir, apply);
+        warning = await replaceTarget(targetDir, apply);
       } else {
         await apply();
       }
@@ -764,6 +1045,7 @@ export async function importSkills(
         scope: skill.scope,
         status: "installed",
         path: targetDir,
+        ...(warning ? { warning } : {}),
       });
     } catch (err) {
       results.push({
@@ -771,7 +1053,10 @@ export async function importSkills(
         provider: skill.provider,
         scope: skill.scope,
         status: "failed",
-        reason: `Copy failed: ${errorMessage(err)}`,
+        reason:
+          err instanceof RefusedLinkError
+            ? err.message
+            : `${linked !== null ? "Link failed" : "Copy failed"}: ${errorMessage(err)}`,
       });
     }
   }

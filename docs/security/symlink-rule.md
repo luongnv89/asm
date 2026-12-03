@@ -5,7 +5,10 @@ Every asm command that reads a skill's files to scan or score them follows one r
 symlink that leaves the folder is a finding and is never followed
 ([#779](https://github.com/luongnv89/asm/issues/779),
 [#791](https://github.com/luongnv89/asm/issues/791),
-[#825](https://github.com/luongnv89/asm/issues/825)).
+[#825](https://github.com/luongnv89/asm/issues/825)). There is one
+deliberate, narrow exception: `asm eval` reads a skill's `evals.json` from
+one fixed path beside the skill folder, in its docs folder (see
+[Eval cases beside the skill folder](#eval-cases-beside-the-skill-folder)).
 
 ## Where it applies
 
@@ -23,6 +26,7 @@ symlink that leaves the folder is a finding and is never followed
 | `asm eval github:…`                                        | each skill's folder, and the skill must sit inside the temporary clone          |
 | `asm inspect <path>`                                       | the folder you name                                                             |
 | `asm import`: conflict check, `--diff`, interactive diff   | the local skill folder and the imported source folder, each on its own          |
+| `asm import`: the install (copy or linked install)         | the imported source folder; a linked install, the known skill locations         |
 | Finding skills: `asm list`, `inspect`, `search`, the TUI   | each skill's `SKILL.md` must resolve inside the skill's real folder             |
 
 The boundary of a remote source is the whole checkout for `audit`, `get`,
@@ -48,6 +52,45 @@ installed". Every file compared is read through a bounded, non-blocking
 descriptor, and a file over 64 MiB is not read at all: the folders are
 called different, so two copies sharing an identical file that large also
 report a conflict. An in-folder link is compared as the file it names.
+The install step makes no link out of the skill folder either
+([#973](https://github.com/luongnv89/asm/issues/973)). It copies the
+source folder on the same confined walk instead of `fs.cp`, which copied
+every link as a link and rewrote relative links into absolute links into
+the source. It copies folders, regular files and in-folder relative links.
+A regular file is opened without following a link, must be the same file
+the walk saw and no larger, and keeps its permission bits less the umask;
+setuid, setgid and sticky bits are dropped, and no file or folder is
+installed world-writable. A file the user cannot read fails the import with
+`could not be read (EACCES)`. A hard link is a regular file to the walk, so
+a file hard-linked to one outside the folder is copied with that content,
+as `asm sync` copies it (see the hard-link bullet below). There is no size
+cap on the copy, and a sparse file is written out in full: the source is a
+skill already installed on this machine. An in-folder link keeps its
+relative text, and only when that text never climbs above the folder or
+passes through another link, so it resolves the same in the copy. `.git` is
+passed over. A source folder holding anything else is refused as a whole,
+as `asm sync` refuses it, and nothing is written; an existing install is
+left as it was. The import fails for that skill with a `not copied:` reason,
+in text and in `--json`, that names each such entry: a link that leaves the
+folder, dangles or loops, a FIFO, socket or device, an entry that cannot be
+read, an absolute link (even one into the folder), a relative link that
+steps above the folder or through another link, or a link into `.git`. A
+copy that fails part-way (a file swapped after the walk) removes what it
+wrote, and an existing install is restored. A manifest entry with
+`isSymlink` and `symlinkTarget` is recreated as a link only when the target,
+resolved against the link's own folder, is a folder holding a `SKILL.md`
+inside a known skill location: a configured provider's global or project
+skills folder, a custom path, or the asm library (not the location itself).
+A project skills folder, resolved from the current folder, counts only while
+its real path stays inside the current folder, so a cloned repo that commits
+`.agents/skills -> /` does not make every folder a known location. The
+target is resolved again after the link is made, and a link that leads
+anywhere else (a `..` after a link in the path) is removed and refused.
+Anything else (`~/.ssh`, `/`, a file, a folder with no `SKILL.md`, a folder
+outside those locations) is refused with a reason. There is no override
+flag: to link a folder elsewhere, run `asm link <path>` yourself. A target
+that does not exist on this machine is copied from the installed source, as
+before.
 `asm inspect <path>` (a folder that is not installed,
 [#829](https://github.com/luongnv89/asm/issues/829)) reads only that folder's
 `SKILL.md`, and refuses one that links outside the folder as `asm eval` does
@@ -208,6 +251,86 @@ A `github:` source is untrusted content, so there a skill folder or subpath
 that links outside the clone is not evaluated: its result is an error
 `Symlink not read: name -> target (directory, NOT read)`.
 
+## Eval cases beside the skill folder
+
+Agent skills ship only what an agent needs; human docs, evals and tests live
+outside the skill folder so they are never installed or loaded. `asm eval`
+therefore looks for a skill's eval cases in two places, the first that
+exists winning ([#980](https://github.com/luongnv89/asm/issues/980)):
+
+1. `<skill>/evals/evals.json`, read from the confined walk like every other
+   file in the folder;
+2. `evals/evals.json` in the skill's docs folder, chosen as skill-creator's
+   `scripts/docs_folder.py` chooses it: `<parent of parent>/meta/<name>/`
+   when that is a folder by `stat` (a linked `meta/` or `meta/<name>/`
+   counts, as with `Path.is_dir()`), and otherwise `<parent>/<name>-docs/`.
+   A skill folder that is its git repository's top level (`.git` is a
+   folder holding a regular `HEAD`, or a gitfile) has no outside location.
+   asm thus picks the folder skill-creator writes to; a link chosen this way
+   is reported, never read (below). Two known differences, both from asm
+   not asking git: a `.git` file whose `gitdir:` names no repository is a
+   top level for asm but not for git (asm then reads nothing outside the
+   skill folder), and a `.git` link to a real git folder is a top level for
+   git but not for asm (asm then reads the docs folder, by the rules below).
+
+`<name>` is the skill folder's name and `<parent>` the folder holding it,
+both taken from the skill folder's real path. Location 2 is the exception
+to the rule above, and it is kept narrow:
+
+- **One fixed relative path.** asm reads at most the one location the rule
+  picks, and never falls through to the other. If the other one also holds
+  an `evals/evals.json`, reached through real folders only, it is named in
+  `evalCases.ignored` and never opened. Nothing else in `<name>-docs/` or
+  `meta/<name>/` is listed, walked or read, and the skill's walk is not
+  widened: the docs folder adds no file to any check.
+- **Every folder on the way must be a real folder** by `lstat`
+  (`<name>-docs`, `evals`; `meta`, `<name>`, `evals`). A link at any of them
+  is not followed. A missing folder, or a file where a folder belongs, means
+  the location does not exist. A linked `meta/` or `meta/<name>/` is still
+  chosen as the docs folder (the choice is one `stat`, a metadata check
+  inside the same bounds), then reported as a link and not read; the other
+  location's `evals/evals.json` is named in `ignored`.
+- **The file must be a regular file**, by `lstat`, opened with `O_NOFOLLOW`
+  and `O_NONBLOCK`; its descriptor's `fstat` must be the inode `lstat` saw.
+  Then, before any byte is read, the path must still resolve to itself
+  (`realpath`) and name that same inode (`stat`), and, on Linux, the
+  kernel's own path for the descriptor (`readlink /proc/self/fd/<fd>`) must
+  be that path. That last check is one lookup, so a folder on the way
+  swapped for a link around the open, or swapped back and forth between the
+  checks, reads nothing, not even bytes that are then discarded. Nothing is
+  read either when that path differs, or `readlink` fails for a reason other
+  than a missing, denied or non-link `/proc/self/fd` entry (`ENOENT`,
+  `ENOTDIR`, `EACCES`, `EPERM`; `EINVAL` on illumos, where those entries are
+  aliases, not links; `ERR_ACCESS_DENIED` under Node's permission model),
+  which is a change (`ENAMETOOLONG`: the open file's real path is a page or
+  longer, so it is not that path). Without `/proc` (macOS, Windows), with it
+  denied, or with entries that are not links (illumos), only the two path
+  checks guard the read; see "Known limits".
+  The read is bounded: at most `MAX_FILE_SIZE + 1` bytes (512 KiB + 1) are
+  read, and a file larger than `MAX_FILE_SIZE` is refused, not counted.
+- **A link, FIFO, socket or device is ignored and reported as not read**:
+  `evalCases` is `unreadable` with every count `0` and a `notRead` reason
+  (`../my-skill-docs/evals is a link`, `it is a FIFO, socket or device, not
+a regular file`, `it is over 512 KiB`). Such an entry still counts as the
+  location that exists. The same holds for `<skill>/evals/evals.json`: a
+  FIFO, socket or device there is not opened and stops the search.
+- **A remote source stays in its clone.** For `asm eval github:…` and the
+  index build (both its direct evaluation and its provider pass), the
+  outside location is read only when it lies inside the clone, and a
+  location outside the clone is not looked at, even to choose between the
+  two. A skill at the clone's root therefore uses location 1 only.
+- **A linked skill reports real paths.** When the path given is not the
+  skill's real folder (an `asm link` install), `file`, `searched` and
+  `ignored` are absolute real paths, never relative to the link.
+- **Paths in `expected_loads.files` resolve against the skill folder**, not
+  the folder the `evals.json` came from, and must lie inside it, as before.
+
+The file is counted (cases, negative triggers, routing cases), not printed.
+The only text from it that can reach the report is an `expected_loads.files`
+path that is missing from the skill folder or points outside it, echoed in a
+`missing-expected-load` warning with control bytes stripped, cut to 120
+characters, at most 20 listed. None of it changes a score.
+
 ## Linked folders
 
 The folder you name, or an installed skill's folder, may itself be a link or
@@ -236,6 +359,21 @@ full.
   racing the scan inside the folder. A `SKILL.md` read by `asm install` or
   `asm get` is the exception: it is read through a descriptor checked to be
   inside its folder, so a swap after the check reads nothing.
+- Off Linux (no `/proc`, `/proc` denied, or its fd entries not links, as on
+  illumos), the outside eval location's
+  pre-read guard is two
+  separate path lookups (`realpath`, then `stat`). A folder on the way that a
+  racing writer swaps to a link, back to a real folder, and to a link again
+  between them passes both, and the outside file is read and counted (its
+  case counts, never its text). It needs a writer in the parent of
+  `<name>-docs/` or `meta/<name>/` racing the scan; on Linux the
+  descriptor-path check closes it.
+- On a case-insensitive filesystem (macOS, Windows, or a Linux casefold
+  folder on ext4 or tmpfs), a `<Name>-Docs` folder whose case differs from
+  the skill folder's, or a skill path typed in another case, can fail the
+  pre-read real-path or descriptor-path check. It is then reported as "it
+  changed while it was read" and not read: safe, but a confusing message.
+  The Linux casefold case is untested.
 - `asm install --method vercel` hands the source to the Vercel skills CLI. A
   local source is checked first and refused when any `SKILL.md` in it links
   outside its folder; a remote source is cloned by that CLI, out of asm's
