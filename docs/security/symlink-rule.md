@@ -299,10 +299,13 @@ to the rule above, and it is kept narrow:
   swapped for a link around the open, or swapped back and forth between the
   checks, reads nothing, not even bytes that are then discarded. Nothing is
   read either when that path differs, or `readlink` fails for a reason other
-  than a missing `/proc`, which is a change (`ENAMETOOLONG`: the open file's
-  real path is a page or longer, so it is not that path). Without `/proc`
-  (macOS, Windows), or with it denied, only the two path checks guard the
-  read; see "Known limits".
+  than a missing, denied or non-link `/proc/self/fd` entry (`ENOENT`,
+  `ENOTDIR`, `EACCES`, `EPERM`; `EINVAL` on illumos, where those entries are
+  aliases, not links; `ERR_ACCESS_DENIED` under Node's permission model),
+  which is a change (`ENAMETOOLONG`: the open file's real path is a page or
+  longer, so it is not that path). Without `/proc` (macOS, Windows), with it
+  denied, or with entries that are not links (illumos), only the two path
+  checks guard the read; see "Known limits".
   The read is bounded: at most `MAX_FILE_SIZE + 1` bytes (512 KiB + 1) are
   read, and a file larger than `MAX_FILE_SIZE` is refused, not counted.
 - **A link, FIFO, socket or device is ignored and reported as not read**:
@@ -356,7 +359,8 @@ full.
   racing the scan inside the folder. A `SKILL.md` read by `asm install` or
   `asm get` is the exception: it is read through a descriptor checked to be
   inside its folder, so a swap after the check reads nothing.
-- Off Linux (no `/proc`, or `/proc` denied), the outside eval location's
+- Off Linux (no `/proc`, `/proc` denied, or its fd entries not links, as on
+  illumos), the outside eval location's
   pre-read guard is two
   separate path lookups (`realpath`, then `stat`). A folder on the way that a
   racing writer swaps to a link, back to a real folder, and to a link again

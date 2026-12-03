@@ -186,8 +186,20 @@ const TOO_LARGE: Located = { kind: "notRead", reason: TOO_LARGE_REASON };
 
 const errCode = (err: unknown) =>
   String((err as NodeJS.ErrnoException | null)?.code);
-/** readlink errors that mean the host has no usable /proc/self/fd. */
-const NO_FD_PATH = new Set(["ENOENT", "ENOTDIR", "EACCES", "EPERM"]);
+/**
+ * readlink errors that mean the host has no usable /proc/self/fd: none
+ * (ENOENT, ENOTDIR), denied (EACCES, EPERM, or Node's permission model), or
+ * entries that are not links (EINVAL: illumos, where /proc/<pid>/fd/* are
+ * aliases).
+ */
+const NO_FD_PATH = new Set([
+  "ENOENT",
+  "ENOTDIR",
+  "EACCES",
+  "EPERM",
+  "EINVAL",
+  "ERR_ACCESS_DENIED",
+]);
 
 const isMissing = (err: unknown) => {
   const code = (err as NodeJS.ErrnoException | null)?.code;

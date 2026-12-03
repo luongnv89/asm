@@ -308,9 +308,10 @@ describe("outside eval lookup: a folder swapped for a link mid-read (#980)", () 
     },
   );
 
-  // A missing (ENOENT) or denied (EACCES) /proc is no descriptor path, not
-  // a change: a file nothing moves is still read.
-  it.each(["ENOENT", "EACCES"])(
+  // A missing (ENOENT), denied (EACCES, Node's permission model) or non-link
+  // (EINVAL: illumos) /proc/self/fd entry is no descriptor path, not a change:
+  // a file nothing moves is still read.
+  it.each(["ENOENT", "EACCES", "EINVAL", "ERR_ACCESS_DENIED"])(
     "reads the docs folder's file when nothing moves and readlink fails with %s",
     async (code) => {
       readlinkError = code;
