@@ -81,6 +81,9 @@ function calculateScore(query: string, skill: IndexedSkill): number {
   return score;
 }
 
+/** How many index files loadIndicesFromDir reads at once. */
+const INDEX_READ_CONCURRENCY = 8;
+
 /**
  * Read all index JSON files from a directory, returning a map keyed by
  * "owner/repo" so callers can merge/dedupe across directories.
@@ -97,32 +100,41 @@ async function loadIndicesFromDir(
     return indices;
   }
 
-  for (const file of files) {
-    if (!file.endsWith(".json")) continue;
-    const filePath = join(dir, file);
-    try {
-      _readFileCount++;
-      const content = await readFile(filePath, "utf-8");
-      const index = JSON.parse(content) as RepoIndex;
-      // Backfill license/creator/verified for indices created before these fields existed
-      for (const skill of index.skills) {
-        const s = skill as Partial<IndexedSkill> & Record<string, unknown>;
-        if (!("license" in s) || s.license === undefined) s.license = "";
-        if (!("creator" in s) || s.creator === undefined) s.creator = "";
-        if (!("compatibility" in s) || s.compatibility === undefined)
-          s.compatibility = "";
-        if (!("allowedTools" in s) || s.allowedTools === undefined)
-          s.allowedTools = [];
-        if (!("verified" in s) || s.verified === undefined) s.verified = false;
-        s.tags = Array.isArray(s.tags)
-          ? normalizeTags(
-              s.tags.filter((tag): tag is string => typeof tag === "string"),
-            )
-          : [];
+  const jsonFiles = files.filter((file) => file.endsWith(".json"));
+  // Read a few files at a time; parse and store them in directory order.
+  for (let i = 0; i < jsonFiles.length; i += INDEX_READ_CONCURRENCY) {
+    const contents = await Promise.all(
+      jsonFiles.slice(i, i + INDEX_READ_CONCURRENCY).map((file) => {
+        _readFileCount++;
+        return readFile(join(dir, file), "utf-8").catch(() => null);
+      }),
+    );
+    for (const content of contents) {
+      // Skip unreadable files
+      if (content === null) continue;
+      try {
+        const index = JSON.parse(content) as RepoIndex;
+        // Backfill license/creator/verified for indices created before these fields existed
+        for (const skill of index.skills) {
+          const s = skill as Partial<IndexedSkill> & Record<string, unknown>;
+          if (!("license" in s) || s.license === undefined) s.license = "";
+          if (!("creator" in s) || s.creator === undefined) s.creator = "";
+          if (!("compatibility" in s) || s.compatibility === undefined)
+            s.compatibility = "";
+          if (!("allowedTools" in s) || s.allowedTools === undefined)
+            s.allowedTools = [];
+          if (!("verified" in s) || s.verified === undefined)
+            s.verified = false;
+          s.tags = Array.isArray(s.tags)
+            ? normalizeTags(
+                s.tags.filter((tag): tag is string => typeof tag === "string"),
+              )
+            : [];
+        }
+        indices.set(`${index.owner}/${index.repo}`, index);
+      } catch {
+        // Skip invalid files
       }
-      indices.set(`${index.owner}/${index.repo}`, index);
-    } catch {
-      // Skip invalid files
     }
   }
 
