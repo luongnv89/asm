@@ -25,15 +25,39 @@
  */
 export function estimateTokenCount(content: string): number {
   if (!content) return 0;
-  const words = content
-    .split(/\s+/)
-    .map((w) => w.trim())
-    .filter(Boolean).length;
+  // One pass, no intermediate array: a word starts at each non-whitespace
+  // character that follows whitespace or the start of the content.
+  let words = 0;
   let spaces = 0;
+  let inWord = false;
   for (let i = 0; i < content.length; i++) {
-    if (content.charCodeAt(i) === 32) spaces++;
+    const code = content.charCodeAt(i);
+    if (code === 32) spaces++;
+    if (isWhitespace(code)) {
+      inWord = false;
+    } else if (!inWord) {
+      inWord = true;
+      words++;
+    }
   }
   return words + spaces;
+}
+
+/** True for the UTF-16 code units the regex class `\s` matches. */
+function isWhitespace(code: number): boolean {
+  return (
+    code === 32 ||
+    (code >= 9 && code <= 13) ||
+    code === 0xa0 ||
+    code === 0x1680 ||
+    (code >= 0x2000 && code <= 0x200a) ||
+    code === 0x2028 ||
+    code === 0x2029 ||
+    code === 0x202f ||
+    code === 0x205f ||
+    code === 0x3000 ||
+    code === 0xfeff
+  );
 }
 
 /**
