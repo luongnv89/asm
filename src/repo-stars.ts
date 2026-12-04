@@ -43,11 +43,6 @@ export interface StarFetchOptions {
   onFailure?: (reason: string) => void;
 }
 
-export interface StarBaseline {
-  generatedAt: string;
-  stars: Record<string, number>;
-}
-
 /** Token source for the star fetch — never logged, only sent as a header. */
 export function starTokenFromEnv(
   env: NodeJS.ProcessEnv = process.env,
