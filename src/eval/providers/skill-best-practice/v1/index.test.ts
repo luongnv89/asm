@@ -1067,19 +1067,25 @@ describe("uncited-on-demand-file (#951)", () => {
     expect(finding(result, "uncited-on-demand-file")).toBeUndefined();
   });
 
-  it("distinguishes depth-limited cited paths from missing files and reports incomplete advisory walks (#961)", async () => {
+  it("distinguishes depth-limited cited paths from missing files, accepts visited ancestors, and reports incomplete advisory walks (#961)", async () => {
     const spy = vi.mocked(evaluatorFiles.listSkillFiles);
     const orig = spy.getMockImplementation()!;
     spy.mockImplementation(async (...args) => {
       const walk = await orig(...args);
       return {
         ...walk,
-        depthLimited: ["references/deep"],
+        depthLimited: ["references/guides/deep"],
       };
     });
     try {
+      // Citing a known existing ancestor folder with no listed files under it
+      // must pass missing-referenced-file rather than reporting (not found).
+      const ancestorOnly = await runWithFiles("See `references/guides`.\n", {});
+      expect(finding(ancestorOnly, "missing-referenced-file")).toBeUndefined();
+      expect(ancestorOnly.passed).toBe(true);
+
       const onlyDepth = await runWithFiles(
-        "Read `references/deep/guide.md`.\n",
+        "Read `references/guides/deep/guide.md`.\n",
         {},
       );
       const depthOnlyFinding = finding(onlyDepth, "missing-referenced-file");
@@ -1087,27 +1093,37 @@ describe("uncited-on-demand-file (#951)", () => {
         "could not be checked because the folder exceeds the maximum walk depth",
       );
       expect(depthOnlyFinding?.message).toContain(
-        "references/deep/guide.md (not checked: references/deep is past the maximum walk depth)",
+        "references/guides/deep/guide.md (not checked: references/guides/deep is past the maximum walk depth)",
       );
       expect(depthOnlyFinding?.message).not.toContain("(not found)");
 
       const advisory = finding(onlyDepth, "uncited-on-demand-file");
       expect(advisory?.message).toContain(
-        "Walk stopped at maximum depth for 1 folder(s) (references/deep); files below were not checked",
+        "Walk stopped at maximum depth for 1 folder(s) (references/guides/deep); files below were not checked",
       );
       expect(onlyDepth.passed).toBe(true);
 
+      // Mixed: visited ancestor passes; stopped folder and its descendant are
+      // reported as not checked; truly missing sibling/prefix paths are not found.
       const mixed = await runWithFiles(
-        "Read `references/deep/guide.md` and `references/missing.md`.\n",
+        "See `references/guides`, `references/guides/deep`, `references/guides/deep/guide.md`, `references/guides/missing.md`, and `references/guide`.\n",
         {},
       );
       const mixedFinding = finding(mixed, "missing-referenced-file");
-      expect(mixedFinding?.message).toContain(
-        "references/deep/guide.md (not checked: references/deep is past the maximum walk depth)",
+      expect(mixedFinding?.message).toContain("4 of 5 cited file path(s)");
+      expect(mixedFinding?.message).not.toContain(
+        "references/guides (not found)",
       );
       expect(mixedFinding?.message).toContain(
-        "references/missing.md (not found)",
+        "references/guides/deep (not checked: references/guides/deep is past the maximum walk depth)",
       );
+      expect(mixedFinding?.message).toContain(
+        "references/guides/deep/guide.md (not checked: references/guides/deep is past the maximum walk depth)",
+      );
+      expect(mixedFinding?.message).toContain(
+        "references/guides/missing.md (not found)",
+      );
+      expect(mixedFinding?.message).toContain("references/guide (not found)");
     } finally {
       spy.mockImplementation(orig);
     }

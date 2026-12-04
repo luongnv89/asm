@@ -237,14 +237,19 @@ function unresolvedCitedPaths(
   const depthLimited = walk.depthLimited ?? [];
   const fileSet = new Set(files.map((file) => file.relPath));
   const folders = new Set<string>();
-  for (const file of files) {
-    const parts = file.relPath.split("/");
+  const addAncestors = (relPath: string) => {
+    const parts = relPath.split("/");
     let prefix = "";
     for (let i = 0; i < parts.length - 1; i++) {
       prefix = i === 0 ? parts[i]! : `${prefix}/${parts[i]}`;
       folders.add(prefix);
     }
-  }
+  };
+  for (const file of files) addAncestors(file.relPath);
+  // Strict ancestors of a depth-limited folder were walked and verified to
+  // exist inside the skill folder even when no files were listed under them;
+  // the stopped folder itself and its descendants stay unchecked below (#961).
+  for (const dir of depthLimited) addAncestors(dir);
   const problems: string[] = [];
   let depthLimitedCount = 0;
   for (const path of cited) {
