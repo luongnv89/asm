@@ -51,7 +51,8 @@ export interface UnreadEntry {
   /**
    * `file`/`directory`/`special` (a link leaving the folder), `dangling`,
    * `loop`, `other` (FIFO, socket, device), `unreadable` (a folder or entry
-   * that could not be read) or `limit` (a folder past {@link MAX_FOLDER_VISITS}).
+   * that could not be read), `limit` (a folder past {@link MAX_FOLDER_VISITS}),
+   * or `depth` (a folder nested past the maximum walk depth).
    */
   kind: string;
 }
@@ -60,7 +61,11 @@ export interface UnreadEntry {
  * Kinds that mean part of the tree was not seen: a digest of it would
  * describe a partial folder, so there is none, and it is never copied.
  */
-const PARTIAL_KINDS: ReadonlySet<string> = new Set(["unreadable", "limit"]);
+const PARTIAL_KINDS: ReadonlySet<string> = new Set([
+  "unreadable",
+  "limit",
+  "depth",
+]);
 
 /**
  * How many paths may lead into one real folder inside the skill (an in-folder
@@ -88,6 +93,7 @@ export async function walkSkillTree(
     onOtherEntry: (path) => unread.push({ path, kind: "other" }),
     onUnreadable: (path) => unread.push({ path, kind: "unreadable" }),
     onVisitLimit: (path) => unread.push({ path, kind: "limit" }),
+    onDepthLimit: (path) => unread.push({ path, kind: "depth" }),
     ignore: (name) => name === ".git",
     skip: () => false,
     maxFolderVisits: MAX_FOLDER_VISITS,

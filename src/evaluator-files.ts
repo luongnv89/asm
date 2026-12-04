@@ -12,6 +12,7 @@
 import { lstat, readlink, realpath, stat } from "fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "path";
 import {
+  DEFAULT_MAX_DEPTH,
   externalLink,
   isPathInside,
   MAX_FILE_SIZE,
@@ -48,6 +49,9 @@ export interface SkillFiles {
  */
 export const EVAL_MAX_FOLDER_VISITS = 8;
 
+/** Maximum subdirectory depth walked inside a skill folder (#961). */
+export const EVAL_MAX_DEPTH = DEFAULT_MAX_DEPTH;
+
 /**
  * One confined walk of a skill folder, shared by the PII and script-lint
  * scorers so each link is reported once. The folder itself may be a link
@@ -58,7 +62,7 @@ export const EVAL_MAX_FOLDER_VISITS = 8;
  */
 export async function listSkillFiles(
   skillPath: string,
-  options: { anchored?: boolean; shownAs?: string } = {},
+  options: { anchored?: boolean; shownAs?: string; maxDepth?: number } = {},
 ): Promise<SkillFiles> {
   const dir = isAbsolute(skillPath) ? skillPath : resolve(skillPath);
   const files: SkillFile[] = [];
@@ -81,6 +85,7 @@ export async function listSkillFiles(
       skip: (name, isDirectory) =>
         isDirectory && (name.startsWith(".") || name === "node_modules"),
       maxFolderVisits: EVAL_MAX_FOLDER_VISITS,
+      maxDepth: options.maxDepth ?? EVAL_MAX_DEPTH,
     },
   );
   return { files, externalSymlinks };

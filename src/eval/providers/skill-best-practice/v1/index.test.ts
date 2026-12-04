@@ -1,3 +1,4 @@
+import { execFileSync } from "child_process";
 import { describe, expect, it } from "vitest";
 import {
   mkdir,
@@ -959,6 +960,155 @@ describe("uncited-on-demand-file (#951)", () => {
     expect(f?.message).not.toContain("out.md");
     expect(f?.message).not.toContain("logo.png");
   });
+
+  it("does not count URLs whose query, userinfo or ~ part holds a file path (#961 F2)", async () => {
+    const f = finding(
+      await runWithFiles(
+        [
+          "See https://e.com/view?file=a.md",
+          "and https://user@e.com/references/b.md",
+          "and https://e.com/~x/references/c.md",
+          "and https://e.com/view?file=references/d.md.",
+          "",
+        ].join("\n"),
+        {
+          "references/a.md": "# A\n",
+          "references/b.md": "# B\n",
+          "references/c.md": "# C\n",
+          "references/d.md": "# D\n",
+        },
+      ),
+      "uncited-on-demand-file",
+    );
+    expect(f?.message).toContain(
+      "4 of 4 on-demand file(s) are not cited from SKILL.md or a file it cites, so an agent never loads them: references/a.md; references/b.md; references/c.md; references/d.md.",
+    );
+  });
+
+  it("does not count home or absolute paths into another skill (#961 F2)", async () => {
+    const f = finding(
+      await runWithFiles(
+        "Read ~/.claude/skills/other/references/a.md and /opt/skills/other/references/b.md.\n",
+        {
+          "references/a.md": "# A\n",
+          "references/b.md": "# B\n",
+        },
+      ),
+      "uncited-on-demand-file",
+    );
+    expect(f?.message).toContain(
+      "2 of 2 on-demand file(s) are not cited from SKILL.md or a file it cites, so an agent never loads them: references/a.md; references/b.md.",
+    );
+  });
+
+  it("does not count a mid-path .. that climbs out of the skill (#961 F2)", async () => {
+    const f = finding(
+      await runWithFiles(
+        "See other/../../other/references/a.md and references/sub/../ok.md.\n",
+        {
+          "references/a.md": "# A\n",
+          "references/ok.md": "# OK\n",
+        },
+      ),
+      "uncited-on-demand-file",
+    );
+    expect(f?.message).toContain("1 of 2 on-demand file(s)");
+    expect(f?.message).toContain(": references/a.md.");
+    expect(f?.message).not.toContain("references/ok.md");
+  });
+
+  it("does not let the tail of an outside path hide an asset (#961 F2)", async () => {
+    const f = finding(
+      await runWithFiles(
+        "Edit ~/.config/tool/config.json or /etc/tool/config.json.\n",
+        {
+          "assets/config.json": "{}\n",
+        },
+      ),
+      "uncited-on-demand-file",
+    );
+    expect(f?.message).toContain(": assets/config.json.");
+  });
+
+  it("does not let citing a wrong folder hide a same-named file (#961 N-e)", async () => {
+    const f = finding(
+      await runWithFiles("Run `python3 evals/run.py`.\n", {
+        "scripts/run.py": "print('ok')\n",
+      }),
+      "uncited-on-demand-file",
+    );
+    expect(f?.message).toContain(": scripts/run.py.");
+  });
+
+  it("still counts dynamic-prefixed, own-skill-prefixed, and strikethrough citations (#961)", async () => {
+    const result = await runWithFiles(
+      [
+        'Run `"${SKILL_DIR}/scripts/a.py"` and `<SKILL_DIR>/scripts/b.py`.',
+        "Read skills/test-skill/references/c.md and ~~references/d.md~~.",
+        "",
+      ].join("\n"),
+      {
+        "scripts/a.py": "print('a')\n",
+        "scripts/b.py": "print('b')\n",
+        "references/c.md": "# C\n",
+        "references/d.md": "# D\n",
+      },
+    );
+    expect(finding(result, "uncited-on-demand-file")).toBeUndefined();
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "handles a depth-1000 folder and 1 MiB of deep path tokens fast (#961 F1)",
+    async () => {
+      const tmpRoot = await mkdtemp(
+        join(tmpdir(), "skill-best-practice-depth-"),
+      );
+      const skillPath = join(tmpRoot, "test-skill");
+      await mkdir(skillPath, { recursive: true });
+      execFileSync(
+        process.execPath,
+        [
+          "-e",
+          `const fs = require("fs");
+           fs.mkdirSync("references");
+           process.chdir("references");
+           for (let i = 0; i < 999; i++) { fs.mkdirSync("a"); process.chdir("a"); }
+           fs.writeFileSync("leaf.md", "# deep\\n");`,
+        ],
+        { cwd: skillPath },
+      );
+      try {
+        const deepToken = `${"a/".repeat(500)}leaf.md`;
+        const body = `${deepToken}\n`.repeat(1024);
+        await writeFile(join(skillPath, "SKILL.md"), VALID_FRONTMATTER + body);
+        const started = Date.now();
+        const result = await runProvider(skillBestPracticeProviderV1, {
+          skillPath,
+          skillMdPath: join(skillPath, "SKILL.md"),
+        });
+        expect(Date.now() - started).toBeLessThan(5000);
+        expect(result.passed).toBe(true);
+      } finally {
+        execFileSync(
+          process.execPath,
+          [
+            "-e",
+            `const fs = require("fs");
+             const refs = "references";
+             if (fs.existsSync(refs)) {
+               process.chdir(refs);
+               let d = 0;
+               while (fs.existsSync("a")) { process.chdir("a"); d++; }
+               if (fs.existsSync("leaf.md")) fs.unlinkSync("leaf.md");
+               for (let i = 0; i < d; i++) { process.chdir(".."); fs.rmdirSync("a"); }
+             }`,
+          ],
+          { cwd: skillPath },
+        );
+        await rm(tmpRoot, { recursive: true, force: true });
+      }
+    },
+  );
 });
 
 describe("extractCitedPaths (#902)", () => {
