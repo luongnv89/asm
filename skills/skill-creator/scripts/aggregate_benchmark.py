@@ -128,16 +128,22 @@ def _load_single_run(run_dir: Path, eval_id: int | str, run_number: int) -> dict
         "total": grading.get("summary", {}).get("total", 0),
     }
 
-    # Extract timing — check grading.json first, then sibling timing.json
+    # Extract timing — check grading.json first, then fill missing duration/tokens from sibling timing.json
     timing = grading.get("timing", {})
+    if not isinstance(timing, dict):
+        timing = {}
     result["time_seconds"] = timing.get("total_duration_seconds", 0.0)
+    result["tokens"] = timing.get("total_tokens", 0)
     timing_file = run_dir / "timing.json"
-    if result["time_seconds"] == 0.0 and timing_file.is_file():
+    if (result["time_seconds"] == 0.0 or not result["tokens"]) and timing_file.is_file():
         try:
             with open(timing_file) as tf:
                 timing_data = json.load(tf)
-            result["time_seconds"] = timing_data.get("total_duration_seconds", 0.0)
-            result["tokens"] = timing_data.get("total_tokens", 0)
+            if isinstance(timing_data, dict):
+                if result["time_seconds"] == 0.0:
+                    result["time_seconds"] = timing_data.get("total_duration_seconds", 0.0)
+                if not result["tokens"]:
+                    result["tokens"] = timing_data.get("total_tokens", 0)
         except (json.JSONDecodeError, OSError):
             pass
 
