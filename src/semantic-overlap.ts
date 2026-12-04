@@ -370,15 +370,3 @@ export function checkCandidateOverlap(
     ),
   };
 }
-
-// ─── No-op similarity for testing ──────────────────────────────────────────
-
-/**
- * Reset the tokenize function to a custom implementation (for tests).
- * Exported only for testing.
- */
-export function _setTokenize(fn: (text: string) => Set<string>): void {
-  // We can't override the imported function, but we can provide a wrapper.
-  // Tests should use the public API which calls tokenize internally.
-  void fn; // no-op; tests use the real tokenize
-}
