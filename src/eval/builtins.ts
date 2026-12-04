@@ -1,8 +1,5 @@
 import { registerBuiltins } from "./providers";
-import {
-  list as listEvalProviders,
-  resolve as resolveEvalProvider,
-} from "./registry";
+import { list as listEvalProviders } from "./registry";
 
 let builtinsRegistered = false;
 
@@ -15,9 +12,4 @@ export function ensureEvalBuiltins(): void {
 export function getEvalProviders() {
   ensureEvalBuiltins();
   return listEvalProviders();
-}
-
-export function getEvalProvider(id: string, range: string) {
-  ensureEvalBuiltins();
-  return resolveEvalProvider(id, range);
 }
