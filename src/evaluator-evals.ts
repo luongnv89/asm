@@ -440,12 +440,21 @@ async function findEvals(
       ? undefined
       : await realpath(lookup.within).catch(() => null);
   // A linked skill: a path relative to the folder given would name a file
-  // beside the link, so the real path is shown instead (#980).
+  // beside the link, so the real path is shown instead (#980). Only a link
+  // within the levels the path climbs matters: under a linked ancestor
+  // further up (macOS's /var and /tmp), `../` from the folder as typed still
+  // names the folder above the real one.
   const typed = resolve(lookup.shownAs ?? lookup.skillDir);
-  const linked = typed !== real;
-  const place = (c: EvalsCandidate) => {
+  const linkedAt = async (up: number) => {
+    if (typed === real) return false;
+    const above = ancestor(typed, up);
+    if (above === null) return true;
+    return (await realpath(above).catch(() => null)) !== ancestor(real, up);
+  };
+  const place = async (c: EvalsCandidate) => {
     const start = ancestor(real, c.up);
     if (start === null) return null;
+    const linked = await linkedAt(c.up);
     const path = join(start, ...c.folders, "evals.json");
     if (
       within !== undefined &&
@@ -460,12 +469,13 @@ async function findEvals(
   };
 
   const { docs, meta } = outsideCandidates(basename(real));
-  const metaPlace = place(meta);
+  const metaPlace = await place(meta);
   const metaIsDocs =
     metaPlace !== null &&
     (await isFolder(join(metaPlace.start, "meta", meta.folders[1])));
-  const chosen = metaIsDocs ? metaPlace : place(docs);
-  const other = metaIsDocs ? place(docs) : metaPlace;
+  const docsPlace = await place(docs);
+  const chosen = metaIsDocs ? metaPlace : docsPlace;
+  const other = metaIsDocs ? docsPlace : metaPlace;
 
   // Named, never read: the other location's file, through real folders only.
   let ignored: string[] | undefined;
