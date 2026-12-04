@@ -37,16 +37,21 @@ const ENTRIES = [
             <code>asm sync &lt;host&gt;</code> compares your skills with another
             machine&apos;s over your own SSH setup and installs the ones you
             pick there, through that machine&apos;s asm, so its security audit
-            runs and its lockfile records the source. <code>--dry-run</code>{" "}
-            changes nothing on either machine.
+            runs and its lockfile records the source; that install proceeds past
+            audit warnings, high-risk ones included, and asm sync does not show
+            its verdict. <code>--dry-run</code> changes nothing on either
+            machine.
           </>,
           <>
             <code>asm eval</code> finds a skill&apos;s eval cases in its docs
             folder, <code>&lt;skill&gt;-docs/evals/evals.json</code> or{" "}
             <code>meta/&lt;skill&gt;/evals/evals.json</code>, and says which
             file it used. That one file outside the skill folder is read through
-            checked, real folders only; outside Linux the read is guarded by
-            path checks alone. See <code>docs/security/symlink-rule.md</code>.
+            checked, real folders only. Off Linux, or where <code>/proc</code>{" "}
+            is denied or its fd entries are not links, only two path checks
+            guard the read, so a writer racing the scan in the folder above can
+            make asm count an outside <code>evals.json</code> (its case counts,
+            never its text). See <code>docs/security/symlink-rule.md</code>.
           </>,
           <>
             <code>asm eval trace</code> reads an agent transcript and shows the
@@ -72,7 +77,7 @@ const ENTRIES = [
             the first update since 2.24.0 and also brings everything in 2.26.0
             and 2.25.0 below. It also includes {pr(752)}, which the npm 2.24.0
             package missed because it was packed from an old build; {pr(916)},
-            in 2.26.0, stops a package being packed or published from a build of
+            in 2.26.0, stops <code>npm publish</code> from publishing a build of
             another version.
           </>,
           <>
@@ -107,9 +112,9 @@ const ENTRIES = [
         tag: "fixed",
         items: [
           <>
-            <code>asm import</code> installs only folders, files and links that
-            stay inside the skill folder, refuses a skill holding anything else,
-            and its diff no longer reads or prints files outside the folder.{" "}
+            <code>asm import</code> installs only folders, regular files and
+            in-folder relative links, refuses a skill holding anything else, and
+            its diff no longer reads or prints files outside the folder.{" "}
             <code>asm import --force</code> no longer loses the new install when
             the old one holds a read-only folder. See{" "}
             <code>docs/security/symlink-rule.md</code> for the limits that

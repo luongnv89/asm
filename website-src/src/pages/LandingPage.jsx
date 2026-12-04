@@ -178,7 +178,7 @@ function WhatsNew() {
     {
       tag: "New",
       head: "asm sync: push skills over SSH",
-      body: "asm sync <host> compares your skills with another machine's and installs the ones you pick there, through that machine's asm, so its security audit runs. --dry-run changes nothing on either side.",
+      body: "asm sync <host> compares your skills with another machine's and installs the ones you pick there, through that machine's asm, so its security audit runs; that install proceeds past audit warnings, high-risk ones included, and asm sync does not show its verdict. --dry-run changes nothing on either side.",
     },
     {
       tag: "New",
@@ -193,7 +193,7 @@ function WhatsNew() {
     {
       tag: "Fixed",
       head: "Safer import, honest --dry-run",
-      body: "asm import installs only folders, files and links that stay inside the skill folder, and refuses a skill holding anything else. --dry-run on a command without a dry run stops with an error and changes nothing.",
+      body: "asm import installs only folders, regular files and in-folder relative links, and refuses a skill holding anything else; a hard link is still copied as a file, and the copy has no size cap (limits in docs/security/symlink-rule.md). --dry-run on a command without a dry run stops with an error and changes nothing.",
     },
   ];
   return (
