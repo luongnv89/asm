@@ -39,6 +39,7 @@ export function formatAuditMachineData(reports: SecurityAuditReport[]) {
       total_lines: r.totalLines,
       ...(r.externalSymlinks ? { external_symlinks: r.externalSymlinks } : {}),
       ...(r.hardLinks ? { hard_links: r.hardLinks } : {}),
+      ...(r.depthLimited ? { depth_limited: r.depthLimited } : {}),
       ...(r.resolvedPath ? { resolved_path: r.resolvedPath } : {}),
     })),
     risk_score: reports.reduce(

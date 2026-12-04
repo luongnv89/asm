@@ -250,11 +250,13 @@ export async function skillDirsIdentical(
  * Latest file mtime (ms) in a tree — the timestamp of the most recent edit,
  * from regular files inside the folder on the confined walk only (#960).
  * Falls back to the directory's own mtime for empty trees, and to 0 when the
- * tree cannot be read at all (callers treat 0 as "no reliable timestamp").
+ * tree cannot be read completely (any unread entry or read error; callers
+ * treat 0 as "no reliable timestamp", #961).
  */
 async function latestMtimeMs(dir: string): Promise<number> {
   try {
-    const { files } = await confinedTree(dir);
+    const { files, unread } = await confinedTree(dir);
+    if (unread.length > 0) return 0;
     let latest = 0;
     for (const f of files.values()) {
       if (f.stats.mtimeMs > latest) latest = f.stats.mtimeMs;
@@ -272,7 +274,8 @@ async function latestMtimeMs(dir: string): Promise<number> {
 /**
  * Build the conflict record for a skill that exists locally with different
  * content than the imported source. Timestamps within 2s are
- * reported as "same" to absorb filesystem mtime granularity.
+ * reported as "same" to absorb filesystem mtime granularity; incomplete walks
+ * report "unknown" rather than claiming either side is newer (#961).
  */
 export async function buildImportConflict(
   skill: ExportedSkill,
@@ -284,24 +287,25 @@ export async function buildImportConflict(
     latestMtimeMs(sourcePath),
   ]);
   const EPSILON_MS = 2000;
-  // A 0 from latestMtimeMs means the tree could not be read — don't claim
-  // either side is newer on unreliable data.
-  const newer =
-    localMs === 0 ||
-    importedMs === 0 ||
-    Math.abs(localMs - importedMs) <= EPSILON_MS
-      ? "same"
-      : localMs > importedMs
-        ? "local"
-        : "imported";
+  // A 0 from latestMtimeMs means the tree could not be walked completely —
+  // mark newer as "unknown" instead of guessing which side is newer.
+  const newer: ImportConflict["newer"] =
+    localMs === 0 || importedMs === 0
+      ? "unknown"
+      : Math.abs(localMs - importedMs) <= EPSILON_MS
+        ? "same"
+        : localMs > importedMs
+          ? "local"
+          : "imported";
   return {
     skillName: skill.name,
     provider: skill.provider,
     scope: skill.scope,
     targetDir,
     sourcePath,
-    localModified: new Date(localMs).toISOString(),
-    importedModified: new Date(importedMs).toISOString(),
+    localModified: localMs > 0 ? new Date(localMs).toISOString() : "unknown",
+    importedModified:
+      importedMs > 0 ? new Date(importedMs).toISOString() : "unknown",
     newer,
   };
 }
@@ -906,7 +910,9 @@ export async function importSkills(
                 ? "Conflict: local version is newer. Use --force to overwrite."
                 : conflict.newer === "imported"
                   ? "Conflict: imported version is newer. Use --force to overwrite."
-                  : "Conflict: contents differ. Use --force to overwrite.";
+                  : conflict.newer === "unknown"
+                    ? "Conflict: contents differ (could not determine which version is newer; timestamps incomplete). Use --force to overwrite."
+                    : "Conflict: contents differ. Use --force to overwrite.";
         results.push({
           skillName: skill.name,
           provider: skill.provider,

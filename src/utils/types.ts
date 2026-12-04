@@ -275,11 +275,11 @@ export interface ImportConflict {
   targetDir: string;
   /** The imported version — the source install the manifest resolves to. */
   sourcePath: string;
-  /** ISO timestamp of the last modification in the local tree. */
+  /** ISO timestamp of the last modification in the local tree, or `"unknown"` when the walk was incomplete. */
   localModified: string;
-  /** ISO timestamp of the last modification in the imported tree. */
+  /** ISO timestamp of the last modification in the imported tree, or `"unknown"` when the walk was incomplete. */
   importedModified: string;
-  newer: "local" | "imported" | "same";
+  newer: "local" | "imported" | "same" | "unknown";
 }
 
 export type ImportConflictChoice = "keep-local" | "use-imported" | "skip";
@@ -869,6 +869,11 @@ export interface SecurityAuditReport {
    * hard link. Info only; never changes the verdict. Present when non-empty.
    */
   hardLinks?: HardLinkNote[];
+  /**
+   * Folders nested past the maximum walk depth that were not scanned (#961).
+   * Present only when non-empty; any entry raises the verdict to at least `warning`.
+   */
+  depthLimited?: string[];
   /**
    * Local audits only: the real path audited, present when the target path
    * the user named (or one of its parents) is a symlink that was followed.

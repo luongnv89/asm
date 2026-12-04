@@ -714,6 +714,14 @@ export interface ReadFilesRecursiveOptions {
    * regular file at all (a FIFO, socket or device, never opened) (#886).
    */
   onUnreadFile?: (relPath: string) => void;
+  /** Maximum subdirectory depth to descend below `dir` (default {@link DEFAULT_MAX_DEPTH}). */
+  maxDepth?: number;
+  /**
+   * Called for each folder not descended into because `maxDepth` was reached (#961).
+   * When omitted, falls back to {@link onUnreadFile} so depth-limited folders are
+   * never silently dropped.
+   */
+  onDepthLimit?: (relPath: string) => void;
 }
 
 export async function readFilesRecursive(
@@ -753,6 +761,8 @@ export async function readFilesRecursive(
       root: options.root,
       anchored: options.anchored,
       onOtherEntry: options.onUnreadFile,
+      maxDepth: options.maxDepth,
+      onDepthLimit: options.onDepthLimit ?? options.onUnreadFile,
     },
   );
   return results;

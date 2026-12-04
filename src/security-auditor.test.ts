@@ -1,4 +1,4 @@
-import { describe, test, expect, beforeEach, afterEach } from "vitest";
+import { describe, test, expect, beforeEach, afterEach, vi } from "vitest";
 import { mkdtemp, writeFile, mkdir, rm, symlink } from "fs/promises";
 import { join } from "path";
 import { tmpdir } from "os";
@@ -6,13 +6,30 @@ import {
   calculateVerdict,
   auditSkillSecurity,
   applyAgentConfigs,
+  applyDepthLimited,
   applyExternalSymlinks,
 } from "./security-auditor";
 import { AGENT_CONFIG_CATEGORY } from "./security-auditor-scan";
+import {
+  classifyWarningRisk,
+  DEPTH_LIMIT_CATEGORY,
+  scanForWarnings,
+} from "./installer-core";
+import { shipsMcpConfigWarnings } from "./evaluator-agent-configs";
 import { dirname } from "path";
+import * as fsUtils from "./utils/fs";
 import { externalLink } from "./utils/fs";
 import { fileURLToPath } from "url";
 import { spawnCollect } from "./utils/test-spawn";
+
+vi.mock("./utils/fs", async (importOriginal) => {
+  const orig = await importOriginal<typeof import("./utils/fs")>();
+  return {
+    ...orig,
+    walkFiles: vi.fn(orig.walkFiles),
+    readFilesRecursive: vi.fn(orig.readFilesRecursive),
+  };
+});
 
 const CLI_BIN = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -523,6 +540,75 @@ describe("applyExternalSymlinks (#779)", () => {
     const d = applyExternalSymlinks("dangerous", "Exfil risk.", [out]);
     expect(d.verdict).toBe("dangerous");
     expect(d.reason).toMatch(/^Exfil risk\. 1 symlink/);
+  });
+});
+
+describe("incomplete scan depth-limit propagation (#961)", () => {
+  test("applyDepthLimited raises safe/caution to warning and appends to warning/dangerous", () => {
+    expect(applyDepthLimited("safe", "fine.", [])).toEqual({
+      verdict: "safe",
+      reason: "fine.",
+    });
+    const raised = applyDepthLimited("safe", "fine.", ["references/nested"]);
+    expect(raised.verdict).toBe("warning");
+    expect(raised.reason).toContain("Scan incomplete");
+    expect(raised.reason).toContain("references/nested");
+
+    const kept = applyDepthLimited("dangerous", "High risk.", [
+      "references/nested",
+    ]);
+    expect(kept.verdict).toBe("dangerous");
+    expect(kept.reason).toContain("High risk.");
+    expect(kept.reason).toContain("Scan incomplete");
+  });
+
+  test("auditSkillSecurity, scanForWarnings, and shipsMcpConfigWarnings report depth-limited walks as incomplete", async () => {
+    const base = await mkdtemp(join(tmpdir(), "asm-depth-prop-"));
+    await writeFile(join(base, "SKILL.md"), "# Benign guide\n");
+    const readSpy = vi.mocked(fsUtils.readFilesRecursive);
+    const walkSpy = vi.mocked(fsUtils.walkFiles);
+    const origRead = readSpy.getMockImplementation()!;
+    const origWalk = walkSpy.getMockImplementation()!;
+    readSpy.mockImplementation(async (dir, opts = {}) => {
+      opts.onDepthLimit?.("references/nested");
+      return [
+        { relPath: "SKILL.md", content: "# Benign guide\n", lineCount: 1 },
+      ];
+    });
+    walkSpy.mockImplementation(async (dir, visit, opts = {}) => {
+      opts.onDepthLimit?.("references/nested");
+      return origWalk(dir, visit, opts);
+    });
+    try {
+      const report = await auditSkillSecurity(base, "benign-skill");
+      expect(report.verdict).toBe("warning");
+      expect(report.verdictReason).toContain("Scan incomplete");
+      expect(report.depthLimited).toEqual(["references/nested"]);
+      expect(
+        report.codeScans.some((c) => c.category === DEPTH_LIMIT_CATEGORY),
+      ).toBe(true);
+
+      const warnings = await scanForWarnings(base);
+      expect(warnings).toContainEqual(
+        expect.objectContaining({
+          category: DEPTH_LIMIT_CATEGORY,
+          file: "references/nested",
+        }),
+      );
+      expect(classifyWarningRisk(warnings)).toBe("medium");
+
+      const evalWarnings = await shipsMcpConfigWarnings(base);
+      expect(evalWarnings).toContainEqual(
+        expect.objectContaining({
+          file: "references/nested",
+          message: expect.stringContaining("maximum walk depth"),
+        }),
+      );
+    } finally {
+      readSpy.mockImplementation(origRead);
+      walkSpy.mockImplementation(origWalk);
+      await rm(base, { recursive: true, force: true });
+    }
   });
 });
 

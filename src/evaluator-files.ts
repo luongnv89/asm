@@ -36,10 +36,12 @@ export interface SkillFile {
   root?: string;
 }
 
-/** What eval may read in a skill folder, and the links it did not follow. */
+/** What eval may read in a skill folder, and the entries it did not walk. */
 export interface SkillFiles {
   files: SkillFile[];
   externalSymlinks: ExternalSymlink[];
+  /** Folders not walked because `maxDepth` was reached (#961). */
+  depthLimited?: string[];
 }
 
 /**
@@ -67,6 +69,7 @@ export async function listSkillFiles(
   const dir = isAbsolute(skillPath) ? skillPath : resolve(skillPath);
   const files: SkillFile[] = [];
   const externalSymlinks: ExternalSymlink[] = [];
+  const depthLimited: string[] = [];
   await walkFiles(
     dir,
     ({ fullPath, relPath, name, stats, root }) => {
@@ -86,9 +89,10 @@ export async function listSkillFiles(
         isDirectory && (name.startsWith(".") || name === "node_modules"),
       maxFolderVisits: EVAL_MAX_FOLDER_VISITS,
       maxDepth: options.maxDepth ?? EVAL_MAX_DEPTH,
+      onDepthLimit: (relPath) => depthLimited.push(relPath),
     },
   );
-  return { files, externalSymlinks };
+  return { files, externalSymlinks, depthLimited };
 }
 
 /**

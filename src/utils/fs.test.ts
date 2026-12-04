@@ -807,6 +807,36 @@ describe.skipIf(process.platform === "win32")(
       });
       expect(seen.sort()).toEqual(["a/b/d2.md", "a/d1.md", "top.md"]);
       expect(depthLimited).toEqual(["a/b/c"]);
+
+      // Unconfined branch (no onExternalSymlink) applies the same depth bound.
+      const unconfinedSeen: string[] = [];
+      const unconfinedLimited: string[] = [];
+      await walkFiles(root, (f) => void unconfinedSeen.push(f.relPath), {
+        onDepthLimit: (p) => unconfinedLimited.push(p),
+        maxDepth: 2,
+      });
+      expect(unconfinedSeen.sort()).toEqual(["a/b/d2.md", "a/d1.md", "top.md"]);
+      expect(unconfinedLimited).toEqual(["a/b/c"]);
+
+      // readFilesRecursive forwards onDepthLimit and falls back to onUnreadFile.
+      const explicitDepth: string[] = [];
+      const readExplicit = await readFilesRecursive(root, {
+        maxDepth: 2,
+        onDepthLimit: (p) => explicitDepth.push(p),
+      });
+      expect(readExplicit.map((f) => f.relPath).sort()).toEqual([
+        "a/b/d2.md",
+        "a/d1.md",
+        "top.md",
+      ]);
+      expect(explicitDepth).toEqual(["a/b/c"]);
+
+      const fallbackUnread: string[] = [];
+      await readFilesRecursive(root, {
+        maxDepth: 2,
+        onUnreadFile: (p) => fallbackUnread.push(p),
+      });
+      expect(fallbackUnread).toEqual(["a/b/c"]);
     });
 
     test("depth-1000 tree finishes fast under DEFAULT_MAX_DEPTH (#961)", async () => {
