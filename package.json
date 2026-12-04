@@ -46,7 +46,6 @@
     "ink": "^7.1.1",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
-    "react-window": "^2.2.7",
     "yaml": "^2.8.3"
   },
   "overrides": {
