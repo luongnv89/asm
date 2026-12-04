@@ -171,50 +171,51 @@ function FeaturedSkills({ skills }) {
   );
 }
 
-/* ─── What's New (v2.26.0) ─────────────────────────────────────────── */
+/* ─── What's New (v2.27.0) ─────────────────────────────────────────── */
 
 function WhatsNew() {
   const highlights = [
     {
       tag: "New",
-      head: "Audit flags MCP servers and hooks",
-      body: "asm audit security lists the MCP servers and hooks a skill ships, and flags unpinned downloads, passed credentials, curl | sh and indirect eval.",
+      head: "asm sync: push skills over SSH",
+      body: "asm sync <host> compares your skills with another machine's and installs the ones you pick there, through that machine's asm, so its security audit runs. --dry-run changes nothing on either side.",
     },
     {
       tag: "New",
-      head: "Inspect a folder, see versions",
-      body: "asm inspect ./folder reads a skill that is not installed, and asm outdated shows skill versions and ignores changes outside the skill's folder.",
+      head: "Evals live beside the skill",
+      body: "asm eval finds a skill's eval cases in <skill>-docs/evals/ or meta/<skill>/evals/, so a skill folder holds only what the agent loads. skill-creator 2.5.0 writes that layout.",
     },
     {
-      tag: "Growing",
-      head: "7,298 skills from 88 repos",
-      body: "Two new sources: 32 marketing skills from boring-marketing-skills, and ui-sdk from vercel-labs/ui.",
+      tag: "New",
+      head: "Check routing with asm eval trace",
+      body: "asm eval trace reads an agent transcript and shows which skills and files loaded. --case checks the run against an eval case's expected_loads. Advisory: no score changes.",
     },
     {
       tag: "Fixed",
-      head: "Git hooks off in cloned repos",
-      body: "asm turns off git hooks in the repositories it clones and, outside Windows, starts git, npm and linters only from absolute PATH entries. A skill whose SKILL.md links outside its folder is refused at install.",
+      head: "Safer import, honest --dry-run",
+      body: "asm import installs only folders, files and links that stay inside the skill folder, and refuses a skill holding anything else. --dry-run on a command without a dry run stops with an error and changes nothing.",
     },
   ];
   return (
     <Reveal
       as="section"
       className="flex flex-col gap-8"
-      aria-label="What's new in v2.26.0"
+      aria-label="What's new in v2.27.0"
     >
       <header className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
         <div className="flex flex-col gap-3 max-w-[680px]">
           <span className="lp-kicker">
             <span className="dot" aria-hidden="true" />
-            what&apos;s new · v2.26.0
+            what&apos;s new · v2.27.0
           </span>
           <h2 className="lp-section-title">
-            Audit MCP servers and hooks. Safer clones.
+            Sync skills over SSH. Evals beside the skill.
           </h2>
           <p className="lp-lede">
-            v2.26.0 flags the MCP servers and hooks a skill ships, turns off git
-            hooks in the repositories it clones, refuses skills that link
-            outside their folder, and grows the catalog to 7,298 skills.
+            v2.27.0 pushes skills to another machine with asm sync, reads eval
+            cases from a skill&apos;s docs folder, checks routing from an agent
+            transcript, and makes import and --dry-run safer. The catalog lists
+            7,298 skills from 88 repos.
           </p>
         </div>
         <Link
