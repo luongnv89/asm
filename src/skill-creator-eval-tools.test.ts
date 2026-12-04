@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -36,6 +37,11 @@ const DELEGATION_DOC = join(
   SKILL_CREATOR_DIR,
   "references/delegation-conversion.md",
 );
+const CATEGORY_PLAYBOOK_DOC = join(
+  SKILL_CREATOR_DIR,
+  "references/category-playbook.md",
+);
+const REFERENCES_DIR = join(SKILL_CREATOR_DIR, "references");
 
 const python3Available =
   spawnSync("python3", ["--version"], { stdio: "ignore" }).status === 0;
@@ -203,6 +209,33 @@ describe.skipIf(!python3Available)(
       expect(benchmark.run_summary.delta.pass_rate).toBe("+0.75");
       expect(benchmark.run_summary.with_skill.time_seconds.mean).toBe(8.2);
       expect(benchmark.run_summary.with_skill.tokens.mean).toBe(2100);
+    });
+
+    test("flat layout loads sibling timing.json tokens even when grading.json already has nonzero duration", () => {
+      const iterDir = makeTempDir("asm-bench-flat-tokens-");
+      writeJson(join(iterDir, "eval-0/with_skill/grading.json"), {
+        ...gradingFixture(3, 4),
+        timing: {
+          total_duration_seconds: 4.5,
+        },
+      });
+      writeJson(join(iterDir, "eval-0/with_skill/timing.json"), {
+        total_tokens: 1200,
+        duration_ms: 8200,
+        total_duration_seconds: 8.2,
+      });
+
+      const res = runAggregate(iterDir);
+      expect(res.status, res.stderr).toBe(0);
+
+      const benchmark = JSON.parse(
+        readFileSync(join(iterDir, "benchmark.json"), "utf8"),
+      );
+      expect(benchmark.runs).toHaveLength(1);
+      expect(benchmark.runs[0].result.time_seconds).toBe(4.5);
+      expect(benchmark.runs[0].result.tokens).toBe(1200);
+      expect(benchmark.run_summary.with_skill.time_seconds.mean).toBe(4.5);
+      expect(benchmark.run_summary.with_skill.tokens.mean).toBe(1200);
     });
 
     test("descriptive eval dir carrying eval_metadata.json is discovered", () => {
@@ -451,15 +484,21 @@ describe("skill-creator eval-loop.md and retrofit-loop.md contract (#977)", () =
     expect(doc).toContain("timing.json");
   });
 
-  test("retrofit-loop.md, skill-standard.md, and delegation-conversion.md use array PY invocation consistently", () => {
+  test("validator-calling references use array PY invocation consistently across all references", () => {
     for (const file of [
       RETROFIT_LOOP_DOC,
       SKILL_STANDARD_DOC,
       DELEGATION_DOC,
+      CATEGORY_PLAYBOOK_DOC,
     ]) {
       const doc = readFileSync(file, "utf8");
       expect(doc).toContain('"${PY[@]}"');
       expect(doc).not.toContain('"$PY"');
+    }
+    for (const name of readdirSync(REFERENCES_DIR)) {
+      if (!name.endsWith(".md")) continue;
+      const doc = readFileSync(join(REFERENCES_DIR, name), "utf8");
+      expect(doc, name).not.toMatch(/\$PY\b/);
     }
   });
 });
