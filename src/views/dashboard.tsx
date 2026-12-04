@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import { useMemo } from "react";
 import { Box, Text } from "ink";
 import { TextInput } from "@inkjs/ui";
 import { theme } from "../utils/colors";
