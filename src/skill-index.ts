@@ -45,24 +45,35 @@ const SCORE_NAME_PARTIAL = 5;
 const SCORE_DESC_EXACT = 3;
 const SCORE_DESC_PARTIAL = 1;
 
+/** The last query's tokens: one search scores every skill with one query. */
+let _queryTokens: { query: string; tokens: Set<string> } | null = null;
+
 function calculateScore(query: string, skill: IndexedSkill): number {
-  const queryTokens = tokenize(query);
-  const nameTokens = tokenize(skill.name);
-  const descTokens = tokenize(skill.description);
+  if (_queryTokens?.query !== query) {
+    _queryTokens = { query, tokens: tokenize(query) };
+  }
+  const name = skill.name.toLowerCase();
+  const description = skill.description.toLowerCase();
+  // A token of the lower-cased text is also a substring of it, so the token
+  // sets are only built for a skill the query already matches as a substring.
+  let nameTokens: Set<string> | undefined;
+  let descTokens: Set<string> | undefined;
 
   let score = 0;
 
-  for (const qt of queryTokens) {
-    if (nameTokens.has(qt)) {
+  for (const qt of _queryTokens.tokens) {
+    const inName = name.includes(qt);
+    const inDescription = description.includes(qt);
+    if (inName && (nameTokens ??= tokenize(skill.name)).has(qt)) {
       score += SCORE_NAME_EXACT;
     }
-    if (descTokens.has(qt)) {
+    if (inDescription && (descTokens ??= tokenize(skill.description)).has(qt)) {
       score += SCORE_DESC_EXACT;
     }
-    if (skill.name.toLowerCase().includes(qt)) {
+    if (inName) {
       score += SCORE_NAME_PARTIAL;
     }
-    if (skill.description.toLowerCase().includes(qt)) {
+    if (inDescription) {
       score += SCORE_DESC_PARTIAL;
     }
   }
