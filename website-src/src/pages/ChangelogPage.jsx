@@ -27,6 +27,120 @@ function issue(n) {
 
 const ENTRIES = [
   {
+    version: "2.27.0",
+    date: "2026-12-04",
+    sections: [
+      {
+        tag: "added",
+        items: [
+          <>
+            <code>asm sync &lt;host&gt;</code> compares your skills with another
+            machine&apos;s over your own SSH setup and installs the ones you
+            pick there, through that machine&apos;s asm, so its security audit
+            runs and its lockfile records the source; that install proceeds past
+            audit warnings, high-risk ones included, and asm sync does not show
+            its verdict. <code>--dry-run</code> changes nothing on either
+            machine.
+          </>,
+          <>
+            <code>asm eval</code> finds a skill&apos;s eval cases in its docs
+            folder, <code>&lt;skill&gt;-docs/evals/evals.json</code> or{" "}
+            <code>meta/&lt;skill&gt;/evals/evals.json</code>, and says which
+            file it used. That one file outside the skill folder is read through
+            checked, real folders only. Off Linux, or where <code>/proc</code>{" "}
+            is denied or its fd entries are not links, only two path checks
+            guard the read, so a writer racing the scan in the folder above can
+            make asm count an outside <code>evals.json</code> (its case counts,
+            never its text). See <code>docs/security/symlink-rule.md</code>.
+          </>,
+          <>
+            <code>asm eval trace</code> reads an agent transcript and shows the
+            skills and files that loaded, and eval cases can list what should
+            load (<code>expected_loads</code>) so <code>asm eval</code> reports
+            routing coverage. New advisory checks flag on-demand files{" "}
+            <code>SKILL.md</code> never cites, weak procedures and non-portable
+            paths. None of these change a score.
+          </>,
+          <>
+            <code>asm update &lt;name&gt; --rollback</code> goes back to the
+            commit a skill had before its last update, <code>asm papercut</code>{" "}
+            keeps local notes about friction with a skill, and a skill can mark
+            itself deprecated or replaced by another.
+          </>,
+        ],
+      },
+      {
+        tag: "changed",
+        items: [
+          <>
+            v2.25.0 and v2.26.0 were never published to npm, so on npm this is
+            the first update since 2.24.0 and also brings everything in 2.26.0
+            and 2.25.0 below. It also includes {pr(752)}, which the npm 2.24.0
+            package missed because it was packed from an old build; {pr(916)},
+            in 2.26.0, stops <code>npm publish</code> from publishing a build of
+            another version.
+          </>,
+          <>
+            <code>--dry-run</code> now works only with <code>asm sync</code>,{" "}
+            <code>asm publish</code>, <code>asm eval --fix</code> and{" "}
+            <code>asm deps cleanup</code>. Any other command stops with an error
+            and changes nothing; before, <code>install</code>,{" "}
+            <code>uninstall</code>, <code>update</code> and <code>import</code>{" "}
+            ran for real. A flag such as <code>-p</code> or <code>-s</code> that
+            a command changing skills would ignore is refused the same way.
+          </>,
+          <>
+            <code>-p all</code> installs only to the agents asm detects on this
+            machine; <code>--all-enabled</code> keeps the old behaviour.
+          </>,
+          <>
+            skill-creator 2.5.0 keeps only what the agent needs in a skill
+            folder: docs and evals move to a <code>&lt;skill&gt;-docs/</code>{" "}
+            folder beside it, which asm&apos;s discovery skips instead of
+            listing it as a skill. asm&apos;s own skills moved theirs.
+          </>,
+          <>
+            The &quot;verified&quot; badge is now &quot;basic checks&quot;,
+            which is what it always meant. Some scores move: a collection&apos;s
+            LICENSE counts when there is no <code>.git</code>, and very long
+            skill bodies or missing cited files lower the skill-best-practice
+            check.
+          </>,
+        ],
+      },
+      {
+        tag: "fixed",
+        items: [
+          <>
+            <code>asm import</code> installs only folders, regular files and
+            in-folder relative links, refuses a skill holding anything else, and
+            its diff no longer reads or prints files outside the folder.{" "}
+            <code>asm import --force</code> no longer loses the new install when
+            the old one holds a read-only folder. See{" "}
+            <code>docs/security/symlink-rule.md</code> for the limits that
+            remain.
+          </>,
+          <>
+            <code>asm eval</code>&apos;s PII, uncited-file and Python-error
+            checks, and <code>asm papercut</code>&apos;s home scrub, now run in
+            linear time, so the crafted inputs that stalled them for minutes
+            finish in seconds.
+          </>,
+          <>
+            <code>asm eval &lt;skill&gt;/SKILL.md</code> scores the skill&apos;s
+            folder, <code>asm update --json</code> prints an error when it
+            fails, and <code>init</code>, <code>link</code> and{" "}
+            <code>activate</code> work with <code>-p all</code> again.
+          </>,
+          <>
+            Dependency advisories in <code>ws</code> and the website&apos;s{" "}
+            <code>react-router</code> are fixed.
+          </>,
+        ],
+      },
+    ],
+  },
+  {
     version: "2.26.0",
     date: "2026-11-30",
     sections: [
