@@ -1,5 +1,5 @@
 import { execFileSync } from "child_process";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   mkdir,
   mkdtemp,
@@ -11,8 +11,18 @@ import {
 } from "fs/promises";
 import { dirname, join } from "path";
 import { tmpdir } from "os";
+import * as evaluatorFiles from "../../../../evaluator-files";
 import { runProvider } from "../../../runner";
 import { extractCitedPaths, skillBestPracticeProviderV1 } from "./index";
+
+vi.mock("../../../../evaluator-files", async (importOriginal) => {
+  const orig =
+    await importOriginal<typeof import("../../../../evaluator-files")>();
+  return {
+    ...orig,
+    listSkillFiles: vi.fn(orig.listSkillFiles),
+  };
+});
 
 const FIXTURES_DIR = join(__dirname, "fixtures");
 
@@ -1055,6 +1065,52 @@ describe("uncited-on-demand-file (#951)", () => {
       },
     );
     expect(finding(result, "uncited-on-demand-file")).toBeUndefined();
+  });
+
+  it("distinguishes depth-limited cited paths from missing files and reports incomplete advisory walks (#961)", async () => {
+    const spy = vi.mocked(evaluatorFiles.listSkillFiles);
+    const orig = spy.getMockImplementation()!;
+    spy.mockImplementation(async (...args) => {
+      const walk = await orig(...args);
+      return {
+        ...walk,
+        depthLimited: ["references/deep"],
+      };
+    });
+    try {
+      const onlyDepth = await runWithFiles(
+        "Read `references/deep/guide.md`.\n",
+        {},
+      );
+      const depthOnlyFinding = finding(onlyDepth, "missing-referenced-file");
+      expect(depthOnlyFinding?.message).toContain(
+        "could not be checked because the folder exceeds the maximum walk depth",
+      );
+      expect(depthOnlyFinding?.message).toContain(
+        "references/deep/guide.md (not checked: references/deep is past the maximum walk depth)",
+      );
+      expect(depthOnlyFinding?.message).not.toContain("(not found)");
+
+      const advisory = finding(onlyDepth, "uncited-on-demand-file");
+      expect(advisory?.message).toContain(
+        "Walk stopped at maximum depth for 1 folder(s) (references/deep); files below were not checked",
+      );
+      expect(onlyDepth.passed).toBe(true);
+
+      const mixed = await runWithFiles(
+        "Read `references/deep/guide.md` and `references/missing.md`.\n",
+        {},
+      );
+      const mixedFinding = finding(mixed, "missing-referenced-file");
+      expect(mixedFinding?.message).toContain(
+        "references/deep/guide.md (not checked: references/deep is past the maximum walk depth)",
+      );
+      expect(mixedFinding?.message).toContain(
+        "references/missing.md (not found)",
+      );
+    } finally {
+      spy.mockImplementation(orig);
+    }
   });
 
   it.skipIf(process.platform === "win32")(

@@ -217,14 +217,24 @@ function walkSkillFolder(ctx: SkillContext): Promise<SkillFiles> {
   );
 }
 
+interface UnresolvedCitedReport {
+  problems: string[];
+  depthLimitedCount: number;
+}
+
 /**
  * Each cited path that is not a regular file inside the skill folder, with
  * the reason. Paths are looked up in the confined walk, never opened or
  * resolved themselves: a cited path behind a link that leaves the folder is
- * reported as not followed.
+ * reported as not followed, and a path under a depth-limited folder is
+ * reported as not checked rather than not found (#961).
  */
-function unresolvedCitedPaths(walk: SkillFiles, cited: string[]): string[] {
+function unresolvedCitedPaths(
+  walk: SkillFiles,
+  cited: string[],
+): UnresolvedCitedReport {
   const { files, externalSymlinks } = walk;
+  const depthLimited = walk.depthLimited ?? [];
   const fileSet = new Set(files.map((file) => file.relPath));
   const folders = new Set<string>();
   for (const file of files) {
@@ -236,6 +246,7 @@ function unresolvedCitedPaths(walk: SkillFiles, cited: string[]): string[] {
     }
   }
   const problems: string[] = [];
+  let depthLimitedCount = 0;
   for (const path of cited) {
     if (path === ".." || path.startsWith("../")) {
       problems.push(`${path} (leaves the skill folder)`);
@@ -254,9 +265,19 @@ function unresolvedCitedPaths(walk: SkillFiles, cited: string[]): string[] {
       );
       continue;
     }
+    const stopped = depthLimited.find(
+      (dir) => path === dir || path.startsWith(`${dir}/`),
+    );
+    if (stopped) {
+      depthLimitedCount++;
+      problems.push(
+        `${path} (not checked: ${stripControlBytes(stopped)} is past the maximum walk depth)`,
+      );
+      continue;
+    }
     problems.push(`${path} (not found)`);
   }
-  return problems;
+  return { problems, depthLimitedCount };
 }
 
 /**
@@ -902,21 +923,30 @@ async function validate(ctx: SkillContext): Promise<{
 
   const cited = extractCitedPaths(body);
   const walk = await walkSkillFolder(ctx);
-  const unresolved = unresolvedCitedPaths(walk, cited);
+  const { problems: unresolved, depthLimitedCount } = unresolvedCitedPaths(
+    walk,
+    cited,
+  );
   const listed = unresolved.slice(0, MAX_LISTED_PATHS).join("; ");
   const more =
     unresolved.length > MAX_LISTED_PATHS
       ? `; +${unresolved.length - MAX_LISTED_PATHS} more`
       : "";
+  const missingMessage =
+    unresolved.length === 0
+      ? `${cited.length} cited references/, scripts/, templates/ or assets/ file path(s), all files inside the skill folder.`
+      : depthLimitedCount === unresolved.length
+        ? `${unresolved.length} of ${cited.length} cited file path(s) could not be checked because the folder exceeds the maximum walk depth: ${listed}${more}.`
+        : depthLimitedCount > 0
+          ? `${unresolved.length} of ${cited.length} cited file path(s) could not be verified as regular files inside the skill folder: ${listed}${more}. Fix missing paths or add missing files; asm never follows links out of the folder or walks past the maximum depth.`
+          : `${unresolved.length} of ${cited.length} cited file path(s) are not regular files inside the skill folder: ${listed}${more}. Fix the path or add the file; asm never follows a link out of the folder.`;
   pushCheck(
     checks,
     "missing-referenced-file",
     "Cited on-demand files exist inside the skill folder",
     unresolved.length === 0,
     "warning",
-    unresolved.length === 0
-      ? `${cited.length} cited references/, scripts/, templates/ or assets/ file path(s), all files inside the skill folder.`
-      : `${unresolved.length} of ${cited.length} cited file path(s) are not regular files inside the skill folder: ${listed}${more}. Fix the path or add the file; asm never follows a link out of the folder.`,
+    missingMessage,
   );
 
   // Advisory (#951): reported in every output, never scored, so the score,
@@ -930,15 +960,27 @@ async function validate(ctx: SkillContext): Promise<{
     nameString,
     skillDirName,
   ]);
+  const depthLimited = walk.depthLimited ?? [];
+  const depthListed = depthLimited
+    .slice(0, MAX_LISTED_PATHS)
+    .map((p) => stripControlBytes(p))
+    .join("; ");
+  const depthMore =
+    depthLimited.length > MAX_LISTED_PATHS
+      ? `; +${depthLimited.length - MAX_LISTED_PATHS} more`
+      : "";
+  const uncitedMessage =
+    uncited.length === 0
+      ? depthLimited.length === 0
+        ? `${onDemand.length} on-demand file(s) under references/, scripts/, templates/ or assets/, all cited from SKILL.md or a file it cites.`
+        : `Walk stopped at maximum depth for ${depthLimited.length} folder(s) (${depthListed}${depthMore}); files below were not checked for uncited on-demand files. Advisory: not scored.`
+      : `${uncited.length} of ${onDemand.length} on-demand file(s) are not cited from SKILL.md or a file it cites, so an agent never loads them: ${uncited.map((path) => stripControlBytes(path)).join("; ")}. Cite each from SKILL.md (or a page SKILL.md cites) in the step that needs it, or remove it.${depthLimited.length > 0 ? ` Walk stopped at maximum depth for ${depthLimited.length} folder(s) (${depthListed}${depthMore}); files below were not checked.` : ""} Advisory: not scored.`;
   checks.push({
     id: "uncited-on-demand-file",
     label: "On-demand files are cited from SKILL.md (advisory, not scored)",
-    passed: uncited.length === 0,
+    passed: uncited.length === 0 && depthLimited.length === 0,
     severity: "warning",
-    message:
-      uncited.length === 0
-        ? `${onDemand.length} on-demand file(s) under references/, scripts/, templates/ or assets/, all cited from SKILL.md or a file it cites.`
-        : `${uncited.length} of ${onDemand.length} on-demand file(s) are not cited from SKILL.md or a file it cites, so an agent never loads them: ${uncited.map((path) => stripControlBytes(path)).join("; ")}. Cite each from SKILL.md (or a page SKILL.md cites) in the step that needs it, or remove it. Advisory: not scored.`,
+    message: uncitedMessage,
     advisory: true,
   });
 

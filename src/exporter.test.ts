@@ -276,6 +276,11 @@ describe("content digests (asm export --digest, #919)", () => {
       expect(unread.some((u) => u.kind === "depth")).toBe(true);
       expect(await skillTreeDigest(dir)).toBeNull();
       expect(await copyRefusal(dir)).toMatch(/maximum depth/);
+      const manifest = await addContentDigests(
+        buildManifest([makeSkill({ path: dir })]),
+      );
+      expect(manifest.skills[0].digest).toBeNull();
+      expect(manifest.skills[0].modified).toBeNull();
     },
   );
 

@@ -907,6 +907,9 @@ function docLine(line: string): string | null {
 /** Preview category for a symlink the scan did not follow (#791). */
 export const OUTSIDE_SYMLINK_CATEGORY = "Symlinks not read";
 
+/** Preview category for folders skipped because the walk reached maximum depth (#961). */
+export const DEPTH_LIMIT_CATEGORY = "Incomplete scan (depth limit)";
+
 /**
  * Pattern scan behind the `asm install` and `asm get` previews. Like every
  * scan of a skill's files, it never opens, reads or walks anything outside
@@ -929,6 +932,15 @@ export async function scanForWarnings(
   const files = await readFilesRecursive(dir, {
     root: options.root,
     onUnreadFile: (relPath) => unread.push(relPath),
+    onDepthLimit: (relPath) => {
+      warnings.push({
+        category: DEPTH_LIMIT_CATEGORY,
+        file: stripControlBytes(relPath),
+        line: 0,
+        match:
+          "folder nested past maximum walk depth — not scanned (check incomplete)",
+      });
+    },
     onExternalSymlink: (link) => {
       links.push(link);
       warnings.push({
@@ -1001,6 +1013,7 @@ const MEDIUM_RISK_WARNING_CATEGORIES = [
   POSSIBLE_DYNAMIC_CATEGORY,
   DATA_UPLOAD_CATEGORY,
   AGENT_CONFIG_CATEGORY,
+  DEPTH_LIMIT_CATEGORY,
 ];
 
 /**

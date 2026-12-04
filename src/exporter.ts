@@ -136,11 +136,13 @@ export async function skillTreeDigest(dir: string): Promise<string | null> {
 /**
  * Latest edit (ms) of a regular file inside the skill folder, on the same
  * confined walk; the folder's own mtime when it holds none; 0 when it
- * cannot be read.
+ * cannot be read or was walked only partially (so sync falls back to
+ * unknown instead of deriving direction from partial files, #961).
  */
 async function skillTreeModified(dir: string): Promise<number> {
   try {
-    const { files } = await walkSkillTree(dir);
+    const { files, unread } = await walkSkillTree(dir);
+    if (unread.some((u) => PARTIAL_KINDS.has(u.kind))) return 0;
     let latest = 0;
     for (const f of files) latest = Math.max(latest, f.stats.mtimeMs);
     return latest > 0 ? latest : (await stat(dir)).mtimeMs;

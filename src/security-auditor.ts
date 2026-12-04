@@ -151,6 +151,30 @@ export function applyExternalSymlinks(
   };
 }
 
+const DEPTH_LIMIT_AUDIT_CATEGORY = "Incomplete scan (depth limit)";
+
+/**
+ * Raise a verdict to at least `warning` when the walk stopped at `maxDepth`
+ * (#961): an audit must never report `safe` when folders were skipped unscanned.
+ */
+export function applyDepthLimited(
+  verdict: SecurityVerdict,
+  reason: string,
+  depthLimited: string[],
+): { verdict: SecurityVerdict; reason: string } {
+  if (depthLimited.length === 0) return { verdict, reason };
+  const count = `${depthLimited.length} ${depthLimited.length === 1 ? "folder" : "folders"}`;
+  const listed = depthLimited.map((p) => stripControlBytes(p)).join(", ");
+  const depthReason = `Scan incomplete: ${count} nested past the maximum walk depth (${listed}); skipped folders were not scanned and must be reviewed by hand.`;
+  if (verdict === "warning" || verdict === "dangerous") {
+    return { verdict, reason: `${reason} ${depthReason}` };
+  }
+  return {
+    verdict: "warning",
+    reason: verdict === "safe" ? depthReason : `${depthReason} ${reason}`,
+  };
+}
+
 /**
  * Raise a verdict for the MCP servers and hooks a skill ships (#886): any
  * such config, or one asm could not read, makes it at least `warning`; a
@@ -279,7 +303,9 @@ export async function auditSkillSecurity(
   const links: ExternalSymlink[] = [...(options.externalSymlinks ?? [])];
   const hardLinks: HardLinkNote[] = [];
   const unread: string[] = [];
+  const depthLimited: string[] = [];
   const onUnreadFile = (relPath: string) => unread.push(relPath);
+  const onDepthLimit = (relPath: string) => depthLimited.push(relPath);
 
   // Read all files, excluding documentation
   const allFiles =
@@ -300,8 +326,9 @@ export async function auditSkillSecurity(
                     note: "Hard link: content may be shared with a file outside the folder.",
                   }),
                 onUnreadFile,
+                onDepthLimit,
               }
-            : { onUnreadFile },
+            : { onUnreadFile, onDepthLimit },
         );
   const files = allFiles.filter((f) => !isDocFile(f.relPath, f));
   // SKILL.md is what the agent follows: its download-and-run, reverse-shell
@@ -334,18 +361,39 @@ export async function auditSkillSecurity(
   // Verdict
   const base = calculateVerdict(codeScans, permissions, source);
   const withConfigs = applyAgentConfigs(base.verdict, base.reason, configs);
-  const { verdict, reason } = applyExternalSymlinks(
+  const afterSymlinks = applyExternalSymlinks(
     withConfigs.verdict,
     withConfigs.reason,
     links,
   );
+  const { verdict, reason } = applyDepthLimited(
+    afterSymlinks.verdict,
+    afterSymlinks.reason,
+    depthLimited,
+  );
+  if (depthLimited.length > 0) {
+    codeScans.push({
+      category: DEPTH_LIMIT_AUDIT_CATEGORY,
+      description:
+        "Folders nested past the maximum walk depth were not scanned (check incomplete)",
+      matches: depthLimited.map((relPath) => ({
+        file: stripControlBytes(relPath),
+        line: 0,
+        match:
+          "folder nested past maximum walk depth — not scanned (check incomplete)",
+        severity: "warning" as const,
+      })),
+    });
+  }
   if (configCategory) {
+    codeScans.push(configCategory);
+  }
+  if (configCategory || depthLimited.length > 0) {
     // Most severe first, as `scanCode` sorts (a stable sort).
     const rank = { critical: 0, warning: 1, info: 2 };
     // A loop, not `Math.min(...)`: no argument-count limit on large lists.
     const top = (c: CodeScanCategory) =>
       c.matches.reduce((min, m) => Math.min(min, rank[m.severity]), 2);
-    codeScans.push(configCategory);
     codeScans.sort((a, b) => top(a) - top(b));
   }
 
@@ -362,6 +410,7 @@ export async function auditSkillSecurity(
     verdictReason: reason,
     ...(links.length > 0 ? { externalSymlinks: links } : {}),
     ...(hardLinks.length > 0 ? { hardLinks } : {}),
+    ...(depthLimited.length > 0 ? { depthLimited } : {}),
     ...(options.resolvedPath ? { resolvedPath: options.resolvedPath } : {}),
   };
 }
