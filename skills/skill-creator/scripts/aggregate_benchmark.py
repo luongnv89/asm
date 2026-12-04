@@ -12,7 +12,7 @@ Usage:
 Example:
     python aggregate_benchmark.py benchmarks/2026-01-15T10-30-00/
 
-The script supports two directory layouts:
+The script supports three directory layouts:
 
     Workspace layout (from skill-creator iterations):
     <benchmark_dir>/
@@ -24,6 +24,12 @@ The script supports two directory layouts:
             ├── run-1/grading.json
             └── run-2/grading.json
 
+    Flat single-run workspace layout (treated as run-1):
+    <benchmark_dir>/
+    └── eval-N/
+        ├── with_skill/grading.json
+        └── without_skill/grading.json
+
     Legacy layout (with runs/ subdirectory):
     <benchmark_dir>/
     └── runs/
@@ -33,6 +39,8 @@ The script supports two directory layouts:
             └── without_skill/
                 └── run-1/grading.json
 """
+
+from __future__ import annotations
 
 import argparse
 import json
@@ -64,6 +72,103 @@ def calculate_stats(values: list[float]) -> dict:
     }
 
 
+_NON_CONFIG_DIRS = {"inputs", "outputs", "__pycache__"}
+
+
+def _discover_eval_dirs(benchmark_dir: Path) -> list[Path]:
+    """Find eval directories under benchmark_dir or benchmark_dir/runs."""
+    runs_dir = benchmark_dir / "runs"
+    search_dir = runs_dir if runs_dir.is_dir() else benchmark_dir
+    if not search_dir.is_dir():
+        return []
+
+    eval_dirs: list[Path] = []
+    for child in sorted(search_dir.iterdir()):
+        if not child.is_dir():
+            continue
+        if child.name.startswith("eval-") or (child / "eval_metadata.json").is_file():
+            eval_dirs.append(child)
+    return eval_dirs
+
+
+def _parse_run_number(run_dir: Path, fallback: int) -> int:
+    """Parse the numeric suffix from a run-<n> directory name."""
+    parts = run_dir.name.split("-", 1)
+    if len(parts) == 2 and parts[1].isdigit():
+        return int(parts[1])
+    return fallback
+
+
+def _load_single_run(run_dir: Path, eval_id: int | str, run_number: int) -> dict | None:
+    """Load grading and timing data from a single run directory."""
+    grading_file = run_dir / "grading.json"
+
+    if not grading_file.is_file():
+        print(f"Warning: grading.json not found in {run_dir}", file=sys.stderr)
+        return None
+
+    try:
+        with open(grading_file) as f:
+            grading = json.load(f)
+    except (json.JSONDecodeError, OSError) as e:
+        print(f"Warning: Invalid JSON in {grading_file}: {e}", file=sys.stderr)
+        return None
+
+    if not isinstance(grading, dict):
+        print(f"Warning: Expected JSON object in {grading_file}", file=sys.stderr)
+        return None
+
+    # Extract metrics
+    result = {
+        "eval_id": eval_id,
+        "run_number": run_number,
+        "pass_rate": grading.get("summary", {}).get("pass_rate", 0.0),
+        "passed": grading.get("summary", {}).get("passed", 0),
+        "failed": grading.get("summary", {}).get("failed", 0),
+        "total": grading.get("summary", {}).get("total", 0),
+    }
+
+    # Extract timing — check grading.json first, then sibling timing.json
+    timing = grading.get("timing", {})
+    result["time_seconds"] = timing.get("total_duration_seconds", 0.0)
+    timing_file = run_dir / "timing.json"
+    if result["time_seconds"] == 0.0 and timing_file.is_file():
+        try:
+            with open(timing_file) as tf:
+                timing_data = json.load(tf)
+            result["time_seconds"] = timing_data.get("total_duration_seconds", 0.0)
+            result["tokens"] = timing_data.get("total_tokens", 0)
+        except (json.JSONDecodeError, OSError):
+            pass
+
+    # Extract metrics if available
+    metrics = grading.get("execution_metrics", {})
+    result["tool_calls"] = metrics.get("total_tool_calls", 0)
+    if not result.get("tokens"):
+        result["tokens"] = metrics.get("output_chars", 0)
+    result["errors"] = metrics.get("errors_encountered", 0)
+
+    # Extract expectations — viewer requires fields: text, passed, evidence
+    raw_expectations = grading.get("expectations", [])
+    for exp in raw_expectations:
+        if "text" not in exp or "passed" not in exp:
+            print(
+                f"Warning: expectation in {grading_file} missing required fields (text, passed, evidence): {exp}",
+                file=sys.stderr,
+            )
+    result["expectations"] = raw_expectations
+
+    # Extract notes from user_notes_summary
+    notes_summary = grading.get("user_notes_summary", {})
+    notes = []
+    notes.extend(notes_summary.get("uncertainties", []))
+    notes.extend(notes_summary.get("needs_review", []))
+    notes.extend(notes_summary.get("workarounds", []))
+    result["notes"] = notes
+
+    return result
+
+
 def load_run_results(benchmark_dir: Path) -> dict:
     """
     Load all run results from a benchmark directory.
@@ -71,21 +176,19 @@ def load_run_results(benchmark_dir: Path) -> dict:
     Returns dict keyed by config name (e.g. "with_skill"/"without_skill",
     or "new_skill"/"old_skill"), each containing a list of run results.
     """
-    # Support both layouts: eval dirs directly under benchmark_dir, or under runs/
-    runs_dir = benchmark_dir / "runs"
-    if runs_dir.exists():
-        search_dir = runs_dir
-    elif list(benchmark_dir.glob("eval-*")):
-        search_dir = benchmark_dir
-    else:
-        print(f"No eval directories found in {benchmark_dir} or {benchmark_dir / 'runs'}")
+    eval_dirs = _discover_eval_dirs(benchmark_dir)
+    if not eval_dirs:
+        print(
+            f"No eval directories found in {benchmark_dir} or {benchmark_dir / 'runs'}",
+            file=sys.stderr,
+        )
         return {}
 
     results: dict[str, list] = {}
 
-    for eval_idx, eval_dir in enumerate(sorted(search_dir.glob("eval-*"))):
+    for eval_idx, eval_dir in enumerate(eval_dirs):
         metadata_path = eval_dir / "eval_metadata.json"
-        if metadata_path.exists():
+        if metadata_path.is_file():
             try:
                 with open(metadata_path) as mf:
                     eval_id = json.load(mf).get("eval_id", eval_idx)
@@ -94,81 +197,35 @@ def load_run_results(benchmark_dir: Path) -> dict:
         else:
             try:
                 eval_id = int(eval_dir.name.split("-")[1])
-            except ValueError:
+            except (IndexError, ValueError):
                 eval_id = eval_idx
 
         # Discover config directories dynamically rather than hardcoding names
         for config_dir in sorted(eval_dir.iterdir()):
-            if not config_dir.is_dir():
+            if not config_dir.is_dir() or config_dir.name in _NON_CONFIG_DIRS:
                 continue
-            # Skip non-config directories (inputs, outputs, etc.)
-            if not list(config_dir.glob("run-*")):
+
+            run_dirs = [d for d in sorted(config_dir.glob("run-*")) if d.is_dir()]
+            loaded_runs: list[dict] = []
+
+            if run_dirs:
+                run_dirs.sort(key=lambda d: (_parse_run_number(d, 0), d.name))
+                for fallback_idx, run_dir in enumerate(run_dirs, start=1):
+                    run_number = _parse_run_number(run_dir, fallback_idx)
+                    result = _load_single_run(run_dir, eval_id, run_number)
+                    if result is not None:
+                        loaded_runs.append(result)
+            elif (config_dir / "grading.json").is_file():
+                # Accept flat single-run layout (<eval>/<config>/grading.json) as run-1
+                result = _load_single_run(config_dir, eval_id, 1)
+                if result is not None:
+                    loaded_runs.append(result)
+            else:
                 continue
-            config = config_dir.name
-            if config not in results:
-                results[config] = []
 
-            for run_dir in sorted(config_dir.glob("run-*")):
-                run_number = int(run_dir.name.split("-")[1])
-                grading_file = run_dir / "grading.json"
-
-                if not grading_file.exists():
-                    print(f"Warning: grading.json not found in {run_dir}")
-                    continue
-
-                try:
-                    with open(grading_file) as f:
-                        grading = json.load(f)
-                except json.JSONDecodeError as e:
-                    print(f"Warning: Invalid JSON in {grading_file}: {e}")
-                    continue
-
-                # Extract metrics
-                result = {
-                    "eval_id": eval_id,
-                    "run_number": run_number,
-                    "pass_rate": grading.get("summary", {}).get("pass_rate", 0.0),
-                    "passed": grading.get("summary", {}).get("passed", 0),
-                    "failed": grading.get("summary", {}).get("failed", 0),
-                    "total": grading.get("summary", {}).get("total", 0),
-                }
-
-                # Extract timing — check grading.json first, then sibling timing.json
-                timing = grading.get("timing", {})
-                result["time_seconds"] = timing.get("total_duration_seconds", 0.0)
-                timing_file = run_dir / "timing.json"
-                if result["time_seconds"] == 0.0 and timing_file.exists():
-                    try:
-                        with open(timing_file) as tf:
-                            timing_data = json.load(tf)
-                        result["time_seconds"] = timing_data.get("total_duration_seconds", 0.0)
-                        result["tokens"] = timing_data.get("total_tokens", 0)
-                    except json.JSONDecodeError:
-                        pass
-
-                # Extract metrics if available
-                metrics = grading.get("execution_metrics", {})
-                result["tool_calls"] = metrics.get("total_tool_calls", 0)
-                if not result.get("tokens"):
-                    result["tokens"] = metrics.get("output_chars", 0)
-                result["errors"] = metrics.get("errors_encountered", 0)
-
-                # Extract expectations — viewer requires fields: text, passed, evidence
-                raw_expectations = grading.get("expectations", [])
-                for exp in raw_expectations:
-                    if "text" not in exp or "passed" not in exp:
-                        print(f"Warning: expectation in {grading_file} missing required fields (text, passed, evidence): {exp}")
-                result["expectations"] = raw_expectations
-
-                # Extract notes from user_notes_summary
-                notes_summary = grading.get("user_notes_summary", {})
-                notes = []
-                notes.extend(notes_summary.get("uncertainties", []))
-                notes.extend(notes_summary.get("needs_review", []))
-                notes.extend(notes_summary.get("workarounds", []))
-                result["notes"] = notes
-
-                results[config].append(result)
+            if loaded_runs:
+                config = config_dir.name
+                results.setdefault(config, []).extend(loaded_runs)
 
     return results
 
@@ -229,6 +286,12 @@ def generate_benchmark(benchmark_dir: Path, skill_name: str = "", skill_path: st
     Generate complete benchmark.json from run results.
     """
     results = load_run_results(benchmark_dir)
+    if not any(results.values()):
+        raise ValueError(
+            f"no graded runs found in {benchmark_dir}; expected "
+            "<benchmark_dir>/eval-<id>/<config>/run-<n>/grading.json "
+            "(or flat <benchmark_dir>/eval-<id>/<config>/grading.json)"
+        )
     run_summary = aggregate_results(results)
 
     # Build runs array for benchmark.json
@@ -367,7 +430,11 @@ def main():
         sys.exit(1)
 
     # Generate benchmark
-    benchmark = generate_benchmark(args.benchmark_dir, args.skill_name, args.skill_path)
+    try:
+        benchmark = generate_benchmark(args.benchmark_dir, args.skill_name, args.skill_path)
+    except ValueError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        sys.exit(1)
 
     # Determine output paths
     output_json = args.output or (args.benchmark_dir / "benchmark.json")
