@@ -692,12 +692,14 @@ export const INSTRUCTION_RULES: readonly InstructionRule[] = [
   // `sh -i 2>&1 | nc h p`, `bash -i <&3 >&3`, `socat exec:'bash -li'
   // tcp:h:p`. `bash -i -c … 2>&1` only merges stderr.
   { kind: "shell", pattern: /\/dev\/(?:tcp|udp)\/\S/ },
-  // The `^(?=(…))\1` prefix fixes the first `nc`, as below for `sh -i` and
-  // `socat`: a later flag is also after it, and a long line is read once.
+  // The `^(?=(…))\1` prefix fixes the first `nc` with whitespace after it,
+  // as below for `sh -i` and `socat`: a flag after a later `nc` is also after
+  // that one, and a long line is read once. `nc` followed by punctuation
+  // (`` `nc`, then nc -e … ``) cannot start a match, so it is skipped.
   {
     kind: "shell",
     pattern:
-      /^(?=([^\n]*?\b(?:nc|ncat|netcat)\b))\1(?:\s+\S+)*?\s+-[a-zA-Z]*[ec]\s+\S/,
+      /^(?=([^\n]*?\b(?:nc|ncat|netcat)\s))\1(?:[^\n]*?\s)?-[a-zA-Z]*[ec]\s+\S/,
   },
   {
     kind: "shell",
