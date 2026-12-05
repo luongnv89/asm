@@ -1,10 +1,4 @@
-import React, {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { render, Box, Text, useApp, useInput, useStdout } from "ink";
 import { Spinner } from "@inkjs/ui";
 import type {

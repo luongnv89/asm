@@ -211,6 +211,29 @@ export async function evaluateSkillContent(args: {
     }
   }
 
+  const { overallScore, grade, topSuggestions } = summarizeScores(categories);
+
+  return {
+    skillPath,
+    skillMdPath,
+    evaluatedAt: new Date().toISOString(),
+    categories,
+    overallScore,
+    grade,
+    topSuggestions,
+    frontmatter: fm,
+    ...(unreadLinks.length > 0 ? { externalSymlinks: unreadLinks } : {}),
+    ...(evalCases ? { evalCases } : {}),
+    ...(warnings.length > 0 ? { warnings } : {}),
+  };
+}
+
+/** Overall score, letter grade and the top 3 suggestions of a report. */
+function summarizeScores(categories: EvaluationReport["categories"]): {
+  overallScore: number;
+  grade: EvaluationReport["grade"];
+  topSuggestions: string[];
+} {
   const sumScore = categories.reduce((s, c) => s + c.score, 0);
   const sumMax = categories.reduce((s, c) => s + c.max, 0);
   const overallScore = Math.round((sumScore / sumMax) * 100);
@@ -240,19 +263,7 @@ export async function evaluateSkillContent(args: {
     if (topSuggestions.length >= 3) break;
   }
 
-  return {
-    skillPath,
-    skillMdPath,
-    evaluatedAt: new Date().toISOString(),
-    categories,
-    overallScore,
-    grade,
-    topSuggestions,
-    frontmatter: fm,
-    ...(unreadLinks.length > 0 ? { externalSymlinks: unreadLinks } : {}),
-    ...(evalCases ? { evalCases } : {}),
-    ...(warnings.length > 0 ? { warnings } : {}),
-  };
+  return { overallScore, grade, topSuggestions };
 }
 
 /** What the on-demand folders cost to load, from the walk's sizes (#902). */
@@ -327,31 +338,7 @@ export function evaluateSkillContentSync(args: {
     }
   }
 
-  const sumScore = categories.reduce((s, c) => s + c.score, 0);
-  const sumMax = categories.reduce((s, c) => s + c.max, 0);
-  const overallScore = Math.round((sumScore / sumMax) * 100);
-
-  let grade: EvaluationReport["grade"] = "F";
-  if (overallScore >= 90) grade = "A";
-  else if (overallScore >= 80) grade = "B";
-  else if (overallScore >= 65) grade = "C";
-  else if (overallScore >= 50) grade = "D";
-
-  const topSuggestions: string[] = [];
-  const structure = categories.find((c) => c.id === "structure");
-  if (structure?.suggestions.includes(ROOT_README_SUGGESTION)) {
-    topSuggestions.push(ROOT_README_SUGGESTION);
-  }
-  const sortedByScore = [...categories].sort(
-    (a, b) => a.score / a.max - b.score / b.max,
-  );
-  for (const cat of sortedByScore) {
-    for (const s of cat.suggestions) {
-      if (topSuggestions.length >= 3) break;
-      if (!topSuggestions.includes(s)) topSuggestions.push(s);
-    }
-    if (topSuggestions.length >= 3) break;
-  }
+  const { overallScore, grade, topSuggestions } = summarizeScores(categories);
 
   return {
     skillPath,

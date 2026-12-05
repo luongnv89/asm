@@ -45,30 +45,44 @@ const SCORE_NAME_PARTIAL = 5;
 const SCORE_DESC_EXACT = 3;
 const SCORE_DESC_PARTIAL = 1;
 
+/** The last query's tokens: one search scores every skill with one query. */
+let _queryTokens: { query: string; tokens: Set<string> } | null = null;
+
 function calculateScore(query: string, skill: IndexedSkill): number {
-  const queryTokens = tokenize(query);
-  const nameTokens = tokenize(skill.name);
-  const descTokens = tokenize(skill.description);
+  if (_queryTokens?.query !== query) {
+    _queryTokens = { query, tokens: tokenize(query) };
+  }
+  const name = skill.name.toLowerCase();
+  const description = skill.description.toLowerCase();
+  // A token of the lower-cased text is also a substring of it, so the token
+  // sets are only built for a skill the query already matches as a substring.
+  let nameTokens: Set<string> | undefined;
+  let descTokens: Set<string> | undefined;
 
   let score = 0;
 
-  for (const qt of queryTokens) {
-    if (nameTokens.has(qt)) {
+  for (const qt of _queryTokens.tokens) {
+    const inName = name.includes(qt);
+    const inDescription = description.includes(qt);
+    if (inName && (nameTokens ??= tokenize(skill.name)).has(qt)) {
       score += SCORE_NAME_EXACT;
     }
-    if (descTokens.has(qt)) {
+    if (inDescription && (descTokens ??= tokenize(skill.description)).has(qt)) {
       score += SCORE_DESC_EXACT;
     }
-    if (skill.name.toLowerCase().includes(qt)) {
+    if (inName) {
       score += SCORE_NAME_PARTIAL;
     }
-    if (skill.description.toLowerCase().includes(qt)) {
+    if (inDescription) {
       score += SCORE_DESC_PARTIAL;
     }
   }
 
   return score;
 }
+
+/** How many index files loadIndicesFromDir reads at once. */
+const INDEX_READ_CONCURRENCY = 8;
 
 /**
  * Read all index JSON files from a directory, returning a map keyed by
@@ -86,32 +100,41 @@ async function loadIndicesFromDir(
     return indices;
   }
 
-  for (const file of files) {
-    if (!file.endsWith(".json")) continue;
-    const filePath = join(dir, file);
-    try {
-      _readFileCount++;
-      const content = await readFile(filePath, "utf-8");
-      const index = JSON.parse(content) as RepoIndex;
-      // Backfill license/creator/verified for indices created before these fields existed
-      for (const skill of index.skills) {
-        const s = skill as Partial<IndexedSkill> & Record<string, unknown>;
-        if (!("license" in s) || s.license === undefined) s.license = "";
-        if (!("creator" in s) || s.creator === undefined) s.creator = "";
-        if (!("compatibility" in s) || s.compatibility === undefined)
-          s.compatibility = "";
-        if (!("allowedTools" in s) || s.allowedTools === undefined)
-          s.allowedTools = [];
-        if (!("verified" in s) || s.verified === undefined) s.verified = false;
-        s.tags = Array.isArray(s.tags)
-          ? normalizeTags(
-              s.tags.filter((tag): tag is string => typeof tag === "string"),
-            )
-          : [];
+  const jsonFiles = files.filter((file) => file.endsWith(".json"));
+  // Read a few files at a time; parse and store them in directory order.
+  for (let i = 0; i < jsonFiles.length; i += INDEX_READ_CONCURRENCY) {
+    const contents = await Promise.all(
+      jsonFiles.slice(i, i + INDEX_READ_CONCURRENCY).map((file) => {
+        _readFileCount++;
+        return readFile(join(dir, file), "utf-8").catch(() => null);
+      }),
+    );
+    for (const content of contents) {
+      // Skip unreadable files
+      if (content === null) continue;
+      try {
+        const index = JSON.parse(content) as RepoIndex;
+        // Backfill license/creator/verified for indices created before these fields existed
+        for (const skill of index.skills) {
+          const s = skill as Partial<IndexedSkill> & Record<string, unknown>;
+          if (!("license" in s) || s.license === undefined) s.license = "";
+          if (!("creator" in s) || s.creator === undefined) s.creator = "";
+          if (!("compatibility" in s) || s.compatibility === undefined)
+            s.compatibility = "";
+          if (!("allowedTools" in s) || s.allowedTools === undefined)
+            s.allowedTools = [];
+          if (!("verified" in s) || s.verified === undefined)
+            s.verified = false;
+          s.tags = Array.isArray(s.tags)
+            ? normalizeTags(
+                s.tags.filter((tag): tag is string => typeof tag === "string"),
+              )
+            : [];
+        }
+        indices.set(`${index.owner}/${index.repo}`, index);
+      } catch {
+        // Skip invalid files
       }
-      indices.set(`${index.owner}/${index.repo}`, index);
-    } catch {
-      // Skip invalid files
     }
   }
 

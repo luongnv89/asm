@@ -18,7 +18,14 @@ import {
   truncate,
   writeFile,
 } from "fs/promises";
-import { closeSync, constants, openSync, statSync } from "fs";
+import {
+  closeSync,
+  constants,
+  existsSync,
+  openSync,
+  realpathSync,
+  statSync,
+} from "fs";
 import { spawnSync } from "child_process";
 import { join } from "path";
 import { tmpdir } from "os";
@@ -101,6 +108,11 @@ const { listSkillFiles } = await import("./evaluator-files");
 
 const OUTSIDE_MARKER = "outside-content-zq980";
 const posixOnly = process.platform === "win32" ? it.skip : it;
+// The triple-swap guard reads the descriptor's own path from /proc/self/fd,
+// which only Linux has. On macOS and the BSDs Node offers no equivalent
+// (no F_GETPATH, no openat), so the product has two path checks there and
+// this case cannot hold; "without /proc" below pins what those hosts get.
+const fdPathOnly = existsSync("/proc/self/fd") ? it : it.skip;
 
 describe("outside eval lookup: a folder swapped for a link mid-read (#980)", () => {
   let base: string;
@@ -121,7 +133,9 @@ describe("outside eval lookup: a folder swapped for a link mid-read (#980)", () 
     opened.length = 0;
     lstatted.length = 0;
     fakeReal.clear();
-    base = await mkdtemp(join(tmpdir(), "asm-evals-toctou-"));
+    // The lookup works on real paths, and the swap hooks match paths exactly:
+    // resolve the temp folder, which macOS keeps under a linked /var.
+    base = realpathSync(await mkdtemp(join(tmpdir(), "asm-evals-toctou-")));
     repo = join(base, "repo");
     foo = join(repo, "skills", "foo");
     evalsDir = join(repo, "skills", "foo-docs", "evals");
@@ -263,7 +277,7 @@ describe("outside eval lookup: a folder swapped for a link mid-read (#980)", () 
     };
   };
 
-  posixOnly(
+  fdPathOnly(
     "a folder swapped to a link, back, and to a link again reads nothing",
     async () => {
       // A link at the file's lstat and open, a real folder at the real-path

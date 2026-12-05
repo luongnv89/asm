@@ -650,18 +650,6 @@ export interface InstallResult {
   error?: string;
 }
 
-export interface InstallOptions {
-  provider: string | null;
-  name: string | null;
-  force: boolean;
-  yes: boolean;
-  path: string | null;
-  all: boolean;
-  library: boolean;
-  transport: TransportMode;
-  method: InstallMethod;
-}
-
 export interface DiscoveredSkill {
   relPath: string;
   name: string;
