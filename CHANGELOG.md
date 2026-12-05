@@ -1,3 +1,9 @@
+## Unreleased
+
+### Features
+
+- Grade `asm eval`'s context-efficiency body length on a slope instead of a 1,500-word cliff: a body keeps its 4 length points up to 1,500 words, then loses them linearly to 0 at 3,000 (`4 × (3000 − words) / 1500`), so one more word moves the category score by at most 1 point instead of 2 (1,501 words scored 7/10 where 1,500 scored 9/10). Scores at or under 1,500 words and over 3,000 are unchanged; a body between about 2,440 and 3,000 words now scores up to 2 points lower than the old flat 2 length points gave it. The finding reports the margin (`Body is 1,526 words (26 over the 1,500 ideal; length score 3.9/4, 0 at 3,000).`), and prompt-engineering's length finding uses the same 120–1,500 healthy range (its score is unchanged), so it no longer calls a 1,526-word body healthy. skill-creator (now `2.5.1`) describes the slope ([#1006](https://github.com/luongnv89/asm/issues/1006)) — @luongnv89
+
 ## v2.27.0 — 2026-12-04
 
 v2.25.0 and v2.26.0 were tagged, with draft GitHub releases, but never published to npm, so for npm users 2.27.0 is the first update since 2.24.0 and also brings everything in the [v2.26.0](#v2260--2026-11-30) and [v2.25.0](#v2250--2026-11-06) sections below. The npm 2.24.0 package was packed from a stale `dist/` and lacked [#752](https://github.com/luongnv89/asm/pull/752) (skip npm lifecycle scripts when installing a skill's dependencies), which 2.27.0 includes; [#916](https://github.com/luongnv89/asm/pull/916), in v2.26.0, makes `npm publish` (and `npm pack --ignore-scripts=false`) refuse a `dist/` whose version differs from `package.json`; a plain `npm pack` in the repo skips that check.

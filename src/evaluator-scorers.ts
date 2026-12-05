@@ -237,6 +237,31 @@ function wordCount(str: string): number {
     .filter(Boolean).length;
 }
 
+/** Body word bounds shared by context efficiency and prompt engineering (#1006). */
+export const BODY_WORDS_MIN = 120;
+export const BODY_WORDS_IDEAL_MAX = 1500;
+export const BODY_WORDS_MAX = 3000;
+
+/**
+ * Context efficiency's length points (0–4), unrounded: 4 from 120 to 1,500
+ * words, falling linearly to 0 at 3,000, then 0; 60–119 words earn 2 and
+ * under 60 earn 0 (#1006). The category total is rounded once, so a one-word
+ * change (< 0.003 here) moves the category score by at most 1.
+ */
+export function bodyLengthPoints(words: number): number {
+  if (words < 60) return 0;
+  if (words < BODY_WORDS_MIN) return 2;
+  if (words <= BODY_WORDS_IDEAL_MAX) return 4;
+  if (words <= BODY_WORDS_MAX) {
+    return (
+      (4 * (BODY_WORDS_MAX - words)) / (BODY_WORDS_MAX - BODY_WORDS_IDEAL_MAX)
+    );
+  }
+  return 0;
+}
+
+const fmtWords = (n: number): string => n.toLocaleString("en-US");
+
 function hasAnyHeading(body: string, min = 1): boolean {
   const headings = body.match(/^#{1,6}\s+\S/gm) || [];
   return headings.length >= min;
@@ -544,10 +569,24 @@ export function scorePromptEngineering(
   }
 
   // Length sanity (1 pt) — penalize massive or tiny bodies
+  // The score keeps its 80..3000 window; the finding names context
+  // efficiency's 120..1,500 healthy range so the two never disagree (#1006).
   const words = wordCount(body);
-  if (words >= 80 && words <= 3000) {
+  if (words >= 80 && words <= BODY_WORDS_MAX) {
     score += 1;
-    findings.push(`Body length within healthy range (${words} words).`);
+    if (words < BODY_WORDS_MIN) {
+      findings.push(
+        `Body is short (${words} words; the healthy range is ${BODY_WORDS_MIN}–${fmtWords(BODY_WORDS_IDEAL_MAX)}).`,
+      );
+    } else if (words > BODY_WORDS_IDEAL_MAX) {
+      findings.push(
+        `Body is over the healthy range (${fmtWords(words)} words; ${fmtWords(words - BODY_WORDS_IDEAL_MAX)} over the ${fmtWords(BODY_WORDS_IDEAL_MAX)} ideal).`,
+      );
+    } else {
+      findings.push(
+        `Body length within healthy range (${fmtWords(words)} words).`,
+      );
+    }
   } else if (words < 80) {
     findings.push(`Body is very short (${words} words).`);
     suggestions.push(
@@ -580,23 +619,28 @@ export function scoreContextEfficiency(
   let score = 0;
 
   const words = wordCount(body);
-  findings.push(`Body is ${words} words.`);
+  const lengthPoints = bodyLengthPoints(words);
+  if (words <= BODY_WORDS_IDEAL_MAX) {
+    findings.push(`Body is ${fmtWords(words)} words.`);
+  } else {
+    findings.push(
+      `Body is ${fmtWords(words)} words (${fmtWords(words - BODY_WORDS_IDEAL_MAX)} over the ${fmtWords(BODY_WORDS_IDEAL_MAX)} ideal; ` +
+        `length score ${lengthPoints === 0 ? "0" : lengthPoints.toFixed(1)}/4, 0 at ${fmtWords(BODY_WORDS_MAX)}).`,
+    );
+  }
 
-  // Ideal window: 120..1500 words (4 pts)
-  if (words >= 120 && words <= 1500) {
-    score += 4;
-  } else if (words >= 60 && words < 120) {
-    score += 2;
+  // Length (0–4 pts, graded; see bodyLengthPoints). Left unrounded here: the
+  // category total is rounded once below.
+  score += lengthPoints;
+  if (words >= 60 && words < BODY_WORDS_MIN) {
     suggestions.push(
       "Expand instructions slightly — too little context can push the agent to improvise.",
     );
-  } else if (words > 1500 && words <= 3000) {
-    score += 2;
+  } else if (words > BODY_WORDS_IDEAL_MAX && words <= BODY_WORDS_MAX) {
     suggestions.push(
       "Consider moving large sections into referenced files (e.g. `references/*.md`) and linking them instead of inlining.",
     );
-  } else if (words > 3000) {
-    score += 0;
+  } else if (words > BODY_WORDS_MAX) {
     suggestions.push(
       "Body is over 3000 words — split long content into referenced files or templates.",
     );
