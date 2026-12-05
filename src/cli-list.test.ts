@@ -253,3 +253,66 @@ describe("CLI integration: list disabled skills with cwd = HOME (#806)", () => {
     },
   );
 });
+
+describe("CLI integration: list --sort version with grouped output (#998)", () => {
+  test.skipIf(process.platform === "win32")(
+    "preserves --sort version order across default, --compact, and --group-by scope views",
+    async () => {
+      const base = await mkdtemp(join(homedir(), "home-998-list-sort-"));
+      try {
+        const home = join(base, "home");
+        const cwd = join(base, "cwd");
+        const configDir = join(base, "config");
+        await mkdir(cwd, { recursive: true });
+        await mkdir(configDir, { recursive: true });
+
+        const oldAlphaTarget = join(base, "old-alpha-target");
+        await mkdir(oldAlphaTarget, { recursive: true });
+        await writeFile(
+          join(oldAlphaTarget, "SKILL.md"),
+          "---\nname: alpha-sort\nversion: 1.0.0\ndescription: alpha v1\n---\n# alpha\n",
+        );
+        await mkdir(join(home, ".claude", "skills"), { recursive: true });
+        await symlink(
+          oldAlphaTarget,
+          join(home, ".claude", "skills", "alpha-sort"),
+        );
+
+        const betaDir = join(home, ".claude", "skills", "beta-sort");
+        await mkdir(betaDir, { recursive: true });
+        await writeFile(
+          join(betaDir, "SKILL.md"),
+          "---\nname: beta-sort\nversion: 2.0.0\ndescription: beta v2\n---\n# beta\n",
+        );
+
+        const codexAlphaDir = join(home, ".codex", "skills", "alpha-sort");
+        await mkdir(codexAlphaDir, { recursive: true });
+        await writeFile(
+          join(codexAlphaDir, "SKILL.md"),
+          "---\nname: alpha-sort\nversion: 3.0.0\ndescription: alpha v3\n---\n# alpha\n",
+        );
+
+        const opts = {
+          cwd,
+          env: { HOME: home, ASM_CONFIG_DIR: configDir },
+        };
+
+        for (const extraArgs of [[], ["--compact"], ["--group-by", "scope"]]) {
+          const res = await runCliInProcess(
+            ["list", "--sort", "version", ...extraArgs],
+            opts,
+          );
+          expect(res.exitCode).toBe(0);
+          expect(res.stdout).toContain("beta-sort");
+          expect(res.stdout).toContain("alpha-sort");
+          expect(res.stdout).toContain("3.0.0");
+          expect(res.stdout.indexOf("beta-sort")).toBeLessThan(
+            res.stdout.indexOf("alpha-sort"),
+          );
+        }
+      } finally {
+        await rm(base, { recursive: true, force: true });
+      }
+    },
+  );
+});

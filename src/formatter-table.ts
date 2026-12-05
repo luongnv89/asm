@@ -1,4 +1,5 @@
-import type { SkillInfo } from "./utils/types";
+import type { SkillInfo, SortBy } from "./utils/types";
+import { compareSemver } from "./scanner";
 import { formatTokenCount } from "./utils/token-count";
 import { formatInvocability } from "./utils/frontmatter";
 import {
@@ -100,27 +101,136 @@ interface GroupedSkill {
   disabled: boolean;
 }
 
-export function groupSkills(skills: SkillInfo[]): GroupedSkill[] {
-  const groups = new Map<string, SkillInfo[]>();
+export interface SkillInstanceGroup {
+  /** Representative instance (prefers the first non-symlink copy when present). */
+  representative: SkillInfo;
+  /** All scanned instances collapsed into this skill row. */
+  members: SkillInfo[];
+  /** Distinct providers in this group, starting with the representative. */
+  providers: Array<{ provider: string; label: string }>;
+  scope: "global" | "project" | "mixed";
+  type: "symlink" | "directory" | "mixed";
+  disabled: boolean;
+}
+
+/**
+ * Group installed skill instances into one row per unique skill (issue #998).
+ *
+ * Shared by `asm list` and `asm search` (human, `--json`, and `--machine`):
+ * instances that resolve to the same physical folder (`realPath`) collapse
+ * into one group even across symlinks, alias names, or scopes, and distinct
+ * copies sharing the same `dirName` + `scope` also group together. Active and
+ * disabled instances never collapse into the same group.
+ */
+export function groupSkillInstances(
+  skills: SkillInfo[],
+  sortBy?: SortBy,
+): SkillInstanceGroup[] {
+  const groups: SkillInfo[][] = [];
+  const byReal = new Map<string, number>();
+  const byDirScope = new Map<string, number>();
 
   for (const s of skills) {
     // Include disabled state in the key so a disabled instance never collapses
-    // into the same row as an active instance of the same dirName+scope.
-    const key = `${s.dirName}||${s.scope}||${s.disabled ? "off" : "on"}`;
-    const list = groups.get(key) ?? [];
-    list.push(s);
-    groups.set(key, list);
+    // into the same row as an active instance.
+    const disabledTag = s.disabled ? "off" : "on";
+    const realKey = s.realPath ? `${s.realPath}||${disabledTag}` : null;
+    const dirScopeKey = `${s.dirName}||${s.scope}||${disabledTag}`;
+
+    const rIdx = realKey !== null ? byReal.get(realKey) : undefined;
+    const dIdx = byDirScope.get(dirScopeKey);
+
+    let target: number;
+    if (rIdx !== undefined && dIdx !== undefined && rIdx !== dIdx) {
+      const keep = Math.min(rIdx, dIdx);
+      const drop = Math.max(rIdx, dIdx);
+      for (const moved of groups[drop]) {
+        groups[keep].push(moved);
+        const mTag = moved.disabled ? "off" : "on";
+        if (moved.realPath) byReal.set(`${moved.realPath}||${mTag}`, keep);
+        byDirScope.set(`${moved.dirName}||${moved.scope}||${mTag}`, keep);
+      }
+      groups[drop] = [];
+      target = keep;
+    } else if (rIdx !== undefined) {
+      target = rIdx;
+    } else if (dIdx !== undefined) {
+      target = dIdx;
+    } else {
+      target = groups.length;
+      groups.push([]);
+    }
+
+    groups[target].push(s);
+    if (realKey !== null) byReal.set(realKey, target);
+    byDirScope.set(dirScopeKey, target);
   }
 
-  const result: GroupedSkill[] = [];
-  for (const [, members] of groups) {
-    const ref = members[0];
+  const result: SkillInstanceGroup[] = [];
+  for (const members of groups) {
+    if (members.length === 0) continue;
+    const representative = members.find((m) => !m.isSymlink) ?? members[0];
+    const ordered = [
+      representative,
+      ...members.filter((m) => m !== representative),
+    ];
+    const providers: Array<{ provider: string; label: string }> = [];
+    const seenProviders = new Set<string>();
+    for (const m of ordered) {
+      if (seenProviders.has(m.provider)) continue;
+      seenProviders.add(m.provider);
+      providers.push({ provider: m.provider, label: m.providerLabel });
+    }
     const scopes = new Set(members.map((m) => m.scope));
     const types = new Set(
       members.map((m) => (m.isSymlink ? "symlink" : "directory")),
     );
 
     result.push({
+      representative,
+      members,
+      providers,
+      scope: scopes.size > 1 ? "mixed" : representative.scope,
+      type:
+        types.size > 1
+          ? "mixed"
+          : representative.isSymlink
+            ? "symlink"
+            : "directory",
+      disabled: members.every((m) => m.disabled === true),
+    });
+  }
+
+  if (sortBy) {
+    switch (sortBy) {
+      case "name":
+        result.sort((a, b) =>
+          a.representative.name.localeCompare(b.representative.name),
+        );
+        break;
+      case "version":
+        result.sort((a, b) =>
+          compareSemver(a.representative.version, b.representative.version),
+        );
+        break;
+      case "location":
+        result.sort((a, b) =>
+          a.representative.location.localeCompare(b.representative.location),
+        );
+        break;
+    }
+  }
+
+  return result;
+}
+
+export function groupSkills(
+  skills: SkillInfo[],
+  sortBy?: SortBy,
+): GroupedSkill[] {
+  return groupSkillInstances(skills, sortBy).map((group) => {
+    const ref = group.representative;
+    return {
       name: ref.name,
       version: ref.version,
       creator: ref.creator || "",
@@ -130,22 +240,17 @@ export function groupSkills(skills: SkillInfo[]): GroupedSkill[] {
         typeof ref.tokenCount === "number"
           ? formatTokenCount(ref.tokenCount)
           : "",
-      providers: members.map((m) => ({
-        provider: m.provider,
-        label: m.providerLabel,
-      })),
-      scope: scopes.size > 1 ? "mixed" : ref.scope,
-      type: types.size > 1 ? "mixed" : ref.isSymlink ? "symlink" : "directory",
+      providers: group.providers,
+      scope: group.scope,
+      type: group.type,
       path: shortenPath(ref.path),
-      warningCount: members.reduce(
+      warningCount: group.members.reduce(
         (sum, m) => sum + (m.warnings?.length ?? 0),
         0,
       ),
-      disabled: members.every((m) => m.disabled === true),
-    });
-  }
-
-  return result;
+      disabled: group.disabled,
+    };
+  });
 }
 
 /**
@@ -274,14 +379,17 @@ export function formatListSummary(
  * without sacrificing readability. Each row is `name  version  [tools]  scope`
  * with aligned columns and colorized provider badges.
  */
-export function formatCompactTable(skills: SkillInfo[]): string {
+export function formatCompactTable(
+  skills: SkillInfo[],
+  sortBy?: SortBy,
+): string {
   if (skills.length === 0) {
     return "No skills found.";
   }
 
   // Group on the original strings, then strip each display row (#830).
   const grouped = stripControlBytesDeep(
-    groupSkills(skills),
+    groupSkills(skills, sortBy),
     stripControlBytesLine,
   );
   const lines: string[] = [];
@@ -334,6 +442,7 @@ export type GroupByAxis = "tool" | "scope" | "effort";
 export function formatGroupByTable(
   skills: SkillInfo[],
   axis: GroupByAxis,
+  sortBy?: SortBy,
 ): string {
   if (skills.length === 0) {
     return "No skills found.";
@@ -373,7 +482,7 @@ export function formatGroupByTable(
     const header = `${stripControlBytesLine(label)} (${members.length})`;
     lines.push(useColor() ? ansi.bold(header) : header);
     // Reuse compact formatter for dense rows
-    const body = formatCompactTable(members);
+    const body = formatCompactTable(members, sortBy);
     // Drop the trailing footer from compact (we'll add one at the bottom)
     const bodyLines = body.split("\n");
     // Indent every non-empty body line and drop final footer (last two lines)
@@ -414,14 +523,17 @@ export function applyListLimit(
   return { skills: truncated, hint };
 }
 
-export function formatGroupedTable(skills: SkillInfo[]): string {
+export function formatGroupedTable(
+  skills: SkillInfo[],
+  sortBy?: SortBy,
+): string {
   if (skills.length === 0) {
     return "No skills found.";
   }
 
   // Group on the original strings, then strip each display row (#830).
   const grouped = stripControlBytesDeep(
-    groupSkills(skills),
+    groupSkills(skills, sortBy),
     stripControlBytesLine,
   );
   const lines: string[] = [];

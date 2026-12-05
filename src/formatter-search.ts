@@ -1,4 +1,4 @@
-import type { SkillInfo } from "./utils/types";
+import type { SkillInfo, SortBy } from "./utils/types";
 import { useColor, ansi, colorEffort, providerBadge } from "./formatter-colors";
 import { groupSkills, shortenPath } from "./formatter-table";
 import { formatDeprecation, readDeprecation } from "./utils/frontmatter";
@@ -24,6 +24,7 @@ function highlightMatch(text: string, query: string): string {
 export function formatSearchResults(
   skills: SkillInfo[],
   query: string,
+  sortBy?: SortBy,
 ): string {
   if (skills.length === 0) {
     return `No skills matching "${stripControlBytes(query)}". Try ${ansi.bold("asm list")} to see all skills.`;
@@ -31,7 +32,7 @@ export function formatSearchResults(
 
   // Group on the original strings, then strip each display row (#830).
   const grouped = stripControlBytesDeep(
-    groupSkills(skills),
+    groupSkills(skills, sortBy),
     stripControlBytesLine,
   );
   const lines: string[] = [];
