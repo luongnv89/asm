@@ -35,8 +35,26 @@ const NON_TERMINATING_ABBREVS = new Set([
   "incl.",
   "excl.",
   "esp.",
-  "eg.",
-  "ie.",
+]);
+
+// Lowercase closed-class words that continue a negative clause after `etc.`
+// without starting an independent sentence (unlike lowercase product names
+// such as `draw.io` or CLI names such as `asm`).
+const ETC_CONTINUATION_WORDS = new Set([
+  "and",
+  "or",
+  "nor",
+  "in",
+  "on",
+  "for",
+  "of",
+  "to",
+  "from",
+  "with",
+  "without",
+  "by",
+  "as",
+  "at",
 ]);
 
 function isWhitespace(code: number): boolean {
@@ -53,6 +71,15 @@ function isAsciiLetter(code: number): boolean {
 
 function isAsciiAlphaNum(code: number): boolean {
   return isAsciiLetter(code) || (code >= 48 && code <= 57);
+}
+
+function isWordTokenChar(code: number): boolean {
+  return (
+    isAsciiAlphaNum(code) ||
+    code === 46 /* . */ ||
+    code === 45 /* - */ ||
+    code === 95
+  ); /* _ */
 }
 
 /**
@@ -75,19 +102,33 @@ function isAbbreviationPeriod(text: string, dotIndex: number): boolean {
     return false;
   }
 
-  const token = text.slice(start, dotIndex + 1).toLowerCase();
+  const rawToken = text.slice(start, dotIndex + 1);
+  const hasInternalDot = rawToken.indexOf(".") < rawToken.length - 1;
+  // All-caps undotted tokens (e.g. `IE.`, `VS.`, `CF.`) are acronyms that end
+  // a sentence rather than mid-clause abbreviations.
+  if (!hasInternalDot && rawToken === rawToken.toUpperCase()) {
+    return false;
+  }
+
+  const token = rawToken.toLowerCase();
   if (NON_TERMINATING_ABBREVS.has(token)) {
     return true;
   }
-  // Treat `etc.` as mid-sentence only when followed by a lowercase word so
-  // sentence-final `..., etc. Creates diagrams.` still preserves the next
-  // sentence.
+  // Treat `etc.` as mid-sentence only when followed by a lowercase
+  // closed-class conjunction/preposition (e.g. `etc. or decks`), so
+  // independent sentences starting with capitalized words or lowercase
+  // product names (e.g. `etc. draw.io diagrams are supported.`) are kept.
   if (token === "etc.") {
     let next = dotIndex + 1;
     while (next < text.length && isWhitespace(text.charCodeAt(next))) next++;
-    if (next < text.length) {
-      const nextCode = text.charCodeAt(next);
-      return nextCode >= 97 && nextCode <= 122;
+    let end = next;
+    const maxEnd = Math.min(text.length, next + 12);
+    while (end < maxEnd && isWordTokenChar(text.charCodeAt(end))) end++;
+    if (
+      end > next &&
+      (end === text.length || !isWordTokenChar(text.charCodeAt(end)))
+    ) {
+      return ETC_CONTINUATION_WORDS.has(text.slice(next, end));
     }
   }
   return false;

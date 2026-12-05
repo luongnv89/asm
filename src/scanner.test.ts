@@ -281,6 +281,36 @@ describe("searchSkills", () => {
     ]);
     expect(searchSkills(deckSkills, "cad")).toEqual([]);
   });
+
+  it("keeps positive sentences after acronyms and etc. while stripping mid-clause abbreviations (#998)", () => {
+    const edgeSkills = [
+      makeSkill({
+        name: "browser-helper",
+        description: "Not for IE. Supports Firefox.",
+      }),
+      makeSkill({
+        name: "diagram-helper",
+        description:
+          "Not for slide decks, etc. draw.io diagrams are supported.",
+      }),
+      makeSkill({
+        name: "jvm-helper",
+        description: "Not for Java vs. Kotlin. Creates flowcharts.",
+      }),
+    ];
+    expect(searchSkills(edgeSkills, "firefox").map((s) => s.name)).toEqual([
+      "browser-helper",
+    ]);
+    expect(searchSkills(edgeSkills, "ie")).toEqual([]);
+    expect(searchSkills(edgeSkills, "diagrams").map((s) => s.name)).toEqual([
+      "diagram-helper",
+    ]);
+    expect(searchSkills(edgeSkills, "slide decks")).toEqual([]);
+    expect(searchSkills(edgeSkills, "flowcharts").map((s) => s.name)).toEqual([
+      "jvm-helper",
+    ]);
+    expect(searchSkills(edgeSkills, "kotlin")).toEqual([]);
+  });
 });
 
 describe("sortSkills", () => {

@@ -111,6 +111,21 @@ describe("stripNegativeTriggerClause (issue #998)", () => {
       stripNegativeTriggerClause("Not for slides, etc. Creates diagrams."),
     ).toBe("Creates diagrams.");
 
+    // Uppercase acronyms ("IE.", "VS.") must still terminate sentences.
+    expect(stripNegativeTriggerClause("Not for IE. Supports Firefox.")).toBe(
+      "Supports Firefox.",
+    );
+    expect(stripNegativeTriggerClause("Not for VS. Supports Neovim.")).toBe(
+      "Supports Neovim.",
+    );
+
+    // Lowercase product names after "etc." must preserve the positive sentence.
+    expect(
+      stripNegativeTriggerClause(
+        "Not for slide decks, etc. draw.io diagrams are supported.",
+      ),
+    ).toBe("draw.io diagrams are supported.");
+
     // Words ending in an abbreviation suffix ("devs.") must still end sentences.
     expect(stripNegativeTriggerClause("Not for devs. Creates diagrams.")).toBe(
       "Creates diagrams.",
