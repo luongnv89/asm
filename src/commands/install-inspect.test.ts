@@ -578,6 +578,28 @@ describe("displaySkillInspection", () => {
     );
   });
 
+  test("batch mode quotes a clipped match as the preview clipped it (#999)", () => {
+    // The preview clips a match to 101 units, "…" included; the batch line
+    // prints it unchanged.
+    const match = `${"a".repeat(100)}…`;
+    displaySkillInspection(
+      makeInspection({
+        riskLevel: "high",
+        riskLabel: "[!] High Risk",
+        warnings: [
+          { category: "Shell commands", file: "SKILL.md", line: 3, match },
+        ],
+      }),
+      "github:acme/demo",
+      provider,
+      null,
+      true,
+      { index: 1, total: 5 },
+    );
+
+    expect(infoText()).toContain(`SKILL.md:3 ${match}`);
+  });
+
   test("batch mode says no matches after a Safe label (#999)", () => {
     displaySkillInspection(
       makeInspection(),

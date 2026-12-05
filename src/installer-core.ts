@@ -56,7 +56,6 @@ import {
   scanAgentConfigs,
   stripControlBytes,
   isDocFile,
-  scanCode,
   type LineRule,
 } from "./security-auditor-scan";
 import { clipText } from "./utils/control-chars";
@@ -890,70 +889,19 @@ const FENCE_LINE = /^ {0,3}(?:`{3,}|~{3,})[\w+.#-]*\s*$/;
  */
 const FENCE_RUN = /^ {0,3}(?:`{3,}|~{3,})/;
 
-/**
- * An inline code span that only names a command, with nothing to run:
- * `` `bash -c` ``, `` `child_process` ``, `` `exec()` ``. Prose that lists
- * what the rules look for is not an instruction.
- */
-const BARE_MENTION_SPAN =
-  /`\s*(?:(?:ba|z)?sh\s+-c|child_process|execSync|Bun\.spawn|shelljs|new\s+Function|(?:exec|spawn|eval|Function)(?:\s*\(\s*\))?)\s*`/g;
-
 /** A matched line as the preview prints it: stripped, at most 101 units. */
 function previewMatch(line: string): string {
   return clipText(stripControlBytes(line.trim()), 101, "…");
 }
 
 /**
- * Preview warnings for a doc file (#999). The commands a doc file shows are
- * text an agent may run, so the preview judges them with the audit's own
- * rules (`scanCode`) at the audit's severity: a critical "Shell execution"
- * or "Dynamic code execution" line is "Shell commands" / "Code execution"
- * (high), a credential upload is high, a method-shaped, heuristic or plain
- * upload line is medium, and nothing else (URLs, credentials, a bare `bash`)
- * is reported. Fence delimiter lines and code spans that only name a command
- * are blanked first, so a ```` ```bash ```` tag is never a match and the
- * warning quotes the command line.
+ * A doc-file line as the preview's rules read it (#999): null for a line
+ * that is only a fence delimiter, otherwise the line with an opening fence
+ * run blanked. Every other line keeps every rule, as before #999.
  */
-function docFileWarnings(relPath: string, content: string): SecurityWarning[] {
-  const lines = content.split("\n");
-  const text = lines
-    .map((l) =>
-      FENCE_LINE.test(l)
-        ? ""
-        : l
-            .replace(FENCE_RUN, (run) => " ".repeat(run.length))
-            .replace(BARE_MENTION_SPAN, "``"),
-    )
-    .join("\n");
-  // One warning per line and category, as the line rules report it.
-  const seen = new Set<string>();
-  const warnings: SecurityWarning[] = [];
-  for (const { category, matches } of scanCode([
-    { relPath, content: text, lineCount: lines.length },
-  ])) {
-    for (const m of matches) {
-      const preview =
-        m.severity === "critical" && category === "Shell execution"
-          ? "Shell commands"
-          : m.severity === "critical" && category === "Dynamic code execution"
-            ? "Code execution"
-            : category === METHOD_CALL_CATEGORY ||
-                category === POSSIBLE_DYNAMIC_CATEGORY ||
-                category === CREDENTIAL_UPLOAD_CATEGORY ||
-                category === DATA_UPLOAD_CATEGORY
-              ? category
-              : null;
-      if (preview === null || seen.has(`${preview}:${m.line}`)) continue;
-      seen.add(`${preview}:${m.line}`);
-      warnings.push({
-        category: preview,
-        file: stripControlBytes(relPath),
-        line: m.line,
-        match: previewMatch(lines[m.line - 1]),
-      });
-    }
-  }
-  return warnings.sort((a, b) => a.line - b.line);
+function docLine(line: string): string | null {
+  if (FENCE_LINE.test(line)) return null;
+  return line.replace(FENCE_RUN, (run) => " ".repeat(run.length));
 }
 
 /** Preview category for a symlink the scan did not follow (#791). */
@@ -965,10 +913,11 @@ export const OUTSIDE_SYMLINK_CATEGORY = "Symlinks not read";
  * the skill folder (#791): a symlink that leaves `root` (default: `dir`),
  * dangles or loops becomes a high-risk warning and is never followed.
  *
- * Doc files (`SKILL.md`, `README.md`, any `.md` / `.txt` / …; `isDocFile`)
- * get only the audit's own shell and code-execution rules (`docFileWarnings`,
- * #999), never the preview's wider rules. MCP server and hook configs and
- * symlinks are checked in every file, as in the audit.
+ * Every file gets every rule (#999). In a doc file (`SKILL.md`, `README.md`,
+ * any `.md` / `.txt` / …; `isDocFile`) the only exception is a line that is
+ * a fence delimiter and nothing else (```` ```bash ````, `~~~`), which is
+ * skipped; a fence run before more text is blanked, so the command after it
+ * is read and quoted.
  */
 export async function scanForWarnings(
   dir: string,
@@ -1012,15 +961,14 @@ export async function scanForWarnings(
 
   for (const file of files) {
     const { relPath, content } = file;
-    if (isDocFile(relPath, file)) {
-      warnings.push(...docFileWarnings(relPath, content));
-      continue;
-    }
+    const doc = isDocFile(relPath, file);
     const context = fileScanContext(relPath, content);
     const lines = content.split("\n");
     for (let i = 0; i < lines.length; i++) {
+      const line = doc ? docLine(lines[i]) : lines[i];
+      if (line === null) continue;
       for (const rule of WARNING_PATTERNS) {
-        const hit = matchLineRule(rule, lines[i], context);
+        const hit = matchLineRule(rule, line, context);
         if (hit === null) continue;
         const { category } = rule;
         const method = hit === "method";

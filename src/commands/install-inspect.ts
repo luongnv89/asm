@@ -233,7 +233,7 @@ export function topWarningText(warnings: SkillInspection["warnings"]): string {
   }
   if (!top) return "no matches";
   const where = top.line > 0 ? `${top.file}:${top.line}` : top.file;
-  return `[${stripControlBytes(top.category)}] ${stripControlBytes(where)} ${clipText(stripControlBytes(top.match), 100, "…")}`;
+  return `[${stripControlBytes(top.category)}] ${stripControlBytes(where)} ${clipText(stripControlBytes(top.match), 101, "…")}`;
 }
 
 export function displaySkillInspection(
