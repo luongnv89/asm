@@ -3,6 +3,7 @@ import { join } from "path";
 import { getIndexDir, getBundledIndexDir } from "./config";
 import type { RepoIndex, IndexedSkill } from "./utils/types";
 import { matchesInvocabilityFilters, normalizeTags } from "./utils/frontmatter";
+import { stripNegativeTriggerClause } from "./utils/description";
 import { matchesAllTags } from "./skill-tags";
 
 // ─── Memoization (issue #461) ──────────────────────────────────────────────
@@ -53,7 +54,8 @@ function calculateScore(query: string, skill: IndexedSkill): number {
     _queryTokens = { query, tokens: tokenize(query) };
   }
   const name = skill.name.toLowerCase();
-  const description = skill.description.toLowerCase();
+  const positiveDescription = stripNegativeTriggerClause(skill.description);
+  const description = positiveDescription.toLowerCase();
   // A token of the lower-cased text is also a substring of it, so the token
   // sets are only built for a skill the query already matches as a substring.
   let nameTokens: Set<string> | undefined;
@@ -67,7 +69,10 @@ function calculateScore(query: string, skill: IndexedSkill): number {
     if (inName && (nameTokens ??= tokenize(skill.name)).has(qt)) {
       score += SCORE_NAME_EXACT;
     }
-    if (inDescription && (descTokens ??= tokenize(skill.description)).has(qt)) {
+    if (
+      inDescription &&
+      (descTokens ??= tokenize(positiveDescription)).has(qt)
+    ) {
       score += SCORE_DESC_EXACT;
     }
     if (inName) {

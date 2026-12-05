@@ -1,3 +1,9 @@
+## Unreleased
+
+### Bug Fixes
+
+- Group symlinked installed skills by canonical `realPath` in `asm search` (sharing `groupSkillInstances` with `asm list`) and ignore negative-trigger clauses when matching or scoring descriptions: an installed skill linked into multiple agent folders now renders as one row naming all providers in human, `--json` (retaining `provider` and adding `providers`), and `--machine` output (use `--flat` for one row per instance), and text after negative-trigger markers (`Don't use for`, `Do not use for`, `Not for`, `Skip for`, `Never use for`, `Avoid for`) no longer scores in `asm search`, `asm search --fuzzy`, or `asm index search` ([#998](https://github.com/luongnv89/asm/issues/998)) — @Pybsama
+
 ## v2.27.0 — 2026-12-04
 
 v2.25.0 and v2.26.0 were tagged, with draft GitHub releases, but never published to npm, so for npm users 2.27.0 is the first update since 2.24.0 and also brings everything in the [v2.26.0](#v2260--2026-11-30) and [v2.25.0](#v2250--2026-11-06) sections below. The npm 2.24.0 package was packed from a stale `dist/` and lacked [#752](https://github.com/luongnv89/asm/pull/752) (skip npm lifecycle scripts when installing a skill's dependencies), which 2.27.0 includes; [#916](https://github.com/luongnv89/asm/pull/916), in v2.26.0, makes `npm publish` (and `npm pack --ignore-scripts=false`) refuse a `dist/` whose version differs from `package.json`; a plain `npm pack` in the repo skips that check.

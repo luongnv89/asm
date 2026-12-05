@@ -1,5 +1,5 @@
 import { describe, test, expect, beforeEach, afterEach } from "vitest";
-import { mkdtemp, mkdir, writeFile, rm } from "fs/promises";
+import { mkdtemp, mkdir, writeFile, rm, symlink } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
 import { runCLI, runCliInProcess } from "./cli-test-harness";
@@ -609,5 +609,179 @@ describe("CLI integration: search --fuzzy / --root (issue #735)", () => {
     const { stderr, exitCode } = await search("x", "--fuzzy", "--available");
     expect(exitCode).toBe(2);
     expect(stderr).toContain("--available");
+  });
+});
+
+// ─── CLI integration: realPath grouping & negative-trigger clauses (#998) ──
+
+describe("CLI integration: search deduplication and negative-trigger clauses (issue #998)", () => {
+  let base: string;
+  let home: string;
+  let cwd: string;
+  let configDir: string;
+
+  const run = (...args: string[]) =>
+    runCliInProcess(args, {
+      cwd,
+      env: { HOME: home, ASM_CONFIG_DIR: configDir },
+    });
+
+  beforeEach(async () => {
+    base = await mkdtemp(join(tmpdir(), "asm-search-998-"));
+    home = join(base, "home");
+    cwd = join(base, "cwd");
+    configDir = join(base, "config");
+    await mkdir(cwd, { recursive: true });
+    await mkdir(configDir, { recursive: true });
+
+    // One physical skill linked into 3 agent folders (agents + claude + hermes).
+    const canonicalDir = join(home, ".agents", "skills", "drawio-generator");
+    await mkdir(canonicalDir, { recursive: true });
+    await writeFile(
+      join(canonicalDir, "SKILL.md"),
+      [
+        "---",
+        "name: drawio-generator",
+        "version: 1.0.0",
+        'description: "Generate architecture diagrams in draw.io. Don\'t use for presentation slide decks or photo editing."',
+        "---",
+        "",
+        "# drawio-generator",
+        "",
+      ].join("\n"),
+    );
+
+    const claudeSkills = join(home, ".claude", "skills");
+    const hermesSkills = join(home, ".hermes", "skills");
+    await mkdir(claudeSkills, { recursive: true });
+    await mkdir(hermesSkills, { recursive: true });
+    await symlink(canonicalDir, join(claudeSkills, "drawio-generator"));
+    await symlink(canonicalDir, join(hermesSkills, "drawio-generator"));
+    _resetMemo();
+  });
+
+  afterEach(async () => {
+    await rm(base, { recursive: true, force: true });
+    _resetMemo();
+  });
+
+  test("groups one skill symlinked into 3 agent folders into 1 row naming all 3 providers", async () => {
+    const jsonRes = await run(
+      "search",
+      "drawio-generator",
+      "--installed",
+      "--json",
+    );
+    expect(jsonRes.exitCode).toBe(0);
+    const jsonRows = JSON.parse(jsonRes.stdout) as Array<
+      Record<string, unknown>
+    >;
+    expect(jsonRows).toHaveLength(1);
+    expect(jsonRows[0]).toMatchObject({
+      name: "drawio-generator",
+      status: "installed",
+      provider: "agents",
+      providers: ["agents", "claude", "hermes"],
+    });
+
+    const humanRes = await run("search", "drawio-generator", "--installed");
+    expect(humanRes.exitCode).toBe(0);
+    const matchingLines = humanRes.stdout
+      .split("\n")
+      .filter((line) => line.startsWith("drawio-generator"));
+    expect(matchingLines).toHaveLength(1);
+    expect(matchingLines[0]).toContain("[Agents]");
+    expect(matchingLines[0]).toContain("[Claude Code]");
+    expect(matchingLines[0]).toContain("[Hermes]");
+
+    const machineRes = await run(
+      "search",
+      "drawio-generator",
+      "--installed",
+      "--machine",
+    );
+    expect(machineRes.exitCode).toBe(0);
+    const envelope = JSON.parse(machineRes.stdout) as {
+      data: Array<Record<string, unknown>>;
+    };
+    expect(envelope.data).toHaveLength(1);
+    expect(envelope.data[0]).toMatchObject({
+      name: "drawio-generator",
+      source: "installed",
+      provider: "agents",
+      providers: ["agents", "claude", "hermes"],
+    });
+
+    const flatRes = await run(
+      "search",
+      "drawio-generator",
+      "--installed",
+      "--flat",
+      "--json",
+    );
+    expect(flatRes.exitCode).toBe(0);
+    const flatRows = JSON.parse(flatRes.stdout) as Array<
+      Record<string, unknown>
+    >;
+    expect(flatRows).toHaveLength(3);
+  });
+
+  test("query matching only a skill's Don't use for clause does not match installed skill and returns committed deck skills first", async () => {
+    const res = await run("search", "slide deck", "--json", "--limit", "6");
+    expect(res.exitCode).toBe(0);
+    const rows = JSON.parse(res.stdout) as Array<Record<string, unknown>>;
+    expect(rows.map((r) => r.name)).not.toContain("drawio-generator");
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows[0].status).toBe("available");
+    expect(rows.slice(0, 3).map((r) => r.name)).toEqual(
+      expect.arrayContaining(["baoyu-slide-deck", "presentation-deck"]),
+    );
+  });
+
+  test("asm index search shares the negative-clause rule", async () => {
+    const indexDir = join(configDir, "skill-index");
+    await mkdir(indexDir, { recursive: true });
+    await writeFile(
+      join(indexDir, "issue-998_neg-fixture.json"),
+      JSON.stringify({
+        repoUrl: "https://github.com/issue-998/neg-fixture",
+        owner: "issue-998",
+        repo: "neg-fixture",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        skillCount: 2,
+        skills: [
+          {
+            name: "refuses-qqv998",
+            description:
+              "Handles vector art. Don't use for qqv998widget workflows.",
+            version: "1.0.0",
+            license: "MIT",
+            creator: "",
+            compatibility: "",
+            allowedTools: [],
+            installUrl: "github:issue-998/neg-fixture:refuses-qqv998",
+            relPath: "refuses-qqv998",
+          },
+          {
+            name: "handles-qqv998",
+            description:
+              "Builds qqv998widget workflows end to end. Not for spreadsheets.",
+            version: "1.0.0",
+            license: "MIT",
+            creator: "",
+            compatibility: "",
+            allowedTools: [],
+            installUrl: "github:issue-998/neg-fixture:handles-qqv998",
+            relPath: "handles-qqv998",
+          },
+        ],
+      }),
+    );
+    _resetMemo();
+
+    const res = await run("index", "search", "qqv998widget", "--json");
+    expect(res.exitCode).toBe(0);
+    const rows = JSON.parse(res.stdout) as Array<Record<string, unknown>>;
+    expect(rows.map((r) => r.name)).toEqual(["handles-qqv998"]);
   });
 });
