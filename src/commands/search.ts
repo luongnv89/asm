@@ -253,7 +253,7 @@ export async function cmdSearch(args: ParsedArgs) {
         type: s.isSymlink ? ("symlink" as const) : ("directory" as const),
         disabled: s.disabled === true,
       }))
-    : groupSkillInstances(installedResults);
+    : groupSkillInstances(installedResults, args.flags.sort);
 
   if (args.flags.machine) {
     restoreConsole?.();
@@ -334,7 +334,9 @@ export async function cmdSearch(args: ParsedArgs) {
     if (args.flags.flat) {
       console.log(formatSkillTable(installedResults));
     } else {
-      console.log(formatSearchResults(installedResults, query));
+      console.log(
+        formatSearchResults(installedResults, query, args.flags.sort),
+      );
     }
     // One line per deprecated installed skill (#907), below the table.
     const seen = new Set<string>();

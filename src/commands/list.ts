@@ -158,12 +158,14 @@ export async function cmdList(args: ParsedArgs) {
   } else if (args.flags.groupBy) {
     // `asm list --group-by <axis>` — rows grouped under category headers.
     const { skills: limited, hint } = applyListLimit(sorted, args.flags.limit);
-    console.log(formatGroupByTable(limited, args.flags.groupBy));
+    console.log(
+      formatGroupByTable(limited, args.flags.groupBy, args.flags.sort),
+    );
     if (hint) console.log(hint);
   } else if (args.flags.compact) {
     // `asm list --compact` — one-line-per-skill dense view.
     const { skills: limited, hint } = applyListLimit(sorted, args.flags.limit);
-    console.log(formatCompactTable(limited));
+    console.log(formatCompactTable(limited, args.flags.sort));
     if (hint) console.log(hint);
   } else {
     // Default grouped table. When the inventory is large, prepend a compact
@@ -174,7 +176,7 @@ export async function cmdList(args: ParsedArgs) {
       lines.push("");
     }
     const { skills: limited, hint } = applyListLimit(sorted, args.flags.limit);
-    lines.push(formatGroupedTable(limited));
+    lines.push(formatGroupedTable(limited, args.flags.sort));
     if (hint) lines.push(hint);
     console.log(lines.join("\n"));
   }

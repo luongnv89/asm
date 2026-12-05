@@ -784,4 +784,92 @@ describe("CLI integration: search deduplication and negative-trigger clauses (is
     const rows = JSON.parse(res.stdout) as Array<Record<string, unknown>>;
     expect(rows.map((r) => r.name)).toEqual(["handles-qqv998"]);
   });
+
+  test("preserves positive sentences after a leading negative clause in search", async () => {
+    const leadingNegDir = join(home, ".agents", "skills", "lead-neg-diagram");
+    await mkdir(leadingNegDir, { recursive: true });
+    await writeFile(
+      join(leadingNegDir, "SKILL.md"),
+      [
+        "---",
+        "name: lead-neg-diagram",
+        "version: 1.0.0",
+        'description: "Don\'t use for slide decks. Creates zqx998vector diagrams."',
+        "---",
+        "",
+        "# lead-neg-diagram",
+        "",
+      ].join("\n"),
+    );
+
+    const posRes = await run("search", "zqx998vector", "--installed", "--json");
+    expect(posRes.exitCode).toBe(0);
+    const posRows = JSON.parse(posRes.stdout) as Array<Record<string, unknown>>;
+    expect(posRows.map((r) => r.name)).toEqual(["lead-neg-diagram"]);
+
+    const negRes = await run("search", "slide deck", "--installed", "--json");
+    expect(negRes.exitCode).toBe(0);
+    const negRows = JSON.parse(negRes.stdout) as Array<Record<string, unknown>>;
+    expect(negRows.map((r) => r.name)).not.toContain("lead-neg-diagram");
+  });
+
+  test("preserves --sort version order after choosing non-symlink representative", async () => {
+    const oldAlphaTarget = join(base, "old-alpha-target");
+    await mkdir(oldAlphaTarget, { recursive: true });
+    await writeFile(
+      join(oldAlphaTarget, "SKILL.md"),
+      "---\nname: alpha-sort\nversion: 1.0.0\ndescription: zqx998sort helper\n---\n\n# alpha\n",
+    );
+    await symlink(
+      oldAlphaTarget,
+      join(home, ".claude", "skills", "alpha-sort"),
+    );
+
+    const betaDir = join(home, ".claude", "skills", "beta-sort");
+    await mkdir(betaDir, { recursive: true });
+    await writeFile(
+      join(betaDir, "SKILL.md"),
+      "---\nname: beta-sort\nversion: 2.0.0\ndescription: zqx998sort helper\n---\n\n# beta\n",
+    );
+
+    const codexAlphaDir = join(home, ".codex", "skills", "alpha-sort");
+    await mkdir(codexAlphaDir, { recursive: true });
+    await writeFile(
+      join(codexAlphaDir, "SKILL.md"),
+      "---\nname: alpha-sort\nversion: 3.0.0\ndescription: zqx998sort helper\n---\n\n# alpha\n",
+    );
+
+    const jsonRes = await run(
+      "search",
+      "zqx998sort",
+      "--installed",
+      "--sort",
+      "version",
+      "--json",
+    );
+    expect(jsonRes.exitCode).toBe(0);
+    const jsonRows = JSON.parse(jsonRes.stdout) as Array<
+      Record<string, unknown>
+    >;
+    expect(jsonRows.map((r) => [r.name, r.version])).toEqual([
+      ["beta-sort", "2.0.0"],
+      ["alpha-sort", "3.0.0"],
+    ]);
+    expect(jsonRows[1]).toMatchObject({
+      provider: "codex",
+      providers: ["codex", "claude"],
+    });
+
+    const humanRes = await run(
+      "search",
+      "zqx998sort",
+      "--installed",
+      "--sort",
+      "version",
+    );
+    expect(humanRes.exitCode).toBe(0);
+    expect(humanRes.stdout.indexOf("beta-sort")).toBeLessThan(
+      humanRes.stdout.indexOf("alpha-sort"),
+    );
+  });
 });

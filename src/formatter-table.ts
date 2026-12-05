@@ -1,4 +1,5 @@
-import type { SkillInfo } from "./utils/types";
+import type { SkillInfo, SortBy } from "./utils/types";
+import { compareSemver } from "./scanner";
 import { formatTokenCount } from "./utils/token-count";
 import { formatInvocability } from "./utils/frontmatter";
 import {
@@ -121,7 +122,10 @@ export interface SkillInstanceGroup {
  * copies sharing the same `dirName` + `scope` also group together. Active and
  * disabled instances never collapse into the same group.
  */
-export function groupSkillInstances(skills: SkillInfo[]): SkillInstanceGroup[] {
+export function groupSkillInstances(
+  skills: SkillInfo[],
+  sortBy?: SortBy,
+): SkillInstanceGroup[] {
   const groups: SkillInfo[][] = [];
   const byReal = new Map<string, number>();
   const byDirScope = new Map<string, number>();
@@ -197,11 +201,34 @@ export function groupSkillInstances(skills: SkillInfo[]): SkillInstanceGroup[] {
     });
   }
 
+  if (sortBy) {
+    switch (sortBy) {
+      case "name":
+        result.sort((a, b) =>
+          a.representative.name.localeCompare(b.representative.name),
+        );
+        break;
+      case "version":
+        result.sort((a, b) =>
+          compareSemver(a.representative.version, b.representative.version),
+        );
+        break;
+      case "location":
+        result.sort((a, b) =>
+          a.representative.location.localeCompare(b.representative.location),
+        );
+        break;
+    }
+  }
+
   return result;
 }
 
-export function groupSkills(skills: SkillInfo[]): GroupedSkill[] {
-  return groupSkillInstances(skills).map((group) => {
+export function groupSkills(
+  skills: SkillInfo[],
+  sortBy?: SortBy,
+): GroupedSkill[] {
+  return groupSkillInstances(skills, sortBy).map((group) => {
     const ref = group.representative;
     return {
       name: ref.name,
@@ -352,14 +379,17 @@ export function formatListSummary(
  * without sacrificing readability. Each row is `name  version  [tools]  scope`
  * with aligned columns and colorized provider badges.
  */
-export function formatCompactTable(skills: SkillInfo[]): string {
+export function formatCompactTable(
+  skills: SkillInfo[],
+  sortBy?: SortBy,
+): string {
   if (skills.length === 0) {
     return "No skills found.";
   }
 
   // Group on the original strings, then strip each display row (#830).
   const grouped = stripControlBytesDeep(
-    groupSkills(skills),
+    groupSkills(skills, sortBy),
     stripControlBytesLine,
   );
   const lines: string[] = [];
@@ -412,6 +442,7 @@ export type GroupByAxis = "tool" | "scope" | "effort";
 export function formatGroupByTable(
   skills: SkillInfo[],
   axis: GroupByAxis,
+  sortBy?: SortBy,
 ): string {
   if (skills.length === 0) {
     return "No skills found.";
@@ -451,7 +482,7 @@ export function formatGroupByTable(
     const header = `${stripControlBytesLine(label)} (${members.length})`;
     lines.push(useColor() ? ansi.bold(header) : header);
     // Reuse compact formatter for dense rows
-    const body = formatCompactTable(members);
+    const body = formatCompactTable(members, sortBy);
     // Drop the trailing footer from compact (we'll add one at the bottom)
     const bodyLines = body.split("\n");
     // Indent every non-empty body line and drop final footer (last two lines)
@@ -492,14 +523,17 @@ export function applyListLimit(
   return { skills: truncated, hint };
 }
 
-export function formatGroupedTable(skills: SkillInfo[]): string {
+export function formatGroupedTable(
+  skills: SkillInfo[],
+  sortBy?: SortBy,
+): string {
   if (skills.length === 0) {
     return "No skills found.";
   }
 
   // Group on the original strings, then strip each display row (#830).
   const grouped = stripControlBytesDeep(
-    groupSkills(skills),
+    groupSkills(skills, sortBy),
     stripControlBytesLine,
   );
   const lines: string[] = [];

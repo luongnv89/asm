@@ -1,40 +1,180 @@
 /**
- * Strip trailing negative-trigger clauses from a skill description before
- * search matching or relevance scoring (issue #998).
+ * Strip negative-trigger clauses from a skill description before search
+ * matching or relevance scoring (issue #998).
  *
- * Skills routinely end their description with a negative-trigger clause
- * ("Don't use for …", "Do not use for …", "Not for …", "Skip for …") that
- * names adjacent domains the skill refuses. Without stripping those clauses,
- * queries for the refused domain falsely match and outrank real skills.
+ * Skills routinely include a negative-trigger clause ("Don't use for …",
+ * "Do not use for …", "Not for …", "Skip for …") that names adjacent domains
+ * the skill refuses. Only clauses starting at supported clause boundaries
+ * outside parentheses are stripped; any independent positive sentences that
+ * follow a leading or mid-description negative clause are preserved.
  *
- * Scans forward once in O(n) time and skips matches nested inside parentheses
- * so inline notes like `(plate-based; not for 10X)` do not cut later positive
- * sentences.
+ * Runs in O(n) time in a single forward pass.
  */
-const NEGATIVE_CLAUSE_RE =
-  /(?:^|[.!?;:,\u2013\u2014]\s+|\s-\s+)(?:don['’]t\s+use\s+(?:for|when|if|on)|do\s+not\s+use\s+(?:for|when|if|on)|not\s+(?:for|intended\s+for|suitable\s+for|meant\s+for)|skip\s+(?:for|when|if)|never\s+(?:use\s+)?for|avoid\s+(?:using\s+)?(?:for|when|on))\b/gi;
+const NEGATIVE_MARKER_RE =
+  /\b(?:don['’]t\s+use\s+(?:for|when|if|on)|do\s+not\s+use\s+(?:for|when|if|on)|not\s+(?:for|intended\s+for|suitable\s+for|meant\s+for)|skip\s+(?:for|when|if)|never\s+(?:use\s+)?for|avoid\s+(?:using\s+)?(?:for|when|on))\b/gi;
+
+const CLAUSE_BOUNDARY_CHARS = new Set([
+  ".",
+  "!",
+  "?",
+  ";",
+  ":",
+  ",",
+  "\u2013",
+  "\u2014",
+]);
+
+function isWhitespace(code: number): boolean {
+  return (
+    code === 32 ||
+    code === 9 ||
+    code === 10 ||
+    code === 13 ||
+    code === 12 ||
+    code === 11
+  );
+}
+
+/**
+ * If `markerStart` begins at a supported clause boundary relative to
+ * `segmentStart`, return the index where the kept prefix should end (keeping
+ * sentence-ending `.`, `!`, `?` and trimming connector punctuation like `,`,
+ * `;`, `:`, `-`, `–`, `—`). Otherwise return `-1`.
+ */
+function findClauseBoundary(
+  text: string,
+  markerStart: number,
+  segmentStart: number,
+): number {
+  let p = markerStart;
+  while (p > segmentStart && isWhitespace(text.charCodeAt(p - 1))) {
+    p--;
+  }
+  if (p === segmentStart) return segmentStart;
+  // Require whitespace between punctuation and the marker so hyphenated words
+  // or tokens without spaces are not split.
+  if (p === markerStart) return -1;
+
+  const prev = text[p - 1];
+  if (CLAUSE_BOUNDARY_CHARS.has(prev)) {
+    return prev === "." || prev === "!" || prev === "?" ? p : p - 1;
+  }
+  if (
+    prev === "-" &&
+    p - 2 >= segmentStart &&
+    isWhitespace(text.charCodeAt(p - 2))
+  ) {
+    let q = p - 1;
+    while (q > segmentStart && isWhitespace(text.charCodeAt(q - 1))) {
+      q--;
+    }
+    return q;
+  }
+  return -1;
+}
+
+/**
+ * Scan forward from `markerEnd` to the end of the negative-trigger sentence or
+ * colon-introduced bullet list (`Don't use for: - ... . - ... .`).
+ */
+function findNegativeClauseEnd(text: string, markerEnd: number): number {
+  const len = text.length;
+  let i = markerEnd;
+  while (i < len && isWhitespace(text.charCodeAt(i))) i++;
+  let isBulletList = false;
+  if (i < len && text[i] === ":") {
+    let j = i + 1;
+    while (j < len && isWhitespace(text.charCodeAt(j))) j++;
+    if (
+      j + 1 < len &&
+      text[j] === "-" &&
+      isWhitespace(text.charCodeAt(j + 1))
+    ) {
+      isBulletList = true;
+    }
+  }
+
+  let depth = 0;
+  for (let idx = markerEnd; idx < len; idx++) {
+    const ch = text.charCodeAt(idx);
+    if (ch === 40 /* ( */) {
+      depth++;
+      continue;
+    }
+    if (ch === 41 /* ) */) {
+      if (depth > 0) depth--;
+      continue;
+    }
+    if (depth !== 0) continue;
+
+    if (ch === 46 /* . */ || ch === 33 /* ! */ || ch === 63 /* ? */) {
+      const atEnd = idx + 1 === len;
+      if (!atEnd && !isWhitespace(text.charCodeAt(idx + 1))) continue;
+
+      if (ch === 46 && idx >= 3) {
+        const tail4 = text.slice(idx - 3, idx + 1).toLowerCase();
+        if (tail4 === "e.g." || tail4 === "i.e.") continue;
+      }
+
+      let next = idx + 1;
+      while (next < len && isWhitespace(text.charCodeAt(next))) next++;
+      if (
+        isBulletList &&
+        next + 1 < len &&
+        text[next] === "-" &&
+        isWhitespace(text.charCodeAt(next + 1))
+      ) {
+        continue;
+      }
+      return next;
+    }
+  }
+
+  return len;
+}
 
 export function stripNegativeTriggerClause(description: string): string {
   if (!description) return description;
 
-  NEGATIVE_CLAUSE_RE.lastIndex = 0;
+  NEGATIVE_MARKER_RE.lastIndex = 0;
+  const kept: string[] = [];
   let parenDepth = 0;
   let cursor = 0;
+  let segmentStart = 0;
+  let strippedAny = false;
   let match: RegExpExecArray | null;
 
-  while ((match = NEGATIVE_CLAUSE_RE.exec(description)) !== null) {
-    const start = match.index;
-    for (let i = cursor; i < start; i++) {
+  while ((match = NEGATIVE_MARKER_RE.exec(description)) !== null) {
+    const markerStart = match.index;
+    for (let i = cursor; i < markerStart; i++) {
       const ch = description.charCodeAt(i);
       if (ch === 40 /* ( */) parenDepth++;
       else if (ch === 41 /* ) */ && parenDepth > 0) parenDepth--;
     }
-    cursor = start;
+    cursor = markerStart;
 
-    if (parenDepth === 0) {
-      return description.slice(0, start).trimEnd();
-    }
+    if (parenDepth !== 0) continue;
+
+    const boundary = findClauseBoundary(description, markerStart, segmentStart);
+    if (boundary === -1) continue;
+
+    strippedAny = true;
+    const prefix = description.slice(segmentStart, boundary).trim();
+    if (prefix) kept.push(prefix);
+
+    const clauseEnd = findNegativeClauseEnd(
+      description,
+      markerStart + match[0].length,
+    );
+    segmentStart = clauseEnd;
+    cursor = clauseEnd;
+    parenDepth = 0;
+    NEGATIVE_MARKER_RE.lastIndex = clauseEnd;
   }
 
-  return description;
+  if (!strippedAny) return description;
+
+  const tail = description.slice(segmentStart).trim();
+  if (tail) kept.push(tail);
+  return kept.join(" ");
 }
