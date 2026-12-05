@@ -81,6 +81,10 @@ describe("scoreDescription (issue #735)", () => {
       scoreSkill("slide deck", { name: "drawio-generator", description: desc }),
     ).toBe(0);
     expect(scoreDescription("drawio diagrams", desc)).toBeGreaterThan(0);
+
+    const leadingNeg = "Don't use for slide decks. Creates diagrams.";
+    expect(scoreDescription("slide deck", leadingNeg)).toBe(0);
+    expect(scoreDescription("diagrams", leadingNeg)).toBeGreaterThan(0);
   });
 });
 

@@ -7,31 +7,31 @@ describe("stripNegativeTriggerClause (issue #998)", () => {
       stripNegativeTriggerClause(
         "Create draw.io diagrams. Don't use for presentation slide decks or photo editing.",
       ),
-    ).toBe("Create draw.io diagrams");
+    ).toBe("Create draw.io diagrams.");
 
     expect(
       stripNegativeTriggerClause(
         "Create diagrams. Don\u2019t use for slide decks.",
       ),
-    ).toBe("Create diagrams");
+    ).toBe("Create diagrams.");
 
     expect(
       stripNegativeTriggerClause(
         "Manage databases. Do not use for front-end slide decks.",
       ),
-    ).toBe("Manage databases");
+    ).toBe("Manage databases.");
 
     expect(
       stripNegativeTriggerClause(
         "Populate existing templates. Not for creating presentations from scratch.",
       ),
-    ).toBe("Populate existing templates");
+    ).toBe("Populate existing templates.");
 
     expect(
       stripNegativeTriggerClause(
         "Stage and push commits. Skip for opening PRs or cutting releases.",
       ),
-    ).toBe("Stage and push commits");
+    ).toBe("Stage and push commits.");
 
     expect(
       stripNegativeTriggerClause(
@@ -40,16 +40,49 @@ describe("stripNegativeTriggerClause (issue #998)", () => {
     ).toBe("Build rich components");
   });
 
-  test("preserves descriptions without negative-trigger clauses", () => {
+  test("preserves independent positive sentences after leading or mid-description negative clauses", () => {
+    expect(
+      stripNegativeTriggerClause(
+        "Don't use for slide decks. Creates diagrams.",
+      ),
+    ).toBe("Creates diagrams.");
+
+    expect(
+      stripNegativeTriggerClause(
+        "Creates diagrams. Don't use for slide decks. Supports SVG export.",
+      ),
+    ).toBe("Creates diagrams. Supports SVG export.");
+
+    expect(
+      stripNegativeTriggerClause(
+        "Creates diagrams. Don't use for slide decks. Not for photo editing. Supports SVG.",
+      ),
+    ).toBe("Creates diagrams. Supports SVG.");
+
+    expect(
+      stripNegativeTriggerClause(
+        "Not for 3.x or 4.0 bumps (e.g. patch releases). Covers Maven and Gradle.",
+      ),
+    ).toBe("Covers Maven and Gradle.");
+
+    expect(
+      stripNegativeTriggerClause(
+        "Draws charts. Don't use for: - Slide decks. - Photo editing.",
+      ),
+    ).toBe("Draws charts.");
+  });
+
+  test("preserves descriptions without clause-boundary negative-trigger markers", () => {
     const desc =
       "Generates professional slide deck images from content. Use when asked to create slides.";
     expect(stripNegativeTriggerClause(desc)).toBe(desc);
-  });
 
-  test("preserves mid-sentence negations and parenthetical notes", () => {
     const midSentence =
       'Covers the "TPM is not for DE" rule and Harmony/MNN are NOT for bulk. Use for normalization.';
     expect(stripNegativeTriggerClause(midSentence)).toBe(midSentence);
+
+    const conjunction = "Use for conversion but don't use for CAD";
+    expect(stripNegativeTriggerClause(conjunction)).toBe(conjunction);
 
     const parenthetical =
       "Alternative splicing (plate-based; not for 10X), SpliZ, and Sierra. Use for isoform analysis.";

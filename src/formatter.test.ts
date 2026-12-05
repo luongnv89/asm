@@ -711,6 +711,58 @@ describe("formatGroupedTable", () => {
     expect(output).toContain("3 skills (1 unique)");
   });
 
+  test("preserves --sort version order after preferring non-symlink representative (#998)", () => {
+    // Pre-sorted by version: alpha symlink (1.0.0), beta dir (2.0.0), alpha dir (3.0.0).
+    // Selecting alpha's non-symlink representative (3.0.0) must re-sort beta (2.0.0) first.
+    const skills = [
+      makeSkill({
+        name: "alpha",
+        dirName: "alpha",
+        version: "1.0.0",
+        provider: "claude",
+        providerLabel: "Claude Code",
+        path: "/home/user/.claude/skills/alpha",
+        realPath: "/opt/old/alpha",
+        isSymlink: true,
+        symlinkTarget: "/opt/old/alpha",
+      }),
+      makeSkill({
+        name: "beta",
+        dirName: "beta",
+        version: "2.0.0",
+        provider: "claude",
+        providerLabel: "Claude Code",
+        path: "/home/user/.claude/skills/beta",
+        realPath: "/home/user/.claude/skills/beta",
+        isSymlink: false,
+      }),
+      makeSkill({
+        name: "alpha",
+        dirName: "alpha",
+        version: "3.0.0",
+        provider: "codex",
+        providerLabel: "Codex",
+        path: "/home/user/.codex/skills/alpha",
+        realPath: "/home/user/.codex/skills/alpha",
+        isSymlink: false,
+      }),
+    ];
+
+    const groupedOut = formatGroupedTable(skills, "version");
+    expect(groupedOut.indexOf("beta")).toBeLessThan(
+      groupedOut.indexOf("alpha"),
+    );
+    expect(groupedOut).toContain("3.0.0");
+
+    const compactOut = formatCompactTable(skills, "version");
+    expect(compactOut.indexOf("beta")).toBeLessThan(
+      compactOut.indexOf("alpha"),
+    );
+
+    const searchOut = formatSearchResults(skills, "a", "version");
+    expect(searchOut.indexOf("beta")).toBeLessThan(searchOut.indexOf("alpha"));
+  });
+
   test("shows warning count when warnings exist", () => {
     const skills = [
       makeSkill({
