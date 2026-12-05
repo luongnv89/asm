@@ -44,7 +44,10 @@ import {
   AGENT_CONFIG_CATEGORY,
   AGENT_CONFIG_RISK_CATEGORY,
   CALL_CANDIDATE,
+  CREDENTIAL_UPLOAD_CATEGORY,
+  DATA_UPLOAD_CATEGORY,
   DYNAMIC_EXEC_RULES,
+  INSTRUCTION_RULES,
   METHOD_CALL_CATEGORY,
   POSSIBLE_DYNAMIC_CATEGORY,
   describeAgentConfigFinding,
@@ -52,8 +55,10 @@ import {
   matchLineRule,
   scanAgentConfigs,
   stripControlBytes,
+  isDocFile,
   type LineRule,
 } from "./security-auditor-scan";
+import { clipText } from "./utils/control-chars";
 import {
   readSkillMd,
   skillMdOutside,
@@ -853,12 +858,51 @@ const WARNING_PATTERNS: Array<LineRule & { category: string }> = [
           ? "Code execution"
           : POSSIBLE_DYNAMIC_CATEGORY,
   })),
+  // Download-and-run, reverse shells and uploads (#999), as in the audit.
+  ...INSTRUCTION_RULES.map(({ kind, ...rule }) => ({
+    ...rule,
+    category:
+      kind === "shell"
+        ? "Shell commands"
+        : kind === "exfil"
+          ? CREDENTIAL_UPLOAD_CATEGORY
+          : DATA_UPLOAD_CATEGORY,
+  })),
   {
     category: "Credentials",
     pattern: /\b(API_KEY|SECRET|TOKEN|PASSWORD)\s*[=:]/,
   },
   { category: "External URLs", pattern: /https?:\/\// },
 ];
+
+/**
+ * A Markdown fence delimiter line and nothing else: ```` ```bash ````,
+ * `~~~sh`, a closing ```` ``` ````. A line with more after the tag (a
+ * one-line ```` ```cmd``` ````, ```` ```sh curl … ````, ```` ``` ; cmd ````)
+ * is read like any other line.
+ */
+const FENCE_LINE = /^ {0,3}(?:`{3,}|~{3,})[\w+.#-]*\s*$/;
+
+/**
+ * The fence run that opens a line with more after it (` ```sh curl … | sh`,
+ * `~~~ eval "$(…)"`): blanked, so what follows is read at a command's start.
+ */
+const FENCE_RUN = /^ {0,3}(?:`{3,}|~{3,})/;
+
+/** A matched line as the preview prints it: stripped, at most 101 units. */
+function previewMatch(line: string): string {
+  return clipText(stripControlBytes(line.trim()), 101, "…");
+}
+
+/**
+ * A doc-file line as the preview's rules read it (#999): null for a line
+ * that is only a fence delimiter, otherwise the line with an opening fence
+ * run blanked. Every other line keeps every rule, as before #999.
+ */
+function docLine(line: string): string | null {
+  if (FENCE_LINE.test(line)) return null;
+  return line.replace(FENCE_RUN, (run) => " ".repeat(run.length));
+}
 
 /** Preview category for a symlink the scan did not follow (#791). */
 export const OUTSIDE_SYMLINK_CATEGORY = "Symlinks not read";
@@ -868,6 +912,12 @@ export const OUTSIDE_SYMLINK_CATEGORY = "Symlinks not read";
  * scan of a skill's files, it never opens, reads or walks anything outside
  * the skill folder (#791): a symlink that leaves `root` (default: `dir`),
  * dangles or loops becomes a high-risk warning and is never followed.
+ *
+ * Every file gets every rule (#999). In a doc file (`SKILL.md`, `README.md`,
+ * any `.md` / `.txt` / …; `isDocFile`) the only exception is a line that is
+ * a fence delimiter and nothing else (```` ```bash ````, `~~~`), which is
+ * skipped; a fence run before more text is blanked, so the command after it
+ * is read and quoted.
  */
 export async function scanForWarnings(
   dir: string,
@@ -909,21 +959,24 @@ export async function scanForWarnings(
     });
   }
 
-  for (const { relPath, content } of files) {
+  for (const file of files) {
+    const { relPath, content } = file;
+    const doc = isDocFile(relPath, file);
     const context = fileScanContext(relPath, content);
     const lines = content.split("\n");
     for (let i = 0; i < lines.length; i++) {
+      const line = doc ? docLine(lines[i]) : lines[i];
+      if (line === null) continue;
       for (const rule of WARNING_PATTERNS) {
-        const hit = matchLineRule(rule, lines[i], context);
+        const hit = matchLineRule(rule, line, context);
         if (hit === null) continue;
         const { category } = rule;
         const method = hit === "method";
-        const match = stripControlBytes(lines[i].trim());
         warnings.push({
           category: method ? METHOD_CALL_CATEGORY : category,
           file: stripControlBytes(relPath),
           line: i + 1,
-          match: match.length > 100 ? match.slice(0, 100) + "…" : match,
+          match: previewMatch(lines[i]),
         });
       }
     }
@@ -937,6 +990,7 @@ export const HIGH_RISK_WARNING_CATEGORIES = [
   "Shell commands",
   "Code execution",
   "Credentials",
+  CREDENTIAL_UPLOAD_CATEGORY,
   OUTSIDE_SYMLINK_CATEGORY,
   AGENT_CONFIG_RISK_CATEGORY,
 ];
@@ -945,6 +999,7 @@ const MEDIUM_RISK_WARNING_CATEGORIES = [
   "External URLs",
   METHOD_CALL_CATEGORY,
   POSSIBLE_DYNAMIC_CATEGORY,
+  DATA_UPLOAD_CATEGORY,
   AGENT_CONFIG_CATEGORY,
 ];
 

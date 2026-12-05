@@ -16,6 +16,8 @@ import {
   stripControlBytes,
   scanAgentConfigs,
   agentConfigCategory,
+  isDocFile,
+  lowerBaseName,
   type AgentConfigFinding,
 } from "./security-auditor-scan";
 
@@ -108,43 +110,6 @@ export function calculateVerdict(
 }
 
 // ─── Main Audit Function ────────────────────────────────────────────────────
-
-// Documentation files that should be excluded from security scanning.
-// These files contain examples and instructions that reference commands
-// (curl, exec, bash, etc.) but are not executable source code.
-const DOC_EXTENSIONS = new Set([".md", ".txt", ".rst", ".adoc", ".markdown"]);
-
-// Names of common documentation files to always exclude.
-const DOC_FILENAMES = new Set([
-  "SKILL.md",
-  "README.md",
-  "readme.md",
-  "CHANGELOG.md",
-  "changelog.md",
-  "LICENSE",
-  "LICENSE.md",
-  "LICENSE.txt",
-  "CONTRIBUTING.md",
-  "contributing.md",
-  "CODE_OF_CONDUCT.md",
-  "security.md",
-  "SECURITY.md",
-  "SUPPORT.md",
-  "support.md",
-  "TODO.md",
-  "todo.md",
-  "ROADMAP.md",
-  "roadmap.md",
-]);
-
-function isDocFile(relPath: string): boolean {
-  const basename = relPath.split("/").pop()!;
-  if (DOC_FILENAMES.has(basename)) return true;
-  const ext = basename.includes(".")
-    ? `.${basename.split(".").pop()!.toLowerCase()}`
-    : "";
-  return DOC_EXTENSIONS.has(ext);
-}
 
 /**
  * Raise a verdict to at least `warning` when the audited folder has symlinks
@@ -338,7 +303,13 @@ export async function auditSkillSecurity(
               }
             : { onUnreadFile },
         );
-  const files = allFiles.filter((f) => !isDocFile(f.relPath));
+  const files = allFiles.filter((f) => !isDocFile(f.relPath, f));
+  // SKILL.md is what the agent follows: its download-and-run, reverse-shell
+  // and upload instructions are findings (#999). Other doc files stay
+  // unscanned.
+  const instructionFiles = allFiles.filter(
+    (f) => isDocFile(f.relPath, f) && lowerBaseName(f.relPath) === "skill.md",
+  );
   const totalLines = files.reduce((sum, f) => sum + f.lineCount, 0);
 
   // Source analysis (if GitHub source available)
@@ -348,7 +319,7 @@ export async function auditSkillSecurity(
   }
 
   // Code scanning
-  const codeScans = scanCode(files);
+  const codeScans = scanCode(files, instructionFiles);
   // MCP servers and hooks the skill ships (#886): parsed, never run.
   const configs = scanAgentConfigs({
     files: allFiles,

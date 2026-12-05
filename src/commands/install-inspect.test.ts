@@ -545,6 +545,74 @@ describe("displaySkillInspection", () => {
     expect(out).not.toContain("Install preview:");
   });
 
+  test("batch mode follows the risk label with its top match (#999)", () => {
+    displaySkillInspection(
+      makeInspection({
+        riskLevel: "high",
+        riskLabel: "[!] High Risk",
+        warnings: [
+          {
+            category: "External URLs",
+            file: "scripts/run.sh",
+            line: 1,
+            match: "# https://example.com",
+          },
+          {
+            category: "Shell commands",
+            file: "scripts/run.sh",
+            line: 2,
+            match: 'bash -c "$CMD"',
+          },
+        ],
+      }),
+      "github:acme/demo",
+      provider,
+      null,
+      true,
+      { index: 1, total: 5 },
+    );
+
+    expect(infoSpy).toHaveBeenCalledTimes(1);
+    expect(infoText()).toContain(
+      '[!] High Risk -- [Shell commands] scripts/run.sh:2 bash -c "$CMD"',
+    );
+  });
+
+  test("batch mode quotes a clipped match as the preview clipped it (#999)", () => {
+    // The preview clips a match to 101 units, "…" included; the batch line
+    // prints it unchanged.
+    const match = `${"a".repeat(100)}…`;
+    displaySkillInspection(
+      makeInspection({
+        riskLevel: "high",
+        riskLabel: "[!] High Risk",
+        warnings: [
+          { category: "Shell commands", file: "SKILL.md", line: 3, match },
+        ],
+      }),
+      "github:acme/demo",
+      provider,
+      null,
+      true,
+      { index: 1, total: 5 },
+    );
+
+    expect(infoText()).toContain(`SKILL.md:3 ${match}`);
+  });
+
+  test("batch mode says no matches after a Safe label (#999)", () => {
+    displaySkillInspection(
+      makeInspection(),
+      "github:acme/demo",
+      provider,
+      null,
+      true,
+      { index: 1, total: 5 },
+    );
+
+    expect(infoText()).toContain("[ok] Safe -- no matches");
+  });
+
   test("lists the primary tool and symlink targets when installing to all tools", () => {
     const all = [
       provider,
