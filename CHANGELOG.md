@@ -1,3 +1,9 @@
+## Unreleased
+
+### Bug Fixes
+
+- Security fix — bump the transitive `cross-spawn` dev dependency (via `eslint`) 7.0.6 → 7.1.2 in the lockfile, clearing the high-severity GHSA-m6qr-m48x-3xhh and GHSA-w3gc-668g-rf8f advisories (Windows argument and command injection) that failed the CI `audit` job; `package.json` and the audit allowlist are unchanged, and the published `dist/` does not include `cross-spawn` ([#1003](https://github.com/luongnv89/asm/issues/1003)) — @luongnv89
+
 ## v2.27.0 — 2026-12-04
 
 v2.25.0 and v2.26.0 were tagged, with draft GitHub releases, but never published to npm, so for npm users 2.27.0 is the first update since 2.24.0 and also brings everything in the [v2.26.0](#v2260--2026-11-30) and [v2.25.0](#v2250--2026-11-06) sections below. The npm 2.24.0 package was packed from a stale `dist/` and lacked [#752](https://github.com/luongnv89/asm/pull/752) (skip npm lifecycle scripts when installing a skill's dependencies), which 2.27.0 includes; [#916](https://github.com/luongnv89/asm/pull/916), in v2.26.0, makes `npm publish` (and `npm pack --ignore-scripts=false`) refuse a `dist/` whose version differs from `package.json`; a plain `npm pack` in the repo skips that check.
