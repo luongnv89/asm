@@ -72,6 +72,51 @@ describe("stripNegativeTriggerClause (issue #998)", () => {
     ).toBe("Draws charts.");
   });
 
+  test("handles nonbreaking spaces and common abbreviations in negative clauses", () => {
+    expect(
+      stripNegativeTriggerClause(
+        "Creates diagrams. Don't use for slide decks.",
+      ),
+    ).toBe("Creates diagrams.");
+
+    expect(
+      stripNegativeTriggerClause(
+        "Creates diagrams.\u00a0Don't use for slide decks.",
+      ),
+    ).toBe("Creates diagrams.");
+
+    expect(
+      stripNegativeTriggerClause(
+        "Don't use for slide decks.\u00a0Creates diagrams.",
+      ),
+    ).toBe("Creates diagrams.");
+
+    expect(
+      stripNegativeTriggerClause("Not for Java vs. Kotlin. Creates diagrams."),
+    ).toBe("Creates diagrams.");
+
+    expect(
+      stripNegativeTriggerClause(
+        "Not for JVM tools, e.g. Maven or i.e. Ant. Creates diagrams.",
+      ),
+    ).toBe("Creates diagrams.");
+
+    expect(
+      stripNegativeTriggerClause(
+        "Not for slides, etc. or decks. Creates diagrams.",
+      ),
+    ).toBe("Creates diagrams.");
+
+    expect(
+      stripNegativeTriggerClause("Not for slides, etc. Creates diagrams."),
+    ).toBe("Creates diagrams.");
+
+    // Words ending in an abbreviation suffix ("devs.") must still end sentences.
+    expect(stripNegativeTriggerClause("Not for devs. Creates diagrams.")).toBe(
+      "Creates diagrams.",
+    );
+  });
+
   test("preserves descriptions without clause-boundary negative-trigger markers", () => {
     const desc =
       "Generates professional slide deck images from content. Use when asked to create slides.";
