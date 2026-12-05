@@ -13,6 +13,7 @@
  */
 import { levenshtein } from "./registry";
 import { tokenize } from "./skill-index";
+import { stripNegativeTriggerClause } from "./utils/description";
 
 /** Results scoring below this are treated as non-matches. */
 export const MIN_SCORE = 10;
@@ -145,8 +146,9 @@ export function scoreName(query: string, name: string): number {
 /** Description-only relevance, 0..SCORE_DESC_MAX. */
 export function scoreDescription(query: string, description: string): number {
   const queryTokens = meaningfulTokens(query);
-  if (queryTokens.length === 0 || !description) return 0;
-  const descTokens = tokenize(description);
+  const positive = stripNegativeTriggerClause(description);
+  if (queryTokens.length === 0 || !positive) return 0;
+  const descTokens = tokenize(positive);
   let credit = 0;
   for (const qt of queryTokens) credit += descTokenCredit(qt, descTokens);
   return (SCORE_DESC_MAX * credit) / queryTokens.length;

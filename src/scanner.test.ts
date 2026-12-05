@@ -262,6 +262,25 @@ describe("searchSkills", () => {
     expect(result).toHaveLength(1);
     expect(result[0].name).toBe("easy-task");
   });
+
+  it("ignores words inside negative-trigger clauses in descriptions (#998)", () => {
+    const deckSkills = [
+      makeSkill({
+        name: "drawio-generator",
+        description:
+          "Generate architecture diagrams. Don't use for presentation slide decks.",
+      }),
+      makeSkill({
+        name: "presentation-deck",
+        description:
+          "Build presentation slide decks from an outline. Not for CAD drawings.",
+      }),
+    ];
+    expect(searchSkills(deckSkills, "slide deck").map((s) => s.name)).toEqual([
+      "presentation-deck",
+    ]);
+    expect(searchSkills(deckSkills, "cad")).toEqual([]);
+  });
 });
 
 describe("sortSkills", () => {

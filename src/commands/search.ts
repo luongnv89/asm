@@ -20,6 +20,7 @@ import {
   formatLocatedSearchResults,
   type LocatedSearchResult,
 } from "../formatter-search";
+import { groupSkillInstances } from "../formatter-table";
 import { locateSkills, DEFAULT_MAX_DEPTH } from "../skill-locator";
 import { scoreSkill, MIN_SCORE } from "../fuzzy-score";
 import {
@@ -243,17 +244,33 @@ export async function cmdSearch(args: ParsedArgs) {
   }
 
   // --- Output ---
+  const installedGroups = args.flags.flat
+    ? installedResults.map((s) => ({
+        representative: s,
+        members: [s],
+        providers: [{ provider: s.provider, label: s.providerLabel }],
+        scope: s.scope,
+        type: s.isSymlink ? ("symlink" as const) : ("directory" as const),
+        disabled: s.disabled === true,
+      }))
+    : groupSkillInstances(installedResults);
+
   if (args.flags.machine) {
     restoreConsole?.();
-    const installed = installedResults.map((s) => ({
-      name: s.name,
-      description: s.description,
-      source: "installed" as const,
-      url: null,
-      tags: s.tags || [],
-      match_count: 1,
-      ...deprecationMachineFields(s),
-    }));
+    const installed = installedGroups.map((g) => {
+      const s = g.representative;
+      return {
+        name: s.name,
+        description: s.description,
+        source: "installed" as const,
+        url: null,
+        provider: s.provider,
+        providers: g.providers.map((p) => p.provider),
+        tags: s.tags || [],
+        match_count: 1,
+        ...deprecationMachineFields(s),
+      };
+    });
     const available = indexResults.map((r) => ({
       name: r.skill.name,
       description: r.skill.description,
@@ -270,17 +287,21 @@ export async function cmdSearch(args: ParsedArgs) {
   }
 
   if (args.flags.json) {
-    const installed = installedResults.map((s) => ({
-      name: s.name,
-      description: s.description,
-      version: s.version,
-      scope: s.scope,
-      provider: s.provider,
-      tags: s.tags || [],
-      status: "installed" as const,
-      // Only on a deprecated skill (#907).
-      ...readDeprecation(s),
-    }));
+    const installed = installedGroups.map((g) => {
+      const s = g.representative;
+      return {
+        name: s.name,
+        description: s.description,
+        version: s.version,
+        scope: g.scope,
+        provider: s.provider,
+        providers: g.providers.map((p) => p.provider),
+        tags: s.tags || [],
+        status: "installed" as const,
+        // Only on a deprecated skill (#907).
+        ...readDeprecation(s),
+      };
+    });
     const available = indexResults.map((r) => ({
       name: r.skill.name,
       description: r.skill.description,

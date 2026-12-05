@@ -31,6 +31,7 @@ import type { AvailableSkillResult } from "./formatter";
 import type { SkillInfo } from "./utils/types";
 
 function makeSkill(overrides: Partial<SkillInfo> = {}): SkillInfo {
+  const path = overrides.path ?? "/home/user/.claude/skills/test-skill";
   return {
     name: "test-skill",
     version: "1.0.0",
@@ -40,7 +41,7 @@ function makeSkill(overrides: Partial<SkillInfo> = {}): SkillInfo {
     compatibility: "",
     allowedTools: [],
     dirName: "test-skill",
-    path: "/home/user/.claude/skills/test-skill",
+    path,
     originalPath: "~/.claude/skills/test-skill",
     location: "global-claude",
     scope: "global",
@@ -48,7 +49,7 @@ function makeSkill(overrides: Partial<SkillInfo> = {}): SkillInfo {
     providerLabel: "Claude Code",
     isSymlink: false,
     symlinkTarget: null,
-    realPath: "/home/user/.claude/skills/test-skill",
+    realPath: overrides.realPath ?? path,
     fileCount: 3,
     effort: undefined,
     ...overrides,
@@ -664,10 +665,50 @@ describe("formatGroupedTable", () => {
       }),
     ];
     const output = formatGroupedTable(skills);
-    // groupSkills keys by dirName||scope, so different scopes = separate groups
+    // Distinct physical copies in different scopes stay separate groups
     expect(output).toContain("global");
     expect(output).toContain("project");
     expect(output).toContain("2 skills (2 unique)");
+  });
+
+  test("groups symlinked installs sharing realPath even under different dirNames", () => {
+    const real = "/home/user/.agents/skills/drawio-generator";
+    const skills = [
+      makeSkill({
+        name: "drawio-generator",
+        dirName: "drawio-generator",
+        provider: "agents",
+        providerLabel: "Agents",
+        path: real,
+        realPath: real,
+        isSymlink: false,
+      }),
+      makeSkill({
+        name: "drawio-generator",
+        dirName: "drawio-alias",
+        provider: "claude",
+        providerLabel: "Claude Code",
+        path: "/home/user/.claude/skills/drawio-alias",
+        realPath: real,
+        isSymlink: true,
+        symlinkTarget: real,
+      }),
+      makeSkill({
+        name: "drawio-generator",
+        dirName: "drawio-generator",
+        provider: "hermes",
+        providerLabel: "Hermes",
+        path: "/home/user/.hermes/skills/drawio-generator",
+        realPath: real,
+        isSymlink: true,
+        symlinkTarget: real,
+      }),
+    ];
+    const output = formatGroupedTable(skills);
+    expect(output).toContain("[Agents]");
+    expect(output).toContain("[Claude Code]");
+    expect(output).toContain("[Hermes]");
+    expect(output).toContain("3 skills (1 unique)");
   });
 
   test("shows warning count when warnings exist", () => {
