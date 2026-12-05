@@ -12,6 +12,7 @@
 import { lstat, readlink, realpath, stat } from "fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "path";
 import {
+  DEFAULT_MAX_DEPTH,
   externalLink,
   isPathInside,
   MAX_FILE_SIZE,
@@ -35,10 +36,12 @@ export interface SkillFile {
   root?: string;
 }
 
-/** What eval may read in a skill folder, and the links it did not follow. */
+/** What eval may read in a skill folder, and the entries it did not walk. */
 export interface SkillFiles {
   files: SkillFile[];
   externalSymlinks: ExternalSymlink[];
+  /** Folders not walked because `maxDepth` was reached (#961). */
+  depthLimited?: string[];
 }
 
 /**
@@ -47,6 +50,9 @@ export interface SkillFiles {
  * cap keeps that while bounding folders that link to each other.
  */
 export const EVAL_MAX_FOLDER_VISITS = 8;
+
+/** Maximum subdirectory depth walked inside a skill folder (#961). */
+export const EVAL_MAX_DEPTH = DEFAULT_MAX_DEPTH;
 
 /**
  * One confined walk of a skill folder, shared by the PII and script-lint
@@ -58,11 +64,12 @@ export const EVAL_MAX_FOLDER_VISITS = 8;
  */
 export async function listSkillFiles(
   skillPath: string,
-  options: { anchored?: boolean; shownAs?: string } = {},
+  options: { anchored?: boolean; shownAs?: string; maxDepth?: number } = {},
 ): Promise<SkillFiles> {
   const dir = isAbsolute(skillPath) ? skillPath : resolve(skillPath);
   const files: SkillFile[] = [];
   const externalSymlinks: ExternalSymlink[] = [];
+  const depthLimited: string[] = [];
   await walkFiles(
     dir,
     ({ fullPath, relPath, name, stats, root }) => {
@@ -81,9 +88,11 @@ export async function listSkillFiles(
       skip: (name, isDirectory) =>
         isDirectory && (name.startsWith(".") || name === "node_modules"),
       maxFolderVisits: EVAL_MAX_FOLDER_VISITS,
+      maxDepth: options.maxDepth ?? EVAL_MAX_DEPTH,
+      onDepthLimit: (relPath) => depthLimited.push(relPath),
     },
   );
-  return { files, externalSymlinks };
+  return { files, externalSymlinks, depthLimited };
 }
 
 /**

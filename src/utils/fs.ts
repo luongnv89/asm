@@ -468,7 +468,22 @@ export interface WalkFilesOptions {
    * path is skipped silently.
    */
   onVisitLimit?: (relPath: string) => void;
+  /**
+   * Maximum subdirectory depth to descend below `dir` (default
+   * {@link DEFAULT_MAX_DEPTH}). Depth 0 walks only `dir` itself. Keeps
+   * confined walks bounded instead of paying O(depth²) `realpath` work on
+   * deep trees (#961).
+   */
+  maxDepth?: number;
+  /**
+   * Called for a subfolder not descended into because `maxDepth` was reached.
+   * Without it such a folder is skipped silently.
+   */
+  onDepthLimit?: (relPath: string) => void;
 }
+
+/** Default subdirectory depth limit for {@link walkFiles} (#961). */
+export const DEFAULT_MAX_DEPTH = 32;
 
 const DEFAULT_SKIP = (name: string) =>
   name === ".git" || name === "node_modules";
@@ -491,6 +506,7 @@ export async function walkFiles(
   const report = options.onExternalSymlink;
   const skip = options.skip ?? DEFAULT_SKIP;
   const maxVisits = options.maxFolderVisits ?? 1;
+  const maxDepth = options.maxDepth ?? DEFAULT_MAX_DEPTH;
   let rootReal = dir;
   let dirReal = dir;
   if (report) {
@@ -519,8 +535,9 @@ export async function walkFiles(
   async function walk(
     currentDir: string,
     prefix: string,
-    ancestors: ReadonlySet<string>,
+    ancestors: Set<string>,
     currentReal: string,
+    depth: number,
   ) {
     // Confined: is `currentReal` still the folder it was? A folder swapped
     // for a link mid-walk is reported by where it now leads and the rest of
@@ -612,6 +629,10 @@ export async function walkFiles(
               reportOnce(externalLink(relPath, real, "directory"), at);
               continue;
             }
+            if (depth >= maxDepth) {
+              options.onDepthLimit?.(relPath);
+              continue;
+            }
             // Each real folder is read a bounded number of times (#791):
             // sibling folders linking to each other would otherwise make
             // the walk explode.
@@ -621,9 +642,19 @@ export async function walkFiles(
               continue;
             }
             walked.set(real, visits + 1);
-            await walk(shownPath, relPath, new Set([...ancestors, real]), real);
+            const added = !ancestors.has(real);
+            if (added) ancestors.add(real);
+            try {
+              await walk(shownPath, relPath, ancestors, real, depth + 1);
+            } finally {
+              if (added) ancestors.delete(real);
+            }
           } else {
-            await walk(fullPath, relPath, ancestors, currentReal);
+            if (depth >= maxDepth) {
+              options.onDepthLimit?.(relPath);
+              continue;
+            }
+            await walk(fullPath, relPath, ancestors, currentReal, depth + 1);
           }
         } else if (s.isFile()) {
           if (report && (await moved())) return;
@@ -650,7 +681,7 @@ export async function walkFiles(
   }
 
   const walked = new Map<string, number>([[dirReal, 1]]);
-  await walk(options.shownAs ?? dir, "", new Set([dirReal]), dirReal);
+  await walk(options.shownAs ?? dir, "", new Set([dirReal]), dirReal, 0);
 }
 
 export interface ReadFilesRecursiveOptions {
@@ -683,6 +714,14 @@ export interface ReadFilesRecursiveOptions {
    * regular file at all (a FIFO, socket or device, never opened) (#886).
    */
   onUnreadFile?: (relPath: string) => void;
+  /** Maximum subdirectory depth to descend below `dir` (default {@link DEFAULT_MAX_DEPTH}). */
+  maxDepth?: number;
+  /**
+   * Called for each folder not descended into because `maxDepth` was reached (#961).
+   * When omitted, falls back to {@link onUnreadFile} so depth-limited folders are
+   * never silently dropped.
+   */
+  onDepthLimit?: (relPath: string) => void;
 }
 
 export async function readFilesRecursive(
@@ -722,6 +761,8 @@ export async function readFilesRecursive(
       root: options.root,
       anchored: options.anchored,
       onOtherEntry: options.onUnreadFile,
+      maxDepth: options.maxDepth,
+      onDepthLimit: options.onDepthLimit ?? options.onUnreadFile,
     },
   );
   return results;

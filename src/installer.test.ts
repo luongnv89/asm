@@ -33,6 +33,7 @@ import {
   readSourceSkillMd,
   scanForWarnings,
   classifyWarningRisk,
+  DEPTH_LIMIT_CATEGORY,
   OUTSIDE_SYMLINK_CATEGORY,
   resolveProvider,
   formatSkippedProviders,
@@ -3744,6 +3745,10 @@ describe("classifyWarningRisk", () => {
 
   test("external URLs alone are medium risk", () => {
     expect(classifyWarningRisk([w("External URLs")])).toBe("medium");
+  });
+
+  test("depth-limit incomplete scan is medium risk (#961)", () => {
+    expect(classifyWarningRisk([w(DEPTH_LIMIT_CATEGORY)])).toBe("medium");
   });
 
   test.each(["Shell commands", "Code execution", "Credentials"])(
