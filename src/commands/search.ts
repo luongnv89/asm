@@ -30,7 +30,7 @@ import {
   redirectConsoleToStderr,
 } from "../utils/machine";
 import { searchSkills as searchIndexSkills } from "../skill-index";
-import type { IndexedSkill } from "../utils/types";
+import type { IndexedSkill, SkillInfo } from "../utils/types";
 import {
   applySkillTagState,
   loadSkillTagState,
@@ -140,6 +140,32 @@ ${ansi.bold("Examples:")}
                                     ${ansi.dim("Find it in global dirs or any project under ~/projects")}`);
 }
 
+function expandMatchedRealPathSiblings(
+  matched: SkillInfo[],
+  eligiblePool: SkillInfo[],
+): SkillInfo[] {
+  if (matched.length === 0) return matched;
+  const matchedKeys = new Set<string>();
+  for (const s of matched) {
+    if (s.realPath) {
+      matchedKeys.add(`${s.realPath}||${s.disabled ? "off" : "on"}`);
+    }
+  }
+  if (matchedKeys.size === 0) return matched;
+
+  const matchedSet = new Set(matched);
+  const expanded = [...matched];
+  for (const s of eligiblePool) {
+    if (matchedSet.has(s) || !s.realPath) continue;
+    const key = `${s.realPath}||${s.disabled ? "off" : "on"}`;
+    if (matchedKeys.has(key)) {
+      expanded.push(s);
+      matchedSet.add(s);
+    }
+  }
+  return expanded;
+}
+
 export async function cmdSearch(args: ParsedArgs) {
   if (args.flags.help) {
     printSearchHelp();
@@ -217,7 +243,10 @@ export async function cmdSearch(args: ParsedArgs) {
       );
     }
     const filtered = searchSkills(allSkills, query);
-    installedResults = sortSkills(filtered, args.flags.sort);
+    const matched = args.flags.flat
+      ? filtered
+      : expandMatchedRealPathSiblings(filtered, allSkills);
+    installedResults = sortSkills(matched, args.flags.sort);
   }
 
   // --- Available (index) skills ---

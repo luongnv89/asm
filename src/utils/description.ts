@@ -24,15 +24,73 @@ const CLAUSE_BOUNDARY_CHARS = new Set([
   "\u2014",
 ]);
 
+const WHITESPACE_CHAR_RE = /\s/;
+
+const NON_TERMINATING_ABBREVS = new Set([
+  "e.g.",
+  "i.e.",
+  "vs.",
+  "cf.",
+  "approx.",
+  "incl.",
+  "excl.",
+  "esp.",
+  "eg.",
+  "ie.",
+]);
+
 function isWhitespace(code: number): boolean {
   return (
     code === 32 ||
-    code === 9 ||
-    code === 10 ||
-    code === 13 ||
-    code === 12 ||
-    code === 11
+    (code >= 9 && code <= 13) ||
+    (code >= 0x80 && WHITESPACE_CHAR_RE.test(String.fromCharCode(code)))
   );
+}
+
+function isAsciiLetter(code: number): boolean {
+  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+}
+
+function isAsciiAlphaNum(code: number): boolean {
+  return isAsciiLetter(code) || (code >= 48 && code <= 57);
+}
+
+/**
+ * Return true when the period at `dotIndex` belongs to a common mid-clause
+ * abbreviation (such as `vs.`, `e.g.`, `i.e.`) rather than ending a sentence.
+ */
+function isAbbreviationPeriod(text: string, dotIndex: number): boolean {
+  let start = dotIndex;
+  const minStart = Math.max(0, dotIndex - 8);
+  while (start > minStart) {
+    const prev = text.charCodeAt(start - 1);
+    if (isAsciiLetter(prev) || prev === 46 /* . */) {
+      start--;
+    } else {
+      break;
+    }
+  }
+  if (start === dotIndex) return false;
+  if (start > 0 && isAsciiAlphaNum(text.charCodeAt(start - 1))) {
+    return false;
+  }
+
+  const token = text.slice(start, dotIndex + 1).toLowerCase();
+  if (NON_TERMINATING_ABBREVS.has(token)) {
+    return true;
+  }
+  // Treat `etc.` as mid-sentence only when followed by a lowercase word so
+  // sentence-final `..., etc. Creates diagrams.` still preserves the next
+  // sentence.
+  if (token === "etc.") {
+    let next = dotIndex + 1;
+    while (next < text.length && isWhitespace(text.charCodeAt(next))) next++;
+    if (next < text.length) {
+      const nextCode = text.charCodeAt(next);
+      return nextCode >= 97 && nextCode <= 122;
+    }
+  }
+  return false;
 }
 
 /**
@@ -111,9 +169,8 @@ function findNegativeClauseEnd(text: string, markerEnd: number): number {
       const atEnd = idx + 1 === len;
       if (!atEnd && !isWhitespace(text.charCodeAt(idx + 1))) continue;
 
-      if (ch === 46 && idx >= 3) {
-        const tail4 = text.slice(idx - 3, idx + 1).toLowerCase();
-        if (tail4 === "e.g." || tail4 === "i.e.") continue;
+      if (ch === 46 && isAbbreviationPeriod(text, idx)) {
+        continue;
       }
 
       let next = idx + 1;

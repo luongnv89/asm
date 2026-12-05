@@ -872,4 +872,107 @@ describe("CLI integration: search deduplication and negative-trigger clauses (is
       humanRes.stdout.indexOf("alpha-sort"),
     );
   });
+
+  test("searching by provider label includes all eligible same-realPath siblings while respecting explicit filters", async () => {
+    const jsonRes = await run("search", "Claude Code", "--installed", "--json");
+    expect(jsonRes.exitCode).toBe(0);
+    const jsonRows = JSON.parse(jsonRes.stdout) as Array<
+      Record<string, unknown>
+    >;
+    expect(jsonRows).toHaveLength(1);
+    expect(jsonRows[0]).toMatchObject({
+      name: "drawio-generator",
+      provider: "agents",
+      providers: ["agents", "claude", "hermes"],
+    });
+
+    const machineRes = await run(
+      "search",
+      "Claude Code",
+      "--installed",
+      "--machine",
+    );
+    expect(machineRes.exitCode).toBe(0);
+    const envelope = JSON.parse(machineRes.stdout) as {
+      data: Array<Record<string, unknown>>;
+    };
+    expect(envelope.data).toHaveLength(1);
+    expect(envelope.data[0]).toMatchObject({
+      name: "drawio-generator",
+      provider: "agents",
+      providers: ["agents", "claude", "hermes"],
+    });
+
+    const humanRes = await run("search", "Claude Code", "--installed");
+    expect(humanRes.exitCode).toBe(0);
+    expect(humanRes.stdout).toContain("[Agents]");
+    expect(humanRes.stdout).toContain("[Claude Code]");
+    expect(humanRes.stdout).toContain("[Hermes]");
+
+    // Explicit -p filter must narrow eligible providers.
+    const providerFiltered = await run(
+      "search",
+      "Claude Code",
+      "--installed",
+      "-p",
+      "claude",
+      "--json",
+    );
+    expect(providerFiltered.exitCode).toBe(0);
+    const filteredRows = JSON.parse(providerFiltered.stdout) as Array<
+      Record<string, unknown>
+    >;
+    expect(filteredRows).toHaveLength(1);
+    expect(filteredRows[0]).toMatchObject({
+      name: "drawio-generator",
+      provider: "claude",
+      providers: ["claude"],
+    });
+
+    // Explicit --flat stays ungrouped and returns only direct matches.
+    const flatRes = await run(
+      "search",
+      "Claude Code",
+      "--installed",
+      "--flat",
+      "--json",
+    );
+    expect(flatRes.exitCode).toBe(0);
+    const flatRows = JSON.parse(flatRes.stdout) as Array<
+      Record<string, unknown>
+    >;
+    expect(flatRows).toHaveLength(1);
+    expect(flatRows[0]).toMatchObject({
+      name: "drawio-generator",
+      provider: "claude",
+      providers: ["claude"],
+    });
+
+    // Explicit --scope project must not pull in global siblings sharing realPath.
+    const projectClaudeDir = join(cwd, ".claude", "skills");
+    await mkdir(projectClaudeDir, { recursive: true });
+    await symlink(
+      join(home, ".agents", "skills", "drawio-generator"),
+      join(projectClaudeDir, "drawio-generator"),
+    );
+    const scopeRes = await run(
+      "search",
+      "Claude Code",
+      "--installed",
+      "--scope",
+      "project",
+      "--json",
+    );
+    expect(scopeRes.exitCode).toBe(0);
+    const scopeRows = JSON.parse(scopeRes.stdout) as Array<
+      Record<string, unknown>
+    >;
+    expect(scopeRows).toHaveLength(1);
+    expect(scopeRows[0]).toMatchObject({
+      name: "drawio-generator",
+      scope: "project",
+      provider: "claude",
+      providers: ["claude"],
+    });
+  });
 });
