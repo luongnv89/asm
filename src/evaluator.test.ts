@@ -2093,9 +2093,56 @@ describe("report-only eval cases and warnings (#900, #903)", () => {
   it("buildEvalMachineData carries the warnings, [] when there are none", () => {
     const report = virtual();
     expect(buildEvalMachineData(report).warnings).toEqual([]);
+    expect(buildEvalMachineData(report)).not.toHaveProperty("depth_limited");
     const warning = { code: "ships-mcp-config", message: "m" };
     expect(
       buildEvalMachineData({ ...report, warnings: [warning] }).warnings,
     ).toEqual([warning]);
+  });
+
+  it("marks PII and script scans incomplete when walk depth is truncated (#961)", async () => {
+    const { mkdir } = await import("fs/promises");
+    const dir = skillDir("depth-limited");
+    await writeSkillMd(dir, HIGH_QUALITY_SKILL);
+    const deepDir = Array.from({ length: 33 }, (_, i) => `d${i + 1}`).join("/");
+    await mkdir(join(dir, deepDir), { recursive: true });
+    await writeFile(join(dir, deepDir, "secret.txt"), "SSN: 123-45-6789\n");
+    await writeFile(
+      join(dir, deepDir, "run.sh"),
+      "#!/bin/sh\necho $UNQUOTED\n",
+    );
+
+    const report = await evaluateSkill(dir);
+    expect(report.depthLimited).toEqual([deepDir]);
+    expect(report.warnings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: "incomplete-scan",
+          file: deepDir,
+        }),
+      ]),
+    );
+
+    const pii = report.categories.find((c) => c.id === "pii")!;
+    expect(pii.score).toBe(10);
+    expect(pii.findings).not.toContain("No PII detected in skill files.");
+    expect(pii.findings.join(" ")).toContain("scan incomplete");
+    expect(pii.findings.join(" ")).toContain(deepDir);
+
+    const scriptLint = report.categories.find((c) => c.id === "script-lint")!;
+    expect(scriptLint.score).toBe(10);
+    expect(scriptLint.findings).not.toContain(
+      "No bundled scripts found to lint.",
+    );
+    expect(scriptLint.findings.join(" ")).toContain("scan incomplete");
+    expect(scriptLint.findings.join(" ")).toContain(deepDir);
+
+    const machine = buildEvalMachineData(report);
+    expect(machine.depth_limited).toEqual([deepDir]);
+    expect(machine.warnings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ code: "incomplete-scan", file: deepDir }),
+      ]),
+    );
   });
 });

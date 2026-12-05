@@ -50,6 +50,7 @@ import {
   evalCasesReport,
 } from "./evaluator-evals";
 import { shipsMcpConfigWarnings } from "./evaluator-agent-configs";
+import type { EvalWarning } from "./evaluator-types";
 import {
   assertNoLinkOut,
   formatUnreadLink,
@@ -182,7 +183,19 @@ export async function evaluateSkillContent(args: {
       ])
     : [undefined, []];
   const evalCases = cases?.evalCases;
-  const warnings = [...mcpWarnings, ...(cases?.warnings ?? [])];
+  const depthLimited = (files.depthLimited ?? []).map((p) =>
+    stripControlBytes(p),
+  );
+  const depthWarnings: EvalWarning[] = depthLimited.map((dir) => ({
+    code: "incomplete-scan",
+    message: `${dir}: folder nested past the maximum walk depth; files below were not scanned for PII, scripts, or context cost`,
+    file: dir,
+  }));
+  const warnings = [
+    ...mcpWarnings,
+    ...(cases?.warnings ?? []),
+    ...depthWarnings,
+  ];
   if (evalCases) {
     syncCategories
       .find((c) => c.id === "testability")!
@@ -223,6 +236,7 @@ export async function evaluateSkillContent(args: {
     topSuggestions,
     frontmatter: fm,
     ...(unreadLinks.length > 0 ? { externalSymlinks: unreadLinks } : {}),
+    ...(depthLimited.length > 0 ? { depthLimited } : {}),
     ...(evalCases ? { evalCases } : {}),
     ...(warnings.length > 0 ? { warnings } : {}),
   };

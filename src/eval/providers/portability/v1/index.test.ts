@@ -143,6 +143,27 @@ describe("portabilityProviderV1", () => {
     });
     expect(result.findings).toEqual([]);
   });
+
+  it("reports an advisory incomplete-scan finding when walk depth is truncated (#961)", async () => {
+    const deepDir = Array.from({ length: 33 }, (_, i) => `d${i + 1}`).join("/");
+    const result = await run({
+      "SKILL.md": FM + "Write output to /tmp/fixed.txt.\n",
+      [`${deepDir}/run.sh`]: "#!/bin/sh\ncd /Users/alice/src/app\n",
+    });
+    expect(result.advisory).toBe(true);
+    expect(result.passed).toBe(true);
+    // Scanned findings remain intact alongside the incomplete-scan warning.
+    expect(byCode(result.findings, "shared-temp-file")).toBeDefined();
+    const incomplete = byCode(result.findings, "incomplete-scan");
+    expect(incomplete).toBeDefined();
+    expect(incomplete?.severity).toBe("warning");
+    expect(incomplete?.categoryId).toBe("portability");
+    expect(incomplete?.evidence).toEqual([
+      { missing: `${deepDir}: folder nested past the maximum walk depth` },
+    ]);
+    const raw = result.raw as { depthLimited?: string[] };
+    expect(raw.depthLimited).toEqual([deepDir]);
+  });
 });
 
 describe("shared-temp-file (a)", () => {
