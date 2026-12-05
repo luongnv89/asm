@@ -11,6 +11,7 @@ import {
   AGENT_CONFIG_CATEGORY,
   AGENT_CONFIG_RISK_CATEGORY,
   agentConfigCategory,
+  isDocFile,
   looksLikeCredential,
   scanAgentConfigs,
   unpinnedFetchRisks,
@@ -2088,4 +2089,24 @@ describe("install preview: MCP servers and hooks (#886)", () => {
     expect(warnings).toEqual([]);
     expect(risk).toBe("safe");
   });
+});
+
+describe("isDocFile: the files the audit's line rules skip (#999)", () => {
+  test.each([
+    "SKILL.md",
+    "references/guide.md",
+    "docs/NOTES.MARKDOWN",
+    "notes.txt",
+    "LICENSE",
+    "a/b/intro.rst",
+  ])("%s is a doc file", (relPath) => {
+    expect(isDocFile(relPath)).toBe(true);
+  });
+
+  test.each(["scripts/run.sh", "run.py", ".mcp.json", "Makefile", "md"])(
+    "%s is not a doc file",
+    (relPath) => {
+      expect(isDocFile(relPath)).toBe(false);
+    },
+  );
 });

@@ -192,6 +192,45 @@ const JS_ALIAS = new RegExp(
 const PY_ALIAS =
   /(?:\bimport\s+(?:builtins|__builtin__)\s+as\s+([A-Za-z_]\w*))|(?:^|[;\s])([A-Za-z_]\w*)\s*=\s*(?:builtins|__builtins__)\s*(?=[;#]|$)/gm;
 
+// Documentation files the line rules skip. They hold examples and
+// instructions that name commands (curl, exec, bash, a ```bash fence) but are
+// not executable source code. Shared by `asm audit security` and the
+// `asm install` / `asm get` previews so both rate the same files (#999).
+const DOC_EXTENSIONS = new Set([".md", ".txt", ".rst", ".adoc", ".markdown"]);
+
+// Names of common documentation files to always exclude.
+const DOC_FILENAMES = new Set([
+  "SKILL.md",
+  "README.md",
+  "readme.md",
+  "CHANGELOG.md",
+  "changelog.md",
+  "LICENSE",
+  "LICENSE.md",
+  "LICENSE.txt",
+  "CONTRIBUTING.md",
+  "contributing.md",
+  "CODE_OF_CONDUCT.md",
+  "security.md",
+  "SECURITY.md",
+  "SUPPORT.md",
+  "support.md",
+  "TODO.md",
+  "todo.md",
+  "ROADMAP.md",
+  "roadmap.md",
+]);
+
+/** True for a documentation file the line rules do not scan. */
+export function isDocFile(relPath: string): boolean {
+  const basename = relPath.split("/").pop()!;
+  if (DOC_FILENAMES.has(basename)) return true;
+  const ext = basename.includes(".")
+    ? `.${basename.split(".").pop()!.toLowerCase()}`
+    : "";
+  return DOC_EXTENSIONS.has(ext);
+}
+
 /** Per-file state for the line rules: language and global aliases (#820). */
 export interface FileScanContext {
   relPath: string;

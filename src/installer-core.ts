@@ -52,6 +52,8 @@ import {
   matchLineRule,
   scanAgentConfigs,
   stripControlBytes,
+  isDocFile,
+  scanCode,
   type LineRule,
 } from "./security-auditor-scan";
 import {
@@ -860,6 +862,52 @@ const WARNING_PATTERNS: Array<LineRule & { category: string }> = [
   { category: "External URLs", pattern: /https?:\/\// },
 ];
 
+/** A Markdown fence delimiter: ```` ```bash ````, `~~~sh`, a closing ```` ``` ````. */
+const FENCE_LINE = /^ {0,3}(?:`{3,}|~{3,})/;
+
+/**
+ * Preview warnings for a doc file (#999). `asm audit security` skips doc
+ * files; the commands they show are still text an agent may run, so the
+ * preview judges them with the audit's own rules (`scanCode`) at the audit's
+ * severity: a critical "Shell execution" or "Dynamic code execution" line is
+ * "Shell commands" / "Code execution" (high), a method-shaped or heuristic
+ * one stays medium, and nothing else (URLs, credentials, a bare `bash`) is
+ * reported. Fence delimiter lines are blanked first, so a ```` ```bash ````
+ * language tag is never a match and the warning quotes the command line.
+ */
+function docFileWarnings(relPath: string, content: string): SecurityWarning[] {
+  const lines = content.split("\n");
+  const text = lines.map((l) => (FENCE_LINE.test(l) ? "" : l)).join("\n");
+  // One warning per line and category, as the line rules report it.
+  const seen = new Set<string>();
+  const warnings: SecurityWarning[] = [];
+  for (const { category, matches } of scanCode([
+    { relPath, content: text, lineCount: lines.length },
+  ])) {
+    for (const m of matches) {
+      const preview =
+        m.severity === "critical" && category === "Shell execution"
+          ? "Shell commands"
+          : m.severity === "critical" && category === "Dynamic code execution"
+            ? "Code execution"
+            : category === METHOD_CALL_CATEGORY ||
+                category === POSSIBLE_DYNAMIC_CATEGORY
+              ? category
+              : null;
+      if (preview === null || seen.has(`${preview}:${m.line}`)) continue;
+      seen.add(`${preview}:${m.line}`);
+      const match = stripControlBytes(lines[m.line - 1].trim());
+      warnings.push({
+        category: preview,
+        file: stripControlBytes(relPath),
+        line: m.line,
+        match: match.length > 100 ? match.slice(0, 100) + "…" : match,
+      });
+    }
+  }
+  return warnings.sort((a, b) => a.line - b.line);
+}
+
 /** Preview category for a symlink the scan did not follow (#791). */
 export const OUTSIDE_SYMLINK_CATEGORY = "Symlinks not read";
 
@@ -868,6 +916,11 @@ export const OUTSIDE_SYMLINK_CATEGORY = "Symlinks not read";
  * scan of a skill's files, it never opens, reads or walks anything outside
  * the skill folder (#791): a symlink that leaves `root` (default: `dir`),
  * dangles or loops becomes a high-risk warning and is never followed.
+ *
+ * Doc files (`SKILL.md`, `README.md`, any `.md` / `.txt` / …; `isDocFile`)
+ * get only the audit's own shell and code-execution rules (`docFileWarnings`,
+ * #999), never the preview's wider rules. MCP server and hook configs and
+ * symlinks are checked in every file, as in the audit.
  */
 export async function scanForWarnings(
   dir: string,
@@ -910,6 +963,10 @@ export async function scanForWarnings(
   }
 
   for (const { relPath, content } of files) {
+    if (isDocFile(relPath)) {
+      warnings.push(...docFileWarnings(relPath, content));
+      continue;
+    }
     const context = fileScanContext(relPath, content);
     const lines = content.split("\n");
     for (let i = 0; i < lines.length; i++) {
