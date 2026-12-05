@@ -8,10 +8,14 @@
  * (`src/installer-core.ts`), with the `DYNAMIC_EXEC_RULES` it spread in
  * (`src/security-auditor-scan.ts`), kept here on purpose: importing them
  * would compare the new code with itself. In a `.py` / `.js` / `.ts` file
- * c1cd7d4 rated a method-shaped `obj.eval(` medium and a real call high; the
- * copy does not model that split, so it counts such a candidate as medium,
- * the lower of the two. Doc files and every other file have no such split,
- * so there the copy is exact.
+ * the copy is only a lower bound on c1cd7d4, in two ways. c1cd7d4 exempted a
+ * method-shaped call candidate (`obj.eval(` medium, a real call high); the
+ * copy does not model that split and counts every candidate as medium, the
+ * lower of the two. c1cd7d4 also matched its other rules against the
+ * interpreted line (NFKC in Python, `\u` escapes in JS/TS); the copy reads
+ * the raw line only, so it can miss a match c1cd7d4 had. In those files the
+ * test therefore checks a floor at or below c1cd7d4's. Doc files and every
+ * other file have neither, so there the copy is exact.
  *
  * Corpus: every fixture from both review rounds of #1002
  * (`install-preview-floor-fixtures.json`) and each of asm's own `skills/*`.
