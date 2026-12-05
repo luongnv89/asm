@@ -1,4 +1,3 @@
-import React from "react";
 import { Box, Text } from "ink";
 import { theme } from "../utils/colors";
 import { getVersionString } from "../utils/version";

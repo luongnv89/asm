@@ -1,4 +1,3 @@
-import React from "react";
 import { Box, Text } from "ink";
 import { Select } from "@inkjs/ui";
 import { theme } from "../utils/colors";
