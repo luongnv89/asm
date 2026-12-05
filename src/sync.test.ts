@@ -633,6 +633,176 @@ describe("pushSkills", () => {
     ]);
     expect(control.tempSuffix).toBeUndefined();
   });
+
+  it("#979: re-checks before each later install, skips skills gained mid-push, and shares one read across consecutive skips", async () => {
+    dir = await mkdtemp(join(tmpdir(), "asm-push-"));
+    await writeFile(join(dir, "SKILL.md"), "x");
+    const seen: string[] = [];
+    let installs = 0;
+    const remote = new SshRemote("devbox", {
+      run: async (argv) => {
+        const cmd = argv.at(-1)!;
+        seen.push(cmd);
+        const suffix = tempSuffixOf(cmd);
+        if (suffix) {
+          return {
+            exitCode: 0,
+            stdout: `/tmp/asm-sync.${suffix}\n`,
+            stderr: "",
+          };
+        }
+        if (cmd.includes("'export'")) {
+          const skills =
+            installs >= 1
+              ? [
+                  skill({ dirName: "b", version: "9.0.0" }),
+                  skill({ dirName: "c", version: "9.0.0" }),
+                ]
+              : [];
+          return {
+            exitCode: 0,
+            stdout: JSON.stringify({
+              version: 1,
+              exportedAt: "x",
+              digest: DIGEST_SCHEME,
+              skills,
+            }),
+            stderr: "",
+          };
+        }
+        if (cmd.includes("'install'")) installs++;
+        return { exitCode: 0, stdout: ack(cmd), stderr: "" };
+      },
+    });
+    const out = await pushSkills(
+      remote,
+      [
+        entry(skill({ dirName: "a", path: dir }), null),
+        entry(skill({ dirName: "b", path: dir }), null),
+        entry(skill({ dirName: "c", path: dir }), null),
+        entry(skill({ dirName: "d", path: dir }), null),
+      ],
+      EMPTY_LOCK,
+      () => {},
+      {},
+      { host: "devbox", remoteVersion: "2.99.0", initial: [] },
+    );
+    expect(
+      out.results.map((r) => [r.name, r.status, r.method, r.reason]),
+    ).toEqual([
+      ["a", "installed", "copy", undefined],
+      [
+        "b",
+        "skipped",
+        null,
+        "installed on devbox since the comparison; run asm sync again",
+      ],
+      [
+        "c",
+        "skipped",
+        null,
+        "installed on devbox since the comparison; run asm sync again",
+      ],
+      ["d", "installed", "copy", undefined],
+    ]);
+    // One mid-push export after `a` covered `b`, `c`, and `d` without
+    // re-reading between skipped skills or duplicating the pre-push read.
+    expect(seen.filter((c) => c.includes("'export'"))).toHaveLength(1);
+    expect(seen.filter((c) => c.includes("tar -xf"))).toHaveLength(2);
+    expect(seen.filter((c) => c.includes("'install'"))).toHaveLength(2);
+    expect(out.tempDirRemoved).toBe(true);
+  });
+
+  it("#979: fails closed when the mid-push remote inventory fails and still cleans up", async () => {
+    dir = await mkdtemp(join(tmpdir(), "asm-push-"));
+    await writeFile(join(dir, "SKILL.md"), "x");
+    const seen: string[] = [];
+    const remote = new SshRemote("devbox", {
+      run: async (argv) => {
+        const cmd = argv.at(-1)!;
+        seen.push(cmd);
+        const suffix = tempSuffixOf(cmd);
+        if (suffix) {
+          return {
+            exitCode: 0,
+            stdout: `/tmp/asm-sync.${suffix}\n`,
+            stderr: "",
+          };
+        }
+        if (cmd.includes("'export'")) {
+          return { exitCode: 1, stdout: "", stderr: "export boom" };
+        }
+        return { exitCode: 0, stdout: ack(cmd), stderr: "" };
+      },
+    });
+    const out = await pushSkills(
+      remote,
+      [
+        entry(skill({ dirName: "a", path: dir }), null),
+        entry(skill({ dirName: "b", path: dir }), null),
+      ],
+      EMPTY_LOCK,
+      () => {},
+      {},
+      { host: "devbox", remoteVersion: "2.99.0", initial: [] },
+    );
+    expect(out.results.map((r) => [r.name, r.status])).toEqual([
+      ["a", "installed"],
+      ["b", "failed"],
+    ]);
+    expect(out.results[1].reason).toContain('"asm export" failed on devbox');
+    expect(seen.filter((c) => c.includes("'install'"))).toHaveLength(1);
+    expect(out.tempDirRemoved).toBe(true);
+  });
+
+  it("#979: a Ctrl-C aborting the mid-push re-check skips remaining skills as interrupted", async () => {
+    dir = await mkdtemp(join(tmpdir(), "asm-push-"));
+    await writeFile(join(dir, "SKILL.md"), "x");
+    const control: PushControl = {};
+    const run: CommandRunner = (argv, opts) =>
+      new Promise((resolve) => {
+        const cmd = argv.at(-1)!;
+        const suffix = tempSuffixOf(cmd);
+        if (suffix) {
+          resolve({
+            exitCode: 0,
+            stdout: `/tmp/asm-sync.${suffix}\n`,
+            stderr: "",
+          });
+          return;
+        }
+        if (cmd.includes("'export'")) {
+          opts.signal?.addEventListener("abort", () =>
+            resolve({ exitCode: 130, stdout: "", stderr: "", aborted: true }),
+          );
+          queueMicrotask(() => {
+            control.stop = true;
+            remote.abortAll();
+          });
+          return;
+        }
+        resolve({ exitCode: 0, stdout: ack(cmd), stderr: "" });
+      });
+    const remote = new SshRemote("devbox", { run });
+    const out = await pushSkills(
+      remote,
+      [
+        entry(skill({ dirName: "a", path: dir }), null),
+        entry(skill({ dirName: "b", path: dir }), null),
+        entry(skill({ dirName: "c", path: dir }), null),
+      ],
+      EMPTY_LOCK,
+      () => {},
+      control,
+      { host: "devbox", remoteVersion: "2.99.0", initial: [] },
+    );
+    expect(out.results.map((r) => [r.name, r.status, r.reason])).toEqual([
+      ["a", "installed", undefined],
+      ["b", "skipped", "interrupted"],
+      ["c", "skipped", "interrupted"],
+    ]);
+    expect(out.aborted).toBeNull();
+  });
 });
 
 describe("buildSkillArchive", () => {
