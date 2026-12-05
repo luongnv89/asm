@@ -34,7 +34,7 @@ One of: a local skill path (`skills/foo`, `/abs/path/to/skill`), a `SKILL.md` fi
 
 ## Resolve the validator
 
-`$QV` is the `quick_validate.py` that ships with this skill-creator — never acquired through `asm deps`, since skill-creator does not depend on itself — and `PY` is a Python 3 command with `PyYAML` available (falling back to `uv run --quiet --with pyyaml python3` when no interpreter on `PATH` has `yaml` and `uv` is installed):
+`$QV` is the `quick_validate.py` that ships with this skill-creator — never acquired through `asm deps`, since skill-creator does not depend on itself — and `PY` is a Python 3 command with `PyYAML` available (falling back to `uv run --no-project --quiet --with pyyaml python3` when no interpreter on `PATH` has `yaml` and `uv` is installed):
 
 ```bash
 SKILL_CREATOR_DIR="<directory holding this skill-creator's SKILL.md>"
@@ -43,15 +43,25 @@ QV="$SKILL_CREATOR_DIR/scripts/quick_validate.py"
 [ -f "$QV" ] || { echo "Error: quick_validate.py not found beside skill-creator's SKILL.md or under ~/.claude/skills/skill-creator/scripts/. Reinstall skill-creator, then re-run." >&2; exit 1; }
 PY=()
 for p in python3 python3.14 /opt/homebrew/bin/python3.14 /usr/bin/python3 python; do
-  if command -v "$p" >/dev/null 2>&1 && "$p" -c "import yaml" 2>/dev/null; then
+  if command -v "$p" >/dev/null 2>&1 && "$p" -c "import sys, yaml; sys.exit(0 if sys.version_info[0] >= 3 else 1)" 2>/dev/null; then
     PY=("$p")
     break
   fi
 done
-if [ -z "${PY[*]-}" ] && command -v uv >/dev/null 2>&1 && uv run --quiet --with pyyaml python3 -c "import yaml" 2>/dev/null; then
-  PY=(uv run --quiet --with pyyaml python3)
+UV_ERR=""
+if [ -z "${PY[*]-}" ] && command -v uv >/dev/null 2>&1; then
+  if UV_ERR="$(uv run --no-project --quiet --with pyyaml python3 -c "import sys, yaml; sys.exit(0 if sys.version_info[0] >= 3 else 1)" 2>&1)"; then
+    PY=(uv run --no-project --quiet --with pyyaml python3)
+  fi
 fi
-[ -n "${PY[*]-}" ] || { echo "Error: no Python 3 interpreter with PyYAML ('yaml') found. Install PyYAML, or install uv and run: uv run --quiet --with pyyaml python3 \"\$QV\" \"\$SKILL_PATH\"" >&2; exit 1; }
+if [ -z "${PY[*]-}" ]; then
+  if command -v uv >/dev/null 2>&1; then
+    echo "Error: no Python 3 interpreter with PyYAML ('yaml') found, and the uv fallback failed${UV_ERR:+: $UV_ERR}. Install PyYAML for Python 3 or fix uv, then re-run." >&2
+  else
+    echo "Error: no Python 3 interpreter with PyYAML ('yaml') found. Install PyYAML, or install uv and run: uv run --no-project --quiet --with pyyaml python3 \"\$QV\" \"\$SKILL_PATH\"" >&2
+  fi
+  exit 1
+fi
 ```
 
 Use `"${PY[@]}" "$QV" "$SKILL_PATH"` everywhere this loop invokes `quick_validate.py`. If either `$QV` or `PY` fails to resolve, stop as a failed prerequisite and print the Run stats block.

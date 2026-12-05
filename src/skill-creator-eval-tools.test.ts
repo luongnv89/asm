@@ -381,30 +381,59 @@ describe.skipIf(!bashAvailable)(
   () => {
     function runResolveSnippet(options: {
       hasYamlPython: boolean;
+      python2HasYaml?: boolean;
       hasUv: boolean;
       uvHasYaml?: boolean;
+      uvError?: string;
     }) {
       const workDir = makeTempDir("asm-resolve-py-");
       const binDir = join(workDir, "bin");
       const skillDir = join(workDir, "target-skill");
       mkdirSync(binDir, { recursive: true });
       mkdirSync(skillDir, { recursive: true });
+      // Simulate invoking inside an unrelated Python project with broken deps so
+      // `uv run` without `--no-project` would attempt project resolution.
+      writeFileSync(
+        join(workDir, "pyproject.toml"),
+        '[project]\nname = "broken"\nversion = "0.0.0"\ndependencies = ["nonexistent-pkg==99.99.99"]\n',
+        "utf8",
+      );
 
       const uvHasYaml = options.uvHasYaml ?? true;
+      const uvError =
+        options.uvError ?? "error: failed to download pyyaml (offline)";
 
       // Stub every bare Python name checked by the snippet so host interpreters
       // (such as /usr/bin/python with distro PyYAML on Ubuntu CI) can never leak.
       for (const name of ["python3", "python3.14", "python"]) {
-        const allowYaml = name === "python3" && options.hasYamlPython;
+        const allowPython3Yaml = name === "python3" && options.hasYamlPython;
+        const simulatePython2Yaml =
+          name === "python" && Boolean(options.python2HasYaml);
+        const probeLines = simulatePython2Yaml
+          ? [
+              'if [ "$1" = "-c" ]; then',
+              '  case "$2" in',
+              "    *version_info*) exit 1 ;;",
+              "    *yaml*) exit 0 ;;",
+              "  esac",
+              "  exit 1",
+              "fi",
+              'echo "DIRECT_PYTHON2:$*"',
+            ]
+          : [
+              'if [ "$1" = "-c" ]; then',
+              '  case "$2" in',
+              allowPython3Yaml
+                ? "    *version_info*yaml*|*yaml*version_info*) exit 0 ;;"
+                : "    *yaml*) exit 1 ;;",
+              "  esac",
+              "  exit 1",
+              "fi",
+              'echo "DIRECT_PYTHON:$*"',
+            ];
         writeExecutable(
           join(binDir, name),
-          [
-            "#!/bin/sh",
-            'if [ "$1" = "-c" ] && [ "$2" = "import yaml" ]; then',
-            allowYaml ? "  exit 0" : "  exit 1",
-            "fi",
-            'echo "DIRECT_PYTHON:$*"',
-          ].join("\n") + "\n",
+          ["#!/bin/sh", ...probeLines].join("\n") + "\n",
         );
       }
 
@@ -413,9 +442,23 @@ describe.skipIf(!bashAvailable)(
           join(binDir, "uv"),
           [
             "#!/bin/sh",
-            'if [ "$1" = "run" ] && [ "$2" = "--quiet" ] && [ "$3" = "--with" ] && [ "$4" = "pyyaml" ] && [ "$5" = "python3" ]; then',
-            '  if [ "$6" = "-c" ] && [ "$7" = "import yaml" ]; then',
-            uvHasYaml ? "    exit 0" : "    exit 1",
+            'if [ "$1" = "run" ] && [ "$2" != "--no-project" ]; then',
+            '  echo "error: failed to resolve pyproject.toml without --no-project" >&2',
+            "  exit 1",
+            "fi",
+            'if [ "$1" = "run" ] && [ "$2" = "--no-project" ] && [ "$3" = "--quiet" ] && [ "$4" = "--with" ] && [ "$5" = "pyyaml" ] && [ "$6" = "python3" ]; then',
+            '  if [ "$7" = "-c" ]; then',
+            ...(uvHasYaml
+              ? [
+                  '    case "$8" in',
+                  "      *version_info*yaml*|*yaml*version_info*) exit 0 ;;",
+                  "    esac",
+                  "    exit 1",
+                ]
+              : [
+                  `    printf '%s\\n' '${uvError.replace(/'/g, "'\\''")}' >&2`,
+                  "    exit 1",
+                ]),
             "  fi",
             '  echo "UV_PYTHON:$*"',
             "  exit 0",
@@ -448,6 +491,7 @@ describe.skipIf(!bashAvailable)(
       ].join("\n");
 
       return spawnSync("/bin/bash", ["-c", script], {
+        cwd: workDir,
         encoding: "utf8",
         env: {
           HOME: workDir,
@@ -456,16 +500,29 @@ describe.skipIf(!bashAvailable)(
       });
     }
 
-    test("falls back to uv run --quiet --with pyyaml python3 when no Python has PyYAML", () => {
+    test("falls back to uv run --no-project --quiet --with pyyaml python3 when no Python 3 has PyYAML", () => {
       const res = runResolveSnippet({ hasYamlPython: false, hasUv: true });
       expect(res.status, res.stderr).toBe(0);
       expect(res.stdout).toContain(
-        `UV_PYTHON:run --quiet --with pyyaml python3 ${join(SKILL_CREATOR_DIR, "scripts/quick_validate.py")}`,
+        `UV_PYTHON:run --no-project --quiet --with pyyaml python3 ${join(SKILL_CREATOR_DIR, "scripts/quick_validate.py")}`,
       );
       expect(res.stdout).not.toContain("DIRECT_PYTHON");
     });
 
-    test("uses direct Python interpreter without calling uv when PyYAML is present", () => {
+    test("skips a Python 2 interpreter with PyYAML and falls back to uv Python 3", () => {
+      const res = runResolveSnippet({
+        hasYamlPython: false,
+        python2HasYaml: true,
+        hasUv: true,
+      });
+      expect(res.status, res.stderr).toBe(0);
+      expect(res.stdout).toContain(
+        `UV_PYTHON:run --no-project --quiet --with pyyaml python3 ${join(SKILL_CREATOR_DIR, "scripts/quick_validate.py")}`,
+      );
+      expect(res.stdout).not.toContain("DIRECT_PYTHON2");
+    });
+
+    test("uses direct Python 3 interpreter without calling uv when PyYAML is present", () => {
       const res = runResolveSnippet({ hasYamlPython: true, hasUv: true });
       expect(res.status, res.stderr).toBe(0);
       expect(res.stdout).toContain(
@@ -477,17 +534,22 @@ describe.skipIf(!bashAvailable)(
     test("fails with clear error naming uv fallback command when neither PyYAML nor uv is available", () => {
       const res = runResolveSnippet({ hasYamlPython: false, hasUv: false });
       expect(res.status).toBe(1);
-      expect(res.stderr).toContain("uv run --quiet --with pyyaml python3");
+      expect(res.stderr).toContain(
+        "uv run --no-project --quiet --with pyyaml python3",
+      );
     });
 
-    test("fails with clear error naming uv fallback command when uv cannot provide PyYAML", () => {
+    test("reports the uv probe error instead of recommending the failed uv command", () => {
       const res = runResolveSnippet({
         hasYamlPython: false,
         hasUv: true,
         uvHasYaml: false,
+        uvError: "error: failed to fetch pyyaml (offline)",
       });
       expect(res.status).toBe(1);
-      expect(res.stderr).toContain("uv run --quiet --with pyyaml python3");
+      expect(res.stderr).toContain("uv fallback failed");
+      expect(res.stderr).toContain("error: failed to fetch pyyaml (offline)");
+      expect(res.stderr).not.toContain("install uv and run:");
     });
   },
 );
