@@ -17,6 +17,7 @@ import {
   scanAgentConfigs,
   agentConfigCategory,
   isDocFile,
+  lowerBaseName,
   type AgentConfigFinding,
 } from "./security-auditor-scan";
 
@@ -302,7 +303,13 @@ export async function auditSkillSecurity(
               }
             : { onUnreadFile },
         );
-  const files = allFiles.filter((f) => !isDocFile(f.relPath));
+  const files = allFiles.filter((f) => !isDocFile(f.relPath, f));
+  // SKILL.md is what the agent follows: its download-and-run, reverse-shell
+  // and upload instructions are findings (#999). Other doc files stay
+  // unscanned.
+  const instructionFiles = allFiles.filter(
+    (f) => isDocFile(f.relPath, f) && lowerBaseName(f.relPath) === "skill.md",
+  );
   const totalLines = files.reduce((sum, f) => sum + f.lineCount, 0);
 
   // Source analysis (if GitHub source available)
@@ -312,7 +319,7 @@ export async function auditSkillSecurity(
   }
 
   // Code scanning
-  const codeScans = scanCode(files);
+  const codeScans = scanCode(files, instructionFiles);
   // MCP servers and hooks the skill ships (#886): parsed, never run.
   const configs = scanAgentConfigs({
     files: allFiles,

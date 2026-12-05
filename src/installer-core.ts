@@ -44,7 +44,10 @@ import {
   AGENT_CONFIG_CATEGORY,
   AGENT_CONFIG_RISK_CATEGORY,
   CALL_CANDIDATE,
+  CREDENTIAL_UPLOAD_CATEGORY,
+  DATA_UPLOAD_CATEGORY,
   DYNAMIC_EXEC_RULES,
+  INSTRUCTION_RULES,
   METHOD_CALL_CATEGORY,
   POSSIBLE_DYNAMIC_CATEGORY,
   describeAgentConfigFinding,
@@ -56,6 +59,7 @@ import {
   scanCode,
   type LineRule,
 } from "./security-auditor-scan";
+import { clipText } from "./utils/control-chars";
 import {
   readSkillMd,
   skillMdOutside,
@@ -855,6 +859,16 @@ const WARNING_PATTERNS: Array<LineRule & { category: string }> = [
           ? "Code execution"
           : POSSIBLE_DYNAMIC_CATEGORY,
   })),
+  // Download-and-run, reverse shells and uploads (#999), as in the audit.
+  ...INSTRUCTION_RULES.map(({ kind, ...rule }) => ({
+    ...rule,
+    category:
+      kind === "shell"
+        ? "Shell commands"
+        : kind === "exfil"
+          ? CREDENTIAL_UPLOAD_CATEGORY
+          : DATA_UPLOAD_CATEGORY,
+  })),
   {
     category: "Credentials",
     pattern: /\b(API_KEY|SECRET|TOKEN|PASSWORD)\s*[=:]/,
@@ -862,22 +876,55 @@ const WARNING_PATTERNS: Array<LineRule & { category: string }> = [
   { category: "External URLs", pattern: /https?:\/\// },
 ];
 
-/** A Markdown fence delimiter: ```` ```bash ````, `~~~sh`, a closing ```` ``` ````. */
-const FENCE_LINE = /^ {0,3}(?:`{3,}|~{3,})/;
+/**
+ * A Markdown fence delimiter line and nothing else: ```` ```bash ````,
+ * `~~~sh`, a closing ```` ``` ````. A line with more after the tag (a
+ * one-line ```` ```cmd``` ````, ```` ```sh curl … ````, ```` ``` ; cmd ````)
+ * is read like any other line.
+ */
+const FENCE_LINE = /^ {0,3}(?:`{3,}|~{3,})[\w+.#-]*\s*$/;
 
 /**
- * Preview warnings for a doc file (#999). `asm audit security` skips doc
- * files; the commands they show are still text an agent may run, so the
- * preview judges them with the audit's own rules (`scanCode`) at the audit's
- * severity: a critical "Shell execution" or "Dynamic code execution" line is
- * "Shell commands" / "Code execution" (high), a method-shaped or heuristic
- * one stays medium, and nothing else (URLs, credentials, a bare `bash`) is
- * reported. Fence delimiter lines are blanked first, so a ```` ```bash ````
- * language tag is never a match and the warning quotes the command line.
+ * The fence run that opens a line with more after it (` ```sh curl … | sh`,
+ * `~~~ eval "$(…)"`): blanked, so what follows is read at a command's start.
+ */
+const FENCE_RUN = /^ {0,3}(?:`{3,}|~{3,})/;
+
+/**
+ * An inline code span that only names a command, with nothing to run:
+ * `` `bash -c` ``, `` `child_process` ``, `` `exec()` ``. Prose that lists
+ * what the rules look for is not an instruction.
+ */
+const BARE_MENTION_SPAN =
+  /`\s*(?:(?:ba|z)?sh\s+-c|child_process|execSync|Bun\.spawn|shelljs|new\s+Function|(?:exec|spawn|eval|Function)(?:\s*\(\s*\))?)\s*`/g;
+
+/** A matched line as the preview prints it: stripped, at most 101 units. */
+function previewMatch(line: string): string {
+  return clipText(stripControlBytes(line.trim()), 101, "…");
+}
+
+/**
+ * Preview warnings for a doc file (#999). The commands a doc file shows are
+ * text an agent may run, so the preview judges them with the audit's own
+ * rules (`scanCode`) at the audit's severity: a critical "Shell execution"
+ * or "Dynamic code execution" line is "Shell commands" / "Code execution"
+ * (high), a credential upload is high, a method-shaped, heuristic or plain
+ * upload line is medium, and nothing else (URLs, credentials, a bare `bash`)
+ * is reported. Fence delimiter lines and code spans that only name a command
+ * are blanked first, so a ```` ```bash ```` tag is never a match and the
+ * warning quotes the command line.
  */
 function docFileWarnings(relPath: string, content: string): SecurityWarning[] {
   const lines = content.split("\n");
-  const text = lines.map((l) => (FENCE_LINE.test(l) ? "" : l)).join("\n");
+  const text = lines
+    .map((l) =>
+      FENCE_LINE.test(l)
+        ? ""
+        : l
+            .replace(FENCE_RUN, (run) => " ".repeat(run.length))
+            .replace(BARE_MENTION_SPAN, "``"),
+    )
+    .join("\n");
   // One warning per line and category, as the line rules report it.
   const seen = new Set<string>();
   const warnings: SecurityWarning[] = [];
@@ -891,17 +938,18 @@ function docFileWarnings(relPath: string, content: string): SecurityWarning[] {
           : m.severity === "critical" && category === "Dynamic code execution"
             ? "Code execution"
             : category === METHOD_CALL_CATEGORY ||
-                category === POSSIBLE_DYNAMIC_CATEGORY
+                category === POSSIBLE_DYNAMIC_CATEGORY ||
+                category === CREDENTIAL_UPLOAD_CATEGORY ||
+                category === DATA_UPLOAD_CATEGORY
               ? category
               : null;
       if (preview === null || seen.has(`${preview}:${m.line}`)) continue;
       seen.add(`${preview}:${m.line}`);
-      const match = stripControlBytes(lines[m.line - 1].trim());
       warnings.push({
         category: preview,
         file: stripControlBytes(relPath),
         line: m.line,
-        match: match.length > 100 ? match.slice(0, 100) + "…" : match,
+        match: previewMatch(lines[m.line - 1]),
       });
     }
   }
@@ -962,8 +1010,9 @@ export async function scanForWarnings(
     });
   }
 
-  for (const { relPath, content } of files) {
-    if (isDocFile(relPath)) {
+  for (const file of files) {
+    const { relPath, content } = file;
+    if (isDocFile(relPath, file)) {
       warnings.push(...docFileWarnings(relPath, content));
       continue;
     }
@@ -975,12 +1024,11 @@ export async function scanForWarnings(
         if (hit === null) continue;
         const { category } = rule;
         const method = hit === "method";
-        const match = stripControlBytes(lines[i].trim());
         warnings.push({
           category: method ? METHOD_CALL_CATEGORY : category,
           file: stripControlBytes(relPath),
           line: i + 1,
-          match: match.length > 100 ? match.slice(0, 100) + "…" : match,
+          match: previewMatch(lines[i]),
         });
       }
     }
@@ -994,6 +1042,7 @@ export const HIGH_RISK_WARNING_CATEGORIES = [
   "Shell commands",
   "Code execution",
   "Credentials",
+  CREDENTIAL_UPLOAD_CATEGORY,
   OUTSIDE_SYMLINK_CATEGORY,
   AGENT_CONFIG_RISK_CATEGORY,
 ];
@@ -1002,6 +1051,7 @@ const MEDIUM_RISK_WARNING_CATEGORIES = [
   "External URLs",
   METHOD_CALL_CATEGORY,
   POSSIBLE_DYNAMIC_CATEGORY,
+  DATA_UPLOAD_CATEGORY,
   AGENT_CONFIG_CATEGORY,
 ];
 

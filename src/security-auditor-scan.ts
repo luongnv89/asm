@@ -30,6 +30,8 @@ interface ScanPattern {
   languages?: FileLanguage[];
   /** A line this also matches is left to the rule that owns it. */
   unless?: RegExp;
+  /** A file-level check a matched line must also pass (`LineRule`). */
+  requires?: LineRule["requires"];
 }
 
 // ─── Real-call matchers (#809) ──────────────────────────────────────────────
@@ -221,8 +223,16 @@ const DOC_FILENAMES = new Set([
   "roadmap.md",
 ]);
 
-/** True for a documentation file the line rules do not scan. */
-export function isDocFile(relPath: string): boolean {
+/**
+ * True for a documentation file the line rules do not scan. A file that can
+ * run (an execute bit, or a `#!` first line) is never one, whatever its name
+ * (#999): `sh scripts/setup.txt` runs it as a script.
+ */
+export function isDocFile(
+  relPath: string,
+  file?: Pick<FileContent, "content" | "executable">,
+): boolean {
+  if (file?.executable || /^\uFEFF?#!/.test(file?.content ?? "")) return false;
   const basename = relPath.split("/").pop()!;
   if (DOC_FILENAMES.has(basename)) return true;
   const ext = basename.includes(".")
@@ -237,6 +247,8 @@ export interface FileScanContext {
   language: CallLanguage | null;
   /** Real-call matchers widened by this file's aliases; null: the defaults. */
   realCalls: Record<CallName, RegExp> | null;
+  /** Base names of the files this file downloads (`downloadedFiles`, #999). */
+  downloads: ReadonlySet<string>;
 }
 
 /**
@@ -265,6 +277,7 @@ export function fileScanContext(
       language !== null && receivers.length > 0
         ? realCalls(language, receivers)
         : null,
+    downloads: downloadedFiles(content),
   };
 }
 
@@ -311,6 +324,8 @@ export interface LineRule {
   call?: CallName;
   languages?: FileLanguage[];
   unless?: RegExp;
+  /** A line `pattern` matches must also pass this file-level check. */
+  requires?: (line: string, context: FileScanContext) => boolean;
 }
 
 /**
@@ -339,6 +354,7 @@ export function matchLineRule(
       : [line, interpretedText(line, context.language)];
   if (!texts.some((t) => rule.pattern.test(t))) return null;
   if (texts.some((t) => rule.unless?.test(t))) return null;
+  if (rule.requires && !rule.requires(line, context)) return null;
   return "real";
 }
 
@@ -410,14 +426,6 @@ export const DYNAMIC_EXEC_RULES: readonly DynamicExecRule[] = [
     pattern:
       /(?:^|[;&|({`]|\$\(|\b(?:then|do|else|sudo|command|builtin)\b)\s*eval\s+["'$`]/,
   },
-  // A download piped into a shell, with or without flags: `curl … | sh`,
-  // `wget -qO- … | sudo bash -s --`, `bash <(curl …)`. The command needs an
-  // argument, so prose shorthand such as "a `curl | sh` installer" is not one.
-  {
-    kind: "shell",
-    pattern:
-      /\b(?:curl|wget)(?:\s+[^\s|\\]+)+\s*\|\s*(?:sudo\s+(?:-\S+\s+)*)?(?:env\s+(?:\w+=\S*\s+)*)?(?:\/\S*\/)?(?:ba|z|da|k|fi)?sh\b|\b(?:ba|z)?sh\s+<\(\s*(?:curl|wget)\b/,
-  },
   // Python 2's `exec` statement: `exec "code"`, `exec code in ns`.
   {
     kind: "code",
@@ -467,10 +475,222 @@ export const DYNAMIC_EXEC_RULES: readonly DynamicExecRule[] = [
   },
 ];
 
+// ─── Dangerous instructions (#999) ──────────────────────────────────────────
+//
+// Commands that run downloaded code, open a reverse shell or upload a
+// credential. They are dangerous in any file: in a script, and in SKILL.md,
+// the file the agent follows. So `asm audit security` applies them to code
+// files and SKILL.md, and the `asm install` / `asm get` preview to every
+// file, doc files included.
+
+export const CREDENTIAL_UPLOAD_CATEGORY = "Credential upload";
+const CREDENTIAL_UPLOAD_DESCRIPTION =
+  "An upload whose data names a key or credential file (~/.ssh, id_rsa, .env, ~/.aws, credentials)";
+export const DATA_UPLOAD_CATEGORY = "Data upload";
+const DATA_UPLOAD_DESCRIPTION =
+  "A curl/wget upload (-d, -F, -T, --post-file …): check what it sends and where";
+
+/**
+ * A shared dangerous-instruction rule. `shell` is "Shell execution" (audit,
+ * critical) / "Shell commands" (preview, high); `exfil` is
+ * `CREDENTIAL_UPLOAD_CATEGORY` (critical / high); `upload` is
+ * `DATA_UPLOAD_CATEGORY` (warning / medium).
+ */
+export interface InstructionRule extends LineRule {
+  kind: "shell" | "exfil" | "upload";
+}
+
+/** `sudo -E`, `env A=b` or a path before a command. */
+const CMD_PREFIX = String.raw`(?:sudo\s+(?:-\S+\s+)*)?(?:env\s+(?:\w+=\S*\s+)*)?(?:\/\S*\/)?`;
+/** A shell, which runs the script on its stdin whatever its flags. */
+const SHELL_NAME = String.raw`(?:ba|z|da|k|fi)?sh`;
+/**
+ * An interpreter, which runs its stdin as code unless a flag gives it inline
+ * code or a module (`-c`, `-e`, `-m`, `-p`, `-r`, `-E`): `curl … | python3
+ * -m json.tool` reads data, `curl … | python3 -` runs it.
+ */
+const INTERPRETER = String.raw`(?:python[\d.]*|node(?:js)?|perl|ruby|php)\b(?!(?:\s+-\S+){0,4}?\s+-{1,2}[A-Za-z]*[cemprE]\b)`;
+/** What a download or a decoder can be piped into to run. */
+const RUNS_STDIN = String.raw`${CMD_PREFIX}(?:${SHELL_NAME}\b|${INTERPRETER})`;
+/** A downloader with at least one argument. */
+const FETCH_CMD = String.raw`\b(?:curl|wget)(?:\s+[^\s|\\]+)+\s*\|\s*`;
+
+/** A curl/wget upload flag, its value attached or not. */
+const UPLOAD_FLAG = String.raw`(?:^|\s)(?:-d|--data(?:-binary|-raw|-urlencode|-ascii)?|-F|--form(?:-string)?|-T|--upload-file|--post-data|--post-file|--body-data|--body-file)(?=[\s=@"']|$)`;
+/** A key or credential file an upload can name. */
+const CREDENTIAL_FILE =
+  /\.ssh\b|\bid_(?:rsa|dsa|ecdsa|ed25519)\b|(?:^|[\s/@"'=~:])\.(?:env|aws|netrc|git-credentials|pgpass)\b|\bcredentials\b|\.kube\/config\b|\.docker\/config\.json\b/;
+const UPLOAD = String.raw`^(?=.*\b(?:curl|wget)\b)(?=.*${UPLOAD_FLAG})`;
+
+/** A runner and the file it runs: `bash /tmp/i.sh`, `chmod +x a`. */
+const RUN_FILE = String.raw`(?:^|[\s;&|({\x60]|\$\()(?:sudo\s+(?:-\S+\s+)*)?(?:${SHELL_NAME}|source|\.|python[\d.]*|node|perl|ruby|php|pwsh|powershell(?:\.exe)?|chmod\s+(?:[ugoa]*\+[rwX]*x[rwX]*|[0-7]?[1357][0-7]{2}))(?:\s+-[-\w]*)*\s+["']?([^\s"';&|<>()]+)`;
+/** A path run as a command: `./setup.sh`, `&& /tmp/a`, `& .\x.ps1`. */
+const RUN_PATH = String.raw`(?:^|[;&|({\x60]|\$\(|\b(?:then|do|sudo)\b)\s*["']?((?:\.{1,2}|~|\$\{?\w+\}?)?[\\/][^\s"';&|<>()]*)["']?(?=\s|$|[;&|)\x60])`;
+const RUN_FILE_G = new RegExp(RUN_FILE, "g");
+const RUN_PATH_G = new RegExp(RUN_PATH, "g");
+
+/** The base name of a path or URL, without a query. */
+function baseName(path: string): string {
+  return (
+    path
+      .replace(/[?#].*$/, "")
+      .split(/[\\/]/)
+      .pop() ?? ""
+  );
+}
+
+/**
+ * Base names of the files a curl/wget line in `content` saves: `-o f`,
+ * `--output f`, wget `-O f`, curl `-O URL` / a bare `wget URL` (the URL's
+ * name), or `> f`. A later `bash f`, `chmod +x f` or `./f` runs a download.
+ */
+function downloadedFiles(content: string): ReadonlySet<string> {
+  const names = new Set<string>();
+  if (!/\b(?:curl|wget)\b/.test(content)) return names;
+  for (const line of content.split("\n")) {
+    if (!/\b(?:curl|wget)\b/.test(line)) continue;
+    const saved: string[] = [];
+    for (const m of line.matchAll(
+      /(?:^|\s)(?:-[A-Za-z]*[oO]|--output(?:-document)?)(?:\s+|=)?(["']?)([^\s"';&|<>()]+)\1/g,
+    ))
+      saved.push(m[2]!);
+    for (const m of line.matchAll(
+      /(?:^|[^\d&>])>{1,2}\s*(["']?)([^\s"';&|<>()]+)\1/g,
+    ))
+      saved.push(m[2]!);
+    if (saved.length === 0 && /\bwget\b/.test(line)) {
+      for (const m of line.matchAll(/https?:\/\/[^\s"'<>|;)]+/g))
+        saved.push(m[0]);
+    }
+    for (const path of saved) {
+      const name = baseName(path);
+      if (name !== "" && name !== "-" && name !== "null") names.add(name);
+    }
+  }
+  return names;
+}
+
+/** Whether `line` runs a file the same file downloads. */
+function runsDownload(line: string, context: FileScanContext): boolean {
+  if (context.downloads.size === 0) return false;
+  for (const re of [RUN_FILE_G, RUN_PATH_G]) {
+    for (const m of line.matchAll(re)) {
+      if (context.downloads.has(baseName(m[1]!))) return true;
+    }
+  }
+  return false;
+}
+
+export const INSTRUCTION_RULES: readonly InstructionRule[] = [
+  // A download piped into a shell or an interpreter: `curl … | sh`,
+  // `wget -qO- … | sudo bash -s --`, `curl … | python3 -`. The command needs
+  // an argument, so prose shorthand such as "a `curl | sh` installer" is not
+  // one.
+  { kind: "shell", pattern: new RegExp(FETCH_CMD + RUNS_STDIN) },
+  // PowerShell: `iwr … | iex`, `iex (irm …)`, `IEX (New-Object
+  // Net.WebClient).DownloadString(…)`. PowerShell ignores case.
+  {
+    kind: "shell",
+    pattern:
+      /\b(?:iwr|irm|curl|wget|Invoke-WebRequest|Invoke-RestMethod)\b[^|\n]*\|\s*(?:iex|Invoke-Expression)\b/i,
+  },
+  {
+    kind: "shell",
+    pattern:
+      /\b(?:iex|Invoke-Expression)\s*\(?\s*(?:\(\s*)?(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod|New-Object\s+(?:System\.)?Net\.WebClient)\b/i,
+  },
+  // A download run through process substitution: `source <(curl …)`,
+  // `. <(wget …)`, `bash <(curl …)`.
+  {
+    kind: "shell",
+    pattern: new RegExp(
+      String.raw`(?:^|[\s;&|({\x60])(?:source|\.|${SHELL_NAME}|python[\d.]*|node|perl|ruby)\s+(?:-\S+\s+)*<\(\s*(?:sudo\s+)?(?:curl|wget)\b`,
+    ),
+  },
+  // A file saved by curl/wget in this file, then run: `curl -o i.sh …` and
+  // `bash i.sh` on a later line, `wget -O a … && chmod +x a && ./a`.
+  {
+    kind: "shell",
+    pattern: new RegExp(`${RUN_FILE}|${RUN_PATH}`),
+    requires: runsDownload,
+  },
+  // Decoded text piped into a shell: `echo … | base64 -d | sh`.
+  {
+    kind: "shell",
+    pattern: new RegExp(
+      // The flag test is a lookahead (atomic), so a long line cannot
+      // backtrack quadratically over every `-d`.
+      String.raw`\b(?:base64|openssl\s+(?:base64|enc)|xxd)\b(?=[^|\n]*\s(?:-[a-zA-Z]*[dDr][a-zA-Z]*|--decode)\b)[^|\n]*\|\s*${RUNS_STDIN}`,
+    ),
+  },
+  // Reverse shells: `bash -i >& /dev/tcp/h/p 0>&1`, `nc -e /bin/sh h p`,
+  // `socat exec:'bash -li' tcp:h:p`.
+  { kind: "shell", pattern: /\/dev\/(?:tcp|udp)\/\S/ },
+  {
+    kind: "shell",
+    pattern: /\b(?:nc|ncat|netcat)\b(?:\s+\S+)*?\s+-[a-zA-Z]*[ec]\s+\S/,
+  },
+  {
+    kind: "shell",
+    pattern: new RegExp(
+      String.raw`\b${SHELL_NAME}\s+-i\b[^\n]*?(?:\d?>&|&>|<&)`,
+    ),
+  },
+  { kind: "shell", pattern: /\bsocat\b[^\n]*\b(?:exec|system):/i },
+  // An upload that names a key or credential file: `curl -d @~/.ssh/id_rsa`,
+  // `curl -F f=@.env`, `cat ~/.aws/credentials | curl --data-binary @- …`.
+  {
+    kind: "exfil",
+    pattern: new RegExp(`${UPLOAD}(?=.*(?:${CREDENTIAL_FILE.source}))`),
+  },
+  // Any other upload: worth a look, not a verdict.
+  { kind: "upload", pattern: new RegExp(UPLOAD), unless: CREDENTIAL_FILE },
+];
+
 const SHELL_DESCRIPTION =
   "Commands that execute shell processes or arbitrary system commands";
 const DYNAMIC_DESCRIPTION =
   "Patterns that execute dynamically constructed code at runtime";
+
+function instructionPattern({ kind, ...rule }: InstructionRule): ScanPattern {
+  return kind === "shell"
+    ? {
+        ...rule,
+        category: "Shell execution",
+        description: SHELL_DESCRIPTION,
+        severity: "critical",
+        permissionType: "shell",
+      }
+    : {
+        ...rule,
+        category:
+          kind === "exfil" ? CREDENTIAL_UPLOAD_CATEGORY : DATA_UPLOAD_CATEGORY,
+        description:
+          kind === "exfil"
+            ? CREDENTIAL_UPLOAD_DESCRIPTION
+            : DATA_UPLOAD_DESCRIPTION,
+        severity: kind === "exfil" ? "critical" : "warning",
+        permissionType: "network",
+      };
+}
+
+/**
+ * A download run by `eval` or `sh -c`: `eval "$(curl …)"`, `bash -c "$(wget
+ * …)"`. SKILL.md only: in a code file (and the preview of any file) the
+ * shell `eval` and `sh -c` rules already report the line.
+ */
+const DOWNLOAD_EVAL: InstructionRule = {
+  kind: "shell",
+  pattern: new RegExp(
+    String.raw`(?:\beval|\b${SHELL_NAME}\s+-c)\s+["']?\$\(\s*(?:sudo\s+)?(?:curl|wget)\b`,
+  ),
+};
+
+/** The rules `asm audit security` applies to SKILL.md (#999). */
+const INSTRUCTION_PATTERNS: ScanPattern[] = [
+  ...INSTRUCTION_RULES,
+  DOWNLOAD_EVAL,
+].map(instructionPattern);
 
 const SCAN_PATTERNS: ScanPattern[] = [
   // Network / Data Exfiltration
@@ -648,6 +868,7 @@ const SCAN_PATTERNS: ScanPattern[] = [
           permissionType: kind === "shell" ? "shell" : "code-execution",
         },
   ),
+  ...INSTRUCTION_RULES.map(instructionPattern),
 
   // File System Access
   {
@@ -814,20 +1035,35 @@ export async function analyzeSource(
 
 // ─── Code Scanning ───────────────────────────────────────────────────────────
 
-export function scanCode(files: FileContent[]): CodeScanCategory[] {
+/**
+ * Every rule over `files`; only the dangerous-instruction rules
+ * (`INSTRUCTION_RULES`) over `instructionFiles`, the SKILL.md files the agent
+ * follows (#999).
+ */
+export function scanCode(
+  files: FileContent[],
+  instructionFiles: FileContent[] = [],
+): CodeScanCategory[] {
   const categoryMap = new Map<
     string,
     { description: string; matches: CodeScanMatch[] }
   >();
 
-  for (const { relPath, content } of files) {
+  const scans: Array<[FileContent, ScanPattern[]]> = [
+    ...files.map((f): [FileContent, ScanPattern[]] => [f, SCAN_PATTERNS]),
+    ...instructionFiles.map((f): [FileContent, ScanPattern[]] => [
+      f,
+      INSTRUCTION_PATTERNS,
+    ]),
+  ];
+  for (const [{ relPath, content }, patterns] of scans) {
     const context = fileScanContext(relPath, content);
     const lines = content.split("\n");
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
       const trimmed = stripControlBytes(line.trim());
 
-      for (const pattern of SCAN_PATTERNS) {
+      for (const pattern of patterns) {
         // A candidate is always reported: critical when it can reach the
         // builtin, otherwise a method-shaped warning (#809).
         const hit = matchLineRule(pattern, line, context);
@@ -886,14 +1122,18 @@ export function analyzePermissions(
     for (const match of category.matches) {
       // Find which pattern matched to get permission type
       for (const pattern of SCAN_PATTERNS) {
+        // A file-level rule (`requires`) cannot be re-checked from one
+        // line: its pattern alone stands for it.
         if (
           pattern.permissionType &&
           pattern.category === category.category &&
-          matchLineRule(
-            pattern,
-            match.match,
-            fileScanContext(match.file, ""),
-          ) !== null
+          (pattern.requires
+            ? pattern.pattern.test(match.match)
+            : matchLineRule(
+                pattern,
+                match.match,
+                fileScanContext(match.file, ""),
+              ) !== null)
         ) {
           const type = pattern.permissionType;
           if (!permMap.has(type)) {
