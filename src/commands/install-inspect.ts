@@ -216,6 +216,26 @@ export async function inspectSkillForInstall(
 
 // ─── Install: display inspection details ────────────────────────────────────
 
+/**
+ * The reason a batch (`--all`) line gives after its risk label (#999): the
+ * first warning of the highest risk, as `[category] file:line match`, or
+ * "no matches". Stripped and clipped for display.
+ */
+export function topWarningText(warnings: SkillInspection["warnings"]): string {
+  const rank = { high: 2, medium: 1, safe: 0 };
+  let top: (typeof warnings)[number] | undefined;
+  for (const w of warnings) {
+    if (
+      !top ||
+      rank[classifyWarningRisk([w])] > rank[classifyWarningRisk([top])]
+    )
+      top = w;
+  }
+  if (!top) return "no matches";
+  const where = top.line > 0 ? `${top.file}:${top.line}` : top.file;
+  return `[${stripControlBytes(top.category)}] ${stripControlBytes(where)} ${clipText(stripControlBytes(top.match), 101, "…")}`;
+}
+
 export function displaySkillInspection(
   inspection: SkillInspection,
   sourceStr: string,
@@ -238,7 +258,7 @@ export function displaySkillInspection(
         ? ansi.green(`[${installStatus}]`)
         : ansi.yellow(`[${stripControlBytes(installStatus)}]`);
     console.info(
-      `${progress} ${ansi.bold(metadata.name)} v${metadata.version} ${statusColor} ${riskLabel}`,
+      `${progress} ${ansi.bold(metadata.name)} v${metadata.version} ${statusColor} ${riskLabel} ${ansi.dim(`-- ${topWarningText(warnings)}`)}`,
     );
   } else {
     const statusColor =

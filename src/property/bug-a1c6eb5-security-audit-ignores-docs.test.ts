@@ -3,6 +3,8 @@
 // the skill "dangerous" and blocked every update. Documented by the fix ("Only
 // source code files are now scanned") and the DOC_EXTENSIONS / DOC_FILENAMES
 // comment in src/security-auditor.ts: such files are excluded from the scan.
+// Since #999, SKILL.md is the one doc file that is audited (it is the file the
+// agent follows), so this property covers every other documentation file.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import fc from "fast-check";
 import { mkdir, mkdtemp, rm, writeFile } from "fs/promises";
@@ -38,7 +40,6 @@ const codeFile = fc.record({
 });
 const docName = fc.oneof(
   fc.constantFrom(
-    "SKILL.md",
     "README.md",
     "CHANGELOG.md",
     "LICENSE",
@@ -119,10 +120,14 @@ describe("security audit ignores documentation files (a1c6eb5, #509)", () => {
     );
   });
 
-  it("a skill whose docs quote curl, exec and bash -c stays safe", async () => {
+  it("a skill whose non-SKILL.md docs quote curl, exec and bash -c stays safe", async () => {
     const dir = join(base, "reported");
     const text = DOC_LINES.join("\n") + "\n";
-    await put(dir, "SKILL.md", "---\nname: s\ndescription: d\n---\n" + text);
+    await put(
+      dir,
+      "SKILL.md",
+      "---\nname: s\ndescription: d\n---\nSee README.md.\n",
+    );
     await put(dir, "README.md", text);
     await put(dir, "references/usage.md", text);
 

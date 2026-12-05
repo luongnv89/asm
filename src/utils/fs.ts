@@ -102,6 +102,8 @@ export interface FileContent {
   relPath: string;
   content: string;
   lineCount: number;
+  /** Set when any execute bit is on (never on Windows): never a doc file (#999). */
+  executable?: true;
 }
 
 /** True when `child` is `parent` itself or sits below it. */
@@ -715,6 +717,9 @@ export async function readFilesRecursive(
         relPath,
         content,
         lineCount: content.split("\n").length,
+        ...(process.platform !== "win32" && (stats.mode & 0o111) !== 0
+          ? { executable: true as const }
+          : {}),
       });
     },
     {
