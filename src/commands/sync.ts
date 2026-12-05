@@ -698,7 +698,8 @@ export async function cmdSync(args: ParsedArgs) {
     // A skill installed or changed there since the comparison is skipped:
     // installing would replace a revision the user never saw. Always, even
     // when every pick is "only here": the remote asm install replaces a
-    // skill that appeared meanwhile (#975 M1).
+    // skill that appeared meanwhile (#975 M1). pushSkills also re-checks
+    // before each later skill in case the remote changes mid-push (#979).
     let fresh;
     try {
       fresh = await remote.inventory(remoteVersion);
@@ -734,6 +735,7 @@ export async function cmdSync(args: ParsedArgs) {
         if (!json) console.error(resultLine(r));
       },
       control,
+      { host, remoteVersion, initial: fresh.skills },
     );
     const s = summarize(outcome.results);
     say(
