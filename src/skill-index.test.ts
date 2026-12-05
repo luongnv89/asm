@@ -688,3 +688,65 @@ describe("compareSearchResults deprecation (#907)", () => {
     ]);
   });
 });
+
+describe("searchSkills negative-trigger clause exclusion (issue #998)", () => {
+  const fixturePath = join(getIndexDir(), "issue-998_negative-clause.json");
+
+  beforeEach(async () => {
+    await mkdir(getIndexDir(), { recursive: true });
+    const skills = [
+      {
+        ...fixtureSkill("dont-use-match", "dont-use-match"),
+        description:
+          "Draws flowcharts. Don't use for zqx998deck presentations.",
+      },
+      {
+        ...fixtureSkill("do-not-use-match", "do-not-use-match"),
+        description: "Draws diagrams. Do not use for zqx998deck presentations.",
+      },
+      {
+        ...fixtureSkill("not-for-match", "not-for-match"),
+        description: "Edits photos. Not for zqx998deck presentations.",
+      },
+      {
+        ...fixtureSkill("skip-for-match", "skip-for-match"),
+        description: "Formats code. Skip for zqx998deck presentations.",
+      },
+      {
+        ...fixtureSkill("real-match", "real-match"),
+        description:
+          "Builds zqx998deck presentations from outlines. Don't use for CAD.",
+      },
+    ];
+    await writeFile(
+      fixturePath,
+      JSON.stringify({
+        repoUrl: "https://github.com/issue-998/negative-clause",
+        owner: "issue-998",
+        repo: "negative-clause",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        skillCount: skills.length,
+        skills,
+      }),
+      "utf-8",
+    );
+    _resetMemo();
+  });
+
+  afterEach(async () => {
+    await rm(fixturePath, { force: true });
+    _resetMemo();
+  });
+
+  it("ignores words after negative-trigger markers in descriptions", async () => {
+    const results = await searchSkills("zqx998deck", 20);
+    expect(results.map((r) => r.skill.name)).toEqual(["real-match"]);
+  });
+
+  it('returns deck skills first for "slide deck" on the committed index', async () => {
+    const results = await searchSkills("slide deck", 5);
+    expect(results.length).toBeGreaterThanOrEqual(2);
+    expect(results[0].skill.name).toBe("baoyu-slide-deck");
+    expect(results[1].skill.name).toBe("presentation-deck");
+  });
+});

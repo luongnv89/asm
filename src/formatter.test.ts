@@ -31,6 +31,7 @@ import type { AvailableSkillResult } from "./formatter";
 import type { SkillInfo } from "./utils/types";
 
 function makeSkill(overrides: Partial<SkillInfo> = {}): SkillInfo {
+  const path = overrides.path ?? "/home/user/.claude/skills/test-skill";
   return {
     name: "test-skill",
     version: "1.0.0",
@@ -40,7 +41,7 @@ function makeSkill(overrides: Partial<SkillInfo> = {}): SkillInfo {
     compatibility: "",
     allowedTools: [],
     dirName: "test-skill",
-    path: "/home/user/.claude/skills/test-skill",
+    path,
     originalPath: "~/.claude/skills/test-skill",
     location: "global-claude",
     scope: "global",
@@ -48,7 +49,7 @@ function makeSkill(overrides: Partial<SkillInfo> = {}): SkillInfo {
     providerLabel: "Claude Code",
     isSymlink: false,
     symlinkTarget: null,
-    realPath: "/home/user/.claude/skills/test-skill",
+    realPath: overrides.realPath ?? path,
     fileCount: 3,
     effort: undefined,
     ...overrides,
@@ -664,10 +665,102 @@ describe("formatGroupedTable", () => {
       }),
     ];
     const output = formatGroupedTable(skills);
-    // groupSkills keys by dirName||scope, so different scopes = separate groups
+    // Distinct physical copies in different scopes stay separate groups
     expect(output).toContain("global");
     expect(output).toContain("project");
     expect(output).toContain("2 skills (2 unique)");
+  });
+
+  test("groups symlinked installs sharing realPath even under different dirNames", () => {
+    const real = "/home/user/.agents/skills/drawio-generator";
+    const skills = [
+      makeSkill({
+        name: "drawio-generator",
+        dirName: "drawio-generator",
+        provider: "agents",
+        providerLabel: "Agents",
+        path: real,
+        realPath: real,
+        isSymlink: false,
+      }),
+      makeSkill({
+        name: "drawio-generator",
+        dirName: "drawio-alias",
+        provider: "claude",
+        providerLabel: "Claude Code",
+        path: "/home/user/.claude/skills/drawio-alias",
+        realPath: real,
+        isSymlink: true,
+        symlinkTarget: real,
+      }),
+      makeSkill({
+        name: "drawio-generator",
+        dirName: "drawio-generator",
+        provider: "hermes",
+        providerLabel: "Hermes",
+        path: "/home/user/.hermes/skills/drawio-generator",
+        realPath: real,
+        isSymlink: true,
+        symlinkTarget: real,
+      }),
+    ];
+    const output = formatGroupedTable(skills);
+    expect(output).toContain("[Agents]");
+    expect(output).toContain("[Claude Code]");
+    expect(output).toContain("[Hermes]");
+    expect(output).toContain("3 skills (1 unique)");
+  });
+
+  test("preserves --sort version order after preferring non-symlink representative (#998)", () => {
+    // Pre-sorted by version: alpha symlink (1.0.0), beta dir (2.0.0), alpha dir (3.0.0).
+    // Selecting alpha's non-symlink representative (3.0.0) must re-sort beta (2.0.0) first.
+    const skills = [
+      makeSkill({
+        name: "alpha",
+        dirName: "alpha",
+        version: "1.0.0",
+        provider: "claude",
+        providerLabel: "Claude Code",
+        path: "/home/user/.claude/skills/alpha",
+        realPath: "/opt/old/alpha",
+        isSymlink: true,
+        symlinkTarget: "/opt/old/alpha",
+      }),
+      makeSkill({
+        name: "beta",
+        dirName: "beta",
+        version: "2.0.0",
+        provider: "claude",
+        providerLabel: "Claude Code",
+        path: "/home/user/.claude/skills/beta",
+        realPath: "/home/user/.claude/skills/beta",
+        isSymlink: false,
+      }),
+      makeSkill({
+        name: "alpha",
+        dirName: "alpha",
+        version: "3.0.0",
+        provider: "codex",
+        providerLabel: "Codex",
+        path: "/home/user/.codex/skills/alpha",
+        realPath: "/home/user/.codex/skills/alpha",
+        isSymlink: false,
+      }),
+    ];
+
+    const groupedOut = formatGroupedTable(skills, "version");
+    expect(groupedOut.indexOf("beta")).toBeLessThan(
+      groupedOut.indexOf("alpha"),
+    );
+    expect(groupedOut).toContain("3.0.0");
+
+    const compactOut = formatCompactTable(skills, "version");
+    expect(compactOut.indexOf("beta")).toBeLessThan(
+      compactOut.indexOf("alpha"),
+    );
+
+    const searchOut = formatSearchResults(skills, "a", "version");
+    expect(searchOut.indexOf("beta")).toBeLessThan(searchOut.indexOf("alpha"));
   });
 
   test("shows warning count when warnings exist", () => {
