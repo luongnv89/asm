@@ -54,7 +54,7 @@ All scoring rules below mirror the asm-eval scorers in the ASM repo: `src/evalua
 - Uses lists or numbered steps (2 pts)
 - Has code block AND mentions "example" (2 pts if both, 1 pt if one)
 - Imperative voice cues: `Do`, `Use`, `Run`, `Call`, `Check`, `Validate`, `Return`, `Emit`, `Write`, `Read`, `Ask`, `Confirm`, `Avoid`, `Never`, `Always` — at least 3 occurrences (2 pts for >=3, 1 pt for 1-2)
-- Body length between 80 and 3000 words (1 pt)
+- Body length between 80 and 3000 words (1 pt); the finding calls 120–1500 words the healthy range, the same bounds as `context-efficiency`
 
 **Fix patterns:**
 
@@ -70,7 +70,7 @@ All scoring rules below mirror the asm-eval scorers in the ASM repo: `src/evalua
 
 **What it rewards (10 pts):**
 
-- Body length between 120 and 1500 words (4 pts)
+- Body length: 4 pts from 120 to 1500 words, then falling linearly to 0 at 3000 (`4 × (3000 − words) / 1500`, unrounded; the category total is rounded once); 60–119 words earn 2, under 60 or over 3000 earn 0. The finding reports the margin, e.g. `Body is 1,526 words (26 over the 1,500 ideal; length score 3.9/4, 0 at 3,000).`
 - References external files: "reference", "references", "see", "template", "templates", "script", "scripts", "helper", "helpers", "link" — at least 2 mentions (3 pts for >=2, 1 pt for 1)
 - No code blocks longer than 60 lines (2 pts)
 - Mentions "token", "budget", or "context window" (1 pt)
@@ -80,7 +80,7 @@ All scoring rules below mirror the asm-eval scorers in the ASM repo: `src/evalua
 - Body too long: move large sections (>80 lines) into `references/<topic>.md`, replace with `See references/<topic>.md for...`
 - No reference links: add phrases like `See references/examples.md` or `Run scripts/foo.sh`
 - Code block >60 lines: save to `scripts/<name>.sh` or `templates/<name>.md`, link from SKILL.md
-- Miss the token-bonus: if the skill makes a real context-cost choice (what to load, what to delegate), state it in one sentence that names the context budget rather than adding a keyword-only sentence (see the anti-pattern note under Testability). A body over 1500 words needs this point to reach 8; moving detail into `references/` is the alternative
+- Miss the token-bonus: if the skill makes a real context-cost choice (what to load, what to delegate), state it in one sentence that names the context budget rather than adding a keyword-only sentence (see the anti-pattern note under Testability). With every other point earned, a body over about 2060 words needs this point to reach 8, and over about 2440 words it cannot reach 8 even with it; moving detail into `references/` is the alternative
 
 ## 5. Safety & guardrails (`safety`)
 
@@ -143,12 +143,12 @@ All scoring rules below mirror the asm-eval scorers in the ASM repo: `src/evalua
 
 Fixes in one category can regress another. The common collisions:
 
-| Fix applied                           | Possible regression                                   |
-| ------------------------------------- | ----------------------------------------------------- |
-| Add big "Acceptance Criteria" section | `context-efficiency` drops if body exceeds 1500 words |
-| Add long example code                 | `context-efficiency` drops for code blocks >60 lines  |
-| Shorten description to fix length     | `description` regresses if trigger or verb lost       |
-| Split body into references            | `prompt-engineering` drops if word count <80          |
+| Fix applied                           | Possible regression                                  |
+| ------------------------------------- | ---------------------------------------------------- |
+| Add big "Acceptance Criteria" section | `context-efficiency` slopes down past 1500 words     |
+| Add long example code                 | `context-efficiency` drops for code blocks >60 lines |
+| Shorten description to fix length     | `description` regresses if trigger or verb lost      |
+| Split body into references            | `prompt-engineering` drops if word count <80         |
 
 When in doubt, prefer **linking to `references/*.md`** over inlining. The evaluator rewards reference mentions in `context-efficiency`; the costs are `context-efficiency`, which drops from 4 to 2 points if the body falls under 120 words (0 under 60), and `prompt-engineering`, which loses 1 point under 80 words (table above).
 
