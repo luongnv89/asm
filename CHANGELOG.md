@@ -2,7 +2,7 @@
 
 ### Bug Fixes
 
-- Security fix — bump the transitive `cross-spawn` dev dependency (via `eslint`) 7.0.6 → 7.1.2 in the lockfile, clearing the high-severity GHSA-m6qr-m48x-3xhh and GHSA-w3gc-668g-rf8f advisories (Windows argument and command injection) that failed the CI `audit` job; `package.json` and the audit allowlist are unchanged, and the published `dist/` does not include `cross-spawn` ([#1003](https://github.com/luongnv89/asm/issues/1003)) — @luongnv89
+- Security fix — bump the transitive `cross-spawn` dev dependency (via `eslint`) 7.0.6 → 7.1.2 in the lockfile, clearing the high-severity GHSA-m6qr-m48x-3xhh and GHSA-w3gc-668g-rf8f advisories (Windows argument and command injection) that failed the CI `audit` job, and drop the now-unneeded `cross-spawn` advisory GHSA-ghv9-86vm-4v8m (fixed in 7.1.x) from the dev-included audit allowlist, which keeps only the picomatch GHSA-fc5q-39xc-vjpf until 2026-12-18 ([#878](https://github.com/luongnv89/asm/issues/878)); `package.json` is unchanged, and the published `dist/` does not include `cross-spawn` ([#1003](https://github.com/luongnv89/asm/issues/1003)) — @luongnv89
 
 ## v2.27.0 — 2026-12-04
 
