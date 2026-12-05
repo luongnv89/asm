@@ -15,18 +15,20 @@ Execute this task:
 - Skill path: <path-to-skill>
 - Task: <eval prompt>
 - Input files: <eval files if any, or "none">
-- Save outputs to: <workspace>/iteration-<N>/eval-<ID>/with_skill/outputs/
+- Save outputs to: <workspace>/iteration-<N>/eval-<ID>/with_skill/run-1/outputs/
 - Outputs to save: <what the user cares about — e.g., "the .docx file", "the final CSV">
 ```
 
+Use `run-1/` for a single run and `run-2/`, `run-3/`, etc. for repeated runs.
+
 **Baseline run** (same prompt, but the baseline depends on context):
 
-- **Creating a new skill**: no skill at all. Same prompt, no skill path, save to `without_skill/outputs/`.
-- **Improving an existing skill**: the old version. Before editing, snapshot the skill (`cp -r <skill-path> <workspace>/skill-snapshot/`), then point the baseline subagent at the snapshot. Save to `old_skill/outputs/`.
+- **Creating a new skill**: no skill at all. Same prompt, no skill path, save to `without_skill/run-1/outputs/` (`run-<n>/outputs/` for repeats).
+- **Improving an existing skill**: the old version. Before editing, snapshot the skill (`cp -r <skill-path> <workspace>/skill-snapshot/`), then point the baseline subagent at the snapshot. Save to `old_skill/run-1/outputs/` (`run-<n>/outputs/` for repeats).
 
 **Negative-trigger evals** (`kind: negative-trigger`) run with-skill only — no baseline; the comparison is meaningless when the skill shouldn't fire. Their assertions check that the run did _not_ apply the skill's workflow (no skill scripts invoked, no skill report format, the adjacent task handled on its own merits). Because they have no baseline counterpart, they're excluded from the with_skill vs without_skill delta in Step 4.
 
-Write an `eval_metadata.json` for each test case (assertions can be empty for now). Give each eval a descriptive name based on what it's testing — not just "eval-0". Use this name for the directory too. If this iteration uses new or modified eval prompts, create these files for each new eval directory — don't assume they carry over from previous iterations.
+Write an `eval_metadata.json` for each test case (assertions can be empty for now). Give each eval a descriptive name based on what it's testing — not just "eval-0" — and prefix the directory with `eval-` (e.g. `eval-invoice-table/`). If this iteration uses new or modified eval prompts, create these files for each new eval directory — don't assume they carry over from previous iterations.
 
 ```json
 {
@@ -51,7 +53,9 @@ Apply `human-review.md` → _Evaluate understanding alongside correctness_ when 
 
 ## Step 3: As runs complete, capture timing data
 
-When each subagent task completes, you receive a notification containing `total_tokens` and `duration_ms`. Save this data immediately to `timing.json` in the run directory:
+When runs are launched asynchronously (`async_launched`), the Agent call returns an `agent_id` before the run finishes, and `total_tokens` / `duration_ms` arrive only in the later completion notification. Record each launched `agent_id` alongside its target run directory (`<workspace>/iteration-<N>/eval-<ID>/<config>/run-<n>/`) at launch — for example in `<workspace>/iteration-<N>/launched-runs.json` — so you know where each notification belongs when it arrives.
+
+When each subagent task completes, look up its `agent_id` in that launch map and immediately save the notification's `total_tokens` and `duration_ms` to `timing.json` in that run directory (`<workspace>/iteration-<N>/eval-<ID>/<config>/run-<n>/timing.json`):
 
 ```json
 {
@@ -67,7 +71,7 @@ This is the only opportunity to capture this data — it comes through the task 
 
 Once all runs are done:
 
-1. **Grade each run** — spawn a grader subagent (or grade inline) that reads `agents/grader.md` and evaluates each assertion against the outputs. Save results to `grading.json` in each run directory. The grading.json expectations array must use the fields `text`, `passed`, and `evidence` (not `name`/`met`/`details` or other variants) — the viewer depends on these exact field names. For assertions that can be checked programmatically, write and run a script rather than eyeballing it — scripts are faster, more reliable, and can be reused across iterations.
+1. **Grade each run** — spawn a grader subagent (or grade inline) that reads `agents/grader.md` and evaluates each assertion against the outputs. Save results to `grading.json` in each run directory (`<workspace>/iteration-<N>/eval-<ID>/<config>/run-<n>/grading.json`). The grading.json expectations array must use the fields `text`, `passed`, and `evidence` (not `name`/`met`/`details` or other variants) — the viewer depends on these exact field names. For assertions that can be checked programmatically, write and run a script rather than eyeballing it — scripts are faster, more reliable, and can be reused across iterations.
 
 2. **Aggregate into benchmark** — run the aggregation script from the skill-creator directory:
 
@@ -75,7 +79,7 @@ Once all runs are done:
    python -m scripts.aggregate_benchmark <workspace>/iteration-N --skill-name <name>
    ```
 
-   This produces `benchmark.json` and `benchmark.md` with pass_rate, time, and tokens for each configuration, with mean ± stddev and the delta. If generating benchmark.json manually, see `references/schemas.md` for the exact schema the viewer expects.
+   This produces `benchmark.json` and `benchmark.md` with pass_rate, time, and tokens for each configuration, with mean ± stddev and the delta (it also accepts a legacy flat `<config>/grading.json` as `run-1` and exits non-zero if no graded runs are found). If generating benchmark.json manually, see `references/schemas.md` for the exact schema the viewer expects.
    Put each with_skill version before its baseline counterpart.
 
    **Exclude negative-trigger runs from the delta.** They run with-skill only (Step 1), so they have no baseline counterpart — and the aggregation script pools every run it finds per configuration, which would silently bias the with_skill summary and the delta. Aggregate the with_skill vs without_skill comparison only over evals present in both configurations (e.g., run the script with the negative-trigger eval directories moved aside or omitted), and report negative-trigger pass/fail separately in the analyst notes.
@@ -127,7 +131,7 @@ When the user tells you they're done, read `feedback.json`:
 {
   "reviews": [
     {
-      "run_id": "eval-0-with_skill",
+      "run_id": "eval-0-with_skill-run-1",
       "feedback": "the chart is missing axis labels",
       "understanding": {
         "main_result": "yes",
@@ -138,7 +142,7 @@ When the user tells you they're done, read `feedback.json`:
       "timestamp": "..."
     },
     {
-      "run_id": "eval-1-with_skill",
+      "run_id": "eval-1-with_skill-run-1",
       "feedback": "",
       "understanding": {
         "main_result": null,
