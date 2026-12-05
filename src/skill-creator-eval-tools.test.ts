@@ -382,6 +382,7 @@ describe.skipIf(!bashAvailable)(
     function runResolveSnippet(options: {
       hasYamlPython: boolean;
       hasUv: boolean;
+      uvHasYaml?: boolean;
     }) {
       const workDir = makeTempDir("asm-resolve-py-");
       const binDir = join(workDir, "bin");
@@ -389,17 +390,23 @@ describe.skipIf(!bashAvailable)(
       mkdirSync(binDir, { recursive: true });
       mkdirSync(skillDir, { recursive: true });
 
-      // Stub python3: imports yaml only when hasYamlPython is true
-      writeExecutable(
-        join(binDir, "python3"),
-        [
-          "#!/bin/sh",
-          'if [ "$1" = "-c" ] && [ "$2" = "import yaml" ]; then',
-          options.hasYamlPython ? "  exit 0" : "  exit 1",
-          "fi",
-          'echo "DIRECT_PYTHON:$*"',
-        ].join("\n") + "\n",
-      );
+      const uvHasYaml = options.uvHasYaml ?? true;
+
+      // Stub every bare Python name checked by the snippet so host interpreters
+      // (such as /usr/bin/python with distro PyYAML on Ubuntu CI) can never leak.
+      for (const name of ["python3", "python3.14", "python"]) {
+        const allowYaml = name === "python3" && options.hasYamlPython;
+        writeExecutable(
+          join(binDir, name),
+          [
+            "#!/bin/sh",
+            'if [ "$1" = "-c" ] && [ "$2" = "import yaml" ]; then',
+            allowYaml ? "  exit 0" : "  exit 1",
+            "fi",
+            'echo "DIRECT_PYTHON:$*"',
+          ].join("\n") + "\n",
+        );
+      }
 
       if (options.hasUv) {
         writeExecutable(
@@ -408,7 +415,7 @@ describe.skipIf(!bashAvailable)(
             "#!/bin/sh",
             'if [ "$1" = "run" ] && [ "$2" = "--quiet" ] && [ "$3" = "--with" ] && [ "$4" = "pyyaml" ] && [ "$5" = "python3" ]; then',
             '  if [ "$6" = "-c" ] && [ "$7" = "import yaml" ]; then',
-            "    exit 0",
+            uvHasYaml ? "    exit 0" : "    exit 1",
             "  fi",
             '  echo "UV_PYTHON:$*"',
             "  exit 0",
@@ -418,7 +425,8 @@ describe.skipIf(!bashAvailable)(
         );
       }
 
-      // Extract the real snippet from retrofit-loop.md and isolate host paths
+      // Extract the real snippet from retrofit-loop.md and neutralize hardcoded
+      // host Python paths so PATH=binDir alone controls interpreter resolution.
       const rawSnippet = extractResolveValidatorSnippet();
       const isolatedSnippet = rawSnippet
         .replace(
@@ -426,9 +434,11 @@ describe.skipIf(!bashAvailable)(
           `SKILL_CREATOR_DIR="${SKILL_CREATOR_DIR}"`,
         )
         .replace(
-          "/opt/homebrew/bin/python3.14 /usr/bin/python3",
-          "/nonexistent/python3.14 /nonexistent/usr-python3",
+          /\/opt\/homebrew\/bin\/python3\.14|\/usr\/bin\/python3/g,
+          "/nonexistent/host-python",
         );
+      expect(isolatedSnippet).not.toContain("/opt/homebrew/");
+      expect(isolatedSnippet).not.toContain("/usr/bin/");
 
       const script = [
         "set -eu",
@@ -441,7 +451,7 @@ describe.skipIf(!bashAvailable)(
         encoding: "utf8",
         env: {
           HOME: workDir,
-          PATH: `${binDir}:/bin:/usr/bin`,
+          PATH: binDir,
         },
       });
     }
@@ -452,6 +462,7 @@ describe.skipIf(!bashAvailable)(
       expect(res.stdout).toContain(
         `UV_PYTHON:run --quiet --with pyyaml python3 ${join(SKILL_CREATOR_DIR, "scripts/quick_validate.py")}`,
       );
+      expect(res.stdout).not.toContain("DIRECT_PYTHON");
     });
 
     test("uses direct Python interpreter without calling uv when PyYAML is present", () => {
@@ -465,6 +476,16 @@ describe.skipIf(!bashAvailable)(
 
     test("fails with clear error naming uv fallback command when neither PyYAML nor uv is available", () => {
       const res = runResolveSnippet({ hasYamlPython: false, hasUv: false });
+      expect(res.status).toBe(1);
+      expect(res.stderr).toContain("uv run --quiet --with pyyaml python3");
+    });
+
+    test("fails with clear error naming uv fallback command when uv cannot provide PyYAML", () => {
+      const res = runResolveSnippet({
+        hasYamlPython: false,
+        hasUv: true,
+        uvHasYaml: false,
+      });
       expect(res.status).toBe(1);
       expect(res.stderr).toContain("uv run --quiet --with pyyaml python3");
     });

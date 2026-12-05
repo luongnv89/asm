@@ -43,7 +43,10 @@ QV="$SKILL_CREATOR_DIR/scripts/quick_validate.py"
 [ -f "$QV" ] || { echo "Error: quick_validate.py not found beside skill-creator's SKILL.md or under ~/.claude/skills/skill-creator/scripts/. Reinstall skill-creator, then re-run." >&2; exit 1; }
 PY=()
 for p in python3 python3.14 /opt/homebrew/bin/python3.14 /usr/bin/python3 python; do
-  command -v "$p" >/dev/null 2>&1 && "$p" -c "import yaml" 2>/dev/null && { PY=("$p"); break; }
+  if command -v "$p" >/dev/null 2>&1 && "$p" -c "import yaml" 2>/dev/null; then
+    PY=("$p")
+    break
+  fi
 done
 if [ -z "${PY[*]-}" ] && command -v uv >/dev/null 2>&1 && uv run --quiet --with pyyaml python3 -c "import yaml" 2>/dev/null; then
   PY=(uv run --quiet --with pyyaml python3)
