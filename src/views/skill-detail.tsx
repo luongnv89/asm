@@ -6,6 +6,7 @@ import { countFiles } from "../scanner";
 import { wordWrap, HIGH_RISK_TOOLS, MEDIUM_RISK_TOOLS } from "../formatter";
 import { formatTokenCount } from "../utils/token-count";
 import { formatInvocability } from "../utils/frontmatter";
+import { getEvalSummaries } from "../formatter-detail";
 import {
   stripControlBytes,
   stripControlBytesDeep,
@@ -17,24 +18,6 @@ const EFFORT_COLORS: Record<string, string> = {
   high: theme.red,
   max: theme.accentAlt,
 };
-
-function getEvalSummaries(
-  skill: SkillInfo,
-): NonNullable<SkillInfo["evalSummary"]>[] {
-  if (skill.evalSummaries && Object.keys(skill.evalSummaries).length > 0) {
-    const summaries = Object.values(skill.evalSummaries) as NonNullable<
-      SkillInfo["evalSummary"]
-    >[];
-    return summaries.sort((a, b) => {
-      const aId = a.providerId ?? "quality";
-      const bId = b.providerId ?? "quality";
-      if (aId === "quality" && bId !== "quality") return -1;
-      if (bId === "quality" && aId !== "quality") return 1;
-      return aId.localeCompare(bId);
-    });
-  }
-  return skill.evalSummary ? [skill.evalSummary] : [];
-}
 
 function Row({
   label,
