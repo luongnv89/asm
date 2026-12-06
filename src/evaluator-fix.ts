@@ -183,12 +183,10 @@ export async function evaluateSkillContent(args: {
       ])
     : [undefined, []];
   const evalCases = cases?.evalCases;
-  const depthLimited = (files.depthLimited ?? []).map((p) =>
-    stripControlBytes(p),
-  );
+  const depthLimited = files.depthLimited ?? [];
   const depthWarnings: EvalWarning[] = depthLimited.map((dir) => ({
     code: "incomplete-scan",
-    message: `${dir}: folder nested past the maximum walk depth; files below were not scanned for PII, scripts, or context cost`,
+    message: `${stripControlBytes(dir)}: folder nested past the maximum walk depth; files below were not scanned for PII, scripts, or context cost`,
     file: dir,
   }));
   const warnings = [

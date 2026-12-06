@@ -164,6 +164,21 @@ describe("portabilityProviderV1", () => {
     const raw = result.raw as { depthLimited?: string[] };
     expect(raw.depthLimited).toEqual([deepDir]);
   });
+
+  it("preserves original paths in raw.depthLimited while sanitizing evidence (#961)", () => {
+    const rawDir = "deep\nfolder\x1bname";
+    const { findings, raw } = lintPortability(
+      [{ relPath: "SKILL.md", content: FM + "# s\n" }],
+      { depthLimited: [rawDir] },
+    );
+    expect(raw.depthLimited).toEqual([rawDir]);
+    const incomplete = byCode(findings, "incomplete-scan");
+    expect(incomplete?.evidence).toEqual([
+      {
+        missing: "deep?folder?name: folder nested past the maximum walk depth",
+      },
+    ]);
+  });
 });
 
 describe("shared-temp-file (a)", () => {

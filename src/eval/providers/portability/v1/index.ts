@@ -409,9 +409,7 @@ export function lintPortability(
     (f) =>
       f.relPath === "SKILL.md" || isShell(f.relPath) || isPython(f.relPath),
   );
-  const depthLimited = (options.depthLimited ?? []).map((p) =>
-    stripControlBytes(p),
-  );
+  const depthLimited = options.depthLimited ?? [];
   const scripts = scanned.filter((f) => f.relPath !== "SKILL.md");
   const specs: CheckSpec[] = [
     {
@@ -464,7 +462,7 @@ export function lintPortability(
       categoryId: CATEGORY_ID,
       message: `incomplete scan: walk stopped at maximum depth for ${plural(depthLimited.length, "folder", "folders")}; scripts below were not checked for portability issues.`,
       evidence: depthLimited.slice(0, MAX_EVIDENCE).map((dir) => ({
-        missing: `${dir}: folder nested past the maximum walk depth`,
+        missing: `${stripControlBytes(dir)}: folder nested past the maximum walk depth`,
       })),
     });
   }
