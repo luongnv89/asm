@@ -172,6 +172,24 @@ export function computeIndexStats(indices: RepoIndex[]): IndexStatsReport {
 
 // ─── Format Functions ────────────────────────────────────────────────────────
 
+function appendCategoryBars(
+  lines: string[],
+  categories: Record<string, number>,
+  heading: string,
+): void {
+  const catEntries = Object.entries(categories).sort((a, b) => b[1] - a[1]);
+  if (catEntries.length > 0) {
+    lines.push(ansi.bold(`  ${heading}`));
+    const maxCount = Math.max(...catEntries.map(([, c]) => c));
+    for (const [cat, count] of catEntries) {
+      const label = cat.padEnd(18);
+      const countStr = String(count).padStart(4);
+      lines.push(`    ${label}  ${countStr}  ${bar(count, maxCount, 20)}`);
+    }
+    lines.push("");
+  }
+}
+
 /**
  * Format a per-repo stats report as CLI text with bar charts.
  */
@@ -204,20 +222,7 @@ export function formatRepoStatsReport(report: RepoStatsReport): string {
   }
   lines.push("");
 
-  // Category distribution with bar chart
-  const catEntries = Object.entries(report.categories).sort(
-    (a, b) => b[1] - a[1],
-  );
-  if (catEntries.length > 0) {
-    lines.push(ansi.bold("  Categories"));
-    const maxCount = Math.max(...catEntries.map(([, c]) => c));
-    for (const [cat, count] of catEntries) {
-      const label = cat.padEnd(18);
-      const countStr = String(count).padStart(4);
-      lines.push(`    ${label}  ${countStr}  ${bar(count, maxCount, 20)}`);
-    }
-    lines.push("");
-  }
+  appendCategoryBars(lines, report.categories, "Categories");
 
   lines.push("");
   return lines.join("\n");
@@ -249,20 +254,7 @@ export function formatAuthorStatsReport(report: AuthorStatsReport): string {
   );
   lines.push("");
 
-  // Category distribution with bar chart
-  const catEntries = Object.entries(report.categories).sort(
-    (a, b) => b[1] - a[1],
-  );
-  if (catEntries.length > 0) {
-    lines.push(ansi.bold("  Categories"));
-    const maxCount = Math.max(...catEntries.map(([, c]) => c));
-    for (const [cat, count] of catEntries) {
-      const label = cat.padEnd(18);
-      const countStr = String(count).padStart(4);
-      lines.push(`    ${label}  ${countStr}  ${bar(count, maxCount, 20)}`);
-    }
-    lines.push("");
-  }
+  appendCategoryBars(lines, report.categories, "Categories");
 
   // Top skills
   if (report.topSkills.length > 0) {
@@ -309,20 +301,11 @@ export function formatIndexStatsReport(report: IndexStatsReport): string {
   );
   lines.push("");
 
-  // Category distribution with bar chart
-  const catEntries = Object.entries(report.categoryDistribution).sort(
-    (a, b) => b[1] - a[1],
+  appendCategoryBars(
+    lines,
+    report.categoryDistribution,
+    "Category Distribution",
   );
-  if (catEntries.length > 0) {
-    lines.push(ansi.bold("  Category Distribution"));
-    const maxCount = Math.max(...catEntries.map(([, c]) => c));
-    for (const [cat, count] of catEntries) {
-      const label = cat.padEnd(18);
-      const countStr = String(count).padStart(4);
-      lines.push(`    ${label}  ${countStr}  ${bar(count, maxCount, 20)}`);
-    }
-    lines.push("");
-  }
 
   lines.push("");
   return lines.join("\n");
