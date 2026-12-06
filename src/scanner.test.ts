@@ -10,6 +10,7 @@ const scanFsControl = vi.hoisted(() => ({
   unknownDirentEntries: new Map<string, Set<string>>(),
   failingStatPaths: new Set<string>(),
   failingLstatPaths: new Set<string>(),
+  afterReaddir: new Map<string, () => Promise<void>>(),
   failingReadlinkPaths: new Set<string>(),
   failingRealpathPaths: new Set<string>(),
   invalidReadPaths: new Set<string>(),
@@ -26,6 +27,11 @@ vi.mock("fs/promises", async (importOriginal) => {
       const entries = await actual.readdir(...args);
       const parent = String(args[0]);
       scanFsControl.completedReaddirPaths.add(parent);
+      const hook = scanFsControl.afterReaddir.get(parent);
+      if (hook) {
+        scanFsControl.afterReaddir.delete(parent);
+        await hook();
+      }
       const unknownNames = scanFsControl.unknownDirentEntries.get(parent);
       if (!unknownNames?.size) return entries;
       return entries.map((entry) => {
@@ -129,6 +135,7 @@ function resetScanFsControl(): void {
   scanFsControl.unknownDirentEntries.clear();
   scanFsControl.failingStatPaths.clear();
   scanFsControl.failingLstatPaths.clear();
+  scanFsControl.afterReaddir.clear();
   scanFsControl.failingReadlinkPaths.clear();
   scanFsControl.failingRealpathPaths.clear();
   scanFsControl.invalidReadPaths.clear();
@@ -345,6 +352,12 @@ describe("compareSemver", () => {
   it("falls back to localeCompare for non-numeric segments", () => {
     const result = compareSemver("1.0.0", "unknown");
     expect(typeof result).toBe("number");
+  });
+
+  it("ranks a prerelease below its release and a newer release", () => {
+    expect(compareSemver("1.0.0-beta", "1.0.0")).toBeLessThan(0);
+    expect(compareSemver("1.0.0-beta", "2.0.0")).toBeLessThan(0);
+    expect(compareSemver("2.0.0", "1.0.0-beta")).toBeGreaterThan(0);
   });
 
   it("sorts 0.0.0 before 1.0.0", () => {
@@ -963,6 +976,37 @@ describe("scanAllSkills", () => {
     ).toBe(resolve(realpathFailurePath));
   });
 
+  it("reports symlink metadata for a directory swapped for a symlink after readdir", async () => {
+    const scanRoot = join(tempDir, "swap");
+    const original = join(scanRoot, "swapped");
+    await mkdir(original, { recursive: true });
+    await writeFile(
+      join(original, "SKILL.md"),
+      "---\nname: original\ndescription: d\n---\n",
+    );
+    const target = join(tempDir, "swap-target");
+    await mkdir(target, { recursive: true });
+    await writeFile(
+      join(target, "SKILL.md"),
+      "---\nname: linked\ndescription: d\n---\n",
+    );
+    // The Dirent still says "directory" while the entry is now a symlink.
+    scanFsControl.afterReaddir.set(scanRoot, async () => {
+      await rm(original, { recursive: true, force: true });
+      await symlink(target, original, "dir");
+    });
+
+    const skills = await scanAllSkills(makeScanConfig([scanRoot]), "project");
+
+    expect(skills).toHaveLength(1);
+    expect(skills[0]).toMatchObject({
+      name: "linked",
+      isSymlink: true,
+      symlinkTarget: target,
+      realPath: await realpath(target),
+    });
+  });
+
   it("scans a very large inventory without descriptor exhaustion", async () => {
     const inventory = join(tempDir, "large");
     const names = Array.from(
@@ -1396,6 +1440,23 @@ describe("scanCodexPluginCache", () => {
       "/tmp/nonexistent-codex-cache-xyz",
     );
     expect(skills).toEqual([]);
+  });
+
+  it("picks a newer release over an older prerelease", async () => {
+    await makeCodexPlugin(tempDir, "official", "my-plugin", "1.0.0-beta", {
+      name: "my-plugin",
+      version: "1.0.0-beta",
+      description: "beta",
+    });
+    await makeCodexPlugin(tempDir, "official", "my-plugin", "2.0.0", {
+      name: "my-plugin",
+      version: "2.0.0",
+      description: "release",
+    });
+
+    const skills = await scanCodexPluginCache(tempDir);
+    expect(skills).toHaveLength(1);
+    expect(skills[0].version).toBe("2.0.0");
   });
 
   it("discovers a basic Codex plugin from cache", async () => {

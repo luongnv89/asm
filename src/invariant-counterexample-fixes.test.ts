@@ -227,6 +227,9 @@ describe("invariant counterexample fixes", () => {
       ).toBe(true);
     }
     expect(validateManifest(validManifest("2026-02-28T23:59:59Z"))).toEqual([]);
+    // Years 0-99 are real years, not 1900-1999 (0000 is a leap year, 1900 not).
+    expect(validateManifest(validManifest("0099-01-01T00:00:00Z"))).toEqual([]);
+    expect(validateManifest(validManifest("0000-02-29T00:00:00Z"))).toEqual([]);
     expect(
       validateManifest(validManifest("2026-02-28T23:59:59+05:30")),
     ).toEqual([]);
@@ -238,9 +241,18 @@ describe("invariant counterexample fixes", () => {
     expect(compareSemver("0.1", "0.1a")).toBeLessThan(0);
   });
 
+  it("CE-011: compareSemver ranks a prerelease below its release and newer releases", () => {
+    expect(compareSemver("1.0.0-beta", "1.0.0")).toBeLessThan(0);
+    expect(compareSemver("1.0.0", "2.0.0")).toBeLessThan(0);
+    expect(compareSemver("1.0.0-beta", "2.0.0")).toBeLessThan(0);
+    expect(compareSemver("2.0.0", "1.0.0-beta")).toBeGreaterThan(0);
+    expect(compareSemver("1.0.0-alpha", "1.0.0-beta")).toBeLessThan(0);
+    expect(compareSemver("1.0.0", "unknown")).toBeLessThan(0);
+  });
+
   it("CE-011: compareSemver is antisymmetric and transitive over bounded strings", () => {
     const versionish = fc.string({
-      unit: fc.constantFrom("0", "1", "2", "a", "."),
+      unit: fc.constantFrom("0", "1", "2", "a", ".", "-"),
       minLength: 1,
       maxLength: 7,
     });
@@ -292,6 +304,8 @@ describe("invariant counterexample fixes", () => {
     expect(result.score).toBe(8);
     expect(result.findings.join("\n")).toContain("[ssn] SKILL.md:7");
     expect(result.findings.join("\n")).not.toContain("111-22-3333");
+    // The frontmatter SSN sits on line 3; findings never carry the value.
+    expect(result.findings.join("\n")).not.toContain("[ssn] SKILL.md:3");
   });
 
   it("CE-014: NaN and non-positive concurrency limits still process every input", async () => {

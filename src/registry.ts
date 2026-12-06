@@ -171,7 +171,9 @@ export function validateManifest(manifest: unknown): ValidationError[] {
       const second = Number(match[6]);
       const tzHour = match[8] === undefined ? 0 : Number(match[8]);
       const tzMinute = match[9] === undefined ? 0 : Number(match[9]);
-      const utcDay = new Date(Date.UTC(year, month - 1, day));
+      // setUTCFullYear, unlike Date.UTC, does not map years 0-99 to 1900-1999.
+      const utcDay = new Date(0);
+      utcDay.setUTCFullYear(year, month - 1, day);
       const validCalendar =
         utcDay.getUTCFullYear() === year &&
         utcDay.getUTCMonth() === month - 1 &&

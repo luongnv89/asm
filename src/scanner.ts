@@ -465,6 +465,26 @@ async function readSkillMdInFolder(
   }
 }
 
+/** A symlinked entry's link text and real path, each with its fallback. */
+async function probeSymlink(
+  entryPath: string,
+  resolvedPath: string,
+): Promise<{ symlinkTarget: string | null; resolvedRealPath: string }> {
+  let symlinkTarget: string | null;
+  try {
+    symlinkTarget = await readlink(entryPath);
+  } catch {
+    symlinkTarget = null;
+  }
+  let resolvedRealPath: string;
+  try {
+    resolvedRealPath = await realpath(entryPath);
+  } catch {
+    resolvedRealPath = resolvedPath;
+  }
+  return { symlinkTarget, resolvedRealPath };
+}
+
 export async function scanDirectory(
   loc: ScanLocation,
   scheduler: ScanEntryScheduler,
@@ -492,8 +512,9 @@ export async function scanDirectory(
       let isSymlink = false;
       let symlinkTarget: string | null = null;
       let resolvedRealPath: string;
+      const fastPath = dirent.isDirectory();
 
-      if (dirent.isDirectory()) {
+      if (fastPath) {
         resolvedRealPath = join(dirRealPath, entry);
       } else if (dirent.isSymbolicLink()) {
         try {
@@ -508,16 +529,10 @@ export async function scanDirectory(
         }
 
         isSymlink = true;
-        try {
-          symlinkTarget = await readlink(entryPath);
-        } catch {
-          symlinkTarget = null;
-        }
-        try {
-          resolvedRealPath = await realpath(entryPath);
-        } catch {
-          resolvedRealPath = resolvedPath;
-        }
+        ({ symlinkTarget, resolvedRealPath } = await probeSymlink(
+          entryPath,
+          resolvedPath,
+        ));
       } else if (
         dirent.isFile() ||
         dirent.isFIFO() ||
@@ -567,6 +582,23 @@ export async function scanDirectory(
         debug(`  refuse: "${entry}" — SKILL.md leaves the skill folder`);
       }
       const content = "content" in read ? read.content : "";
+
+      if (fastPath) {
+        // The entry may have been swapped for a symlink since readdir
+        // (`asm link --force`); one lstat after the read keeps the metadata
+        // matching the folder that was read, as the full probe did.
+        try {
+          if ((await lstat(entryPath)).isSymbolicLink()) {
+            isSymlink = true;
+            ({ symlinkTarget, resolvedRealPath } = await probeSymlink(
+              entryPath,
+              resolvedPath,
+            ));
+          }
+        } catch {
+          // keep the readdir-time metadata
+        }
+      }
 
       const skill: SkillInfo = {
         ...skillFieldsFromSkillMd(content, entry),
@@ -1089,7 +1121,7 @@ export function searchSkills(skills: SkillInfo[], query: string): SkillInfo[] {
   );
 }
 
-const NUMERIC_SEMVER_RE = /^\d+(?:\.\d+)*$/;
+const NUMERIC_CORE_RE = /^\d+(?:\.\d+)*/;
 
 function compareNumericSegment(a: string, b: string): number {
   const digitsA = a.replace(/^0+/, "") || "0";
@@ -1100,13 +1132,29 @@ function compareNumericSegment(a: string, b: string): number {
   return digitsA < digitsB ? -1 : digitsA > digitsB ? 1 : 0;
 }
 
-export function compareSemver(a: string, b: string): number {
-  const aNum = NUMERIC_SEMVER_RE.test(a);
-  const bNum = NUMERIC_SEMVER_RE.test(b);
-  if (!aNum || !bNum) return aNum ? -1 : aNum === bNum ? a.localeCompare(b) : 1;
+/** -1 for a "-" prerelease suffix, 0 for none, 1 for any other suffix. */
+function suffixClass(rest: string): number {
+  if (rest === "") return 0;
+  return rest.startsWith("-") ? -1 : 1;
+}
 
-  const partsA = a.split(".");
-  const partsB = b.split(".");
+/**
+ * Orders versions by a lexicographic key, so it is a strict weak ordering:
+ * versions with a leading numeric core before those without, then the core
+ * compared numerically ("1.0" == "1.0.0"), then the suffix ("-beta" ranks
+ * below the release, any other suffix above it), then the suffix text.
+ */
+export function compareSemver(a: string, b: string): number {
+  const coreA = NUMERIC_CORE_RE.exec(a)?.[0];
+  const coreB = NUMERIC_CORE_RE.exec(b)?.[0];
+  if (coreA === undefined || coreB === undefined) {
+    if (coreA !== undefined) return -1;
+    if (coreB !== undefined) return 1;
+    return a < b ? -1 : a > b ? 1 : 0;
+  }
+
+  const partsA = coreA.split(".");
+  const partsB = coreB.split(".");
   const len = Math.max(partsA.length, partsB.length);
 
   for (let i = 0; i < len; i++) {
@@ -1114,7 +1162,11 @@ export function compareSemver(a: string, b: string): number {
     if (diff !== 0) return diff;
   }
 
-  return 0;
+  const restA = a.slice(coreA.length);
+  const restB = b.slice(coreB.length);
+  const classDiff = suffixClass(restA) - suffixClass(restB);
+  if (classDiff !== 0) return classDiff;
+  return restA < restB ? -1 : restA > restB ? 1 : 0;
 }
 
 export function sortSkills(skills: SkillInfo[], by: SortBy): SkillInfo[] {
