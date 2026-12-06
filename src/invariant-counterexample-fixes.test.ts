@@ -254,7 +254,7 @@ describe("invariant counterexample fixes", () => {
 
   it("CE-011: compareSemver is antisymmetric and transitive over bounded strings", () => {
     const versionish = fc.string({
-      unit: fc.constantFrom("0", "1", "2", "a", ".", "-"),
+      unit: fc.constantFrom("0", "1", "2", "a", ".", "-", "+"),
       minLength: 1,
       maxLength: 7,
     });

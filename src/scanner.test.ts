@@ -370,6 +370,18 @@ describe("compareSemver", () => {
     expect(compareSemver("2.0.0", "1.0.0-beta")).toBeGreaterThan(0);
   });
 
+  it("ignores build metadata for precedence", () => {
+    expect(compareSemver("1.0.0-alpha.1+build", "1.0.0-alpha.2")).toBeLessThan(
+      0,
+    );
+    expect(compareSemver("1.0.0+build", "1.0.1")).toBeLessThan(0);
+    expect(compareSemver("1.0.0-beta+x", "1.0.0")).toBeLessThan(0);
+    expect(compareSemver("1.0.0", "1.0.0-beta+x")).toBeGreaterThan(0);
+    // Build text only breaks ties, consistently in both directions.
+    expect(compareSemver("1.0.0+a", "1.0.0+b")).toBeLessThan(0);
+    expect(compareSemver("1.0.0+b", "1.0.0+a")).toBeGreaterThan(0);
+  });
+
   it("orders prerelease identifiers by SemVer precedence", () => {
     expect(compareSemver("1.0.0-beta.9", "1.0.0-beta.10")).toBeLessThan(0);
     expect(compareSemver("1.0.0-beta.10", "1.0.0-beta.9")).toBeGreaterThan(0);
@@ -1530,6 +1542,20 @@ describe("scanCodexPluginCache", () => {
       "/tmp/nonexistent-codex-cache-xyz",
     );
     expect(skills).toEqual([]);
+  });
+
+  it("picks a newer prerelease over an older one with build metadata", async () => {
+    for (const version of ["1.0.0-alpha.1+build", "1.0.0-alpha.2"]) {
+      await makeCodexPlugin(tempDir, "official", "my-plugin", version, {
+        name: "my-plugin",
+        version,
+        description: version,
+      });
+    }
+
+    const skills = await scanCodexPluginCache(tempDir);
+    expect(skills).toHaveLength(1);
+    expect(skills[0].version).toBe("1.0.0-alpha.2");
   });
 
   it("picks the numerically newer prerelease", async () => {

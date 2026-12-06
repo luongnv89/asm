@@ -1102,6 +1102,12 @@ function compareNumericSegment(a: string, b: string): number {
   return digitsA < digitsB ? -1 : digitsA > digitsB ? 1 : 0;
 }
 
+/** Splits a suffix at its first "+" into [precedence part, build metadata]. */
+function splitBuild(rest: string): [string, string] {
+  const plus = rest.indexOf("+");
+  return plus < 0 ? [rest, ""] : [rest.slice(0, plus), rest.slice(plus)];
+}
+
 /** -1 for a "-" prerelease suffix, 0 for none, 1 for any other suffix. */
 function suffixClass(rest: string): number {
   if (rest === "") return 0;
@@ -1138,7 +1144,8 @@ function comparePrerelease(a: string, b: string): number {
  * versions with a leading numeric core before those without, then the core
  * compared numerically ("1.0" == "1.0.0"), then the suffix ("-beta" ranks
  * below the release, any other suffix above it), then the suffix: prerelease
- * identifiers by SemVer precedence, any other suffix as text.
+ * identifiers by SemVer precedence, any other suffix as text, and last
+ * the "+build" metadata as a deterministic tiebreak.
  */
 export function compareSemver(a: string, b: string): number {
   const coreA = NUMERIC_CORE_RE.exec(a)?.[0];
@@ -1158,14 +1165,21 @@ export function compareSemver(a: string, b: string): number {
     if (diff !== 0) return diff;
   }
 
-  const restA = a.slice(coreA.length);
-  const restB = b.slice(coreB.length);
+  // "+build" metadata has no precedence; it only breaks ties at the end.
+  const [restA, buildA] = splitBuild(a.slice(coreA.length));
+  const [restB, buildB] = splitBuild(b.slice(coreB.length));
   const classDiff = suffixClass(restA) - suffixClass(restB);
   if (classDiff !== 0) return classDiff;
-  if (suffixClass(restA) < 0) {
-    return comparePrerelease(restA.slice(1), restB.slice(1));
-  }
-  return restA < restB ? -1 : restA > restB ? 1 : 0;
+  const restDiff =
+    suffixClass(restA) < 0
+      ? comparePrerelease(restA.slice(1), restB.slice(1))
+      : restA < restB
+        ? -1
+        : restA > restB
+          ? 1
+          : 0;
+  if (restDiff !== 0) return restDiff;
+  return buildA < buildB ? -1 : buildA > buildB ? 1 : 0;
 }
 
 export function sortSkills(skills: SkillInfo[], by: SortBy): SkillInfo[] {
