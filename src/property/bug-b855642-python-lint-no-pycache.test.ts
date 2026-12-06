@@ -4,6 +4,7 @@
 // caller remembered PYTHONDONTWRITEBYTECODE.
 import { describe, expect, test } from "vitest";
 import fc from "fast-check";
+import { spawnSync } from "child_process";
 import { mkdir, mkdtemp, readdir, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -11,6 +12,10 @@ import { scoreScriptLint } from "../evaluator-pii-lint";
 
 const SEED = 824001;
 const NUM_RUNS = 15;
+// CI's unit job may not install python3; scoreScriptLint then reports each
+// script as "lint skipped" instead of compiling it (see evaluator.test.ts).
+const HAS_PYTHON3 =
+  spawnSync("python3", ["--version"], { stdio: "ignore" }).status === 0;
 
 async function snapshotTree(root: string): Promise<string[]> {
   const entries: string[] = [];
@@ -91,6 +96,18 @@ async function expectLintDoesNotMutateSkill(
     expect(after).toEqual(before);
     expect(after).toEqual(initialListing);
     expectNoBytecodeArtifacts(after);
+
+    if (!HAS_PYTHON3) {
+      for (const relPath of [...validRelPaths, ...brokenRelPaths]) {
+        expect(
+          result.findings.some(
+            (finding) =>
+              finding.includes(`${relPath}:`) && /lint skipped/.test(finding),
+          ),
+        ).toBe(true);
+      }
+      continue;
+    }
 
     const errorFindings = result.findings.filter((finding) =>
       finding.startsWith("[ERROR]"),
