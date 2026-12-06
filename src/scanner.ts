@@ -1042,20 +1042,29 @@ export function searchSkills(skills: SkillInfo[], query: string): SkillInfo[] {
   );
 }
 
+const NUMERIC_SEMVER_RE = /^\d+(?:\.\d+)*$/;
+
+function compareNumericSegment(a: string, b: string): number {
+  const digitsA = a.replace(/^0+/, "") || "0";
+  const digitsB = b.replace(/^0+/, "") || "0";
+  if (digitsA.length !== digitsB.length) {
+    return digitsA.length < digitsB.length ? -1 : 1;
+  }
+  return digitsA < digitsB ? -1 : digitsA > digitsB ? 1 : 0;
+}
+
 export function compareSemver(a: string, b: string): number {
+  const aNum = NUMERIC_SEMVER_RE.test(a);
+  const bNum = NUMERIC_SEMVER_RE.test(b);
+  if (!aNum || !bNum) return aNum ? -1 : aNum === bNum ? a.localeCompare(b) : 1;
+
   const partsA = a.split(".");
   const partsB = b.split(".");
   const len = Math.max(partsA.length, partsB.length);
 
   for (let i = 0; i < len; i++) {
-    const numA = parseInt(partsA[i] ?? "0", 10);
-    const numB = parseInt(partsB[i] ?? "0", 10);
-
-    if (isNaN(numA) || isNaN(numB)) {
-      return a.localeCompare(b);
-    }
-
-    if (numA !== numB) return numA - numB;
+    const diff = compareNumericSegment(partsA[i] ?? "0", partsB[i] ?? "0");
+    if (diff !== 0) return diff;
   }
 
   return 0;

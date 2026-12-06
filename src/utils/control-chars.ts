@@ -58,7 +58,14 @@ export function stripControlBytes(text: string): string {
  * edge is dropped whole instead of printing as U+FFFD (#886).
  */
 export function clipText(text: string, max: number, marker = "..."): string {
+  if (max <= 0) return "";
   if (text.length <= max) return text;
+  if (marker.length > max) {
+    let end = max;
+    const last = marker.charCodeAt(end - 1);
+    if (end > 0 && last >= 0xd800 && last <= 0xdbff) end--;
+    return marker.slice(0, end);
+  }
   let end = Math.max(0, max - marker.length);
   const last = text.charCodeAt(end - 1);
   if (end > 0 && last >= 0xd800 && last <= 0xdbff) end--;
@@ -111,7 +118,12 @@ export function stripControlBytesDeep<T>(
     const out: Record<string, unknown> = {};
     seen.set(v, out);
     for (const [key, item] of Object.entries(v)) {
-      out[strip(key)] = walk(item);
+      Object.defineProperty(out, strip(key), {
+        value: walk(item),
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
     }
     return out;
   };
