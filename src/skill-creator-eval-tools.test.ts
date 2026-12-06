@@ -583,5 +583,12 @@ describe("skill-creator eval-loop.md and retrofit-loop.md contract (#977)", () =
       const doc = readFileSync(join(REFERENCES_DIR, name), "utf8");
       expect(doc, name).not.toMatch(/\$PY\b/);
     }
+    const delegationDoc = readFileSync(DELEGATION_DOC, "utf8");
+    expect(delegationDoc).toContain(
+      '"${PY[@]}" "$(dirname "$QV")/docs_folder.py"',
+    );
+    expect(delegationDoc).not.toContain(
+      "python3 <skill-creator>/scripts/docs_folder.py",
+    );
   });
 });

@@ -100,7 +100,7 @@ deliberate pass, with its gates checked once at the end:
   three as the conversion report's **Before** column. Inspect all other Gate 1
   requirements, including `human-review-audit.md`, before confirming precondition
   #1. A validator exit alone cannot establish that the target clears Gate 1.
-  Save the five checks to `$ART/baseline-human-review.md` before edits, with `ART="$(python3 <skill-creator>/scripts/docs_folder.py "$SKILL_PATH")/.asm-improver"` (the docs folder, never the skill folder or the cwd).
+  Save the five checks to `$ART/baseline-human-review.md` before edits, with `ART="$("${PY[@]}" "$(dirname "$QV")/docs_folder.py" "$SKILL_PATH")/.asm-improver"` (the docs folder, never the skill folder or the cwd).
   If an applicable check fails, route the target to Subpath B1 before conversion.
 - Apply `human-review-audit.md` after conversion. Repair failed target requirements before the final gate checks. Record their Gate 1 status and use the output contract in the conversion report.
 - Re-run `"${PY[@]}" "$QV" "$SKILL_PATH"` and `asm eval "$SKILL_PATH" --json` after all conversion and audit edits.
