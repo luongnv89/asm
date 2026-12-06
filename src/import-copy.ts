@@ -72,7 +72,7 @@ export interface ImportCopyPlan {
 }
 
 /** Reason words for each kind of entry `walkSkillTree` names but does not read. */
-const UNREAD_REASON: Record<string, string> = {
+export const UNREAD_REASON: Record<string, string> = {
   file: "link to a file outside the skill folder",
   directory: "link to a folder outside the skill folder",
   special: "link to a special file outside the skill folder",
