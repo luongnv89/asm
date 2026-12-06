@@ -2393,6 +2393,7 @@ describe("dynamic import() rule (#1000)", () => {
 
   test.each([
     "scripts/x.js",
+    "scripts/x.jsx",
     "scripts/x.mjs",
     "scripts/x.cjs",
     "scripts/x.ts",

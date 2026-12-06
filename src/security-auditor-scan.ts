@@ -82,7 +82,7 @@ type CallLanguage = "python" | "js";
 export type FileLanguage = CallLanguage | "other";
 const PYTHON_FILE = /\.py$/i;
 /** JavaScript and TypeScript source. */
-const JS_FILE = /\.(?:[mc]?js|tsx?|[mc]ts)$/i;
+const JS_FILE = /\.(?:[mc]?js|jsx|tsx?|[mc]ts)$/i;
 
 function callLanguage(relPath: string): CallLanguage | null {
   if (PYTHON_FILE.test(relPath)) return "python";
