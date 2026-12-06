@@ -2443,4 +2443,32 @@ describe("dynamic import() rule (#1000)", () => {
     expect(cat).toBeDefined();
     expect(cat!.matches[0].severity).toBe("warning");
   });
+
+  test("preserves existing non-JS call classification for .jsx files", () => {
+    expect(fileScanContext("scripts/x.jsx", "").language).toBeNull();
+
+    const jsxResults = scanCode([
+      { relPath: "scripts/x.jsx", content: "runner.exec(arg);", lineCount: 1 },
+    ]);
+    const shellCat = jsxResults.find((r) => r.category === "Shell execution");
+    expect(shellCat).toBeDefined();
+    expect(shellCat!.matches).toHaveLength(1);
+    expect(shellCat!.matches[0].severity).toBe("critical");
+    expect(
+      jsxResults.find((r) => r.category === METHOD_CALL_CATEGORY),
+    ).toBeUndefined();
+    expect(analyzePermissions(jsxResults).map((p) => p.type)).toContain(
+      "shell",
+    );
+
+    const jsResults = scanCode([
+      { relPath: "scripts/x.js", content: "runner.exec(arg);", lineCount: 1 },
+    ]);
+    expect(
+      jsResults.find((r) => r.category === METHOD_CALL_CATEGORY),
+    ).toBeDefined();
+    expect(analyzePermissions(jsResults).map((p) => p.type)).not.toContain(
+      "shell",
+    );
+  });
 });
