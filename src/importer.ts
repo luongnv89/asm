@@ -1,5 +1,4 @@
 import {
-  readFile,
   access,
   mkdir,
   rm,
@@ -25,6 +24,7 @@ import {
   createDirSymlink,
   isPathInside,
   readBoundedFile,
+  readValidatedJsonFile,
   type WalkedFile,
 } from "./utils/fs";
 import { debug } from "./logger";
@@ -114,31 +114,11 @@ export function validateManifest(data: unknown): ManifestValidation {
 export async function readManifestFile(
   filePath: string,
 ): Promise<ExportManifest> {
-  let raw: string;
-  try {
-    raw = await readFile(filePath, "utf-8");
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException | null)?.code === "ENOENT") {
-      throw new Error(`Manifest file not found: ${filePath}`, { cause: err });
-    }
-    throw new Error(`Failed to read manifest file: ${errorMessage(err)}`, {
-      cause: err,
-    });
-  }
-
-  let data: unknown;
-  try {
-    data = JSON.parse(raw);
-  } catch {
-    throw new Error("Manifest file is not valid JSON.");
-  }
-
-  const validation = validateManifest(data);
-  if (!validation.valid) {
-    throw new Error(`Invalid manifest:\n  ${validation.errors.join("\n  ")}`);
-  }
-
-  return data as ExportManifest;
+  return readValidatedJsonFile<ExportManifest>(
+    filePath,
+    "Manifest",
+    validateManifest,
+  );
 }
 
 // ─── Import Logic ───────────────────────────────────────────────────────────
