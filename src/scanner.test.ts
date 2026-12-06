@@ -1,19 +1,21 @@
 import { createDirSymlink } from "./utils/fs";
+import type { Dirent } from "fs";
 import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
 
 const scanFsControl = vi.hoisted(() => ({
-  blockedStatPaths: new Set<string>(),
-  statWaiters: new Map<string, () => void>(),
-  completedStatPaths: [] as string[],
+  blockedReadPaths: new Set<string>(),
+  readWaiters: new Map<string, () => void>(),
+  completedReadPaths: [] as string[],
   completedReaddirPaths: new Set<string>(),
+  unknownDirentEntries: new Map<string, Set<string>>(),
   failingStatPaths: new Set<string>(),
   failingLstatPaths: new Set<string>(),
   failingReadlinkPaths: new Set<string>(),
   failingRealpathPaths: new Set<string>(),
   invalidReadPaths: new Set<string>(),
-  activeStats: 0,
-  maxActiveStats: 0,
-  startedStats: 0,
+  activeReads: 0,
+  maxActiveReads: 0,
+  startedReads: 0,
 }));
 
 vi.mock("fs/promises", async (importOriginal) => {
@@ -22,26 +24,30 @@ vi.mock("fs/promises", async (importOriginal) => {
     ...actual,
     readdir: async (...args: Parameters<typeof actual.readdir>) => {
       const entries = await actual.readdir(...args);
-      scanFsControl.completedReaddirPaths.add(String(args[0]));
-      return entries;
+      const parent = String(args[0]);
+      scanFsControl.completedReaddirPaths.add(parent);
+      const unknownNames = scanFsControl.unknownDirentEntries.get(parent);
+      if (!unknownNames?.size) return entries;
+      return entries.map((entry) => {
+        if (typeof entry !== "object" || !("name" in entry)) return entry;
+        const dirent = entry as unknown as Dirent;
+        if (!unknownNames.has(dirent.name)) return entry;
+        return {
+          name: dirent.name,
+          isFile: () => false,
+          isDirectory: () => false,
+          isBlockDevice: () => false,
+          isCharacterDevice: () => false,
+          isSymbolicLink: () => false,
+          isFIFO: () => false,
+          isSocket: () => false,
+        } as unknown as Dirent;
+      });
     },
     stat: async (...args: Parameters<typeof actual.stat>) => {
       const path = String(args[0]);
       if (scanFsControl.failingStatPaths.has(path)) {
         throw new Error("injected stat failure");
-      }
-      if (scanFsControl.blockedStatPaths.has(path)) {
-        scanFsControl.startedStats++;
-        scanFsControl.activeStats++;
-        scanFsControl.maxActiveStats = Math.max(
-          scanFsControl.maxActiveStats,
-          scanFsControl.activeStats,
-        );
-        await new Promise<void>((resolve) => {
-          scanFsControl.statWaiters.set(path, resolve);
-        });
-        scanFsControl.activeStats--;
-        scanFsControl.completedStatPaths.push(path);
       }
       return actual.stat(...args);
     },
@@ -64,8 +70,22 @@ vi.mock("fs/promises", async (importOriginal) => {
       return actual.realpath(...args);
     },
     readFile: async (...args: Parameters<typeof actual.readFile>) => {
-      if (scanFsControl.invalidReadPaths.has(String(args[0]))) {
+      const path = String(args[0]);
+      if (scanFsControl.invalidReadPaths.has(path)) {
         return undefined as never;
+      }
+      if (scanFsControl.blockedReadPaths.has(path)) {
+        scanFsControl.startedReads++;
+        scanFsControl.activeReads++;
+        scanFsControl.maxActiveReads = Math.max(
+          scanFsControl.maxActiveReads,
+          scanFsControl.activeReads,
+        );
+        await new Promise<void>((resolve) => {
+          scanFsControl.readWaiters.set(path, resolve);
+        });
+        scanFsControl.activeReads--;
+        scanFsControl.completedReadPaths.push(path);
       }
       return actual.readFile(...args);
     },
@@ -101,25 +121,26 @@ import { getDefaultConfig } from "./config";
 import type { AppConfig, SkillInfo } from "./utils/types";
 
 function resetScanFsControl(): void {
-  for (const release of scanFsControl.statWaiters.values()) release();
-  scanFsControl.blockedStatPaths.clear();
-  scanFsControl.statWaiters.clear();
-  scanFsControl.completedStatPaths.length = 0;
+  for (const release of scanFsControl.readWaiters.values()) release();
+  scanFsControl.blockedReadPaths.clear();
+  scanFsControl.readWaiters.clear();
+  scanFsControl.completedReadPaths.length = 0;
   scanFsControl.completedReaddirPaths.clear();
+  scanFsControl.unknownDirentEntries.clear();
   scanFsControl.failingStatPaths.clear();
   scanFsControl.failingLstatPaths.clear();
   scanFsControl.failingReadlinkPaths.clear();
   scanFsControl.failingRealpathPaths.clear();
   scanFsControl.invalidReadPaths.clear();
-  scanFsControl.activeStats = 0;
-  scanFsControl.maxActiveStats = 0;
-  scanFsControl.startedStats = 0;
+  scanFsControl.activeReads = 0;
+  scanFsControl.maxActiveReads = 0;
+  scanFsControl.startedReads = 0;
 }
 
-function releaseBlockedStats(): void {
-  scanFsControl.blockedStatPaths.clear();
-  for (const release of scanFsControl.statWaiters.values()) release();
-  scanFsControl.statWaiters.clear();
+function releaseBlockedReads(): void {
+  scanFsControl.blockedReadPaths.clear();
+  for (const release of scanFsControl.readWaiters.values()) release();
+  scanFsControl.readWaiters.clear();
 }
 
 async function createSkills(
@@ -730,17 +751,17 @@ describe("scanAllSkills", () => {
     const names = ["one", "two", "three", "four"];
     await createSkills(tempDir, names);
     for (const name of names) {
-      scanFsControl.blockedStatPaths.add(join(tempDir, name));
+      scanFsControl.blockedReadPaths.add(join(tempDir, name, "SKILL.md"));
     }
 
     const scanPromise = scanAllSkills(makeScanConfig([tempDir]), "project");
     let skills: SkillInfo[];
     try {
-      await vi.waitFor(() => expect(scanFsControl.startedStats).toBe(4));
-      expect(scanFsControl.activeStats).toBe(4);
-      expect(scanFsControl.maxActiveStats).toBe(4);
+      await vi.waitFor(() => expect(scanFsControl.startedReads).toBe(4));
+      expect(scanFsControl.activeReads).toBe(4);
+      expect(scanFsControl.maxActiveReads).toBe(4);
     } finally {
-      releaseBlockedStats();
+      releaseBlockedReads();
       skills = await scanPromise;
     }
 
@@ -760,7 +781,7 @@ describe("scanAllSkills", () => {
     for (const root of stalledRoots) {
       await createSkills(root, stalledNames);
       for (const name of stalledNames) {
-        scanFsControl.blockedStatPaths.add(join(root, name));
+        scanFsControl.blockedReadPaths.add(join(root, name, "SKILL.md"));
       }
     }
     await createSkills(laterRoot, ["responsive"]);
@@ -770,7 +791,7 @@ describe("scanAllSkills", () => {
     let laterFinished = false;
 
     try {
-      await vi.waitFor(() => expect(scanFsControl.startedStats).toBe(15));
+      await vi.waitFor(() => expect(scanFsControl.startedReads).toBe(15));
 
       laterScan = scanAllSkills(makeScanConfig([laterRoot]), "project");
       void laterScan.then(() => {
@@ -781,9 +802,9 @@ describe("scanAllSkills", () => {
       await expect(laterScan).resolves.toMatchObject([
         { dirName: "responsive" },
       ]);
-      expect(scanFsControl.startedStats).toBe(15);
+      expect(scanFsControl.startedReads).toBe(15);
     } finally {
-      releaseBlockedStats();
+      releaseBlockedReads();
       await Promise.all([stalledScan, laterScan]);
     }
   });
@@ -794,7 +815,7 @@ describe("scanAllSkills", () => {
     for (const root of roots) {
       await createSkills(root, names);
       for (const name of names) {
-        scanFsControl.blockedStatPaths.add(join(root, name));
+        scanFsControl.blockedReadPaths.add(join(root, name, "SKILL.md"));
       }
     }
 
@@ -810,26 +831,26 @@ describe("scanAllSkills", () => {
         ).toBe(true),
       );
       await vi.waitFor(() =>
-        expect(scanFsControl.startedStats).toBeGreaterThanOrEqual(16),
+        expect(scanFsControl.startedReads).toBeGreaterThanOrEqual(16),
       );
-      expect(scanFsControl.startedStats).toBe(16);
-      expect(scanFsControl.activeStats).toBe(16);
-      expect(scanFsControl.maxActiveStats).toBe(16);
+      expect(scanFsControl.startedReads).toBe(16);
+      expect(scanFsControl.activeReads).toBe(16);
+      expect(scanFsControl.maxActiveReads).toBe(16);
 
-      const [firstBlockedPath, releaseFirst] = scanFsControl.statWaiters
+      const [firstBlockedPath, releaseFirst] = scanFsControl.readWaiters
         .entries()
         .next().value!;
-      scanFsControl.blockedStatPaths.delete(firstBlockedPath);
-      scanFsControl.statWaiters.delete(firstBlockedPath);
+      scanFsControl.blockedReadPaths.delete(firstBlockedPath);
+      scanFsControl.readWaiters.delete(firstBlockedPath);
       releaseFirst();
-      await vi.waitFor(() => expect(scanFsControl.startedStats).toBe(17));
-      expect(scanFsControl.activeStats).toBe(16);
-      expect(scanFsControl.maxActiveStats).toBe(16);
+      await vi.waitFor(() => expect(scanFsControl.startedReads).toBe(17));
+      expect(scanFsControl.activeReads).toBe(16);
+      expect(scanFsControl.maxActiveReads).toBe(16);
     } finally {
-      releaseBlockedStats();
+      releaseBlockedReads();
       await Promise.all([firstScan, secondScan]);
     }
-    expect(scanFsControl.maxActiveStats).toBe(16);
+    expect(scanFsControl.maxActiveReads).toBe(16);
   });
 
   it("preserves readdir and provider order despite out-of-order completion", async () => {
@@ -850,11 +871,11 @@ describe("scanAllSkills", () => {
 
     const providerPaths = [firstRoot, secondRoot].flatMap((root) =>
       root === firstRoot
-        ? expectedFirst.map((entry) => join(root, entry))
-        : expectedSecond.map((entry) => join(root, entry)),
+        ? expectedFirst.map((entry) => join(root, entry, "SKILL.md"))
+        : expectedSecond.map((entry) => join(root, entry, "SKILL.md")),
     );
     for (const path of providerPaths) {
-      scanFsControl.blockedStatPaths.add(path);
+      scanFsControl.blockedReadPaths.add(path);
     }
 
     const scanPromise = scanAllSkills(
@@ -865,19 +886,19 @@ describe("scanAllSkills", () => {
     );
     let skills: SkillInfo[];
     try {
-      await vi.waitFor(() => expect(scanFsControl.startedStats).toBe(4));
+      await vi.waitFor(() => expect(scanFsControl.startedReads).toBe(4));
       for (const path of [...providerPaths].reverse()) {
-        scanFsControl.blockedStatPaths.delete(path);
-        const release = scanFsControl.statWaiters.get(path);
+        scanFsControl.blockedReadPaths.delete(path);
+        const release = scanFsControl.readWaiters.get(path);
         expect(release).toBeDefined();
-        scanFsControl.statWaiters.delete(path);
+        scanFsControl.readWaiters.delete(path);
         release!();
         await vi.waitFor(() =>
-          expect(scanFsControl.completedStatPaths).toContain(path),
+          expect(scanFsControl.completedReadPaths).toContain(path),
         );
       }
     } finally {
-      releaseBlockedStats();
+      releaseBlockedReads();
       skills = await scanPromise;
     }
 
@@ -896,23 +917,22 @@ describe("scanAllSkills", () => {
 
   it("isolates entry failures and preserves filesystem fallbacks", async () => {
     const scanRoot = join(tempDir, "inventory");
-    await createSkills(scanRoot, [
-      "good",
-      "lstat-fails",
-      "realpath-fails",
-      "stat-fails",
-      "invalid-content",
-    ]);
+    await createSkills(scanRoot, ["good", "lstat-fails", "invalid-content"]);
     await mkdir(join(scanRoot, "no-skill"));
     await writeFile(join(scanRoot, "not-a-directory"), "ignored");
 
     const symlinkTarget = join(tempDir, "symlink-target");
     await createSkills(symlinkTarget, ["target"]);
-    const linkedPath = join(scanRoot, "readlink-fails");
-    await symlink(join(symlinkTarget, "target"), linkedPath, "dir");
+    for (const name of ["stat-fails", "realpath-fails", "readlink-fails"]) {
+      await symlink(join(symlinkTarget, "target"), join(scanRoot, name), "dir");
+    }
 
+    // A DT_UNKNOWN entry still exercises the complete lstat fallback, while
+    // typed symlinks exercise the symlink stat/readlink/realpath branches.
+    scanFsControl.unknownDirentEntries.set(scanRoot, new Set(["lstat-fails"]));
     const lstatFailurePath = join(scanRoot, "lstat-fails");
     const realpathFailurePath = join(scanRoot, "realpath-fails");
+    const linkedPath = join(scanRoot, "readlink-fails");
     scanFsControl.failingLstatPaths.add(lstatFailurePath);
     scanFsControl.failingRealpathPaths.add(realpathFailurePath);
     scanFsControl.failingStatPaths.add(join(scanRoot, "stat-fails"));

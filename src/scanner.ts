@@ -106,19 +106,19 @@ function withScanEntryLimit<T>(task: () => Promise<T>): Promise<T> {
 }
 
 interface ScanEntryBatch {
-  entries: string[];
+  entries: readonly unknown[];
   nextIndex: number;
   inFlight: number;
-  results: Array<[number, SkillInfo]>;
-  task: (entry: string, index: number) => Promise<SkillInfo | undefined>;
-  resolve: (skills: SkillInfo[]) => void;
+  results: Array<[number, unknown]>;
+  task: (entry: unknown, index: number) => Promise<unknown>;
+  resolve: (results: unknown[]) => void;
 }
 
 export interface ScanEntryScheduler {
-  run(
-    entries: string[],
-    task: (entry: string, index: number) => Promise<SkillInfo | undefined>,
-  ): Promise<SkillInfo[]>;
+  run<T, R>(
+    items: readonly T[],
+    worker: (item: T, index: number) => Promise<R | undefined>,
+  ): Promise<R[]>;
 }
 
 export function createScanEntryScheduler(): ScanEntryScheduler {
@@ -148,8 +148,8 @@ export function createScanEntryScheduler(): ScanEntryScheduler {
 
       void withScanEntryLimit(() => batch.task(entry, index))
         .then(
-          (skill) => {
-            if (skill) batch.results.push([index, skill]);
+          (result) => {
+            if (result !== undefined) batch.results.push([index, result]);
           },
           () => undefined,
         )
@@ -180,17 +180,20 @@ export function createScanEntryScheduler(): ScanEntryScheduler {
   };
 
   return {
-    run(entries, task) {
-      if (entries.length === 0) return Promise.resolve([]);
+    run<T, R>(
+      items: readonly T[],
+      worker: (item: T, index: number) => Promise<R | undefined>,
+    ): Promise<R[]> {
+      if (items.length === 0) return Promise.resolve([]);
 
-      return new Promise<SkillInfo[]>((resolveSkills) => {
+      return new Promise<R[]>((resolveResults) => {
         batches.push({
-          entries,
+          entries: items as readonly unknown[],
           nextIndex: 0,
           inFlight: 0,
           results: [],
-          task,
-          resolve: resolveSkills,
+          task: worker as (entry: unknown, index: number) => Promise<unknown>,
+          resolve: resolveResults as (results: unknown[]) => void,
         });
         drain();
       });
@@ -468,27 +471,91 @@ export async function scanDirectory(
 ): Promise<SkillInfo[]> {
   debug(`scanning: ${loc.dir} (${loc.location})`);
 
-  let entries: string[];
+  let entries: Dirent[];
   try {
-    entries = await readdir(loc.dir);
+    entries = await readdir(loc.dir, { withFileTypes: true });
   } catch {
     debug(`scanning: ${loc.dir} — not found, skipping`);
     return [];
   }
 
-  const skills = await scheduler.run(entries, async (entry) => {
+  const dirRealPath =
+    entries.length > 0
+      ? await realpath(loc.dir).catch(() => resolve(loc.dir))
+      : resolve(loc.dir);
+
+  const skills = await scheduler.run(entries, async (dirent) => {
+    const entry = dirent.name;
     try {
       const entryPath = join(loc.dir, entry);
+      const resolvedPath = resolve(entryPath);
+      let isSymlink = false;
+      let symlinkTarget: string | null = null;
+      let resolvedRealPath: string;
 
-      try {
-        const entryStat = await stat(entryPath);
-        if (!entryStat.isDirectory()) {
-          debug(`  skip: "${entry}" — not a directory`);
+      if (dirent.isDirectory()) {
+        resolvedRealPath = join(dirRealPath, entry);
+      } else if (dirent.isSymbolicLink()) {
+        try {
+          const entryStat = await stat(entryPath);
+          if (!entryStat.isDirectory()) {
+            debug(`  skip: "${entry}" — not a directory`);
+            return;
+          }
+        } catch {
+          debug(`  skip: "${entry}" — stat failed`);
           return;
         }
-      } catch {
-        debug(`  skip: "${entry}" — stat failed`);
+
+        isSymlink = true;
+        try {
+          symlinkTarget = await readlink(entryPath);
+        } catch {
+          symlinkTarget = null;
+        }
+        try {
+          resolvedRealPath = await realpath(entryPath);
+        } catch {
+          resolvedRealPath = resolvedPath;
+        }
+      } else if (
+        dirent.isFile() ||
+        dirent.isFIFO() ||
+        dirent.isSocket() ||
+        dirent.isBlockDevice() ||
+        dirent.isCharacterDevice()
+      ) {
+        debug(`  skip: "${entry}" — not a directory`);
         return;
+      } else {
+        // DT_UNKNOWN fallback: retain the full stat/lstat/readlink/realpath
+        // probe used before directory entries carried type information.
+        try {
+          const entryStat = await stat(entryPath);
+          if (!entryStat.isDirectory()) {
+            debug(`  skip: "${entry}" — not a directory`);
+            return;
+          }
+        } catch {
+          debug(`  skip: "${entry}" — stat failed`);
+          return;
+        }
+
+        try {
+          const lstats = await lstat(entryPath);
+          if (lstats.isSymbolicLink()) {
+            isSymlink = true;
+            symlinkTarget = await readlink(entryPath);
+          }
+        } catch {
+          // not a symlink
+        }
+
+        try {
+          resolvedRealPath = await realpath(entryPath);
+        } catch {
+          resolvedRealPath = resolvedPath;
+        }
       }
 
       const read = await readSkillMdInFolder(entryPath);
@@ -500,26 +567,6 @@ export async function scanDirectory(
         debug(`  refuse: "${entry}" — SKILL.md leaves the skill folder`);
       }
       const content = "content" in read ? read.content : "";
-
-      let isSymlink = false;
-      let symlinkTarget: string | null = null;
-      try {
-        const lstats = await lstat(entryPath);
-        if (lstats.isSymbolicLink()) {
-          isSymlink = true;
-          symlinkTarget = await readlink(entryPath);
-        }
-      } catch {
-        // not a symlink
-      }
-
-      const resolvedPath = resolve(entryPath);
-      let resolvedRealPath: string;
-      try {
-        resolvedRealPath = await realpath(entryPath);
-      } catch {
-        resolvedRealPath = resolvedPath;
-      }
 
       const skill: SkillInfo = {
         ...skillFieldsFromSkillMd(content, entry),
