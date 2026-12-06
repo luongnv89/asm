@@ -929,7 +929,8 @@ const SCAN_PATTERNS: ScanPattern[] = [
     category: "Dynamic code execution",
     description:
       "Patterns that execute dynamically constructed code at runtime",
-    pattern: /\bimport\s*\(\s*[^'"]/,
+    pattern: /(?<!@)\bimport\s*\(\s*[^'"]/,
+    languages: ["js"],
     severity: "warning",
     permissionType: "code-execution",
   },

@@ -2369,3 +2369,77 @@ describe("dangerous-instruction rules read a long line once (#999)", () => {
     expect(hits.length).toBeGreaterThan(0);
   });
 });
+
+describe("dynamic import() rule (#1000)", () => {
+  test("ignores @import( and import( in Python and non-JS files", () => {
+    const pyScript = [
+      "import re",
+      'CSS_REMOTE = re.compile(r"@import(\\s|/\\*.*?\\*/)*url\\(")',
+      "print(bool(CSS_REMOTE.search(open(0).read())))",
+    ].join("\n");
+    expect(
+      scanCode([
+        { relPath: "scripts/check.py", content: pyScript, lineCount: 3 },
+        { relPath: "scripts/other.py", content: "import(x)", lineCount: 1 },
+        { relPath: "assets/style.css", content: "@import(url)", lineCount: 1 },
+        {
+          relPath: "SKILL.md",
+          content: "Avoid @import(url) in CSS",
+          lineCount: 1,
+        },
+      ]),
+    ).toEqual([]);
+  });
+
+  test.each([
+    "scripts/x.js",
+    "scripts/x.mjs",
+    "scripts/x.cjs",
+    "scripts/x.ts",
+    "scripts/x.tsx",
+    "scripts/x.mts",
+    "scripts/x.cts",
+  ])("warns on dynamic import(name) in %s", (relPath) => {
+    const results = scanCode([
+      {
+        relPath,
+        content: "const m = await import(name);",
+        lineCount: 1,
+      },
+    ]);
+    const cat = results.find((r) => r.category === "Dynamic code execution");
+    expect(cat).toBeDefined();
+    expect(cat!.matches).toHaveLength(1);
+    expect(cat!.matches[0].severity).toBe("warning");
+    expect(analyzePermissions(results).map((p) => p.type)).toContain(
+      "code-execution",
+    );
+  });
+
+  test.each([
+    '"@import(" + url',
+    "const re = /@import(\\s|\\/\\*.*?\\*\\/)*url\\(/;",
+    "const css = `@import(${url})`;",
+    "const s = '@import(foo)';",
+  ])("does not flag CSS @import( text in JS files: %s", (line) => {
+    const results = scanCode([
+      { relPath: "scripts/check.js", content: line, lineCount: 1 },
+    ]);
+    expect(
+      results.find((r) => r.category === "Dynamic code execution"),
+    ).toBeUndefined();
+  });
+
+  test("still flags a real dynamic import( on the same JS line as @import(", () => {
+    const results = scanCode([
+      {
+        relPath: "scripts/x.mjs",
+        content: 'const css = "@import(foo)"; const m = await import(name);',
+        lineCount: 1,
+      },
+    ]);
+    const cat = results.find((r) => r.category === "Dynamic code execution");
+    expect(cat).toBeDefined();
+    expect(cat!.matches[0].severity).toBe("warning");
+  });
+});
