@@ -247,6 +247,8 @@ describe("invariant counterexample fixes", () => {
     expect(compareSemver("1.0.0-beta", "2.0.0")).toBeLessThan(0);
     expect(compareSemver("2.0.0", "1.0.0-beta")).toBeGreaterThan(0);
     expect(compareSemver("1.0.0-alpha", "1.0.0-beta")).toBeLessThan(0);
+    expect(compareSemver("1.0.0-beta.9", "1.0.0-beta.10")).toBeLessThan(0);
+    expect(compareSemver("1.0.0-beta", "1.0.0-beta.1")).toBeLessThan(0);
     expect(compareSemver("1.0.0", "unknown")).toBeLessThan(0);
   });
 

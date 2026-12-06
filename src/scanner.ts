@@ -465,26 +465,6 @@ async function readSkillMdInFolder(
   }
 }
 
-/** A symlinked entry's link text and real path, each with its fallback. */
-async function probeSymlink(
-  entryPath: string,
-  resolvedPath: string,
-): Promise<{ symlinkTarget: string | null; resolvedRealPath: string }> {
-  let symlinkTarget: string | null;
-  try {
-    symlinkTarget = await readlink(entryPath);
-  } catch {
-    symlinkTarget = null;
-  }
-  let resolvedRealPath: string;
-  try {
-    resolvedRealPath = await realpath(entryPath);
-  } catch {
-    resolvedRealPath = resolvedPath;
-  }
-  return { symlinkTarget, resolvedRealPath };
-}
-
 export async function scanDirectory(
   loc: ScanLocation,
   scheduler: ScanEntryScheduler,
@@ -504,6 +484,7 @@ export async function scanDirectory(
       ? await realpath(loc.dir).catch(() => resolve(loc.dir))
       : resolve(loc.dir);
 
+  const cachedParentSkills = new Set<SkillInfo>();
   const skills = await scheduler.run(entries, async (dirent) => {
     const entry = dirent.name;
     try {
@@ -511,28 +492,10 @@ export async function scanDirectory(
       const resolvedPath = resolve(entryPath);
       let isSymlink = false;
       let symlinkTarget: string | null = null;
-      let resolvedRealPath: string;
       const fastPath = dirent.isDirectory();
 
       if (fastPath) {
-        resolvedRealPath = join(dirRealPath, entry);
-      } else if (dirent.isSymbolicLink()) {
-        try {
-          const entryStat = await stat(entryPath);
-          if (!entryStat.isDirectory()) {
-            debug(`  skip: "${entry}" — not a directory`);
-            return;
-          }
-        } catch {
-          debug(`  skip: "${entry}" — stat failed`);
-          return;
-        }
-
-        isSymlink = true;
-        ({ symlinkTarget, resolvedRealPath } = await probeSymlink(
-          entryPath,
-          resolvedPath,
-        ));
+        // A typed directory needs no probe before the read.
       } else if (
         dirent.isFile() ||
         dirent.isFIFO() ||
@@ -543,8 +506,8 @@ export async function scanDirectory(
         debug(`  skip: "${entry}" — not a directory`);
         return;
       } else {
-        // DT_UNKNOWN fallback: retain the full stat/lstat/readlink/realpath
-        // probe used before directory entries carried type information.
+        // A symlink or a DT_UNKNOWN entry: list it only when it resolves to
+        // a directory.
         try {
           const entryStat = await stat(entryPath);
           if (!entryStat.isDirectory()) {
@@ -554,22 +517,6 @@ export async function scanDirectory(
         } catch {
           debug(`  skip: "${entry}" — stat failed`);
           return;
-        }
-
-        try {
-          const lstats = await lstat(entryPath);
-          if (lstats.isSymbolicLink()) {
-            isSymlink = true;
-            symlinkTarget = await readlink(entryPath);
-          }
-        } catch {
-          // not a symlink
-        }
-
-        try {
-          resolvedRealPath = await realpath(entryPath);
-        } catch {
-          resolvedRealPath = resolvedPath;
         }
       }
 
@@ -583,20 +530,27 @@ export async function scanDirectory(
       }
       const content = "content" in read ? read.content : "";
 
-      if (fastPath) {
-        // The entry may have been swapped for a symlink since readdir
-        // (`asm link --force`); one lstat after the read keeps the metadata
-        // matching the folder that was read, as the full probe did.
+      // Link metadata is probed after the read, so a link created or
+      // retargeted since readdir (`asm link --force`) is reported with the
+      // folder that was read.
+      try {
+        if ((await lstat(entryPath)).isSymbolicLink()) {
+          isSymlink = true;
+          symlinkTarget = await readlink(entryPath);
+        }
+      } catch {
+        // not a symlink, or its link text is unreadable
+      }
+
+      let resolvedRealPath: string;
+      const fromCachedParent = fastPath && !isSymlink;
+      if (fromCachedParent) {
+        resolvedRealPath = join(dirRealPath, entry);
+      } else {
         try {
-          if ((await lstat(entryPath)).isSymbolicLink()) {
-            isSymlink = true;
-            ({ symlinkTarget, resolvedRealPath } = await probeSymlink(
-              entryPath,
-              resolvedPath,
-            ));
-          }
+          resolvedRealPath = await realpath(entryPath);
         } catch {
-          // keep the readdir-time metadata
+          resolvedRealPath = resolvedPath;
         }
       }
 
@@ -613,6 +567,7 @@ export async function scanDirectory(
         symlinkTarget,
         realPath: resolvedRealPath,
       };
+      if (fromCachedParent) cachedParentSkills.add(skill);
       if ("outside" in read) {
         // Listed with its folder name and the reason, never with content.
         skill.warnings = [skillMdOutsideWarning(read.outside)];
@@ -626,6 +581,21 @@ export async function scanDirectory(
       return;
     }
   });
+
+  // loc.dir may itself be a link retargeted while the entries were read; the
+  // cached parent real path is then stale, so resolve those entries one by one.
+  if (cachedParentSkills.size > 0) {
+    const nowRealPath = await realpath(loc.dir).catch(() => resolve(loc.dir));
+    if (nowRealPath !== dirRealPath) {
+      await Promise.all(
+        [...cachedParentSkills].map(async (skill) => {
+          skill.realPath = await realpath(skill.originalPath).catch(
+            () => skill.path,
+          );
+        }),
+      );
+    }
+  }
 
   debug(`found ${skills.length} skill(s) in ${loc.dir}`);
   return skills;
@@ -1138,11 +1108,37 @@ function suffixClass(rest: string): number {
   return rest.startsWith("-") ? -1 : 1;
 }
 
+const NUMERIC_IDENTIFIER_RE = /^\d+$/;
+
+/**
+ * SemVer prerelease precedence: dot-separated identifiers compared in turn,
+ * numeric ones numerically and below alphanumeric ones (compared as text);
+ * when one list is a prefix of the other, the shorter ranks lower.
+ */
+function comparePrerelease(a: string, b: string): number {
+  const idsA = a.split(".");
+  const idsB = b.split(".");
+  const len = Math.min(idsA.length, idsB.length);
+  for (let i = 0; i < len; i++) {
+    const x = idsA[i];
+    const y = idsB[i];
+    const xNum = NUMERIC_IDENTIFIER_RE.test(x);
+    const yNum = NUMERIC_IDENTIFIER_RE.test(y);
+    let diff: number;
+    if (xNum && yNum) diff = compareNumericSegment(x, y);
+    else if (xNum !== yNum) diff = xNum ? -1 : 1;
+    else diff = x < y ? -1 : x > y ? 1 : 0;
+    if (diff !== 0) return diff;
+  }
+  return Math.sign(idsA.length - idsB.length);
+}
+
 /**
  * Orders versions by a lexicographic key, so it is a strict weak ordering:
  * versions with a leading numeric core before those without, then the core
  * compared numerically ("1.0" == "1.0.0"), then the suffix ("-beta" ranks
- * below the release, any other suffix above it), then the suffix text.
+ * below the release, any other suffix above it), then the suffix: prerelease
+ * identifiers by SemVer precedence, any other suffix as text.
  */
 export function compareSemver(a: string, b: string): number {
   const coreA = NUMERIC_CORE_RE.exec(a)?.[0];
@@ -1166,6 +1162,9 @@ export function compareSemver(a: string, b: string): number {
   const restB = b.slice(coreB.length);
   const classDiff = suffixClass(restA) - suffixClass(restB);
   if (classDiff !== 0) return classDiff;
+  if (suffixClass(restA) < 0) {
+    return comparePrerelease(restA.slice(1), restB.slice(1));
+  }
   return restA < restB ? -1 : restA > restB ? 1 : 0;
 }
 

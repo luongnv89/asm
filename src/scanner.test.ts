@@ -11,6 +11,7 @@ const scanFsControl = vi.hoisted(() => ({
   failingStatPaths: new Set<string>(),
   failingLstatPaths: new Set<string>(),
   afterReaddir: new Map<string, () => Promise<void>>(),
+  afterRealpath: new Map<string, () => Promise<void>>(),
   failingReadlinkPaths: new Set<string>(),
   failingRealpathPaths: new Set<string>(),
   invalidReadPaths: new Set<string>(),
@@ -73,7 +74,13 @@ vi.mock("fs/promises", async (importOriginal) => {
       if (scanFsControl.failingRealpathPaths.has(String(args[0]))) {
         throw new Error("injected realpath failure");
       }
-      return actual.realpath(...args);
+      const resolved = await actual.realpath(...args);
+      const hook = scanFsControl.afterRealpath.get(String(args[0]));
+      if (hook) {
+        scanFsControl.afterRealpath.delete(String(args[0]));
+        await hook();
+      }
+      return resolved;
     },
     readFile: async (...args: Parameters<typeof actual.readFile>) => {
       const path = String(args[0]);
@@ -119,6 +126,8 @@ import {
   readCodexMarketplaceFiles,
   compareSemver,
   countFiles,
+  scanDirectory,
+  createScanEntryScheduler,
   skillFieldsFromSkillMd,
 } from "./scanner";
 import { setVerbose } from "./logger";
@@ -136,6 +145,7 @@ function resetScanFsControl(): void {
   scanFsControl.failingStatPaths.clear();
   scanFsControl.failingLstatPaths.clear();
   scanFsControl.afterReaddir.clear();
+  scanFsControl.afterRealpath.clear();
   scanFsControl.failingReadlinkPaths.clear();
   scanFsControl.failingRealpathPaths.clear();
   scanFsControl.invalidReadPaths.clear();
@@ -358,6 +368,15 @@ describe("compareSemver", () => {
     expect(compareSemver("1.0.0-beta", "1.0.0")).toBeLessThan(0);
     expect(compareSemver("1.0.0-beta", "2.0.0")).toBeLessThan(0);
     expect(compareSemver("2.0.0", "1.0.0-beta")).toBeGreaterThan(0);
+  });
+
+  it("orders prerelease identifiers by SemVer precedence", () => {
+    expect(compareSemver("1.0.0-beta.9", "1.0.0-beta.10")).toBeLessThan(0);
+    expect(compareSemver("1.0.0-beta.10", "1.0.0-beta.9")).toBeGreaterThan(0);
+    expect(compareSemver("1.0.0-alpha", "1.0.0-beta")).toBeLessThan(0);
+    expect(compareSemver("1.0.0-beta", "1.0.0-beta.1")).toBeLessThan(0);
+    expect(compareSemver("1.0.0-1", "1.0.0-alpha")).toBeLessThan(0);
+    expect(compareSemver("1.0.0-beta.1", "1.0.0")).toBeLessThan(0);
   });
 
   it("sorts 0.0.0 before 1.0.0", () => {
@@ -1007,6 +1026,77 @@ describe("scanAllSkills", () => {
     });
   });
 
+  it("reports the target that was read for a symlink retargeted mid-scan", async () => {
+    const scanRoot = join(tempDir, "retarget");
+    await mkdir(scanRoot, { recursive: true });
+    const targetA = join(tempDir, "retarget-a");
+    const targetB = join(tempDir, "retarget-b");
+    for (const [dir, name] of [
+      [targetA, "a"],
+      [targetB, "b"],
+    ]) {
+      await mkdir(dir, { recursive: true });
+      await writeFile(
+        join(dir, "SKILL.md"),
+        `---\nname: ${name}\ndescription: d\n---\n`,
+      );
+    }
+    const link = join(scanRoot, "linked");
+    await symlink(targetA, link, "dir");
+    // Retarget A -> B after the SKILL.md confinement check, before the read.
+    scanFsControl.afterRealpath.set(join(link, "SKILL.md"), async () => {
+      await rm(link, { force: true });
+      await symlink(targetB, link, "dir");
+    });
+
+    const skills = await scanAllSkills(makeScanConfig([scanRoot]), "project");
+
+    expect(skills).toHaveLength(1);
+    expect(skills[0].name).toBe("b");
+    expect(skills[0]).toMatchObject({
+      isSymlink: true,
+      symlinkTarget: targetB,
+      realPath: await realpath(targetB),
+    });
+  });
+
+  it("re-resolves real paths when the scanned dir is retargeted mid-scan", async () => {
+    const dirA = join(tempDir, "parent-a");
+    const dirB = join(tempDir, "parent-b");
+    for (const [dir, name] of [
+      [dirA, "a"],
+      [dirB, "b"],
+    ]) {
+      await mkdir(join(dir, "s"), { recursive: true });
+      await writeFile(
+        join(dir, "s", "SKILL.md"),
+        `---\nname: ${name}\ndescription: d\n---\n`,
+      );
+    }
+    const scanned = join(tempDir, "parent-link");
+    await symlink(dirA, scanned, "dir");
+    // Retarget after scanDirectory caches the parent's real path.
+    scanFsControl.afterRealpath.set(scanned, async () => {
+      await rm(scanned, { force: true });
+      await symlink(dirB, scanned, "dir");
+    });
+
+    const skills = await scanDirectory(
+      {
+        dir: scanned,
+        location: "test",
+        scope: "global",
+        providerName: "test",
+        providerLabel: "Test",
+      },
+      createScanEntryScheduler(),
+    );
+
+    expect(skills).toHaveLength(1);
+    expect(skills[0].name).toBe("b");
+    expect(skills[0].realPath).toBe(join(await realpath(dirB), "s"));
+  });
+
   it("scans a very large inventory without descriptor exhaustion", async () => {
     const inventory = join(tempDir, "large");
     const names = Array.from(
@@ -1440,6 +1530,20 @@ describe("scanCodexPluginCache", () => {
       "/tmp/nonexistent-codex-cache-xyz",
     );
     expect(skills).toEqual([]);
+  });
+
+  it("picks the numerically newer prerelease", async () => {
+    for (const version of ["1.0.0-beta.9", "1.0.0-beta.10"]) {
+      await makeCodexPlugin(tempDir, "official", "my-plugin", version, {
+        name: "my-plugin",
+        version,
+        description: version,
+      });
+    }
+
+    const skills = await scanCodexPluginCache(tempDir);
+    expect(skills).toHaveLength(1);
+    expect(skills[0].version).toBe("1.0.0-beta.10");
   });
 
   it("picks a newer release over an older prerelease", async () => {
