@@ -201,6 +201,14 @@ export async function skillMdOutside(
   skillMdPath: string,
 ): Promise<ExternalSymlink | null> {
   const abs = resolve(skillMdPath);
+  let st;
+  try {
+    st = await lstat(abs);
+  } catch {
+    return null;
+  }
+  if (!st.isSymbolicLink()) return null;
+
   let folderReal: string;
   let mdReal: string;
   try {
