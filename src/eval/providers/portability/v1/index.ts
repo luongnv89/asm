@@ -32,6 +32,7 @@ import type {
   SkillContext,
 } from "../../../types";
 import { listSkillFiles, readSkillFile } from "../../../../evaluator-files";
+import { stripControlBytes } from "../../../../security-auditor-scan";
 
 const PROVIDER_ID = "portability";
 const PROVIDER_VERSION = "1.0.0";
@@ -121,6 +122,8 @@ interface PortabilityCheck {
 interface PortabilityPayload {
   /** Files scanned, relative to the skill folder. */
   files: string[];
+  /** Folders not walked because `maxDepth` was reached (#961). */
+  depthLimited?: string[];
   checkCount: number;
   passedChecks: number;
   checks: PortabilityCheck[];
@@ -395,7 +398,10 @@ interface CheckSpec {
  * Python scripts are read; the polling lint applies only when a script
  * exists. Exported for tests.
  */
-export function lintPortability(files: PortabilityFile[]): {
+export function lintPortability(
+  files: PortabilityFile[],
+  options: { depthLimited?: string[] } = {},
+): {
   findings: Finding[];
   raw: PortabilityPayload;
 } {
@@ -403,6 +409,7 @@ export function lintPortability(files: PortabilityFile[]): {
     (f) =>
       f.relPath === "SKILL.md" || isShell(f.relPath) || isPython(f.relPath),
   );
+  const depthLimited = options.depthLimited ?? [];
   const scripts = scanned.filter((f) => f.relPath !== "SKILL.md");
   const specs: CheckSpec[] = [
     {
@@ -448,10 +455,22 @@ export function lintPortability(files: PortabilityFile[]): {
     }
     return { id: s.id, label: s.label, passed, severity: "warning", message };
   });
+  if (depthLimited.length > 0) {
+    findings.push({
+      severity: "warning",
+      code: "incomplete-scan",
+      categoryId: CATEGORY_ID,
+      message: `incomplete scan: walk stopped at maximum depth for ${plural(depthLimited.length, "folder", "folders")}; scripts below were not checked for portability issues.`,
+      evidence: depthLimited.slice(0, MAX_EVIDENCE).map((dir) => ({
+        missing: `${stripControlBytes(dir)}: folder nested past the maximum walk depth`,
+      })),
+    });
+  }
   return {
     findings,
     raw: {
       files: scanned.map((f) => f.relPath),
+      ...(depthLimited.length > 0 ? { depthLimited } : {}),
       checkCount: checks.length,
       passedChecks: checks.filter((c) => c.passed).length,
       checks,
@@ -485,7 +504,7 @@ export const portabilityProviderV1: EvalProvider = {
     // The confined walk (#825): nothing outside the skill folder is read,
     // and an anchored `skillDir` is never resolved again (#831). A direct
     // SKILL.md target's skillPath is only a label: walk its folder (#925).
-    const { files } = await listSkillFiles(
+    const { files, depthLimited = [] } = await listSkillFiles(
       ctx.skillDir ?? dirname(ctx.skillMdPath),
       ctx.skillDir ? { anchored: true, shownAs: ctx.skillPath } : {},
     );
@@ -498,7 +517,7 @@ export const portabilityProviderV1: EvalProvider = {
       const content = await readSkillFile(f);
       if (content !== null) read.push({ relPath: f.relPath, content });
     }
-    const { findings, raw } = lintPortability(read);
+    const { findings, raw } = lintPortability(read, { depthLimited });
     return {
       providerId: PROVIDER_ID,
       providerVersion: PROVIDER_VERSION,

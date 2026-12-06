@@ -69,6 +69,12 @@ const CITED_PATH_RE = new RegExp(
 // A relative Markdown link target, `[text](target)` or `[text](<target>)`.
 const MD_LINK_RE = /\]\(\s*<?([^)\s>\]]+)>?(?:\s+["'][^)\]]*)?\)/g;
 
+// A URL with a scheme (`https://e.com/view?file=a.md`,
+// `https://user@e.com/references/b.md`, `https://e.com/~x/references/c.md`).
+// Lookbehind starts a match only at the scheme's first character so the scan
+// stays linear on long words (#961).
+const URL_RE = /(?<![A-Za-z0-9+.-])[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s`'"<>)\]]*/g;
+
 const SEMVER_RE = /^\d+\.\d+\.\d+$/;
 
 interface ValidationCheck {
@@ -184,10 +190,11 @@ function isPlaceholder(path: string): boolean {
  * not citations of a file.
  */
 export function extractCitedPaths(body: string): string[] {
-  const text = stripFencedBlocks(body).replace(
-    /`([^`\n]*)`/g,
-    (_span, code: string) => (/\s/.test(code) ? " " : ` ${code} `),
-  );
+  const text = stripFencedBlocks(body)
+    .replace(URL_RE, " ")
+    .replace(/`([^`\n]*)`/g, (_span, code: string) =>
+      /\s/.test(code) ? " " : ` ${code} `,
+    );
   const cited = new Set<string>();
   for (const match of text.matchAll(CITED_PATH_RE)) {
     const path = (match[1] ?? "")
@@ -210,23 +217,41 @@ function walkSkillFolder(ctx: SkillContext): Promise<SkillFiles> {
   );
 }
 
+interface UnresolvedCitedReport {
+  problems: string[];
+  depthLimitedCount: number;
+}
+
 /**
  * Each cited path that is not a regular file inside the skill folder, with
  * the reason. Paths are looked up in the confined walk, never opened or
  * resolved themselves: a cited path behind a link that leaves the folder is
- * reported as not followed.
+ * reported as not followed, and a path under a depth-limited folder is
+ * reported as not checked rather than not found (#961).
  */
-function unresolvedCitedPaths(walk: SkillFiles, cited: string[]): string[] {
+function unresolvedCitedPaths(
+  walk: SkillFiles,
+  cited: string[],
+): UnresolvedCitedReport {
   const { files, externalSymlinks } = walk;
+  const depthLimited = walk.depthLimited ?? [];
   const fileSet = new Set(files.map((file) => file.relPath));
   const folders = new Set<string>();
-  for (const file of files) {
-    const parts = file.relPath.split("/");
-    for (let i = 1; i < parts.length; i++) {
-      folders.add(parts.slice(0, i).join("/"));
+  const addAncestors = (relPath: string) => {
+    const parts = relPath.split("/");
+    let prefix = "";
+    for (let i = 0; i < parts.length - 1; i++) {
+      prefix = i === 0 ? parts[i]! : `${prefix}/${parts[i]}`;
+      folders.add(prefix);
     }
-  }
+  };
+  for (const file of files) addAncestors(file.relPath);
+  // Strict ancestors of a depth-limited folder were walked and verified to
+  // exist inside the skill folder even when no files were listed under them;
+  // the stopped folder itself and its descendants stay unchecked below (#961).
+  for (const dir of depthLimited) addAncestors(dir);
   const problems: string[] = [];
+  let depthLimitedCount = 0;
   for (const path of cited) {
     if (path === ".." || path.startsWith("../")) {
       problems.push(`${path} (leaves the skill folder)`);
@@ -245,9 +270,19 @@ function unresolvedCitedPaths(walk: SkillFiles, cited: string[]): string[] {
       );
       continue;
     }
+    const stopped = depthLimited.find(
+      (dir) => path === dir || path.startsWith(`${dir}/`),
+    );
+    if (stopped) {
+      depthLimitedCount++;
+      problems.push(
+        `${path} (not checked: ${stripControlBytes(stopped)} is past the maximum walk depth)`,
+      );
+      continue;
+    }
     problems.push(`${path} (not found)`);
   }
-  return problems;
+  return { problems, depthLimitedCount };
 }
 
 /**
@@ -260,7 +295,7 @@ function linkedFromPage(pagePath: string, text: string): string[] {
   const base = posix.dirname(pagePath);
   for (const match of text.matchAll(MD_LINK_RE)) {
     const target = (match[1] ?? "").replace(/[#?].*$/, "");
-    if (!target || target.startsWith("/")) continue;
+    if (!target || target.startsWith("/") || target.startsWith("~/")) continue;
     if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(target)) continue;
     let decoded = target;
     try {
@@ -268,7 +303,11 @@ function linkedFromPage(pagePath: string, text: string): string[] {
     } catch {
       // Keep a target with a stray `%` as written.
     }
-    linked.push(posix.normalize(posix.join(base, decoded)).replace(/\/+$/, ""));
+    const resolved = posix
+      .normalize(posix.join(base, decoded))
+      .replace(/\/+$/, "");
+    if (resolved === ".." || resolved.startsWith("../")) continue;
+    linked.push(resolved);
   }
   return linked;
 }
@@ -303,9 +342,12 @@ interface PathTokens {
   folders: Set<string>;
 }
 
-/** The names and folders a token could match, and the deepest path. */
-interface PathTargets extends PathTokens {
-  depth: number;
+/** The exact paths, bare names, and subfolders a token can match (#961). */
+interface PathTargets {
+  files: Set<string>;
+  bareNames: Set<string>;
+  folders: Set<string>;
+  skillNames: Set<string>;
 }
 
 // A path-like run of characters holding a `.` or `/`: `scripts/x.py`,
@@ -315,13 +357,13 @@ interface PathTargets extends PathTokens {
 const PATH_TOKEN_RE = /(?<![A-Za-z0-9_./-])[A-Za-z0-9_-]*[./][A-Za-z0-9_./-]*/g;
 
 /**
- * Index every path-like token of `text` read from folder `dir`, and each
- * suffix of it at a `/` boundary, so `$DIR/scripts/x.py` names
- * `scripts/x.py` and `x.py`. A token ending in `/` names a folder. Built
- * once per text, so each later lookup is a set probe, not a scan of every
- * text. Only suffixes that match one of the skill's `targets` are kept,
- * up to its deepest path, so the work and the sets stay linear in the
- * text and the skill (#951).
+ * Index path-like tokens of `text` read from folder `dir` against `targets`
+ * in O(text length) time (#951, #961). Scheme URLs, home paths (`~/...`),
+ * absolute paths (`/opt/...`), paths whose `..` segments climb out of the
+ * skill (`other/../../other/...`), and wrong-folder multi-segment paths
+ * (`evals/run.py`) do not match files in another folder; dynamic-prefixed
+ * paths (`$DIR/scripts/x.py`, `${DIR}/...`, `<DIR>/...`, `$(dirname "$0")/...`)
+ * and unique bare names (`guide.md`, `$here/run.py`) still resolve cleanly.
  */
 function addPathTokens(
   text: string,
@@ -329,33 +371,97 @@ function addPathTokens(
   into: PathTokens,
   targets: PathTargets,
 ): void {
-  for (const match of text.matchAll(PATH_TOKEN_RE)) {
+  const cleaned = text.replace(URL_RE, " ");
+  for (const match of cleaned.matchAll(PATH_TOKEN_RE)) {
     let token = match[0].replace(/(?<!\.)\.+$/, "");
-    // `https://host/references/a.md` names a page on the web.
-    if (token.startsWith("//") && text[match.index - 1] === ":") continue;
-    // `../other/references/b.md` resolves from the text's own folder; one
-    // that climbs out of the skill names another skill's file.
-    if (/^(?:\.\/)*\.\.\//.test(token)) {
-      const resolved = posix.normalize(posix.join(dir, token));
-      if (resolved === ".." || resolved.startsWith("../")) continue;
-      token = resolved;
+    const prev = match.index > 0 ? cleaned[match.index - 1] : "";
+    // Home-relative paths (`~/.claude/skills/other/...`, `~/.config/tool/...`,
+    // `~user/...`) point outside the skill; Markdown strikethrough (`~~...~~`)
+    // is not a home path.
+    if (
+      prev === "~" &&
+      cleaned[match.index - 2] !== "~" &&
+      token.includes("/")
+    ) {
+      continue;
     }
-    const variants = [token];
-    // `python -m scripts.x` runs `scripts/x.py`.
-    if (!token.includes("/") && token.includes(".")) {
-      variants.push(`${token.split(".").join("/")}.py`);
+    // A leading `/` is an absolute filesystem path unless it continues a
+    // shell/placeholder prefix (`${DIR}/...`, `$(dirname "$0")/...`, `<DIR>/...`).
+    let dynamicPrefix = false;
+    if (token.startsWith("/")) {
+      if (prev === "}" || prev === ")" || prev === ">") {
+        token = token.replace(/^\/+/, "");
+        dynamicPrefix = true;
+      } else {
+        continue;
+      }
+    } else if (prev === "$" && token.includes("/")) {
+      // `$SKILL_DIR/scripts/x.py` -> `scripts/x.py`; `$here/run.py` -> `run.py`.
+      token = token.slice(token.indexOf("/") + 1);
+      dynamicPrefix = true;
     }
-    for (const variant of variants) {
-      const folder = variant.endsWith("/");
-      const segments = variant.replace(/(?<!\/)\/+$/, "").split("/");
-      const last = segments.length;
-      for (let k = 1; k <= Math.min(last, targets.depth); k++) {
-        const suffix = segments.slice(last - k).join("/");
-        if (folder) {
-          if (targets.folders.has(suffix)) into.folders.add(suffix);
-        } else if (targets.names.has(suffix)) {
-          into.names.add(suffix);
+    if (!token) continue;
+
+    const folder = token.endsWith("/");
+    let end = token.length;
+    while (end > 0 && token.charCodeAt(end - 1) === 47) end--;
+    const stripped = end === token.length ? token : token.slice(0, end);
+    if (!stripped) continue;
+
+    // Resolve any `..` segment (leading or mid-path) from the text's own
+    // folder; a path that climbs out of the skill names another folder (#961).
+    const hadDotDot =
+      stripped === ".." ||
+      stripped.startsWith("../") ||
+      stripped.endsWith("/..") ||
+      stripped.includes("/../");
+    let normalized: string;
+    if (hadDotDot) {
+      normalized = posix.normalize(posix.join(dir, stripped));
+      if (normalized === ".." || normalized.startsWith("../")) continue;
+    } else {
+      normalized = posix.normalize(stripped);
+    }
+    if (!normalized || normalized === ".") continue;
+
+    const candidates = [normalized];
+    if (!hadDotDot && dir !== ".") {
+      candidates.push(posix.join(dir, normalized));
+    }
+    // A relative path carrying this skill's own name (`skills/<self>/...`)
+    // resolves its remainder inside this skill without matching other skills.
+    if (!dynamicPrefix && !hadDotDot && normalized.includes("/")) {
+      for (const name of targets.skillNames) {
+        if (normalized.startsWith(`${name}/`)) {
+          candidates.push(normalized.slice(name.length + 1));
+        } else {
+          const marker = `/${name}/`;
+          const idx = normalized.lastIndexOf(marker);
+          if (idx !== -1) {
+            candidates.push(normalized.slice(idx + marker.length));
+          }
         }
+      }
+    }
+    // `python -m scripts.x` runs `scripts/x.py`.
+    if (!folder && !normalized.includes("/") && normalized.includes(".")) {
+      const pyMod = `${normalized.split(".").join("/")}.py`;
+      candidates.push(pyMod);
+      if (dir !== ".") candidates.push(posix.join(dir, pyMod));
+    }
+
+    for (const cand of candidates) {
+      if (!cand) continue;
+      if (folder) {
+        if (targets.folders.has(cand)) into.folders.add(cand);
+      } else if (targets.files.has(cand)) {
+        into.names.add(cand);
+      } else if (
+        !normalized.includes("/") &&
+        cand === normalized &&
+        targets.bareNames.has(cand)
+      ) {
+        into.names.add(cand);
       }
     }
   }
@@ -367,19 +473,21 @@ function addPathTokens(
  * `references/index.md` routing page counts). A text names a file by its
  * path anywhere the agent reads it (fenced blocks and commands included,
  * unlike `missing-referenced-file`: either check warns only on evidence),
- * by a path ending in it (`$here/x.py`), by its bare name when no other
- * file in the skill shares it, or by a subfolder holding it
- * (`assets/fonts/`). A Markdown page also names its relative links' targets
- * and a Python script the modules it imports. A URL's path and a leading
- * `../` path that leaves the skill name nothing here (other forms that
- * still do are #961). Only files from the confined walk are read, and a hop
- * file over 512 KiB is not read; a link out of the folder is never read or
- * listed. Licence files, `evals/` data, `__init__.py`, `__pycache__` and
- * dotfiles are never flagged, nor counted when a bare name is ambiguous.
+ * by a dynamic-prefixed path (`$SKILL_DIR/scripts/x.py`, `$here/x.py`),
+ * by its bare name when no other file in the skill shares it, or by a
+ * subfolder holding it (`assets/fonts/`). A Markdown page also names its
+ * relative links' targets and a Python script the modules it imports.
+ * Scheme URLs, home/absolute paths, `..` paths climbing out of the skill,
+ * and wrong-folder multi-segment paths name nothing here (#961). Only files
+ * from the confined walk are read, and a hop file over 512 KiB is not read;
+ * a link out of the folder is never read or listed. Licence files, `evals/`
+ * data, `__init__.py`, `__pycache__` and dotfiles are never flagged, nor
+ * counted when a bare name is ambiguous.
  */
 async function uncitedOnDemandFiles(
   walk: SkillFiles,
   body: string,
+  skillNames: Iterable<string> = [],
 ): Promise<{ onDemand: string[]; uncited: string[] }> {
   const onDemand = walk.files
     .map((file) => file.relPath)
@@ -397,20 +505,21 @@ async function uncitedOnDemandFiles(
     baseCount.set(base, (baseCount.get(base) ?? 0) + 1);
   }
   const targets: PathTargets = {
-    names: new Set(),
+    files: new Set(),
+    bareNames: new Set(),
     folders: new Set(),
-    depth: 0,
+    skillNames: new Set([...skillNames].filter(Boolean)),
   };
   for (const file of walk.files) {
-    const parts = file.relPath.split("/");
-    targets.names.add(file.relPath);
-    targets.names.add(posix.basename(file.relPath));
-    targets.depth = Math.max(targets.depth, parts.length);
+    targets.files.add(file.relPath);
+    targets.bareNames.add(posix.basename(file.relPath));
   }
   for (const path of onDemand) {
     const parts = path.split("/");
-    for (let i = 1; i < parts.length; i++) {
-      targets.folders.add(parts.slice(0, i).join("/"));
+    let prefix = parts[0] ?? "";
+    for (let i = 1; i < parts.length - 1; i++) {
+      prefix = `${prefix}/${parts[i]}`;
+      targets.folders.add(prefix);
     }
   }
   const names = (tokens: PathTokens, path: string): boolean => {
@@ -456,10 +565,11 @@ async function uncitedOnDemandFiles(
     // The file or a subfolder holding it; naming a whole on-demand folder
     // (`references/`) reaches nothing in particular.
     const parts = path.split("/");
-    for (let i = 2; i <= parts.length; i++) {
-      const prefix = parts.slice(0, i).join("/");
+    let prefix = parts[0] ?? "";
+    for (let i = 1; i < parts.length; i++) {
+      prefix = `${prefix}/${parts[i]}`;
       if (cited.has(prefix)) return true;
-      if (i < parts.length && all.folders.has(prefix)) return true;
+      if (i < parts.length - 1 && all.folders.has(prefix)) return true;
     }
     return names(all, path);
   };
@@ -818,35 +928,64 @@ async function validate(ctx: SkillContext): Promise<{
 
   const cited = extractCitedPaths(body);
   const walk = await walkSkillFolder(ctx);
-  const unresolved = unresolvedCitedPaths(walk, cited);
+  const { problems: unresolved, depthLimitedCount } = unresolvedCitedPaths(
+    walk,
+    cited,
+  );
   const listed = unresolved.slice(0, MAX_LISTED_PATHS).join("; ");
   const more =
     unresolved.length > MAX_LISTED_PATHS
       ? `; +${unresolved.length - MAX_LISTED_PATHS} more`
       : "";
+  const missingMessage =
+    unresolved.length === 0
+      ? `${cited.length} cited references/, scripts/, templates/ or assets/ file path(s), all files inside the skill folder.`
+      : depthLimitedCount === unresolved.length
+        ? `${unresolved.length} of ${cited.length} cited file path(s) could not be checked because the folder exceeds the maximum walk depth: ${listed}${more}.`
+        : depthLimitedCount > 0
+          ? `${unresolved.length} of ${cited.length} cited file path(s) could not be verified as regular files inside the skill folder: ${listed}${more}. Fix missing paths or add missing files; asm never follows links out of the folder or walks past the maximum depth.`
+          : `${unresolved.length} of ${cited.length} cited file path(s) are not regular files inside the skill folder: ${listed}${more}. Fix the path or add the file; asm never follows a link out of the folder.`;
   pushCheck(
     checks,
     "missing-referenced-file",
     "Cited on-demand files exist inside the skill folder",
     unresolved.length === 0,
     "warning",
-    unresolved.length === 0
-      ? `${cited.length} cited references/, scripts/, templates/ or assets/ file path(s), all files inside the skill folder.`
-      : `${unresolved.length} of ${cited.length} cited file path(s) are not regular files inside the skill folder: ${listed}${more}. Fix the path or add the file; asm never follows a link out of the folder.`,
+    missingMessage,
   );
 
   // Advisory (#951): reported in every output, never scored, so the score,
   // the category and `passed` are what they were without it.
-  const { onDemand, uncited } = await uncitedOnDemandFiles(walk, body);
+  const skillDirName = basename(
+    namesFile(ctx.skillPath, ctx.skillMdPath)
+      ? dirname(ctx.skillMdPath)
+      : ctx.skillPath,
+  );
+  const { onDemand, uncited } = await uncitedOnDemandFiles(walk, body, [
+    nameString,
+    skillDirName,
+  ]);
+  const depthLimited = walk.depthLimited ?? [];
+  const depthListed = depthLimited
+    .slice(0, MAX_LISTED_PATHS)
+    .map((p) => stripControlBytes(p))
+    .join("; ");
+  const depthMore =
+    depthLimited.length > MAX_LISTED_PATHS
+      ? `; +${depthLimited.length - MAX_LISTED_PATHS} more`
+      : "";
+  const uncitedMessage =
+    uncited.length === 0
+      ? depthLimited.length === 0
+        ? `${onDemand.length} on-demand file(s) under references/, scripts/, templates/ or assets/, all cited from SKILL.md or a file it cites.`
+        : `Walk stopped at maximum depth for ${depthLimited.length} folder(s) (${depthListed}${depthMore}); files below were not checked for uncited on-demand files. Advisory: not scored.`
+      : `${uncited.length} of ${onDemand.length} on-demand file(s) are not cited from SKILL.md or a file it cites, so an agent never loads them: ${uncited.map((path) => stripControlBytes(path)).join("; ")}. Cite each from SKILL.md (or a page SKILL.md cites) in the step that needs it, or remove it.${depthLimited.length > 0 ? ` Walk stopped at maximum depth for ${depthLimited.length} folder(s) (${depthListed}${depthMore}); files below were not checked.` : ""} Advisory: not scored.`;
   checks.push({
     id: "uncited-on-demand-file",
     label: "On-demand files are cited from SKILL.md (advisory, not scored)",
-    passed: uncited.length === 0,
+    passed: uncited.length === 0 && depthLimited.length === 0,
     severity: "warning",
-    message:
-      uncited.length === 0
-        ? `${onDemand.length} on-demand file(s) under references/, scripts/, templates/ or assets/, all cited from SKILL.md or a file it cites.`
-        : `${uncited.length} of ${onDemand.length} on-demand file(s) are not cited from SKILL.md or a file it cites, so an agent never loads them: ${uncited.map((path) => stripControlBytes(path)).join("; ")}. Cite each from SKILL.md (or a page SKILL.md cites) in the step that needs it, or remove it. Advisory: not scored.`,
+    message: uncitedMessage,
     advisory: true,
   });
 

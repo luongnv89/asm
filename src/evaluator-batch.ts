@@ -592,6 +592,7 @@ export function buildEvalMachineData(
     })),
     top_suggestions: report.topSuggestions,
     warnings: report.warnings ?? [],
+    ...(report.depthLimited ? { depth_limited: report.depthLimited } : {}),
     providers:
       report.providers?.map((provider) => ({
         id: provider.id,

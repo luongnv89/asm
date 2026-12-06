@@ -31,6 +31,19 @@ import {
   type SkillFile,
   type SkillFiles,
 } from "./evaluator-files";
+import { stripControlBytes } from "./security-auditor-scan";
+
+const MAX_DEPTH_LISTED = 5;
+
+function formatDepthLimitNote(depthLimited: string[], target: string): string {
+  const clean = depthLimited.map((p) => stripControlBytes(p));
+  const listed = clean.slice(0, MAX_DEPTH_LISTED).join("; ");
+  const more =
+    clean.length > MAX_DEPTH_LISTED
+      ? `; +${clean.length - MAX_DEPTH_LISTED} more`
+      : "";
+  return `Incomplete scan: walk stopped at maximum depth for ${clean.length} folder(s) (${listed}${more}); ${target} below were not checked.`;
+}
 
 // ─── PII detection scorer ──────────────────────────────────────────────────
 
@@ -316,7 +329,10 @@ export async function scorePII(
     ".log",
   ]);
 
-  for (const file of (files ?? (await listSkillFiles(skillPath))).files) {
+  const walk = files ?? (await listSkillFiles(skillPath));
+  const depthLimited = walk.depthLimited ?? [];
+
+  for (const file of walk.files) {
     const entry = file.name;
     const ext = entry.includes(".") ? "." + entry.split(".").pop() : "";
     if (!textExtensions.has(ext)) continue;
@@ -361,7 +377,11 @@ export async function scorePII(
   }
 
   if (categoryHits.size === 0) {
-    findings.push("No PII detected in skill files.");
+    findings.push(
+      depthLimited.length === 0
+        ? "No PII detected in skill files."
+        : "No PII detected in scanned skill files (scan incomplete).",
+    );
   } else {
     findings.push(
       `PII detected in ${categoryHits.size} category/categories: ${[...categoryHits].join(", ")}.`,
@@ -369,6 +389,9 @@ export async function scorePII(
     suggestions.push(
       "Remove or redact personal data from examples, transcripts, and fixture files before publishing.",
     );
+  }
+  if (depthLimited.length > 0) {
+    findings.push(formatDepthLimitNote(depthLimited, "files"));
   }
 
   return {
@@ -835,8 +858,11 @@ export async function scoreScriptLint(
   let copies: string | null = null;
   const linterPaths: LinterPaths = new Map();
 
+  const walk = files ?? (await listSkillFiles(skillPath));
+  const depthLimited = walk.depthLimited ?? [];
+
   try {
-    for (const file of (files ?? (await listSkillFiles(skillPath))).files) {
+    for (const file of walk.files) {
       const entry = file.name;
       const ext = entry.includes(".") ? "." + entry.split(".").pop() : "";
       if (!SCRIPT_EXTENSIONS.has(ext)) continue;
@@ -871,7 +897,11 @@ export async function scoreScriptLint(
   }
 
   if (lintedCount === 0 && skips.length === 0) {
-    findings.push("No bundled scripts found to lint.");
+    findings.push(
+      depthLimited.length === 0
+        ? "No bundled scripts found to lint."
+        : "No bundled scripts found to lint in scanned folders (scan incomplete).",
+    );
   } else if (lintedCount === 0) {
     findings.push(
       skips.every((r) => r.endsWith(" is not installed"))
@@ -879,7 +909,11 @@ export async function scoreScriptLint(
         : "No script was linted: see the skipped scripts above.",
     );
   } else if (allFindings.length === 0) {
-    findings.push(`Linted ${lintedCount} script(s) — no issues found.`);
+    findings.push(
+      depthLimited.length === 0
+        ? `Linted ${lintedCount} script(s) — no issues found.`
+        : `Linted ${lintedCount} scanned script(s) — no issues found (scan incomplete).`,
+    );
   } else {
     const errors = allFindings.filter((f) => f.severity === "error").length;
     const warnings = allFindings.filter((f) => f.severity === "warning").length;
@@ -890,6 +924,9 @@ export async function scoreScriptLint(
     suggestions.push(
       "Fix lint errors in bundled scripts — quoting issues, undefined variables, and syntax errors can cause runtime failures.",
     );
+  }
+  if (depthLimited.length > 0) {
+    findings.push(formatDepthLimitNote(depthLimited, "scripts"));
   }
 
   return {
