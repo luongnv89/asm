@@ -1,6 +1,19 @@
 import { parse as parseYaml } from "yaml";
 import { clipText, stripControlBytesLine } from "./control-chars";
 
+function setFrontmatterValue(
+  result: Record<string, string>,
+  key: string,
+  value: string,
+): void {
+  Object.defineProperty(result, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+}
+
 function parseDependencyScalar(raw: string): string {
   let parsed: unknown;
   try {
@@ -33,7 +46,7 @@ export function parseFrontmatter(content: string): Record<string, string> {
   function flushKey() {
     if (currentKey) {
       const joined = currentValue.join(" ").trim();
-      if (joined) result[currentKey] = joined;
+      if (joined) setFrontmatterValue(result, currentKey, joined);
       currentKey = null;
       currentValue = [];
       multilineMode = "none";
@@ -82,18 +95,23 @@ export function parseFrontmatter(content: string): Record<string, string> {
       const listMatch = line.match(/^\s+-\s*(.*?)\s*$/);
       if (listMatch) {
         if (parentKey === "dependencies") {
-          const dependencies = result[parentKey]
+          const dependencies = Object.hasOwn(result, parentKey)
             ? (JSON.parse(result[parentKey]) as string[])
             : [];
           dependencies.push(parseDependencyScalar(listMatch[1]));
-          result[parentKey] = JSON.stringify(dependencies);
+          setFrontmatterValue(result, parentKey, JSON.stringify(dependencies));
           continue;
         }
         const cleaned = listMatch[1].replace(/^["']|["']$/g, "");
         if (cleaned) {
-          result[parentKey] = result[parentKey]
-            ? `${result[parentKey]}\n${cleaned}`
-            : cleaned;
+          const existing = Object.hasOwn(result, parentKey)
+            ? result[parentKey]
+            : undefined;
+          setFrontmatterValue(
+            result,
+            parentKey,
+            existing ? `${existing}\n${cleaned}` : cleaned,
+          );
         }
         continue;
       }
@@ -107,7 +125,9 @@ export function parseFrontmatter(content: string): Record<string, string> {
         const subKey = subMatch[1];
         const rawSubValue = subMatch[2];
         const cleaned = rawSubValue.replace(/^["']|["']$/g, "");
-        if (cleaned) result[`${parentKey}.${subKey}`] = cleaned;
+        if (cleaned) {
+          setFrontmatterValue(result, `${parentKey}.${subKey}`, cleaned);
+        }
         continue;
       }
       // Non-indented or blank line — end of nested block
@@ -152,7 +172,7 @@ export function parseFrontmatter(content: string): Record<string, string> {
         // Single-line value — strip surrounding quotes
         const cleaned = rawValue.replace(/^["']|["']$/g, "");
         if (cleaned) {
-          result[key] = cleaned;
+          setFrontmatterValue(result, key, cleaned);
         } else {
           // Empty value — treat as parent key for potential nested block
           parentKey = key;

@@ -34,6 +34,7 @@ import type { Scope, AppConfig, SkillStateFile } from "../utils/types";
 import { error, readLine, groupBySource } from "./shared";
 import type { ParsedArgs } from "../cli";
 import { stringifyForOutput, stripControlBytes } from "../utils/control-chars";
+import { AtomicWritePostRenameError } from "../utils/atomic-file";
 
 function printDisableHelp() {
   console.log(`${ansi.bold("Usage:")} asm disable <target> [options]
@@ -288,6 +289,23 @@ interface ToggleResult {
   action: "disabled" | "enabled";
 }
 
+/**
+ * Save the toggle state. A post-rename error means the new file is already in
+ * place, so the toggle is reported as applied with durability unconfirmed.
+ */
+async function persistToggleState(state: SkillStateFile): Promise<void> {
+  try {
+    await saveSkillState(state);
+  } catch (err) {
+    if (!(err instanceof AtomicWritePostRenameError)) throw err;
+    const detail =
+      err.cause instanceof Error ? err.cause.message : String(err.cause);
+    console.error(
+      `Warning: skill state was saved, but its durability could not be confirmed: ${detail}`,
+    );
+  }
+}
+
 /** Print a JSON or tab-separated machine summary of toggled instances. */
 
 function emitToggleOutput(args: ParsedArgs, done: ToggleResult[]): void {
@@ -438,7 +456,7 @@ export async function cmdDisable(args: ParsedArgs) {
       }
     }
   } finally {
-    await saveSkillState(state);
+    await persistToggleState(state);
   }
 
   emitToggleOutput(args, done);
@@ -574,7 +592,7 @@ export async function cmdEnable(args: ParsedArgs) {
       }
     }
   } finally {
-    await saveSkillState(state);
+    await persistToggleState(state);
   }
 
   emitToggleOutput(args, done);

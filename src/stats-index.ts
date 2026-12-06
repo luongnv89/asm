@@ -16,8 +16,14 @@ export function bar(
   maxValue: number,
   maxWidth: number = 20,
 ): string {
-  const filled = Math.round((value / maxValue) * maxWidth);
-  const empty = maxWidth - filled;
+  const width =
+    Number.isFinite(maxWidth) && maxWidth > 0 ? Math.floor(maxWidth) : 0;
+  const ratio =
+    Number.isFinite(value) && Number.isFinite(maxValue) && maxValue > 0
+      ? Math.max(0, Math.min(1, value / maxValue))
+      : 0;
+  const filled = Math.round(ratio * width);
+  const empty = width - filled;
   return ansi.green("#".repeat(filled)) + ansi.dim("-".repeat(empty));
 }
 

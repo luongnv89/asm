@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { existsSync } from "fs";
 import {
   mkdtemp,
@@ -18,6 +18,15 @@ import { runCliInProcess } from "../cli-test-harness";
 import { getDefaultConfig } from "../config";
 import { emptyState, setDisabled, disabledFilePath } from "../skill-state";
 import type { AppConfig } from "../utils/types";
+import { writeTextFileAtomically } from "../utils/atomic-file";
+
+vi.mock("../utils/atomic-file", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../utils/atomic-file")>();
+  return {
+    ...actual,
+    writeTextFileAtomically: vi.fn(actual.writeTextFileAtomically),
+  };
+});
 
 let root: string;
 
@@ -589,5 +598,79 @@ describe("enable/disable state keyed by project (#813)", () => {
     expect((await asm(c, "enable", "s1", "--yes")).exitCode).toBe(0);
     expect(isDisabledOnDisk(skillC)).toBe(true);
     expect(isDisabledOnDisk(skillA)).toBe(true);
+  });
+});
+
+describe("toggle state durability unconfirmed after rename", () => {
+  let home: string;
+  beforeEach(async () => {
+    home = await mkdtemp(join(homedir(), "home-postrename-"));
+  });
+  afterEach(async () => {
+    vi.mocked(writeTextFileAtomically).mockReset();
+    const actual = await vi.importActual<typeof import("../utils/atomic-file")>(
+      "../utils/atomic-file",
+    );
+    vi.mocked(writeTextFileAtomically).mockImplementation(
+      actual.writeTextFileAtomically,
+    );
+    await rm(home, { recursive: true, force: true });
+  });
+
+  async function failAfterRename(): Promise<void> {
+    const actual = await vi.importActual<typeof import("../utils/atomic-file")>(
+      "../utils/atomic-file",
+    );
+    vi.mocked(writeTextFileAtomically).mockImplementation(
+      async (path, content) => {
+        await actual.writeTextFileAtomically(path, content);
+        throw new actual.AtomicWritePostRenameError(
+          path,
+          new Error("fsync failed"),
+        );
+      },
+    );
+  }
+
+  const statePath = () =>
+    join(home, ".config", "agent-skill-manager", "skill-state.json");
+
+  it("disable and enable report the toggle as applied and warn on stderr", async () => {
+    const skillDir = join(home, ".claude", "skills", "s1");
+    await mkdir(skillDir, { recursive: true });
+    await writeFile(
+      join(skillDir, "SKILL.md"),
+      "---\nname: s1\ndescription: d\n---\n",
+    );
+    await failAfterRename();
+    const opts = { env: { HOME: home }, cwd: home };
+
+    const disabled = await runCliInProcess(
+      ["disable", "s1", "--yes", "--json"],
+      opts,
+    );
+    expect(disabled.exitCode).toBe(0);
+    expect(disabled.stderr).toContain("durability could not be confirmed");
+    expect(JSON.parse(disabled.stdout)).toEqual([
+      expect.objectContaining({ name: "s1", action: "disabled" }),
+    ]);
+    expect(existsSync(disabledFilePath(skillDir))).toBe(true);
+    expect(JSON.parse(await readFile(statePath(), "utf-8")).disabled).toEqual({
+      s1: { claude: { global: true } },
+    });
+
+    const enabled = await runCliInProcess(
+      ["enable", "s1", "--yes", "--json"],
+      opts,
+    );
+    expect(enabled.exitCode).toBe(0);
+    expect(enabled.stderr).toContain("durability could not be confirmed");
+    expect(JSON.parse(enabled.stdout)).toEqual([
+      expect.objectContaining({ name: "s1", action: "enabled" }),
+    ]);
+    expect(existsSync(join(skillDir, "SKILL.md"))).toBe(true);
+    expect(JSON.parse(await readFile(statePath(), "utf-8")).disabled).toEqual(
+      {},
+    );
   });
 });

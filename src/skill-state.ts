@@ -11,7 +11,6 @@
 
 import {
   readFile,
-  writeFile,
   mkdir,
   rename,
   copyFile,
@@ -21,6 +20,7 @@ import {
 import { join, dirname } from "node:path";
 import { getSkillStatePath } from "./config";
 import { debug } from "./logger";
+import { writeTextFileAtomically } from "./utils/atomic-file";
 import type {
   SkillInfo,
   SkillStateFile,
@@ -32,6 +32,25 @@ export type Scope = "global" | "project";
 /** Returns an empty, valid state object. */
 export function emptyState(): SkillStateFile {
   return { version: 1, disabled: {} };
+}
+
+function ownProperty<T>(obj: object, key: string): T | undefined {
+  if (!Object.hasOwn(obj, key)) return undefined;
+  return (obj as Record<string, unknown>)[key] as T;
+}
+
+function ensureObjectProperty<T extends object>(obj: object, key: string): T {
+  let value = ownProperty<T>(obj, key);
+  if (value === undefined || value === null) {
+    value = {} as T;
+    Object.defineProperty(obj, key, {
+      value,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+  return value;
 }
 
 /**
@@ -87,7 +106,10 @@ export async function saveSkillState(
 ): Promise<void> {
   const statePath = path ?? getSkillStatePath();
   await mkdir(dirname(statePath), { recursive: true });
-  await writeFile(statePath, JSON.stringify(state, null, 2) + "\n", "utf-8");
+  await writeTextFileAtomically(
+    statePath,
+    JSON.stringify(state, null, 2) + "\n",
+  );
 }
 
 /**
@@ -117,7 +139,13 @@ export function isDisabled(
   scope: Scope,
   projectDir?: string,
 ): boolean {
-  const byScope = state.disabled[dirName]?.[provider];
+  const byProvider = ownProperty<Record<string, SkillStateScopes>>(
+    state.disabled,
+    dirName,
+  );
+  const byScope = byProvider
+    ? ownProperty<SkillStateScopes>(byProvider, provider)
+    : undefined;
   if (scope === "project" && projectDir !== undefined) {
     return recordedProjectDirs(byScope).includes(projectDir);
   }
@@ -136,8 +164,11 @@ export function setDisabled(
   scope: Scope,
   projectDir?: string,
 ): void {
-  const byProvider = (state.disabled[dirName] ??= {});
-  const byScope = (byProvider[provider] ??= {});
+  const byProvider = ensureObjectProperty<Record<string, SkillStateScopes>>(
+    state.disabled,
+    dirName,
+  );
+  const byScope = ensureObjectProperty<SkillStateScopes>(byProvider, provider);
   if (scope === "project" && projectDir !== undefined) {
     const dirs = recordedProjectDirs(byScope);
     if (!dirs.includes(projectDir)) dirs.push(projectDir);
@@ -159,9 +190,12 @@ export function clearDisabled(
   scope: Scope,
   projectDir?: string,
 ): void {
-  const byProvider = state.disabled[dirName];
+  const byProvider = ownProperty<Record<string, SkillStateScopes>>(
+    state.disabled,
+    dirName,
+  );
   if (!byProvider) return;
-  const byScope = byProvider[provider];
+  const byScope = ownProperty<SkillStateScopes>(byProvider, provider);
   if (!byScope) return;
   if (scope === "project" && projectDir !== undefined) {
     const dirs = recordedProjectDirs(byScope).filter((d) => d !== projectDir);
