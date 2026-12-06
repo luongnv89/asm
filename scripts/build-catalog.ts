@@ -33,6 +33,10 @@ import {
 } from "../src/repo-bundles";
 import { normalizeTags, readDeprecation } from "../src/utils/frontmatter";
 import {
+  BASE_SKILL_CATEGORIES,
+  categorizeSkill as categorizeSkillWith,
+} from "../src/stats-index";
+import {
   catalogRepoKey,
   collectRepoStars,
   exceedsStarFailureThreshold,
@@ -56,207 +60,12 @@ const skillsDetailDir = join(outDir, "skills");
 // ─── Category Taxonomy ───────────────────────────────────────────────────────
 
 const CATEGORIES: Record<string, string[]> = {
-  "ai-agents": [
-    "agent",
-    "llm",
-    "claude",
-    "gpt",
-    "prompt",
-    "openai",
-    "anthropic",
-    "model",
-    "skill-creator",
-    "mcp",
-    "orchestrat",
-  ],
-  security: [
-    "security",
-    "auth",
-    "oauth",
-    "jwt",
-    "ssl",
-    "vulnerab",
-    "audit",
-    "pentest",
-    "owasp",
-    "encrypt",
-    "threat",
-    "cso",
-  ],
-  devops: [
-    "docker",
-    "kubernetes",
-    "ci/cd",
-    "ci-cd",
-    "deploy",
-    "pipeline",
-    "terraform",
-    "ansible",
-    "github action",
-    "pre-commit",
-    "devops",
-  ],
-  frontend: [
-    "ui",
-    "ux",
-    "css",
-    "html",
-    "react",
-    "vue",
-    "svelte",
-    "frontend",
-    "component",
-    "layout",
-    "landing page",
-    "web artifact",
-    "design system",
-  ],
-  design: [
-    "design",
-    "visual",
-    "algorithmic art",
-    "generative art",
-    "canvas",
-    "color",
-    "logo",
-    "brand",
-    "theme",
-    "figma",
-    "typography",
-    "illustration",
-  ],
-  backend: [
-    "api",
-    "rest",
-    "graphql",
-    "database",
-    "sql",
-    "postgres",
-    "redis",
-    "server",
-    "backend",
-    "microservice",
-  ],
-  testing: [
-    "test",
-    "spec",
-    "e2e",
-    "unit test",
-    "coverage",
-    "mock",
-    "qa",
-    "benchmark",
-    "playwright",
-  ],
-  coding: [
-    "code review",
-    "refactor",
-    "debug",
-    "lint",
-    "typescript",
-    "python",
-    "javascript",
-    "rust",
-    "golang",
-    "build",
-    "cli",
-    "optimizer",
-  ],
-  writing: [
-    "write",
-    "blog",
-    "article",
-    "documentation",
-    "docs",
-    "draft",
-    "content",
-    "copy",
-    "proposal",
-    "readme",
-    "changelog",
-  ],
-  mobile: [
-    "ios",
-    "android",
-    "mobile",
-    "xcode",
-    "swift",
-    "kotlin",
-    "flutter",
-    "app store",
-    "testflight",
-    "asc",
-  ],
-  finance: [
-    "finance",
-    "trading",
-    "stock",
-    "crypto",
-    "payment",
-    "billing",
-    "fintech",
-    "invest",
-    "revenue",
-  ],
-  marketing: [
-    "seo",
-    "aso",
-    "marketing",
-    "analytics",
-    "growth",
-    "conversion",
-    "affiliate",
-    "campaign",
-    "social media",
-    "reddit",
-    "twitter",
-  ],
-  git: ["git", "commit", "branch", "pull request", "pr review", "merge"],
-  productivity: [
-    "workflow",
-    "automation",
-    "task",
-    "schedule",
-    "pdf",
-    "xlsx",
-    "docx",
-    "pptx",
-    "spreadsheet",
-    "presentation",
-  ],
-  research: [
-    "research",
-    "scholar",
-    "paper",
-    "academic",
-    "peer review",
-    "investigation",
-  ],
+  ...BASE_SKILL_CATEGORIES,
+  devops: [...BASE_SKILL_CATEGORIES.devops, "ci/cd", "ci-cd"],
 };
 
-// Keywords shorter than 4 chars use word-boundary matching to avoid false positives
-function matchesKeyword(text: string, kw: string): boolean {
-  if (kw.length <= 3) {
-    const re = new RegExp(`\\b${kw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`);
-    return re.test(text);
-  }
-  return text.includes(kw);
-}
-
 function categorizeSkill(name: string, description: string): string[] {
-  const text = `${name ?? ""} ${description ?? ""}`.toLowerCase();
-  const matched: string[] = [];
-
-  for (const [category, keywords] of Object.entries(CATEGORIES)) {
-    for (const kw of keywords) {
-      if (matchesKeyword(text, kw)) {
-        matched.push(category);
-        break;
-      }
-    }
-  }
-
-  return matched.length > 0 ? matched : ["general"];
+  return categorizeSkillWith(name, description, CATEGORIES);
 }
 
 // ─── Interfaces ──────────────────────────────────────────────────────────────
