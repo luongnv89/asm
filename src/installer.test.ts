@@ -4321,11 +4321,21 @@ describe("executeInstall carries the source repo LICENSE (#1014)", () => {
     async () => {
       const outside = join(tempDir, "outside-terms.txt");
       await writeFile(outside, "outside-content-1014\n");
-      for (const target of ["../../missing.txt", outside]) {
+      const cases = [
+        { target: "../../missing.txt", reason: "unreadable" },
+        { target: outside, reason: "outside-repository" },
+        { target: "/etc/passwd", reason: "outside-repository" },
+      ];
+      for (const { target, reason } of cases) {
         const { root, skillDir } = await makeRepo({ LICENSE: "MIT root\n" });
         await symlink(target, join(skillDir, "LICENSE"));
         const result = await install(root, skillDir);
         expect(result.licenseCarried).toBeUndefined();
+        // The skill's own licence is refused, and named (#1014).
+        expect(result.licenseNotCarried, target).toMatchObject({
+          file: "LICENSE",
+          reason,
+        });
         expect(
           (await lstat(join(result.path, "LICENSE"))).isSymbolicLink(),
         ).toBe(true);
@@ -4372,6 +4382,18 @@ describe("executeInstall carries the source repo LICENSE (#1014)", () => {
       // root): carrying would write into the user's source folder.
       expect((await lstat(result.path)).isSymbolicLink()).toBe(true);
       expect(result.licenseCarried).toBeUndefined();
+      // Named, from the lookup the preview shares (#1014).
+      const refused = {
+        file: "LICENSE",
+        from: "LICENSE",
+        reason: "linked-skill-folder",
+      };
+      expect(result.licenseNotCarried).toEqual(refused);
+      expect(await readSourceLicense(link)).toEqual({ refused });
+      // `fs.cp` follows `link/` and makes a real copy: that one is carried.
+      expect((await readSourceLicense(`${link}/`)).license?.file).toBe(
+        "LICENSE",
+      );
       expect(await licenseFiles(join(b, "skills", "foo"))).toEqual([]);
     },
   );
@@ -4439,6 +4461,11 @@ describe("executeInstall carries the source repo LICENSE (#1014)", () => {
       await symlink("../../../../settings.json", join(skill, "LICENSE"));
       const viaOwnLink = await install(skill, skill, parseSource(skill));
       expect(viaOwnLink.licenseCarried).toBeUndefined();
+      expect(viaOwnLink.licenseNotCarried).toEqual({
+        file: "LICENSE",
+        from: "settings.json",
+        reason: "not-a-licence-file",
+      });
     },
   );
 

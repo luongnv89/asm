@@ -1137,6 +1137,8 @@ async function readLicenseAt(
     return { refused: { file, from: file, reason: "unreadable" } };
   }
   const from = toPortableRelativePath(relative(rootReal, real));
+  if (!isPathInside(rootReal, real))
+    return { refused: { file, from: file, reason: "outside-repository" } };
   if (real !== path && !isLicenseTarget(real))
     return { refused: { file, from, reason: "not-a-licence-file" } };
   const bytes = await readBoundedFile(path, MAX_FILE_SIZE, rootReal);
@@ -1165,9 +1167,29 @@ async function readLicenseAt(
  *   nothing is carried and the refusal is returned; no other file stands in.
  *
  * `within`, for a remote source, is the clone: a bound outside it carries
- * nothing. Empty when there is nothing to carry.
+ * nothing. Empty when there is nothing to carry. Every licence found and
+ * not carried is a named refusal — including a skill folder that is itself
+ * a link (`linked-skill-folder`): `fs.cp` copies it as that link, so the
+ * install is the source folder and nothing may be written into it.
  */
 export async function readSourceLicense(
+  skillDir: string,
+  within?: string,
+): Promise<LicenseLookup> {
+  const lookup = await lookUpSourceLicense(skillDir, within);
+  if (!lookup.license) return lookup;
+  // Judged on the path exactly as the copy is given it (`fs.cp` keeps a
+  // linked root; `link/` is followed and copied).
+  const linked = await lstat(skillDir).then(
+    (info) => info.isSymbolicLink(),
+    () => false,
+  );
+  if (!linked) return lookup;
+  const { file, from } = lookup.license;
+  return { refused: { file, from, reason: "linked-skill-folder" } };
+}
+
+async function lookUpSourceLicense(
   skillDir: string,
   within?: string,
 ): Promise<LicenseLookup> {
@@ -1201,11 +1223,14 @@ export async function readSourceLicense(
   }
 
   if (own.length > 0) {
+    // The skill's own licence links out of its folder: the first readable
+    // one is carried; if none is, the last refusal is named.
+    let last: LicenseLookup = {};
     for (const name of own) {
-      const lookup = await readLicenseAt(join(start, name), name, boundReal);
-      if (lookup.license) return lookup;
+      last = await readLicenseAt(join(start, name), name, boundReal);
+      if (last.license) return last;
     }
-    return {};
+    return last;
   }
 
   if (!credited) return {};

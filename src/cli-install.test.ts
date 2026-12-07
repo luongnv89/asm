@@ -377,6 +377,55 @@ describe("CLI integration: install carries the source repo LICENSE (#1014)", () 
     }
   });
 
+  test("a skill folder named by a link: the preview promises nothing, --json and --machine name the refusal, the source is untouched", async () => {
+    const name = "carry-1014-linked-folder";
+    const base = await mkdtemp(join(tmpdir(), "asm-1014-linked-folder-"));
+    const real = join(base, "elsewhere", name);
+    const repo = join(base, "repo");
+    const link = join(repo, "skills", name);
+    try {
+      await mkdir(real, { recursive: true });
+      await writeFile(
+        join(real, "SKILL.md"),
+        `---\nname: ${name}\nversion: 1.0.0\nlicense: MIT\n---\n# Demo\n`,
+      );
+      await mkdir(join(repo, ".git"), { recursive: true });
+      await mkdir(join(repo, "skills"), { recursive: true });
+      await writeFile(join(repo, "LICENSE"), ROOT_LICENSE);
+      await symlink(real, link);
+      const refused = {
+        file: "LICENSE",
+        from: "LICENSE",
+        reason: "linked-skill-folder",
+      };
+      const flags = ["-p", "claude", "-s", "global", "--yes"];
+
+      const text = await runCLI("install", link, ...flags);
+      expect(text.exitCode).toBe(0);
+      expect(text.stdout + text.stderr).not.toContain("will be carried");
+      expect(text.stdout + text.stderr).not.toContain("carried from");
+      await runCLI("uninstall", name, "--yes");
+
+      const json = await runCLI("install", link, ...flags, "--json");
+      expect(json.exitCode).toBe(0);
+      const out = JSON.parse(json.stdout);
+      expect(out).not.toHaveProperty("licenseCarried");
+      expect(out.licenseNotCarried).toEqual(refused);
+      await runCLI("uninstall", name, "--yes");
+
+      const machine = await runCLI("install", link, ...flags, "--machine");
+      expect(machine.exitCode).toBe(0);
+      const data = JSON.parse(machine.stdout).data;
+      expect(data.license_carried).toBeNull();
+      expect(data.license_not_carried).toEqual(refused);
+
+      expect(await readdir(real)).toEqual(["SKILL.md"]);
+    } finally {
+      await runCLI("uninstall", name, "--yes");
+      await rm(base, { recursive: true, force: true });
+    }
+  });
+
   test("--json has no licenseCarried when the repo has no LICENSE", async () => {
     const name = "carry-1014-none";
     const { repo, skillDir } = await makeCheckout(name, false);

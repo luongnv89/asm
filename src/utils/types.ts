@@ -665,11 +665,14 @@ export interface SourceLicense extends CarriedLicense {
 }
 
 /**
- * Why the licence file `asm eval` credits was not carried (#1014): larger
- * than 512 KiB, a licence-named link to a file that is not a licence, not a
- * regular file, outside the source repository, or gone when read.
+ * Why the licence file `asm eval` credits (or the skill's own licence link
+ * names) was not carried (#1014): larger than 512 KiB, a licence-named link
+ * to a file that is not a licence, not a regular file, outside the source
+ * repository, gone when read, or a skill folder that is itself a link (it is
+ * installed as that link, so the install is the source folder).
  */
 export type LicenseRefusal =
+  | "linked-skill-folder"
   | "over-size-limit"
   | "not-a-licence-file"
   | "not-a-regular-file"
