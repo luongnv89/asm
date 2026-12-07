@@ -5,6 +5,7 @@
  */
 
 import type {
+  CarriedLicense,
   DependencyAcquireResult,
   DependencyReleaseResult,
   DependencyStaleCleanupResult,
@@ -16,8 +17,23 @@ import { formatTokenCount } from "./utils/token-count";
 import { ansi } from "./formatter-colors";
 import {
   stringifyForOutput,
+  stripControlBytes,
   stripControlBytesDeep,
 } from "./utils/control-chars";
+
+// ─── Licence carried into an install (#1014) ─────────────────────────────────
+
+/**
+ * One line naming the licence file an install or update carried in, or with
+ * `pending`, the one the install preview says it will carry.
+ */
+export function formatLicenseCarried(
+  carried: CarriedLicense,
+  options: { pending?: boolean } = {},
+): string {
+  const verb = options.pending ? "will be carried" : "carried";
+  return `${stripControlBytes(carried.file)} ${verb} from the source repository (${stripControlBytes(carried.from)})`;
+}
 
 // ─── Tag editing ─────────────────────────────────────────────────────────────
 

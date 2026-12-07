@@ -7,9 +7,11 @@ import { promisify } from "util";
 import { getConfigDir, loadConfig } from "./config";
 import { resolveProviderPath } from "./config";
 import { copySkillTree } from "./utils/fs";
+import { carryLicense, readSourceLicense } from "./installer-core";
 import { writeLockEntry } from "./utils/lock";
 import { untrustedRepoGitEnv } from "./utils/spawn";
 import type {
+  CarriedLicense,
   LockEntry,
   SecurityAuditReport,
   SecurityVerdict,
@@ -504,6 +506,14 @@ export async function updateSkill(
     const installedPath = resolvePathFn(configuredPath);
     const targetDir = join(installedPath, name);
 
+    // A skill without its own licence file gets the one `asm eval` credits
+    // in its source repo (#1014), read from the new commit while the clone
+    // still has its .git (the search's bound), so a changed licence arrives.
+    const { license, refused: licenseNotCarried } = await readSourceLicense(
+      updateSourceDir,
+      tempDir,
+    );
+
     // Remove .git from cloned repo
     const gitDir = join(tempDir, ".git");
     try {
@@ -511,6 +521,8 @@ export async function updateSkill(
     } catch {
       // .git might not exist
     }
+
+    let licenseCarried: CarriedLicense | undefined;
 
     let targetExists = true;
     try {
@@ -545,6 +557,7 @@ export async function updateSkill(
       try {
         await mkdir(installedPath, { recursive: true });
         await copySkillTree(updateSourceDir, targetDir);
+        licenseCarried = await carryLicense(targetDir, license);
       } catch (copyErr: unknown) {
         await rm(targetDir, { recursive: true, force: true });
         const msg =
@@ -590,6 +603,8 @@ export async function updateSkill(
         newCommit: shortHash(newCommit),
         securityVerdict,
         ...(securityReasons ? { securityReasons } : {}),
+        ...(licenseCarried ? { licenseCarried } : {}),
+        ...(licenseNotCarried ? { licenseNotCarried } : {}),
       };
     }
 
@@ -600,6 +615,7 @@ export async function updateSkill(
       await rename(targetDir, backupDir);
       backupCreated = true;
       await copySkillTree(updateSourceDir, targetDir);
+      licenseCarried = await carryLicense(targetDir, license);
     } catch (swapErr: unknown) {
       if (backupCreated) {
         try {
@@ -674,6 +690,8 @@ export async function updateSkill(
       newCommit: shortHash(newCommit),
       securityVerdict,
       ...(securityReasons ? { securityReasons } : {}),
+      ...(licenseCarried ? { licenseCarried } : {}),
+      ...(licenseNotCarried ? { licenseNotCarried } : {}),
     };
   } finally {
     // Cleanup temp directory
@@ -1088,6 +1106,10 @@ export function formatUpdateJSON(summary: UpdateSummary): string {
         ...(r.newCommit ? { newCommit: r.newCommit } : {}),
         ...(r.securityVerdict ? { securityVerdict: r.securityVerdict } : {}),
         ...(r.securityReasons ? { securityReasons: r.securityReasons } : {}),
+        ...(r.licenseCarried ? { licenseCarried: r.licenseCarried } : {}),
+        ...(r.licenseNotCarried
+          ? { licenseNotCarried: r.licenseNotCarried }
+          : {}),
       })),
       summary: {
         updated: summary.updatedCount,

@@ -39,6 +39,10 @@ export {
   executeInstall,
   executeInstallAllProviders,
   cleanupTemp,
+  // ── Licence carry (#1014) ──
+  readSourceLicense,
+  carryLicense,
+  isLicenseTarget,
 } from "./installer-core";
 
 export {

@@ -5,12 +5,13 @@
  */
 
 import { loadConfig } from "../config";
-import { ansi, colorEffort } from "../formatter";
+import { ansi, colorEffort, formatLicenseCarried } from "../formatter";
 import {
   parseSource,
   sanitizeName,
   validateSkill,
   scanForWarnings,
+  readSourceLicense,
   classifyWarningRisk,
   HIGH_RISK_WARNING_CATEGORIES,
   executeInstall,
@@ -150,7 +151,16 @@ export async function inspectSkillForInstall(
   scope: "global" | "project" = "global",
 ): Promise<SkillInspection> {
   const metadata = await validateSkill(skillDir);
-  const warnings = await scanForWarnings(skillDir, { root: tempDir });
+  // The licence file the install will carry in is scanned as part of the
+  // skill (#1014).
+  const lookup = await readSourceLicense(
+    skillDir,
+    source.isLocal ? undefined : tempDir,
+  );
+  const warnings = await scanForWarnings(skillDir, {
+    root: tempDir,
+    carried: lookup.license,
+  });
 
   const dirName = skillDir === tempDir ? null : skillDir.split(/[/\\]/).pop();
   const rawName = skillNameOverride || dirName || source.repo;
@@ -193,6 +203,7 @@ export async function inspectSkillForInstall(
     args.flags.force || alreadyExists,
     scope,
   );
+  plan.license = lookup;
 
   const riskLevel = classifyWarningRisk(warnings);
   const riskLabel =
@@ -314,6 +325,11 @@ export function displaySkillInspection(
     console.info(
       `    ${ansi.bold("Target:")}      ${stripControlBytes(plan.targetDir)}`,
     );
+    if (plan.license?.license) {
+      console.info(
+        `    ${ansi.bold("License:")}     ${formatLicenseCarried(plan.license.license, { pending: true })}`,
+      );
+    }
     console.info(`    ${ansi.bold("Status:")}      ${statusColor}`);
     console.info(`    ${ansi.bold("Risk:")}        ${riskLabel}`);
 

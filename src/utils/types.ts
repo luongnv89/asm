@@ -638,6 +638,59 @@ export interface InstallPlan {
   providerName: string;
   providerLabel: string;
   scope: "global" | "project";
+  /**
+   * The licence lookup the install preview made and scanned (#1014): the
+   * install writes its bytes, or reports its refusal. Empty when there is
+   * nothing to carry; unset when no preview ran, and the install looks it up
+   * itself.
+   */
+  license?: LicenseLookup;
+}
+
+/**
+ * A licence file copied into an installed skill from its source repository,
+ * because the skill folder had none of its own (#1014).
+ */
+export interface CarriedLicense {
+  /** File name written into the installed skill folder (kept from the source). */
+  file: string;
+  /** Where it came from, relative to the source repository root (POSIX). */
+  from: string;
+}
+
+/** A licence file above a skill folder in its source repository (#1014). */
+export interface SourceLicense extends CarriedLicense {
+  /** The file's bytes, read bounded and confined to the source root. */
+  bytes: Buffer;
+}
+
+/**
+ * Why the licence file `asm eval` credits (or the skill's own licence link
+ * names) was not carried (#1014): larger than 512 KiB, a licence-named link
+ * to a file that is not a licence, not a regular file, outside the source
+ * repository, gone when read, or a skill folder that is itself a link (it is
+ * installed as that link, so the install is the source folder).
+ */
+export type LicenseRefusal =
+  | "linked-skill-folder"
+  | "over-size-limit"
+  | "not-a-licence-file"
+  | "not-a-regular-file"
+  | "outside-repository"
+  | "unreadable";
+
+/** The licence file `asm eval` credits, which the install refused to copy. */
+export interface LicenseNotCarried extends CarriedLicense {
+  reason: LicenseRefusal;
+}
+
+/**
+ * The outcome of looking up the licence an installed skill must be given:
+ * the bytes to carry, or the refusal; empty when there is nothing to carry.
+ */
+export interface LicenseLookup {
+  license?: SourceLicense;
+  refused?: LicenseNotCarried;
 }
 
 export interface InstallResult {
@@ -648,6 +701,10 @@ export interface InstallResult {
   provider: string;
   source: string;
   error?: string;
+  /** Set when the source repository's licence file was carried in (#1014). */
+  licenseCarried?: CarriedLicense;
+  /** Set when the licence `asm eval` credits was refused (#1014). */
+  licenseNotCarried?: LicenseNotCarried;
 }
 
 export interface DiscoveredSkill {
