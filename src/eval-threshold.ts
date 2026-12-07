@@ -80,12 +80,16 @@ export function checkThresholds(
   t: EvalThresholds,
 ): ThresholdVerdict {
   const overallBelowMin =
-    t.minScore !== null && report.overallScore < t.minScore;
+    t.minScore !== null &&
+    (!Number.isFinite(report.overallScore) || report.overallScore < t.minScore);
   const failingCategories: FailingCategory[] =
     t.minCategory === null
       ? []
       : report.categories
-          .filter((c) => c.score < (t.minCategory as number))
+          .filter(
+            (c) =>
+              !Number.isFinite(c.score) || c.score < (t.minCategory as number),
+          )
           .map((c) => ({ id: c.id, name: c.name, score: c.score, max: c.max }));
   return {
     passed: !overallBelowMin && failingCategories.length === 0,

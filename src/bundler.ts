@@ -1,4 +1,4 @@
-import { readFile, writeFile, readdir, access, mkdir, rm } from "fs/promises";
+import { writeFile, readdir, access, mkdir, rm } from "fs/promises";
 import { join, resolve, dirname } from "path";
 import { fileURLToPath } from "url";
 import { debug } from "./logger";
@@ -14,6 +14,7 @@ import type {
   SkillInfo,
 } from "./utils/types";
 import { stringifyForOutput } from "./utils/control-chars";
+import { readValidatedJsonFile } from "./utils/fs";
 
 // ─── Constants ─────────────────────────────────────────────────────────────
 
@@ -189,31 +190,11 @@ export async function saveBundle(bundle: BundleManifest): Promise<string> {
 export async function readBundleFile(
   filePath: string,
 ): Promise<BundleManifest> {
-  let raw: string;
-  try {
-    raw = await readFile(filePath, "utf-8");
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException | null)?.code === "ENOENT") {
-      throw new Error(`Bundle file not found: ${filePath}`, { cause: err });
-    }
-    throw new Error(`Failed to read bundle file: ${errorMessage(err)}`, {
-      cause: err,
-    });
-  }
-
-  let data: unknown;
-  try {
-    data = JSON.parse(raw);
-  } catch {
-    throw new Error("Bundle file is not valid JSON.");
-  }
-
-  const validation = validateBundle(data);
-  if (!validation.valid) {
-    throw new Error(`Invalid bundle:\n  ${validation.errors.join("\n  ")}`);
-  }
-
-  return data as BundleManifest;
+  return readValidatedJsonFile<BundleManifest>(
+    filePath,
+    "Bundle",
+    validateBundle,
+  );
 }
 
 /**
