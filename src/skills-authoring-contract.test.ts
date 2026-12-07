@@ -497,7 +497,7 @@ describe("skill-index-updater star baseline (#839)", () => {
     expect(commitAndPr).toContain("git add data/repo-stars.json");
   });
 
-  it("the SKILL.md body stays under 3000 words, so asm eval's context-efficiency holds", () => {
+  it("the SKILL.md body stays under 3000 words (Gate 1's cap)", () => {
     const body = bodyOf(indexUpdaterSkill);
     expect(body.split(/\s+/).filter(Boolean).length).toBeLessThan(3000);
   });
