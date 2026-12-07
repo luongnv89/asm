@@ -3952,6 +3952,15 @@ describe("isLicenseTarget (#1014)", () => {
     "LICENSES/Apache-2.0.txt",
     "LICENSES/GPL-3.0-or-later.txt",
     "licenses/MIT",
+    "COPYING3",
+    "LICENSE_MIT",
+    "LICENSE.Apache-2.0",
+    "LICENSE.Apache-2.0.txt",
+    "LICENSE.BSD-3-Clause",
+    "COPYING.GPL",
+    "License.txt",
+    "LICENSE.markdown",
+    "LICENSES/LicenseRef-x.txt",
   ])("follows %s", (name) => {
     expect(isLicenseTarget(join("/repo", name))).toBe(true);
   });
@@ -3973,6 +3982,17 @@ describe("isLicenseTarget (#1014)", () => {
     "LICENSES/config.toml",
     "LICENSE.sh",
     "LICENSE-" + "a".repeat(300),
+    "LICENSE.SECRET",
+    "LICENSE.TOKEN",
+    "LICENSE.KEYS",
+    "LICENSE.CONFIG",
+    "LICENSE.KEY.txt",
+    "LICENSE-id_rsa",
+    "LICENSE-api_key",
+    "LICENSES/id_rsa",
+    "LICENSES/api_key.txt",
+    "license.dat",
+    "LICENSE__MIT",
   ])("refuses %s", (name) => {
     expect(isLicenseTarget(join("/repo", name))).toBe(false);
   });

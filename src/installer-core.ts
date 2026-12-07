@@ -1084,39 +1084,45 @@ const copyingLast = (a: string, b: string) =>
   (a < b ? -1 : a > b ? 1 : 0);
 
 /** A licence text's own extensions, stripped before the name is judged. */
-const LICENSE_DOC_EXT = /\.(?:md|txt|rst)$/i;
-/** A licence name: the word, an SPDX-ish suffix, a REUSE id (`Apache-2.0`). */
-const LICENSE_WORD = /^(?:licen[cs]e|copying|unlicense)$/i;
+const LICENSE_DOC_EXT = /\.(?:md|markdown|txt|rst)$/i;
+/** The licence word of a part: LICENSE, LICENCE, COPYING (COPYING3), UNLICENSE. */
+const LICENSE_WORD = /^(?:licen[cs]e|copying|unlicense)\d*$/i;
+/** A part: a word, then `.<digit…>` or `.<Capitalised…>` suffixes. */
 const LICENSE_PART =
-  /^[A-Za-z0-9+_]+(?:\.(?:\d[A-Za-z0-9+_]*|[A-Z][A-Z0-9]*))*$/;
-/** Parts and extensions that name a key, secret or config file, never a licence. */
-const NOT_LICENSE_PART =
-  /^(?:keys?|secrets?|tokens?|credentials?|passwords?|certs?|pem|env|config)$/i;
+  /^[A-Za-z0-9+]+(?:\.(?:\d[A-Za-z0-9+]*|[A-Z][A-Za-z0-9+]*))*$/;
+/** Tokens that name a key, secret or config file, never a licence. */
+const NOT_LICENSE_TOKEN =
+  /^(?:keys?|apikey|secrets?|tokens?|credentials?|passwords?|certs?|pem|env|config|private|privkey|rsa|dsa|ecdsa|ed25519)$/i;
+/** Extensions of key, licence-key and config files. */
 const NOT_LICENSE_EXT =
-  /\.(?:key|lic|pem|json|ya?ml|env|p12|pfx|crt|cer|der|jks|toml|ini|cfg|conf|xml|properties)$/i;
+  /\.(?:key|lic|dat|pem|json|ya?ml|env|p12|pfx|crt|cer|der|jks|toml|ini|cfg|conf|xml|properties)$/i;
 
 /**
  * True when a licence-named link's real target is itself a licence file, so
  * a link named LICENSE never carries an arbitrary file — a `.env`, a
  * `license.key` or a config beside a vendored collection in the user's
- * checkout (#1014). The name, less a `.md` / `.txt` / `.rst` extension, is
- * `-`-separated parts, each a word with optional `.<digit…>` or
- * `.<UPPERCASE>` suffixes (`COPYING.LESSER`, `LICENSE-2.0`): one part is
- * LICENSE / LICENCE / COPYING / UNLICENSE (`LICENSE-MIT`, `MIT-LICENSE`), or
- * the file sits in a `LICENSES` folder (the REUSE layout, `Apache-2.0.txt`).
- * Never a dotfile, a key / secret / config part, or a key or config
- * extension. Linear: a name is split, then each part is matched on its own.
+ * checkout (#1014). The name, less a `.md` / `.markdown` / `.txt` / `.rst`
+ * extension, is `-` / `_`-separated parts, each a word with optional
+ * `.<digit…>` or `.<Capitalised…>` suffixes (`COPYING.LESSER`,
+ * `LICENSE.Apache-2.0`): one part's word is LICENSE / LICENCE / COPYING /
+ * UNLICENSE, optionally numbered (`LICENSE_MIT`, `MIT-LICENSE`, `COPYING3`),
+ * or the file sits in a `LICENSES` folder (the REUSE layout,
+ * `Apache-2.0.txt`). Never a dotfile, a name with a key / secret / config
+ * token (split on `-`, `_` and `.`), or a key or config extension, before or
+ * after the licence extension. Linear: the name is split, then each part is
+ * matched on its own; names over 255 characters are refused first.
  */
 export function isLicenseTarget(real: string): boolean {
   const name = basename(real);
-  if (name.startsWith(".") || name.length > 255 || NOT_LICENSE_EXT.test(name))
-    return false;
-  const parts = name.replace(LICENSE_DOC_EXT, "").split("-");
+  if (name.startsWith(".") || name.length > 255) return false;
+  const stem = name.replace(LICENSE_DOC_EXT, "");
+  if (NOT_LICENSE_EXT.test(name) || NOT_LICENSE_EXT.test(stem)) return false;
+  const parts = stem.split(/[-_]/);
   if (!parts.every((p) => LICENSE_PART.test(p))) return false;
-  const words = parts.map((p) => p.split(".")[0]);
-  if (words.some((w) => NOT_LICENSE_PART.test(w))) return false;
+  if (parts.some((p) => p.split(".").some((t) => NOT_LICENSE_TOKEN.test(t))))
+    return false;
   return (
-    words.some((w) => LICENSE_WORD.test(w)) ||
+    parts.some((p) => LICENSE_WORD.test(p.split(".")[0])) ||
     /^licen[cs]es$/i.test(basename(dirname(real)))
   );
 }
