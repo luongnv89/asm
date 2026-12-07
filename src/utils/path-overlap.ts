@@ -5,8 +5,8 @@
  * be sure that path is not, and does not hold, the folder it was given as a
  * source.
  */
-import { lstat, realpath, stat } from "fs/promises";
-import { basename, dirname, join, resolve } from "path";
+import { lstat, readlink, realpath, stat } from "fs/promises";
+import { basename, dirname, isAbsolute, join, parse, resolve } from "path";
 import { isPathInside } from "./fs";
 
 /**
@@ -42,9 +42,17 @@ export async function realEntryPath(path: string): Promise<string> {
   return join(parentReal, basename(abs));
 }
 
+/**
+ * `dev:ino` of `path`, or null. Read as bigints, since NTFS file IDs exceed
+ * 2^53 and nearby ones round to one Number; a `dev` or `ino` of 0 identifies
+ * nothing (as in Node's `fs.cp`), so it is null too (#1021 item 3).
+ */
 async function idOf(path: string, follow: boolean): Promise<string | null> {
   try {
-    const info = follow ? await stat(path) : await lstat(path);
+    const info = follow
+      ? await stat(path, { bigint: true })
+      : await lstat(path, { bigint: true });
+    if (info.dev === 0n || info.ino === 0n) return null;
     return `${info.dev}:${info.ino}`;
   } catch {
     return null;
@@ -111,4 +119,51 @@ export async function findPathOverlap(
     }
   }
   return null;
+}
+
+/** Path segments of `path` below its root. */
+function segments(path: string): string[] {
+  return path
+    .slice(parse(path).root.length)
+    .split(/[\\/]+/)
+    .filter((part) => part !== "" && part !== ".");
+}
+
+/**
+ * Whether resolving `path` follows the link `link` on the way, matched by the
+ * link's own device and inode (#1021). Removing that link would cut `path`
+ * off: `asm install ./skills/w5 -f` with `skills/w5 -> ../.claude/skills/w5`
+ * must not unlink `.claude/skills/w5`. False when `link` is not a link.
+ */
+export async function resolvesThrough(
+  path: string,
+  link: string,
+): Promise<boolean> {
+  const target = await lstat(link, { bigint: true }).catch(() => null);
+  if (!target?.isSymbolicLink() || target.ino === 0n) return false;
+  const abs = resolve(path);
+  let current = parse(abs).root;
+  let rest = segments(abs);
+  // Each folder in `current` is real: `..` steps up from it as the OS does.
+  for (let hops = 0; rest.length > 0;) {
+    const part = rest.shift()!;
+    if (part === "..") {
+      current = dirname(current);
+      continue;
+    }
+    const next = join(current, part);
+    const info = await lstat(next, { bigint: true }).catch(() => null);
+    if (!info?.isSymbolicLink()) {
+      if (!info) return false;
+      current = next;
+      continue;
+    }
+    if (info.dev === target.dev && info.ino === target.ino) return true;
+    if (++hops > 64) return false;
+    const to = await readlink(next).catch(() => null);
+    if (to === null) return false;
+    if (isAbsolute(to)) current = parse(to).root;
+    rest = [...segments(to), ...rest];
+  }
+  return false;
 }

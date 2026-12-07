@@ -7,10 +7,26 @@ import { tmpdir } from "os";
 // through. User namespaces are not available to the suite, so the alias is a
 // link whose path `realpath` is made to return unchanged.
 const alias = vi.hoisted(() => ({ prefix: null as string | null }));
+// NTFS file IDs above 2^53, or a filesystem that reports `ino` 0 (#1021
+// item 3): `stat`/`lstat` of these paths report this inode instead.
+const fakeIno = vi.hoisted(() => new Map<string, bigint>());
 vi.mock("fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("fs/promises")>();
+  const withIno =
+    <F extends typeof actual.stat | typeof actual.lstat>(real: F) =>
+    async (...args: Parameters<F>) => {
+      const info = await (real as (...a: unknown[]) => Promise<any>)(...args);
+      const ino = fakeIno.get(String(args[0]));
+      if (ino !== undefined)
+        info.ino = (args[1] as { bigint?: boolean } | undefined)?.bigint
+          ? ino
+          : Number(ino);
+      return info;
+    };
   return {
     ...actual,
+    stat: withIno(actual.stat),
+    lstat: withIno(actual.lstat),
     realpath: (async (path: Parameters<typeof actual.realpath>[0]) => {
       const p = String(path);
       if (
@@ -23,7 +39,8 @@ vi.mock("fs/promises", async (importOriginal) => {
   };
 });
 
-const { findPathOverlap, realEntryPath } = await import("./path-overlap");
+const { findPathOverlap, realEntryPath, resolvesThrough } =
+  await import("./path-overlap");
 
 describe.skipIf(process.platform === "win32")("findPathOverlap (#1019)", () => {
   let base: string;
@@ -36,6 +53,7 @@ describe.skipIf(process.platform === "win32")("findPathOverlap (#1019)", () => {
 
   afterEach(async () => {
     alias.prefix = null;
+    fakeIno.clear();
     await rm(base, { recursive: true, force: true });
   });
 
@@ -107,5 +125,39 @@ describe.skipIf(process.platform === "win32")("findPathOverlap (#1019)", () => {
       relation: "b-inside-a",
       via: "entry",
     });
+  });
+
+  test("#1021 item 3: inodes above 2^53 are compared exactly, not rounded to one value", async () => {
+    const a = join(base, "elsewhere");
+    const b = join(base, "R", "skills", "w4");
+    // As Numbers both round to 2^60, so a Number match calls them one folder.
+    fakeIno.set(a, 2n ** 60n + 1n);
+    fakeIno.set(b, 2n ** 60n + 2n);
+    expect(Number(2n ** 60n + 1n)).toBe(Number(2n ** 60n + 2n));
+    expect(await findPathOverlap(a, b)).toBeNull();
+  });
+
+  test("#1021 item 3: an inode of 0 identifies nothing", async () => {
+    const a = join(base, "elsewhere");
+    const b = join(base, "R", "skills", "w4");
+    fakeIno.set(a, 0n);
+    fakeIno.set(b, 0n);
+    expect(await findPathOverlap(a, b)).toBeNull();
+  });
+
+  test("#1021: resolvesThrough says whether resolving a path follows a given link", async () => {
+    const w4 = join(base, "R", "skills", "w4");
+    await mkdir(join(base, "p"));
+    await symlink(w4, join(base, "p", "w4"));
+    await symlink("../p/w4", join(base, "elsewhere", "via"));
+    const link = join(base, "p", "w4");
+    expect(await resolvesThrough(link, link)).toBe(true);
+    expect(
+      await resolvesThrough(join(base, "elsewhere", "via", "x"), link),
+    ).toBe(true);
+    expect(await resolvesThrough(w4, link)).toBe(false);
+    expect(await resolvesThrough(join(base, "elsewhere"), link)).toBe(false);
+    // Not a link: nothing resolves through it.
+    expect(await resolvesThrough(w4, w4)).toBe(false);
   });
 });

@@ -9,9 +9,12 @@ import {
   readFile,
   lstat,
   readlink,
+  realpath,
+  symlink,
 } from "fs/promises";
 import { tmpdir, homedir } from "os";
 import { runCLI, runCliInProcess } from "./cli-test-harness";
+import { snapshotTree } from "./utils/test-tree-snapshot";
 
 // `asm init`/`asm link` CLI tests — split from cli.test.ts (issue #678).
 // ─── CLI integration: init ──────────────────────────────────────────────────
@@ -529,3 +532,102 @@ describe("CLI integration: init/link -p all with no agent home (#937)", () => {
     expect(await readlink(link)).toBe(skillDir);
   });
 });
+
+// ─── CLI integration: link -f never replaces the source (#1021) ─────────────
+//
+// With the provider folder linked to the collection, the link path IS the
+// source: main removed it and left `skills/w4 -> skills/w4`, a link to itself.
+
+describe.skipIf(process.platform === "win32")(
+  "CLI integration: link -f never replaces the source with a link to itself (#1021)",
+  () => {
+    let base: string;
+    let home: string;
+    let repo: string;
+
+    beforeEach(async () => {
+      base = await realpath(await mkdtemp(join(tmpdir(), "asm-1021-link-")));
+      home = join(base, "home");
+      repo = join(base, "R");
+      await mkdir(home);
+      await mkdir(join(repo, "skills", "w4"), { recursive: true });
+      await writeFile(
+        join(repo, "skills", "w4", "SKILL.md"),
+        `---\nname: w4\ndescription: "Use when testing. Does a thing."\nlicense: MIT\nmetadata:\n  version: 1.0.0\n---\n\n# w4\n\nBody.\n`,
+      );
+      await writeFile(join(repo, "skills", "w4", "notes.md"), "notes\n");
+    });
+
+    afterEach(async () => {
+      await rm(base, { recursive: true, force: true });
+    });
+
+    const link = (homeDir: string, ...args: string[]) =>
+      runCliInProcess(["link", ...args], {
+        cwd: repo,
+        env: { HOME: homeDir, ASM_CONFIG_DIR: join(base, "cfg") },
+      });
+
+    const expectRefused = (res: {
+      exitCode: number;
+      stdout: string;
+      stderr: string;
+    }) => {
+      expect(res.exitCode).not.toBe(0);
+      expect(res.stderr).toContain("is the source");
+      expect(res.stderr).toContain("Nothing was removed or linked");
+      expect(res.stdout + res.stderr).not.toContain("Done!");
+    };
+
+    for (const force of [["-f"], []]) {
+      test(`global layout (~/.claude/skills -> collection) ${force.join(" ") || "(no -f)"}: refused, the source is byte-identical`, async () => {
+        await mkdir(join(home, ".claude"));
+        await symlink(join(repo, "skills"), join(home, ".claude", "skills"));
+        const before = await snapshotTree(repo);
+        expectRefused(
+          await link(home, "./skills/w4", "-p", "claude", ...force),
+        );
+        expect(await snapshotTree(repo)).toEqual(before);
+        expect(await readlink(join(home, ".claude", "skills"))).toBe(
+          join(repo, "skills"),
+        );
+      });
+    }
+
+    test("relative layout (~/.claude/skills -> ../skills, HOME is the checkout): refused, the source is byte-identical", async () => {
+      await mkdir(join(repo, ".claude"));
+      await symlink("../skills", join(repo, ".claude", "skills"));
+      const before = await snapshotTree(repo);
+      expectRefused(await link(repo, "./skills/w4", "-p", "claude", "-f"));
+      expect(await snapshotTree(repo)).toEqual(before);
+    });
+
+    test("normal layout: link, then link -f again, still work and point at the source", async () => {
+      const before = await snapshotTree(repo);
+      const path = join(home, ".claude", "skills", "w4");
+      expect((await link(home, "./skills/w4", "-p", "claude")).exitCode).toBe(
+        0,
+      );
+      const again = await link(home, "./skills/w4", "-p", "claude", "-f");
+      expect(again.exitCode).toBe(0);
+      expect(await readlink(path)).toBe(join(repo, "skills", "w4"));
+      expect(await snapshotTree(repo)).toEqual(before);
+    });
+
+    test("a source named through the link it would replace is refused, and the link is kept", async () => {
+      // `asm link ~/.claude/skills/w4 -f`: main unlinked it and linked it to
+      // itself.
+      const path = join(home, ".claude", "skills", "w4");
+      expect((await link(home, "./skills/w4", "-p", "claude")).exitCode).toBe(
+        0,
+      );
+      const before = await snapshotTree(repo);
+      const res = await link(home, path, "-p", "claude", "-f");
+      expect(res.exitCode).not.toBe(0);
+      expect(res.stderr).toContain("reached through");
+      expect(res.stderr).toContain("Nothing was removed or linked");
+      expect(await readlink(path)).toBe(join(repo, "skills", "w4"));
+      expect(await snapshotTree(repo)).toEqual(before);
+    });
+  },
+);

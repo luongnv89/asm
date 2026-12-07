@@ -1,8 +1,26 @@
-import { describe, test, expect, beforeAll } from "vitest";
+import {
+  describe,
+  test,
+  expect,
+  beforeAll,
+  beforeEach,
+  afterEach,
+} from "vitest";
 import { join, dirname } from "path";
-import { mkdtemp, rm, writeFile, mkdir, readFile } from "fs/promises";
+import {
+  mkdtemp,
+  rm,
+  writeFile,
+  mkdir,
+  readFile,
+  lstat,
+  readlink,
+  realpath,
+  symlink,
+} from "fs/promises";
 import { tmpdir } from "os";
-import { runCLI } from "./cli-test-harness";
+import { runCLI, runCliInProcess } from "./cli-test-harness";
+import { snapshotTree } from "./utils/test-tree-snapshot";
 
 // `asm uninstall` CLI tests — split from cli.test.ts (issue #678).
 describe("CLI integration: uninstall", () => {
@@ -179,3 +197,153 @@ describe("CLI integration: uninstall lock-entry cleanup", () => {
     }
   });
 });
+
+// ─── CLI integration: uninstall never deletes the source (#1021) ────────────
+//
+// A provider folder that links to the user's skill collection
+// (`.claude/skills -> ../skills`, `~/.claude/skills -> <collection>`) shows
+// the collection's skills as installed ones. Main removed the source skill
+// and the provider folder link itself, and printed "Done.".
+
+describe.skipIf(process.platform === "win32")(
+  "CLI integration: uninstall never removes the source through a linked provider folder (#1021)",
+  () => {
+    let base: string;
+    let home: string;
+    let repo: string;
+
+    const writeSkill = async (dir: string, name: string) => {
+      await mkdir(dir, { recursive: true });
+      await writeFile(
+        join(dir, "SKILL.md"),
+        `---\nname: ${name}\ndescription: "Use when testing. Does a thing."\nlicense: MIT\nmetadata:\n  version: 1.0.0\n---\n\n# ${name}\n\nBody.\n`,
+      );
+      await writeFile(join(dir, "notes.md"), "notes\n");
+    };
+
+    beforeEach(async () => {
+      base = await realpath(await mkdtemp(join(tmpdir(), "asm-1021-un-")));
+      home = join(base, "home");
+      repo = join(base, "R");
+      await mkdir(home);
+      await mkdir(join(repo, ".git", "objects"), { recursive: true });
+      await writeFile(join(repo, ".git", "HEAD"), "ref: refs/heads/main\n");
+      await writeSkill(join(repo, "skills", "w4"), "w4");
+    });
+
+    afterEach(async () => {
+      await rm(base, { recursive: true, force: true });
+    });
+
+    const asm = (...args: string[]) =>
+      runCliInProcess(args, { cwd: repo, env: { HOME: home } });
+
+    const expectRefused = (res: {
+      exitCode: number;
+      stdout: string;
+      stderr: string;
+    }) => {
+      expect(res.exitCode).toBe(1);
+      expect(res.stderr).toContain("w4");
+      expect(res.stderr).toMatch(/linked folder/);
+      expect(res.stderr).toContain("Nothing was removed");
+      expect(res.stdout + res.stderr).not.toContain("Done.");
+      expect(res.stdout + res.stderr).not.toContain("Removed");
+    };
+
+    test("project layout (.claude/skills -> ../skills): refused, exit 1, the source and the link are byte-identical", async () => {
+      await mkdir(join(repo, ".claude"));
+      await symlink("../skills", join(repo, ".claude", "skills"));
+      const before = await snapshotTree(repo);
+      expectRefused(
+        await asm("uninstall", "w4", "-p", "claude", "-s", "project", "-y"),
+      );
+      expect(await snapshotTree(repo)).toEqual(before);
+      expect(await readlink(join(repo, ".claude", "skills"))).toBe("../skills");
+    });
+
+    test("project layout without -p or -s: refused as a whole, nothing else is removed either", async () => {
+      await mkdir(join(repo, ".claude"));
+      await symlink("../skills", join(repo, ".claude", "skills"));
+      // A real copy of the same skill elsewhere is kept too: nothing runs.
+      await writeSkill(join(home, ".codex", "skills", "w4"), "w4");
+      const before = await snapshotTree(repo);
+      const copyBefore = await snapshotTree(join(home, ".codex", "skills"));
+      expectRefused(await asm("uninstall", "w4", "-y"));
+      expect(await snapshotTree(repo)).toEqual(before);
+      expect(await snapshotTree(join(home, ".codex", "skills"))).toEqual(
+        copyBefore,
+      );
+    });
+
+    test("global layout (~/.claude/skills -> collection): refused, exit 1, the source and the link are byte-identical", async () => {
+      await mkdir(join(home, ".claude"));
+      await symlink(join(repo, "skills"), join(home, ".claude", "skills"));
+      const before = await snapshotTree(repo);
+      expectRefused(
+        await asm("uninstall", "w4", "-p", "claude", "-s", "global", "-y"),
+      );
+      expect(await snapshotTree(repo)).toEqual(before);
+      expect(await readlink(join(home, ".claude", "skills"))).toBe(
+        join(repo, "skills"),
+      );
+    });
+
+    test("normal layout: an installed copy is still removed, the source is untouched", async () => {
+      const before = await snapshotTree(repo);
+      const inst = await asm("install", "./skills/w4", "-p", "claude", "-y");
+      expect(inst.exitCode).toBe(0);
+      const copy = join(home, ".claude", "skills", "w4");
+      expect((await lstat(copy)).isDirectory()).toBe(true);
+      const res = await asm("uninstall", "w4", "-p", "claude", "-y");
+      expect(res.exitCode).toBe(0);
+      expect(res.stderr).toContain("Done.");
+      await expect(lstat(copy)).rejects.toMatchObject({ code: "ENOENT" });
+      expect(await snapshotTree(repo)).toEqual(before);
+    });
+
+    test("normal layout: a link made by asm link is unlinked, the source is untouched", async () => {
+      const before = await snapshotTree(repo);
+      const link = await asm("link", "./skills/w4", "-p", "claude");
+      expect(link.exitCode).toBe(0);
+      const path = join(home, ".claude", "skills", "w4");
+      expect((await lstat(path)).isSymbolicLink()).toBe(true);
+      const res = await asm("uninstall", "w4", "-p", "claude", "-y");
+      expect(res.exitCode).toBe(0);
+      expect(res.stderr).toContain("Removed symlink");
+      await expect(lstat(path)).rejects.toMatchObject({ code: "ENOENT" });
+      expect(await snapshotTree(repo)).toEqual(before);
+    });
+
+    test("a linked provider folder (dotfiles): a copy asm installed there is removed, the folder link is kept", async () => {
+      // ~/.claude/skills -> ~/dotfiles/skills; the skill comes from elsewhere.
+      const dotfiles = join(base, "dotfiles", "skills");
+      await mkdir(dotfiles, { recursive: true });
+      await mkdir(join(home, ".claude"));
+      await symlink(dotfiles, join(home, ".claude", "skills"));
+      const before = await snapshotTree(repo);
+      const inst = await asm("install", "./skills/w4", "-p", "claude", "-y");
+      expect(inst.exitCode).toBe(0);
+      expect((await lstat(join(dotfiles, "w4"))).isDirectory()).toBe(true);
+      const res = await asm("uninstall", "w4", "-p", "claude", "-y");
+      expect(res.exitCode).toBe(0);
+      await expect(lstat(join(dotfiles, "w4"))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      // The now-empty provider folder link is the user's: never removed.
+      expect(await readlink(join(home, ".claude", "skills"))).toBe(dotfiles);
+      expect((await lstat(dotfiles)).isDirectory()).toBe(true);
+      expect(await snapshotTree(repo)).toEqual(before);
+    });
+
+    test("a linked provider folder: a skill asm did not install there is refused", async () => {
+      const dotfiles = join(base, "dotfiles", "skills");
+      await writeSkill(join(dotfiles, "w4"), "w4");
+      await mkdir(join(home, ".claude"));
+      await symlink(dotfiles, join(home, ".claude", "skills"));
+      const before = await snapshotTree(join(base, "dotfiles"));
+      expectRefused(await asm("uninstall", "w4", "-p", "claude", "-y"));
+      expect(await snapshotTree(join(base, "dotfiles"))).toEqual(before);
+    });
+  },
+);

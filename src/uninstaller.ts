@@ -8,11 +8,16 @@ import {
   readdir,
   mkdir,
   unlink,
+  readlink,
+  realpath,
 } from "fs/promises";
 import { join, resolve, dirname, relative } from "path";
 import { homedir } from "os";
 import { resolveProviderPath } from "./config";
-import { createDirSymlink } from "./utils/fs";
+import { stripControlBytes } from "./utils/control-chars";
+import { createDirSymlink, isPathInside } from "./utils/fs";
+import { readLockReadOnly } from "./utils/lock";
+import { findPathOverlap, realEntryPath } from "./utils/path-overlap";
 import type {
   SkillInfo,
   RemovalPlan,
@@ -296,6 +301,111 @@ export function buildRelocationInfo(
   };
 }
 
+// ─── Never remove the source through a linked provider folder (#1021) ───────
+
+/** A skill folder `asm uninstall` will not remove, and why. */
+export interface RemovalRefusal {
+  path: string;
+  reason: string;
+}
+
+/**
+ * The first link among the folders above `path`, up to the project or HOME
+ * it lives in: a linked provider folder (`.claude/skills -> ../skills`,
+ * `~/.claude/skills -> <collection>`). Links above the project or HOME
+ * (`/home -> /data/home`) do not count. Null when there is none.
+ */
+async function linkedFolderOf(path: string): Promise<string | null> {
+  const abs = resolve(path);
+  const anchor =
+    [process.cwd(), homedir()]
+      .map((dir) => resolve(dir))
+      .filter((dir) => dir !== abs && isPathInside(dir, abs))
+      .sort((a, b) => b.length - a.length)[0] ?? dirname(dirname(abs));
+  for (let dir = dirname(abs); dir !== anchor; dir = dirname(dir)) {
+    if (!isPathInside(anchor, dir)) break;
+    if ((await lstat(dir).catch(() => null))?.isSymbolicLink()) return dir;
+  }
+  return null;
+}
+
+/**
+ * Whether the lock says asm put `path` there: the copy `asm install` made
+ * (its recorded `targetDir`), or a `-p all` link that leads to such a copy.
+ */
+async function installedByAsm(
+  path: string,
+  isLink: boolean,
+  targetDirs: string[],
+): Promise<boolean> {
+  const entry = await realEntryPath(path);
+  const leadsTo = isLink ? await realpath(path).catch(() => null) : null;
+  for (const targetDir of targetDirs) {
+    if ((await realEntryPath(targetDir)) === entry) return true;
+    if (leadsTo && (await realpath(targetDir).catch(() => null)) === leadsTo)
+      return true;
+  }
+  return false;
+}
+
+/**
+ * Each folder in `plan` that must not be removed (#1021):
+ *
+ * - one reached through a linked provider folder, unless the lock shows asm
+ *   installed it there. That folder is the collection's own skill, the source;
+ *   main deleted it, and the provider folder link with it;
+ * - one that is, holds or sits in a local source asm installed from
+ *   (`findPathOverlap`). A link that only leads there is fine: it is unlinked.
+ *
+ * Empty when the plan may run.
+ */
+export async function findRemovalRefusals(
+  plan: RemovalPlan,
+): Promise<RemovalRefusal[]> {
+  const refusals: RemovalRefusal[] = [];
+  if (plan.directories.length === 0) return refusals;
+  const lock = await readLockReadOnly().catch(() => null);
+  const entries = Object.values(lock?.skills ?? {});
+  const targetDirs = entries.flatMap((e) => (e.targetDir ? [e.targetDir] : []));
+  const sources = entries.flatMap((e) =>
+    e.source.startsWith("local:")
+      ? [join(e.source.slice("local:".length), e.skillPath ?? "")]
+      : [],
+  );
+  for (const dir of plan.directories) {
+    const info = await lstat(dir.path).catch(() => null);
+    if (!info) continue;
+    const isLink = info.isSymbolicLink();
+    const shown = stripControlBytes(dir.path);
+    const linked = await linkedFolderOf(dir.path);
+    if (linked && !(await installedByAsm(dir.path, isLink, targetDirs))) {
+      const to = await readlink(linked).catch(() => "?");
+      const real = await realEntryPath(dir.path);
+      refusals.push({
+        path: dir.path,
+        reason: `${shown} is reached through the linked folder ${stripControlBytes(linked)} -> ${stripControlBytes(to)}: it is ${stripControlBytes(real)}, the skill's source, not a copy asm installed`,
+      });
+      continue;
+    }
+    for (const source of sources) {
+      const o = await findPathOverlap(dir.path, source);
+      if (!o || o.via === "followed") continue;
+      const what =
+        o.relation === "same"
+          ? "is"
+          : o.relation === "a-inside-b"
+            ? "is inside"
+            : "holds";
+      refusals.push({
+        path: dir.path,
+        reason: `${shown} ${what} the source ${stripControlBytes(source)} the skill was installed from`,
+      });
+      break;
+    }
+  }
+  return refusals;
+}
+
 export async function cleanEmptyParentDirs(paths: string[]): Promise<string[]> {
   const cleaned: string[] = [];
   const seen = new Set<string>();
@@ -306,6 +416,8 @@ export async function cleanEmptyParentDirs(paths: string[]): Promise<string[]> {
     seen.add(parent);
 
     try {
+      // A provider folder that is a link is the user's: never removed (#1021).
+      if ((await lstat(parent)).isSymbolicLink()) continue;
       const entries = await readdir(parent);
       // .DS_Store is OS noise (macOS Finder); a checked-in .gitkeep is a
       // deliberate placeholder and must keep the directory alive.
@@ -328,6 +440,14 @@ export async function executeRemoval(
   relocation?: RelocationInfo,
 ): Promise<string[]> {
   const log: string[] = [];
+
+  // Nothing runs when any folder is the source (#1021): `asm uninstall`
+  // checks first and exits 1; other callers get the reasons in the log.
+  const refusals = await findRemovalRefusals(plan);
+  if (refusals.length > 0) {
+    for (const r of refusals) log.push(`Refused to remove ${r.reason}.`);
+    return log;
+  }
 
   // When a relocation is requested, physically move the real folder to
   // the kept provider's slot BEFORE removing the source directory. This
@@ -467,8 +587,10 @@ export async function executeRemoval(
         continue;
       }
 
-      if (dir.isSymlink) {
-        await rm(dir.path);
+      // lstat now, not the scan's view: unlink a link, never recurse through it.
+      const now = await lstat(dir.path).catch(() => null);
+      if (now ? now.isSymbolicLink() : dir.isSymlink) {
+        await unlink(dir.path);
         log.push(`Removed symlink: ${dir.path}`);
       } else {
         await rm(dir.path, { recursive: true, force: true });
