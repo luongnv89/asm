@@ -719,6 +719,22 @@ describe("updateSkill carries the source repo LICENSE (#1014)", () => {
     );
   });
 
+  test("an update reads the licence while the clone is still a git checkout", async () => {
+    // No skills folder: only the clone's .git bounds eval's search.
+    await mkdir(join(work, "demo"), { recursive: true });
+    await writeFile(join(work, "LICENSE"), "MIT\n");
+    await writeFile(join(work, "demo", "SKILL.md"), "v1\n");
+    const first = commitAll("v1");
+    await writeFile(join(work, "demo", "SKILL.md"), "v2\n");
+    commitAll("v2");
+    const result = await update({ ...entryAt(first), skillPath: "demo" });
+    expect(result.status).toBe("updated");
+    expect(result.licenseCarried).toEqual({ file: "LICENSE", from: "LICENSE" });
+    expect(await readFile(join(skillsDir, "demo", "LICENSE"), "utf-8")).toBe(
+      "MIT\n",
+    );
+  });
+
   test("an update into a fresh target carries the root LICENSE too", async () => {
     await writeFile(join(work, "LICENSE"), "MIT\n");
     await writeFile(join(work, "skills", "demo", "SKILL.md"), "v1\n");

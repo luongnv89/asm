@@ -4889,6 +4889,20 @@ describe("executeInstall carries the source repo LICENSE (#1014)", () => {
     },
   );
 
+  test("a clone's licence search never leaves the clone", async () => {
+    // A clone without .git inside a checkout: eval's bound would be that
+    // checkout, which is not the source repository.
+    const outer = join(tempDir, "outer");
+    await mkdir(join(outer, ".git"), { recursive: true });
+    await writeFile(join(outer, "LICENSE"), "outside-content-1014-clone\n");
+    const clone = join(outer, "clone");
+    await writeSkill(join(clone, "demo"));
+    const result = await install(clone, join(clone, "demo"));
+    expect(result.licenseCarried).toBeUndefined();
+    expect(result.licenseNotCarried).toBeUndefined();
+    expect(await licenseFiles(result.path)).toEqual([]);
+  });
+
   test("executeInstallAllProviders reports the carry from the primary install", async () => {
     const { root, skillDir } = await makeRepo({ LICENSE: ROOT_LICENSE });
     const result = await executeInstallAllProviders(
