@@ -13,6 +13,7 @@ import {
   readFile,
   realpath,
   copyFile,
+  rename,
 } from "fs/promises";
 import { existsSync } from "fs";
 import { execFileSync } from "child_process";
@@ -4464,6 +4465,21 @@ describe("executeInstall carries the source repo LICENSE (#1014)", () => {
     const result = await install(skillDir, skillDir, parseSource(skillDir));
     expect(await readFile(join(result.path, "LICENSE"))).toEqual(ROOT_LICENSE);
     expect(result.licenseCarried).toEqual({ file: "LICENSE", from: "LICENSE" });
+  });
+
+  test("a git checkout below the given folder bounds the search, as asm eval bounds it", async () => {
+    // `asm install ./outer --all`: outer/repo is the checkout that holds
+    // the skill; outer's own LICENSE is above it and is not the skill's.
+    const outer = join(tempDir, "outer");
+    const { root, skillDir } = await makeRepo();
+    await mkdir(join(root, ".git"));
+    await mkdir(outer);
+    await rename(root, join(outer, "repo"));
+    await writeFile(join(outer, "LICENSE"), "beside the checkout\n");
+    const movedSkill = join(outer, "repo", "skills", "demo");
+    const result = await install(outer, movedSkill, parseSource(outer));
+    expect(await licenseFiles(result.path)).toEqual([]);
+    expect(result.licenseCarried).toBeUndefined();
   });
 
   test("an export without .git bounds the search at the parent of its skills folder", async () => {
