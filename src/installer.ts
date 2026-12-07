@@ -43,6 +43,7 @@ export {
   licenseRootFor,
   readSourceLicense,
   carryLicense,
+  isLicenseTarget,
 } from "./installer-core";
 
 export {

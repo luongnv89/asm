@@ -44,6 +44,7 @@ import {
   isAuthError,
   findDuplicateInstallNames,
   readSourceLicense,
+  isLicenseTarget,
   buildRepoUrl,
   checkNpxAvailable,
   resolveNpxCli,
@@ -3909,6 +3910,49 @@ describe("executeInstall", () => {
 });
 
 // ─── Carry the source repo's LICENSE into the installed skill (#1014) ───────
+
+describe("isLicenseTarget (#1014)", () => {
+  test.each([
+    "LICENSE",
+    "license.md",
+    "LICENCE.txt",
+    "COPYING",
+    "COPYING.LESSER",
+    "COPYING.LIB",
+    "LICENSE-MIT",
+    "LICENSE-MIT.txt",
+    "LICENSE-2.0.txt",
+    "LICENSE.APACHE",
+    "MIT-LICENSE",
+    "UNLICENSE",
+    "LICENSES/Apache-2.0.txt",
+    "LICENSES/GPL-3.0-or-later.txt",
+    "licenses/MIT",
+  ])("follows %s", (name) => {
+    expect(isLicenseTarget(join("/repo", name))).toBe(true);
+  });
+
+  test.each([
+    ".env",
+    ".LICENSE",
+    "settings.json",
+    "README.md",
+    "license.key",
+    "LICENSE.KEY",
+    "license.lic",
+    "LICENSE.json",
+    "LICENSE.yml",
+    "license-key",
+    "LICENSE-secret.txt",
+    "licenses/prod.key",
+    "LICENSES/.env",
+    "LICENSES/config.toml",
+    "LICENSE.sh",
+    "LICENSE-" + "a".repeat(300),
+  ])("refuses %s", (name) => {
+    expect(isLicenseTarget(join("/repo", name))).toBe(false);
+  });
+});
 
 describe("executeInstall carries the source repo LICENSE (#1014)", () => {
   let tempDir: string;

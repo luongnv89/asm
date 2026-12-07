@@ -955,16 +955,20 @@ export async function scanForWarnings(
     },
   });
   // A carried link the walk already read is scanned once (#1014).
-  if (
-    options.carried &&
-    !files.some((f) => f.relPath === options.carried!.file)
-  ) {
+  if (options.carried) {
     const content = options.carried.bytes.toString("utf-8");
-    files.push({
-      relPath: options.carried.file,
-      content,
-      lineCount: content.split("\n").length,
-    });
+    // A carried link the walk already read, with the same bytes, is scanned
+    // once; changed bytes are scanned as well, since they are what is written.
+    if (
+      !files.some(
+        (f) => f.relPath === options.carried!.file && f.content === content,
+      )
+    )
+      files.push({
+        relPath: options.carried.file,
+        content,
+        lineCount: content.split("\n").length,
+      });
   }
 
   // MCP servers and hooks (#886), as `asm audit security` finds them. Kept
@@ -1079,18 +1083,40 @@ const copyingLast = (a: string, b: string) =>
   Number(/^copying/i.test(a)) - Number(/^copying/i.test(b)) ||
   (a < b ? -1 : a > b ? 1 : 0);
 
+/** A licence text's own extensions, stripped before the name is judged. */
+const LICENSE_DOC_EXT = /\.(?:md|txt|rst)$/i;
+/** A licence name: the word, an SPDX-ish suffix, a REUSE id (`Apache-2.0`). */
+const LICENSE_WORD = /^(?:licen[cs]e|copying|unlicense)$/i;
+const LICENSE_PART =
+  /^[A-Za-z0-9+_]+(?:\.(?:\d[A-Za-z0-9+_]*|[A-Z][A-Z0-9]*))*$/;
+/** Parts and extensions that name a key, secret or config file, never a licence. */
+const NOT_LICENSE_PART =
+  /^(?:keys?|secrets?|tokens?|credentials?|passwords?|certs?|pem|env|config)$/i;
+const NOT_LICENSE_EXT =
+  /\.(?:key|lic|pem|json|ya?ml|env|p12|pfx|crt|cer|der|jks|toml|ini|cfg|conf|xml|properties)$/i;
+
 /**
- * True when a licence-named link's real target is itself a licence file: a
- * licence name, `LICENSE-*` / `COPYING-*` (`LICENSE-MIT.txt`), or any file in
- * a `LICENSES` / `licenses` folder (the REUSE layout). Never a dotfile. A link
- * named LICENSE must not carry an arbitrary file, such as a `.env` beside a
- * vendored collection in the user's checkout (#1014).
+ * True when a licence-named link's real target is itself a licence file, so
+ * a link named LICENSE never carries an arbitrary file — a `.env`, a
+ * `license.key` or a config beside a vendored collection in the user's
+ * checkout (#1014). The name, less a `.md` / `.txt` / `.rst` extension, is
+ * `-`-separated parts, each a word with optional `.<digit…>` or
+ * `.<UPPERCASE>` suffixes (`COPYING.LESSER`, `LICENSE-2.0`): one part is
+ * LICENSE / LICENCE / COPYING / UNLICENSE (`LICENSE-MIT`, `MIT-LICENSE`), or
+ * the file sits in a `LICENSES` folder (the REUSE layout, `Apache-2.0.txt`).
+ * Never a dotfile, a key / secret / config part, or a key or config
+ * extension. Linear: a name is split, then each part is matched on its own.
  */
-function isLicenseTarget(real: string): boolean {
+export function isLicenseTarget(real: string): boolean {
   const name = basename(real);
-  if (name.startsWith(".")) return false;
+  if (name.startsWith(".") || name.length > 255 || NOT_LICENSE_EXT.test(name))
+    return false;
+  const parts = name.replace(LICENSE_DOC_EXT, "").split("-");
+  if (!parts.every((p) => LICENSE_PART.test(p))) return false;
+  const words = parts.map((p) => p.split(".")[0]);
+  if (words.some((w) => NOT_LICENSE_PART.test(w))) return false;
   return (
-    /^(?:licen[cs]e|copying)(?:[-._][^/\\]*)?$/i.test(name) ||
+    words.some((w) => LICENSE_WORD.test(w)) ||
     /^licen[cs]es$/i.test(basename(dirname(real)))
   );
 }
