@@ -1918,6 +1918,10 @@ describe("formatLinksDropped (#1019)", () => {
     expect(line).toBe(
       "a?[31m -> /etc/?passwd, l2 -> /t2, l3 -> /t3 and 2 more (they lead out of the skill; not installed)",
     );
-    expect(line).not.toMatch(/[\x00-\x1f\x7f]/);
+    const control = [...line].filter((c) => {
+      const code = c.charCodeAt(0);
+      return code < 0x20 || code === 0x7f;
+    });
+    expect(control).toEqual([]);
   });
 });
