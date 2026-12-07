@@ -171,7 +171,7 @@ export function colorEvalScore(score: number): string {
   return ansi.red(txt);
 }
 
-function getEvalSummaries(
+export function getEvalSummaries(
   skill: SkillInfo,
 ): NonNullable<SkillInfo["evalSummary"]>[] {
   if (skill.evalSummaries && Object.keys(skill.evalSummaries).length > 0) {

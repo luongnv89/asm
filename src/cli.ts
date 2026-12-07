@@ -611,34 +611,6 @@ ${ansi.bold("Global Options:")}
   -V, --verbose          Show debug output`);
 }
 
-// ─── Command handlers ──────────────────────────────────────────────────────
-import { cmdList } from "./commands/list";
-import { cmdSearch } from "./commands/search";
-import { cmdTag } from "./commands/tag";
-import { cmdPapercut } from "./commands/papercut";
-import { cmdInspect } from "./commands/inspect";
-import { cmdGet } from "./commands/get";
-import { cmdCleanup } from "./commands/cleanup";
-import { cmdDeps } from "./commands/deps";
-import { cmdUninstall } from "./commands/uninstall";
-import { cmdDisable, cmdEnable } from "./commands/toggle";
-import { cmdAudit } from "./commands/audit";
-import { cmdInstall } from "./commands/install";
-import { cmdActivate, cmdDeactivate } from "./commands/activate";
-import { cmdLibrary } from "./commands/library";
-import { cmdConfig } from "./commands/config";
-import { cmdExport, cmdImport } from "./commands/export-import";
-import { cmdInit } from "./commands/init";
-import { cmdStats } from "./commands/stats";
-import { cmdLink } from "./commands/link";
-import { cmdIndex } from "./commands/index-cmd";
-import { cmdBundle } from "./commands/bundle";
-import { cmdPublish } from "./commands/publish";
-import { cmdOutdated, cmdUpdate } from "./commands/outdated-update";
-import { cmdDoctor } from "./commands/doctor";
-import { cmdEval, cmdEvalProviders } from "./commands/eval";
-import { cmdSync } from "./commands/sync";
-
 // ─── Re-exports for backward compat (cli.test.ts, skill-state.test.ts) ──────
 export {
   promptForImportConflict,
@@ -903,97 +875,97 @@ export async function runCLI(argv: string[]): Promise<void> {
 
   switch (args.command) {
     case "list":
-      await cmdList(args);
+      await (await import("./commands/list")).cmdList(args);
       break;
     case "search":
-      await cmdSearch(args);
+      await (await import("./commands/search")).cmdSearch(args);
       break;
     case "tag":
-      await cmdTag(args);
+      await (await import("./commands/tag")).cmdTag(args);
       break;
     case "papercut":
-      await cmdPapercut(args);
+      await (await import("./commands/papercut")).cmdPapercut(args);
       break;
     case "inspect":
-      await cmdInspect(args);
+      await (await import("./commands/inspect")).cmdInspect(args);
       break;
     case "get":
-      await cmdGet(args);
+      await (await import("./commands/get")).cmdGet(args);
       break;
     case "cleanup":
-      await cmdCleanup(args);
+      await (await import("./commands/cleanup")).cmdCleanup(args);
       break;
     case "deps":
-      await cmdDeps(args);
+      await (await import("./commands/deps")).cmdDeps(args);
       break;
     case "uninstall":
-      await cmdUninstall(args);
+      await (await import("./commands/uninstall")).cmdUninstall(args);
       break;
     case "disable":
-      await cmdDisable(args);
+      await (await import("./commands/toggle")).cmdDisable(args);
       break;
     case "enable":
-      await cmdEnable(args);
+      await (await import("./commands/toggle")).cmdEnable(args);
       break;
     case "audit":
-      await cmdAudit(args);
+      await (await import("./commands/audit")).cmdAudit(args);
       break;
     case "install":
-      await cmdInstall(args);
+      await (await import("./commands/install")).cmdInstall(args);
       break;
     case "activate":
-      await cmdActivate(args);
+      await (await import("./commands/activate")).cmdActivate(args);
       break;
     case "deactivate":
-      await cmdDeactivate(args);
+      await (await import("./commands/activate")).cmdDeactivate(args);
       break;
     case "library":
-      await cmdLibrary(args);
+      await (await import("./commands/library")).cmdLibrary(args);
       break;
     case "config":
-      await cmdConfig(args);
+      await (await import("./commands/config")).cmdConfig(args);
       break;
     case "export":
-      await cmdExport(args);
+      await (await import("./commands/export-import")).cmdExport(args);
       break;
     case "import":
-      await cmdImport(args);
+      await (await import("./commands/export-import")).cmdImport(args);
       break;
     case "sync":
-      await cmdSync(args);
+      await (await import("./commands/sync")).cmdSync(args);
       break;
     case "init":
-      await cmdInit(args);
+      await (await import("./commands/init")).cmdInit(args);
       break;
     case "stats":
-      await cmdStats(args);
+      await (await import("./commands/stats")).cmdStats(args);
       break;
     case "link":
-      await cmdLink(args);
+      await (await import("./commands/link")).cmdLink(args);
       break;
     case "index":
-      await cmdIndex(args);
+      await (await import("./commands/index-cmd")).cmdIndex(args);
       break;
     case "bundle":
-      await cmdBundle(args);
+      await (await import("./commands/bundle")).cmdBundle(args);
       break;
     case "publish":
-      await cmdPublish(args);
+      await (await import("./commands/publish")).cmdPublish(args);
       break;
     case "outdated":
-      await cmdOutdated(args);
+      await (await import("./commands/outdated-update")).cmdOutdated(args);
       break;
     case "update":
-      await cmdUpdate(args);
+      await (await import("./commands/outdated-update")).cmdUpdate(args);
       break;
     case "doctor":
-      await cmdDoctor(args);
+      await (await import("./commands/doctor")).cmdDoctor(args);
       break;
     case "eval":
-      await cmdEval(args);
+      await (await import("./commands/eval")).cmdEval(args);
       break;
     case "eval-providers":
-      await cmdEvalProviders(args);
+      await (await import("./commands/eval")).cmdEvalProviders(args);
       break;
     default:
       error(`Unknown command: "${args.command}"`);

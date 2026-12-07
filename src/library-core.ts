@@ -32,12 +32,11 @@ import {
   writeTextFileAtomically,
 } from "./utils/atomic-file";
 import { sourceToCloneUrl } from "./updater";
+import { sanitizeName } from "./installer-core";
 import type { LibraryLockFile, LibrarySkillEntry } from "./utils/types";
 
 const execFileAsync = promisify(execFile);
 
-const LIBRARY_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
-const MAX_LIBRARY_NAME_LENGTH = 128;
 const SOURCE_VERSION_RE =
   /^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 
@@ -598,7 +597,7 @@ async function realpathIfExists(path: string): Promise<{
 export async function deactivateLibrarySkill(
   input: DeactivateLibrarySkillInput,
 ): Promise<DeactivateLibrarySkillResult> {
-  const activationName = validateSkillDirectoryName(input.activationName);
+  const activationName = sanitizeName(input.activationName);
   const symlinkPath = join(input.targetDir, activationName);
 
   let stat;
@@ -658,7 +657,7 @@ export async function activateLibrarySkill(input: {
   activationName: string;
   force: boolean;
 }): Promise<{ symlinkPath: string; targetPath: string }> {
-  const activationName = validateSkillDirectoryName(input.activationName);
+  const activationName = sanitizeName(input.activationName);
   const symlinkPath = join(input.targetDir, activationName);
   try {
     const stat = await lstat(symlinkPath);
@@ -697,46 +696,13 @@ async function pathExists(path: string): Promise<boolean> {
   }
 }
 
-function validateSkillDirectoryName(name: string): string {
-  if (!name) {
-    throw new Error("Invalid skill name: name cannot be empty");
-  }
-  if (name.includes("\0")) {
-    throw new Error(
-      "Invalid skill name: contains unsafe characters (null byte)",
-    );
-  }
-  if (name.includes("..")) {
-    throw new Error("Invalid skill name: contains unsafe characters (..)");
-  }
-  if (name.includes("/") || name.includes("\\")) {
-    throw new Error(
-      "Invalid skill name: contains unsafe characters (path separator)",
-    );
-  }
-  if (name.startsWith(".")) {
-    throw new Error("Invalid skill name: must not start with a dot");
-  }
-  if (name.length > MAX_LIBRARY_NAME_LENGTH) {
-    throw new Error(
-      `Invalid skill name: exceeds maximum length of ${MAX_LIBRARY_NAME_LENGTH} characters`,
-    );
-  }
-  if (!LIBRARY_NAME_RE.test(name)) {
-    throw new Error(
-      `Invalid skill name: "${name}" does not match allowed pattern [a-zA-Z0-9][a-zA-Z0-9._-]*`,
-    );
-  }
-  return name;
-}
-
 export async function installLibrarySkill(
   plan: InstallLibrarySkillPlan,
   paths: LibraryPaths = {},
 ): Promise<{ name: string; version: string; libraryPath: string }> {
   const skillsDir = paths.skillsDir ?? getLibrarySkillsDir();
   const lockPath = paths.lockPath ?? getLibraryLockPath();
-  const libraryName = validateSkillDirectoryName(plan.libraryName);
+  const libraryName = sanitizeName(plan.libraryName);
   const libraryPath = join(skillsDir, libraryName);
 
   await mkdir(skillsDir, { recursive: true });

@@ -32,6 +32,7 @@ import { join as joinPath, resolve as resolvePath } from "path";
 import type { Scope, AppConfig, SkillStateFile } from "../utils/types";
 
 import { error, readLine, groupBySource } from "./shared";
+import type { SiblingGroup } from "./shared";
 import type { ParsedArgs } from "../cli";
 import { stringifyForOutput, stripControlBytes } from "../utils/control-chars";
 import { AtomicWritePostRenameError } from "../utils/atomic-file";
@@ -322,6 +323,67 @@ function emitToggleOutput(args: ParsedArgs, done: ToggleResult[]): void {
   }
 }
 
+function validateToggleTarget(args: ParsedArgs): boolean {
+  const target = args.subcommand;
+  if (!target && !args.flags.all) {
+    error("Missing target. Provide a skill name/pattern or use --all.");
+    process.exitCode = 2;
+    return false;
+  }
+  if (target && args.flags.all) {
+    error("Provide either a target or --all, not both.");
+    process.exitCode = 2;
+    return false;
+  }
+  return true;
+}
+
+async function confirmTogglePreview(
+  args: ParsedArgs,
+  groups: SiblingGroup[],
+  matched: SkillInfo[],
+  action: "disable" | "enable",
+): Promise<boolean> {
+  const matchedKeys = new Set(
+    matched.map((s) => `${s.realPath}||${s.provider}||${s.scope}`),
+  );
+
+  if (!args.flags.json && !args.flags.machine) {
+    const gerund = action === "disable" ? "disabling" : "enabling";
+    const total = groups.reduce((n, g) => n + g.siblings.length, 0);
+    console.log(ansi.bold(`Will ${action} ${total} skill instance(s):`));
+    for (const g of groups) {
+      for (const s of g.siblings) {
+        const extra = matchedKeys.has(
+          `${s.realPath}||${s.provider}||${s.scope}`,
+        )
+          ? ""
+          : ansi.yellow(" (shared via symlink)");
+        console.log(
+          `  ${ansi.dim("•")} ${stripControlBytes(s.name)} (${s.provider}, ${s.scope})${extra}`,
+        );
+      }
+      if (g.siblings.length > 1) {
+        console.log(
+          ansi.yellow(
+            `    ⚠ ${stripControlBytes(g.representative.name)} shares one SKILL.md across ` +
+              `${g.siblings.length} tools — ${gerund} affects all of them.`,
+          ),
+        );
+      }
+    }
+    if (!args.flags.yes && process.stdin.isTTY) {
+      process.stdout.write(`\n${ansi.bold("Proceed?")} [y/N] `);
+      const answer = await readLine();
+      if (answer.toLowerCase() !== "y" && answer.toLowerCase() !== "yes") {
+        console.log("Aborted.");
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 /**
  * A canonical skill source plus every provider instance that shares it.
  *
@@ -348,14 +410,7 @@ export async function cmdDisable(args: ParsedArgs) {
   }
 
   const target = args.subcommand;
-  if (!target && !args.flags.all) {
-    error("Missing target. Provide a skill name/pattern or use --all.");
-    process.exitCode = 2;
-    return;
-  }
-  if (target && args.flags.all) {
-    error("Provide either a target or --all, not both.");
-    process.exitCode = 2;
+  if (!validateToggleTarget(args)) {
     return;
   }
 
@@ -389,41 +444,8 @@ export async function cmdDisable(args: ParsedArgs) {
   // skill resolves to one canonical SKILL.md, so each group is disabled once
   // and recorded for every sibling provider/scope (honest shared semantics).
   const groups = groupBySource(matched, scanned);
-  const matchedKeys = new Set(
-    matched.map((s) => `${s.realPath}||${s.provider}||${s.scope}`),
-  );
-
-  if (!args.flags.json && !args.flags.machine) {
-    const total = groups.reduce((n, g) => n + g.siblings.length, 0);
-    console.log(ansi.bold(`Will disable ${total} skill instance(s):`));
-    for (const g of groups) {
-      for (const s of g.siblings) {
-        const extra = matchedKeys.has(
-          `${s.realPath}||${s.provider}||${s.scope}`,
-        )
-          ? ""
-          : ansi.yellow(" (shared via symlink)");
-        console.log(
-          `  ${ansi.dim("•")} ${stripControlBytes(s.name)} (${s.provider}, ${s.scope})${extra}`,
-        );
-      }
-      if (g.siblings.length > 1) {
-        console.log(
-          ansi.yellow(
-            `    ⚠ ${stripControlBytes(g.representative.name)} shares one SKILL.md across ` +
-              `${g.siblings.length} tools — disabling affects all of them.`,
-          ),
-        );
-      }
-    }
-    if (!args.flags.yes && process.stdin.isTTY) {
-      process.stdout.write(`\n${ansi.bold("Proceed?")} [y/N] `);
-      const answer = await readLine();
-      if (answer.toLowerCase() !== "y" && answer.toLowerCase() !== "yes") {
-        console.log("Aborted.");
-        return;
-      }
-    }
+  if (!(await confirmTogglePreview(args, groups, matched, "disable"))) {
+    return;
   }
 
   const state = await loadSkillState();
@@ -469,14 +491,7 @@ export async function cmdEnable(args: ParsedArgs) {
   }
 
   const target = args.subcommand;
-  if (!target && !args.flags.all) {
-    error("Missing target. Provide a skill name/pattern or use --all.");
-    process.exitCode = 2;
-    return;
-  }
-  if (target && args.flags.all) {
-    error("Provide either a target or --all, not both.");
-    process.exitCode = 2;
+  if (!validateToggleTarget(args)) {
     return;
   }
 
@@ -515,41 +530,8 @@ export async function cmdEnable(args: ParsedArgs) {
   // Collapse onto shared sources like cmdDisable: one rename per canonical
   // SKILL.md.disabled re-enables every sibling, so clear state for all of them.
   const groups = groupBySource(matched, disabledPool);
-  const matchedKeys = new Set(
-    matched.map((s) => `${s.realPath}||${s.provider}||${s.scope}`),
-  );
-
-  if (!args.flags.json && !args.flags.machine) {
-    const total = groups.reduce((n, g) => n + g.siblings.length, 0);
-    console.log(ansi.bold(`Will enable ${total} skill instance(s):`));
-    for (const g of groups) {
-      for (const s of g.siblings) {
-        const extra = matchedKeys.has(
-          `${s.realPath}||${s.provider}||${s.scope}`,
-        )
-          ? ""
-          : ansi.yellow(" (shared via symlink)");
-        console.log(
-          `  ${ansi.dim("•")} ${stripControlBytes(s.name)} (${s.provider}, ${s.scope})${extra}`,
-        );
-      }
-      if (g.siblings.length > 1) {
-        console.log(
-          ansi.yellow(
-            `    ⚠ ${stripControlBytes(g.representative.name)} shares one SKILL.md across ` +
-              `${g.siblings.length} tools — enabling affects all of them.`,
-          ),
-        );
-      }
-    }
-    if (!args.flags.yes && process.stdin.isTTY) {
-      process.stdout.write(`\n${ansi.bold("Proceed?")} [y/N] `);
-      const answer = await readLine();
-      if (answer.toLowerCase() !== "y" && answer.toLowerCase() !== "yes") {
-        console.log("Aborted.");
-        return;
-      }
-    }
+  if (!(await confirmTogglePreview(args, groups, matched, "enable"))) {
+    return;
   }
 
   const projectDirOf = await projectSkillDirs(config);

@@ -178,6 +178,24 @@ export function computeIndexStats(indices: RepoIndex[]): IndexStatsReport {
 
 // ─── Format Functions ────────────────────────────────────────────────────────
 
+function appendCategoryBars(
+  lines: string[],
+  categories: Record<string, number>,
+  heading: string,
+): void {
+  const catEntries = Object.entries(categories).sort((a, b) => b[1] - a[1]);
+  if (catEntries.length > 0) {
+    lines.push(ansi.bold(`  ${heading}`));
+    const maxCount = Math.max(...catEntries.map(([, c]) => c));
+    for (const [cat, count] of catEntries) {
+      const label = cat.padEnd(18);
+      const countStr = String(count).padStart(4);
+      lines.push(`    ${label}  ${countStr}  ${bar(count, maxCount, 20)}`);
+    }
+    lines.push("");
+  }
+}
+
 /**
  * Format a per-repo stats report as CLI text with bar charts.
  */
@@ -210,20 +228,7 @@ export function formatRepoStatsReport(report: RepoStatsReport): string {
   }
   lines.push("");
 
-  // Category distribution with bar chart
-  const catEntries = Object.entries(report.categories).sort(
-    (a, b) => b[1] - a[1],
-  );
-  if (catEntries.length > 0) {
-    lines.push(ansi.bold("  Categories"));
-    const maxCount = Math.max(...catEntries.map(([, c]) => c));
-    for (const [cat, count] of catEntries) {
-      const label = cat.padEnd(18);
-      const countStr = String(count).padStart(4);
-      lines.push(`    ${label}  ${countStr}  ${bar(count, maxCount, 20)}`);
-    }
-    lines.push("");
-  }
+  appendCategoryBars(lines, report.categories, "Categories");
 
   lines.push("");
   return lines.join("\n");
@@ -255,20 +260,7 @@ export function formatAuthorStatsReport(report: AuthorStatsReport): string {
   );
   lines.push("");
 
-  // Category distribution with bar chart
-  const catEntries = Object.entries(report.categories).sort(
-    (a, b) => b[1] - a[1],
-  );
-  if (catEntries.length > 0) {
-    lines.push(ansi.bold("  Categories"));
-    const maxCount = Math.max(...catEntries.map(([, c]) => c));
-    for (const [cat, count] of catEntries) {
-      const label = cat.padEnd(18);
-      const countStr = String(count).padStart(4);
-      lines.push(`    ${label}  ${countStr}  ${bar(count, maxCount, 20)}`);
-    }
-    lines.push("");
-  }
+  appendCategoryBars(lines, report.categories, "Categories");
 
   // Top skills
   if (report.topSkills.length > 0) {
@@ -315,213 +307,208 @@ export function formatIndexStatsReport(report: IndexStatsReport): string {
   );
   lines.push("");
 
-  // Category distribution with bar chart
-  const catEntries = Object.entries(report.categoryDistribution).sort(
-    (a, b) => b[1] - a[1],
+  appendCategoryBars(
+    lines,
+    report.categoryDistribution,
+    "Category Distribution",
   );
-  if (catEntries.length > 0) {
-    lines.push(ansi.bold("  Category Distribution"));
-    const maxCount = Math.max(...catEntries.map(([, c]) => c));
-    for (const [cat, count] of catEntries) {
-      const label = cat.padEnd(18);
-      const countStr = String(count).padStart(4);
-      lines.push(`    ${label}  ${countStr}  ${bar(count, maxCount, 20)}`);
-    }
-    lines.push("");
-  }
 
   lines.push("");
   return lines.join("\n");
 }
 
-// ─── Category helper (used by stats computation) ─────────────────────────────
+// ─── Category helper (used by stats computation and build-catalog) ───────────
+
+export const BASE_SKILL_CATEGORIES: Record<string, string[]> = {
+  "ai-agents": [
+    "agent",
+    "llm",
+    "claude",
+    "gpt",
+    "prompt",
+    "openai",
+    "anthropic",
+    "model",
+    "skill-creator",
+    "mcp",
+    "orchestrat",
+  ],
+  security: [
+    "security",
+    "auth",
+    "oauth",
+    "jwt",
+    "ssl",
+    "vulnerab",
+    "audit",
+    "pentest",
+    "owasp",
+    "encrypt",
+    "threat",
+    "cso",
+  ],
+  devops: [
+    "docker",
+    "kubernetes",
+    "deploy",
+    "pipeline",
+    "terraform",
+    "ansible",
+    "github action",
+    "pre-commit",
+    "devops",
+  ],
+  frontend: [
+    "ui",
+    "ux",
+    "css",
+    "html",
+    "react",
+    "vue",
+    "svelte",
+    "frontend",
+    "component",
+    "layout",
+    "landing page",
+    "web artifact",
+    "design system",
+  ],
+  design: [
+    "design",
+    "visual",
+    "algorithmic art",
+    "generative art",
+    "canvas",
+    "color",
+    "logo",
+    "brand",
+    "theme",
+    "figma",
+    "typography",
+    "illustration",
+  ],
+  backend: [
+    "api",
+    "rest",
+    "graphql",
+    "database",
+    "sql",
+    "postgres",
+    "redis",
+    "server",
+    "backend",
+    "microservice",
+  ],
+  testing: [
+    "test",
+    "spec",
+    "e2e",
+    "unit test",
+    "coverage",
+    "mock",
+    "qa",
+    "benchmark",
+    "playwright",
+  ],
+  coding: [
+    "code review",
+    "refactor",
+    "debug",
+    "lint",
+    "typescript",
+    "python",
+    "javascript",
+    "rust",
+    "golang",
+    "build",
+    "cli",
+    "optimizer",
+  ],
+  writing: [
+    "write",
+    "blog",
+    "article",
+    "documentation",
+    "docs",
+    "draft",
+    "content",
+    "copy",
+    "proposal",
+    "readme",
+    "changelog",
+  ],
+  mobile: [
+    "ios",
+    "android",
+    "mobile",
+    "xcode",
+    "swift",
+    "kotlin",
+    "flutter",
+    "app store",
+    "testflight",
+    "asc",
+  ],
+  finance: [
+    "finance",
+    "trading",
+    "stock",
+    "crypto",
+    "payment",
+    "billing",
+    "fintech",
+    "invest",
+    "revenue",
+  ],
+  marketing: [
+    "seo",
+    "aso",
+    "marketing",
+    "analytics",
+    "growth",
+    "conversion",
+    "affiliate",
+    "campaign",
+    "social media",
+    "reddit",
+    "twitter",
+  ],
+  git: ["git", "commit", "branch", "pull request", "pr review", "merge"],
+  productivity: [
+    "workflow",
+    "automation",
+    "task",
+    "schedule",
+    "pdf",
+    "xlsx",
+    "docx",
+    "pptx",
+    "spreadsheet",
+    "presentation",
+  ],
+  research: [
+    "research",
+    "scholar",
+    "paper",
+    "academic",
+    "peer review",
+    "investigation",
+  ],
+};
 
 /**
- * Simple keyword-based categorization mirroring build-catalog.ts logic.
+ * Simple keyword-based categorization shared by stats computation and build-catalog.ts.
  * Returns an array of matched category names.
  */
-function categorizeSkill(name: string, description: string): string[] {
+export function categorizeSkill(
+  name: string,
+  description: string,
+  categories: Record<string, string[]> = BASE_SKILL_CATEGORIES,
+): string[] {
   const text = `${name ?? ""} ${description ?? ""}`.toLowerCase();
   const matched: string[] = [];
 
-  const categoryKeywords: Record<string, string[]> = {
-    "ai-agents": [
-      "agent",
-      "llm",
-      "claude",
-      "gpt",
-      "prompt",
-      "openai",
-      "anthropic",
-      "model",
-      "skill-creator",
-      "mcp",
-      "orchestrat",
-    ],
-    security: [
-      "security",
-      "auth",
-      "oauth",
-      "jwt",
-      "ssl",
-      "vulnerab",
-      "audit",
-      "pentest",
-      "owasp",
-      "encrypt",
-      "threat",
-      "cso",
-    ],
-    devops: [
-      "docker",
-      "kubernetes",
-      "deploy",
-      "pipeline",
-      "terraform",
-      "ansible",
-      "github action",
-      "pre-commit",
-      "devops",
-    ],
-    frontend: [
-      "ui",
-      "ux",
-      "css",
-      "html",
-      "react",
-      "vue",
-      "svelte",
-      "frontend",
-      "component",
-      "layout",
-      "landing page",
-      "web artifact",
-      "design system",
-    ],
-    design: [
-      "design",
-      "visual",
-      "algorithmic art",
-      "generative art",
-      "canvas",
-      "color",
-      "logo",
-      "brand",
-      "theme",
-      "figma",
-      "typography",
-      "illustration",
-    ],
-    backend: [
-      "api",
-      "rest",
-      "graphql",
-      "database",
-      "sql",
-      "postgres",
-      "redis",
-      "server",
-      "backend",
-      "microservice",
-    ],
-    testing: [
-      "test",
-      "spec",
-      "e2e",
-      "unit test",
-      "coverage",
-      "mock",
-      "qa",
-      "benchmark",
-      "playwright",
-    ],
-    coding: [
-      "code review",
-      "refactor",
-      "debug",
-      "lint",
-      "typescript",
-      "python",
-      "javascript",
-      "rust",
-      "golang",
-      "build",
-      "cli",
-      "optimizer",
-    ],
-    writing: [
-      "write",
-      "blog",
-      "article",
-      "documentation",
-      "docs",
-      "draft",
-      "content",
-      "copy",
-      "proposal",
-      "readme",
-      "changelog",
-    ],
-    mobile: [
-      "ios",
-      "android",
-      "mobile",
-      "xcode",
-      "swift",
-      "kotlin",
-      "flutter",
-      "app store",
-      "testflight",
-      "asc",
-    ],
-    finance: [
-      "finance",
-      "trading",
-      "stock",
-      "crypto",
-      "payment",
-      "billing",
-      "fintech",
-      "invest",
-      "revenue",
-    ],
-    marketing: [
-      "seo",
-      "aso",
-      "marketing",
-      "analytics",
-      "growth",
-      "conversion",
-      "affiliate",
-      "campaign",
-      "social media",
-      "reddit",
-      "twitter",
-    ],
-    git: ["git", "commit", "branch", "pull request", "pr review", "merge"],
-    productivity: [
-      "workflow",
-      "automation",
-      "task",
-      "schedule",
-      "pdf",
-      "xlsx",
-      "docx",
-      "pptx",
-      "spreadsheet",
-      "presentation",
-    ],
-    research: [
-      "research",
-      "scholar",
-      "paper",
-      "academic",
-      "peer review",
-      "investigation",
-    ],
-  };
-
-  for (const [category, keywords] of Object.entries(categoryKeywords)) {
+  for (const [category, keywords] of Object.entries(categories)) {
     for (const kw of keywords) {
       if (matchesKeyword(text, kw)) {
         matched.push(category);
