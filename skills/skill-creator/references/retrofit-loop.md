@@ -223,7 +223,7 @@ Walk this before writing the Phase 7 report.
 - **`asm eval --fix` writes a key `quick_validate.py` rejects**: expected — Phase 1's normalization handles it. Do not skip it.
 - **`asm eval --fix` reports "No fixes needed"**: the dry-run satisfies Phase 1. Applying `--fix` anyway can write top-level keys the normalization then has to undo, plus a stray `SKILL.md.bak`.
 - **Description over 250 chars after edits**: trim — the `/skills` listing truncates tail-first and chops the negative-trigger clause.
-- **Body over 500 lines or 3000 words**: split into `references/` until it clears both with margin. Over 3000 words, `context-efficiency` caps at 6 and fails Gate 2 on its own; the evaluator's count is in `baseline.json` under the Context efficiency findings.
+- **Body over 500 lines or 3000 words**: split into `references/` until it clears both with margin. Over 3000 words the body fails Gate 1; `context-efficiency` then falls below Gate 2's floor of 8, even with every other point earned, from 3376 words, and caps at 6 from 4126; the evaluator's count is in `baseline.json` under the Context efficiency findings.
 - **The target's content is pinned by a test**: grep the repo for the skill name before editing. Keep pinned phrasing verbatim or update the test in the same commit.
 - **Loop caps out at 8 iterations**: the skill has structural issues the loop cannot solve. Write the blocker report and hand back to the user.
 - **Destructive action**: never `rm -rf` the skill directory. `asm eval --fix` creates `SKILL.md.bak` — leave it until the user explicitly cleans up.

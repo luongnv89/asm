@@ -3,7 +3,7 @@ name: "skill-creator"
 description: "Create a skill or bring an existing one up to the same standard (validate + asm eval fix loop); run evals, tune triggering. Use when authoring, fixing, or retrofitting a skill. Don't use for invoking skills, writing prose, or Python scaffolds."
 license: MIT
 metadata:
-  version: 2.5.1
+  version: 2.5.2
   author: "Luong NGUYEN <luongnv89@gmail.com>"
   effort: "max"
   compatibility: "Python 3 for scripts/quick_validate.py; `asm` on PATH for the Gate 2 score check"

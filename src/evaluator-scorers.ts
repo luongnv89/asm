@@ -240,21 +240,24 @@ function wordCount(str: string): number {
 /** Body word bounds shared by context efficiency and prompt engineering (#1006). */
 export const BODY_WORDS_MIN = 120;
 export const BODY_WORDS_IDEAL_MAX = 1500;
+/** Prompt engineering's 80–3,000-word window only; not context efficiency's slope. */
 export const BODY_WORDS_MAX = 3000;
+/** Context efficiency's length points reach 0 here (#1015). */
+export const BODY_WORDS_ZERO = 4500;
 
 /**
  * Context efficiency's length points (0–4), unrounded: 4 from 120 to 1,500
- * words, falling linearly to 0 at 3,000, then 0; 60–119 words earn 2 and
- * under 60 earn 0 (#1006). The category total is rounded once, so a one-word
- * change (< 0.003 here) moves the category score by at most 1.
+ * words, falling linearly to 0 at 4,500, then 0; 60–119 words earn 2 and
+ * under 60 earn 0 (#1006, #1015). The category total is rounded once, so a
+ * one-word change (< 0.0014 here) moves the category score by at most 1.
  */
 export function bodyLengthPoints(words: number): number {
   if (words < 60) return 0;
   if (words < BODY_WORDS_MIN) return 2;
   if (words <= BODY_WORDS_IDEAL_MAX) return 4;
-  if (words <= BODY_WORDS_MAX) {
+  if (words <= BODY_WORDS_ZERO) {
     return (
-      (4 * (BODY_WORDS_MAX - words)) / (BODY_WORDS_MAX - BODY_WORDS_IDEAL_MAX)
+      (4 * (BODY_WORDS_ZERO - words)) / (BODY_WORDS_ZERO - BODY_WORDS_IDEAL_MAX)
     );
   }
   return 0;
@@ -625,7 +628,7 @@ export function scoreContextEfficiency(
   } else {
     findings.push(
       `Body is ${fmtWords(words)} words (${fmtWords(words - BODY_WORDS_IDEAL_MAX)} over the ${fmtWords(BODY_WORDS_IDEAL_MAX)} ideal; ` +
-        `length score ${lengthPoints === 0 ? "0" : lengthPoints.toFixed(1)}/4, 0 at ${fmtWords(BODY_WORDS_MAX)}).`,
+        `length score ${lengthPoints.toFixed(1)}/4, 0 at ${fmtWords(BODY_WORDS_ZERO)}).`,
     );
   }
 
@@ -636,13 +639,13 @@ export function scoreContextEfficiency(
     suggestions.push(
       "Expand instructions slightly — too little context can push the agent to improvise.",
     );
-  } else if (words > BODY_WORDS_IDEAL_MAX && words <= BODY_WORDS_MAX) {
+  } else if (words > BODY_WORDS_IDEAL_MAX && words <= BODY_WORDS_ZERO) {
     suggestions.push(
       "Consider moving large sections into referenced files (e.g. `references/*.md`) and linking them instead of inlining.",
     );
-  } else if (words > BODY_WORDS_MAX) {
+  } else if (words > BODY_WORDS_ZERO) {
     suggestions.push(
-      "Body is over 3000 words — split long content into referenced files or templates.",
+      `Body is over ${fmtWords(BODY_WORDS_ZERO)} words — split long content into referenced files or templates.`,
     );
   }
 
