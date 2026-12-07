@@ -23,9 +23,16 @@ import {
 
 // ─── Licence carried into an install (#1014) ─────────────────────────────────
 
-/** One line naming the licence file an install or update carried in. */
-export function formatLicenseCarried(carried: CarriedLicense): string {
-  return `${stripControlBytes(carried.file)} carried from the source repository (${stripControlBytes(carried.from)})`;
+/**
+ * One line naming the licence file an install or update carried in, or with
+ * `pending`, the one the install preview says it will carry.
+ */
+export function formatLicenseCarried(
+  carried: CarriedLicense,
+  options: { pending?: boolean } = {},
+): string {
+  const verb = options.pending ? "will be carried" : "carried";
+  return `${stripControlBytes(carried.file)} ${verb} from the source repository (${stripControlBytes(carried.from)})`;
 }
 
 // ─── Tag editing ─────────────────────────────────────────────────────────────

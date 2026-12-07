@@ -638,6 +638,12 @@ export interface InstallPlan {
   providerName: string;
   providerLabel: string;
   scope: "global" | "project";
+  /**
+   * The licence file the install preview read and scanned (#1014): the
+   * install writes these bytes. `null` when there is none to carry; unset
+   * when no preview ran, and the install reads it itself.
+   */
+  license?: SourceLicense | null;
 }
 
 /**
@@ -649,6 +655,12 @@ export interface CarriedLicense {
   file: string;
   /** Where it came from, relative to the source repository root (POSIX). */
   from: string;
+}
+
+/** A licence file above a skill folder in its source repository (#1014). */
+export interface SourceLicense extends CarriedLicense {
+  /** The file's bytes, read bounded and confined to the source root. */
+  bytes: Buffer;
 }
 
 export interface InstallResult {

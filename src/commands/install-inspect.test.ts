@@ -450,6 +450,20 @@ describe("inspectSkillForInstall", () => {
     );
 
     expect(inspection.riskLevel).toBe("high");
+    expect(inspection.plan.license).toMatchObject({
+      file: "LICENSE",
+      from: "LICENSE",
+    });
+    displaySkillInspection(
+      inspection,
+      "github:acme/demo",
+      provider,
+      null,
+      false,
+    );
+    expect(infoText()).toContain(
+      "LICENSE will be carried from the source repository (LICENSE)",
+    );
     expect(inspection.warnings.map((w) => w.file)).toContain("LICENSE");
     expect(inspection.warnings.find((w) => w.file === "LICENSE")?.line).toBe(3);
   });
@@ -477,6 +491,15 @@ describe("inspectSkillForInstall", () => {
     );
 
     expect(inspection.warnings).toEqual([]);
+    expect(inspection.plan.license).toBeNull();
+    displaySkillInspection(
+      inspection,
+      "github:acme/demo",
+      provider,
+      null,
+      false,
+    );
+    expect(infoText()).not.toContain("will be carried");
   });
 
   test("throws when the directory is not a skill", async () => {

@@ -4076,6 +4076,77 @@ describe("executeInstall carries the source repo LICENSE (#1014)", () => {
     },
   );
 
+  test.skipIf(process.platform === "win32")(
+    "a nearer licence that cannot be read stops the search: the root one never stands in",
+    async () => {
+      const outside = join(tempDir, "outside-LICENSE");
+      await writeFile(outside, "GPL-3.0 text\n");
+      const { root, skillDir } = await makeRepo({ LICENSE: "MIT root\n" });
+      // skills/LICENSE links out of the repo, so it cannot be read.
+      await symlink(outside, join(root, "skills", "LICENSE"));
+      const result = await install(root, skillDir);
+      expect(await licenseFiles(result.path)).toEqual([]);
+      expect(result.licenseCarried).toBeUndefined();
+    },
+  );
+
+  test.skipIf(process.platform === "win32")(
+    "a skill LICENSE that links out of its folder is replaced by the file it names",
+    async () => {
+      const { root, skillDir } = await makeRepo({ LICENSE: ROOT_LICENSE });
+      await symlink("../../LICENSE", join(skillDir, "LICENSE"));
+      const result = await install(root, skillDir);
+      const installed = join(result.path, "LICENSE");
+      expect((await lstat(installed)).isSymbolicLink()).toBe(false);
+      expect(await readFile(installed)).toEqual(ROOT_LICENSE);
+      expect(result.licenseCarried).toEqual({
+        file: "LICENSE",
+        from: "LICENSE",
+      });
+    },
+  );
+
+  test.skipIf(process.platform === "win32")(
+    "a skill LICENSE that links inside its folder is its own",
+    async () => {
+      const { root, skillDir } = await makeRepo({ LICENSE: ROOT_LICENSE });
+      await mkdir(join(skillDir, "docs"));
+      await writeFile(join(skillDir, "docs", "terms.txt"), "own terms\n");
+      await symlink("docs/terms.txt", join(skillDir, "LICENSE"));
+      const result = await install(root, skillDir);
+      expect(await readFile(join(result.path, "LICENSE"), "utf-8")).toBe(
+        "own terms\n",
+      );
+      expect(result.licenseCarried).toBeUndefined();
+    },
+  );
+
+  test("the install writes the bytes the preview read, not a later file", async () => {
+    const { root, skillDir } = await makeRepo({ LICENSE: "changed later\n" });
+    const plan = {
+      source: githubSource(),
+      tempDir: root,
+      sourceDir: skillDir,
+      targetDir: join(tempDir, "target", "demo"),
+      skillName: "demo",
+      force: false,
+      providerName: "claude",
+      providerLabel: "Claude Code",
+      scope: "global" as const,
+      license: { file: "LICENSE", from: "LICENSE", bytes: ROOT_LICENSE },
+    };
+    const result = await executeInstall(plan);
+    expect(await readFile(join(result.path, "LICENSE"))).toEqual(ROOT_LICENSE);
+    // A preview that found nothing to carry: nothing is written.
+    const none = await executeInstall({
+      ...plan,
+      targetDir: join(tempDir, "target", "none"),
+      license: null,
+    });
+    expect(await licenseFiles(none.path)).toEqual([]);
+    expect(none.licenseCarried).toBeUndefined();
+  });
+
   test("nothing above the install root is carried", async () => {
     // A LICENSE beside the clone root is outside the source repository.
     await writeFile(join(tempDir, "LICENSE"), "not the repo's\n");

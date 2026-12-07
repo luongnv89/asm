@@ -5,7 +5,7 @@
  */
 
 import { loadConfig } from "../config";
-import { ansi, colorEffort } from "../formatter";
+import { ansi, colorEffort, formatLicenseCarried } from "../formatter";
 import {
   parseSource,
   sanitizeName,
@@ -201,6 +201,7 @@ export async function inspectSkillForInstall(
     args.flags.force || alreadyExists,
     scope,
   );
+  plan.license = carried ?? null;
 
   const riskLevel = classifyWarningRisk(warnings);
   const riskLabel =
@@ -322,6 +323,11 @@ export function displaySkillInspection(
     console.info(
       `    ${ansi.bold("Target:")}      ${stripControlBytes(plan.targetDir)}`,
     );
+    if (plan.license) {
+      console.info(
+        `    ${ansi.bold("License:")}     ${formatLicenseCarried(plan.license, { pending: true })}`,
+      );
+    }
     console.info(`    ${ansi.bold("Status:")}      ${statusColor}`);
     console.info(`    ${ansi.bold("Risk:")}        ${riskLabel}`);
 

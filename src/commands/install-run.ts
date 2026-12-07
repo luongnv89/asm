@@ -997,6 +997,7 @@ export async function cmdInstall(args: ParsedArgs) {
         provider: r.provider,
         source: r.source,
         resolution_source: resolutionSource,
+        license_carried: r.licenseCarried ?? null,
       }));
       console.log(
         formatMachineOutput(

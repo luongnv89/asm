@@ -40,7 +40,6 @@ export {
   executeInstallAllProviders,
   cleanupTemp,
   // ── Licence carry (#1014) ──
-  type SourceLicense,
   licenseRootFor,
   readSourceLicense,
   carryLicense,

@@ -75,6 +75,7 @@ import { skillMdOutsideWarning } from "./scanner";
 
 import type {
   CarriedLicense,
+  SourceLicense,
   ExternalSymlink,
   ParsedSource,
   InstallPlan,
@@ -1039,12 +1040,6 @@ export function classifyWarningRisk(
 
 // ─── Carry the source repo's licence (#1014) ───────────────────────────────
 
-/** A licence file above a skill folder in its source repository. */
-export interface SourceLicense extends CarriedLicense {
-  /** The file's bytes, read bounded and confined to the source root. */
-  bytes: Buffer;
-}
-
 /**
  * The folder a licence search stops at: the clone root for a remote source;
  * for a local path, the root of the git checkout holding it, else the path
@@ -1069,16 +1064,41 @@ export async function licenseRootFor(
 }
 
 /**
+ * True when `dir` holds a licence file of its own: a licence-named entry that
+ * is a regular file (a link is followed) whose real path stays inside `dir`.
+ * A link out of the folder, a dangling link or a `LICENSE` folder is not one:
+ * the installed copy would not hold that licence text.
+ */
+async function hasOwnLicenseFile(dir: string): Promise<boolean> {
+  const dirReal = await realpath(dir);
+  for (const name of (await readdir(dir)).filter(isLicenseFileName)) {
+    try {
+      const path = join(dir, name);
+      if (
+        (await stat(path)).isFile() &&
+        isPathInside(dirReal, await realpath(path))
+      )
+        return true;
+    } catch {
+      // dangling or unreadable: not a licence the copy holds
+    }
+  }
+  return false;
+}
+
+/**
  * The licence file a skill folder inherits from its source repository, as
  * `asm eval` credits it (#771): when the skill folder holds no LICENSE /
- * LICENSE.md / LICENSE.txt / COPYING (any case, `.md` / `.txt`), the nearest
- * one in a folder above it, up to and including `rootDir`. LICENSE names come
+ * LICENSE.md / LICENSE.txt / COPYING (any case, `.md` / `.txt`) of its own
+ * (`hasOwnLicenseFile`), the one in the nearest folder above it, up to and
+ * including `rootDir`, that has a licence-named entry. LICENSE names come
  * before COPYING ones in a folder.
  *
- * Only a regular file whose real path is inside `rootDir`, at most
- * MAX_FILE_SIZE, counts; its bytes are read once, so what the preview scans
- * is what the install writes. Undefined for a skill at `rootDir` (its own
- * files are copied as they are) or outside it.
+ * The search stops at that folder: its first licence file that is a regular
+ * file of at most MAX_FILE_SIZE whose real path is inside `rootDir` is read,
+ * and if none can be, nothing is carried — a licence further up never stands
+ * in for a nearer one. Undefined for a skill at `rootDir` (its own files are
+ * copied as they are) or outside it.
  */
 export async function readSourceLicense(
   skillDir: string,
@@ -1089,7 +1109,7 @@ export async function readSourceLicense(
   if (start === root || !isPathInside(root, start)) return undefined;
   let rootReal: string;
   try {
-    if ((await readdir(start)).some(isLicenseFileName)) return undefined;
+    if (await hasOwnLicenseFile(start)) return undefined;
     rootReal = await realpath(root);
   } catch {
     return undefined;
@@ -1114,22 +1134,28 @@ export async function readSourceLicense(
         bytes,
       };
     }
-    if (dir === root) return undefined;
+    if (names.length > 0 || dir === root) return undefined;
   }
 }
 
 /**
  * Write `license` into the installed `targetDir` unless the copy already
- * holds a licence file. Never fatal: a failed write leaves the install as
- * it is and reports nothing carried.
+ * holds a licence file. A licence-named link in the copy (one the skill
+ * pointed out of its folder, which would dangle or reach the source tree) is
+ * replaced. Never fatal: a failed write leaves the install as it is and
+ * reports nothing carried.
  */
 export async function carryLicense(
   targetDir: string,
-  license: SourceLicense | undefined,
+  license: SourceLicense | null | undefined,
 ): Promise<CarriedLicense | undefined> {
   if (!license) return undefined;
   try {
-    if ((await readdir(targetDir)).some(isLicenseFileName)) return undefined;
+    for (const name of (await readdir(targetDir)).filter(isLicenseFileName)) {
+      const path = join(targetDir, name);
+      if (!(await lstat(path)).isSymbolicLink()) return undefined;
+      await rm(path);
+    }
     await writeFile(join(targetDir, license.file), license.bytes, {
       flag: "wx",
     });
@@ -1200,12 +1226,16 @@ export async function executeInstall(
   }
 
   // A skill without its own licence file gets its source repo's (#1014).
+  // The preview's read, when one ran, so the bytes written are those it
+  // scanned.
   const licenseCarried = await carryLicense(
     plan.targetDir,
-    await readSourceLicense(
-      plan.sourceDir,
-      await licenseRootFor(plan.source, plan.tempDir),
-    ),
+    plan.license !== undefined
+      ? plan.license
+      : await readSourceLicense(
+          plan.sourceDir,
+          await licenseRootFor(plan.source, plan.tempDir),
+        ),
   );
 
   await installScriptDependencies(plan.targetDir);

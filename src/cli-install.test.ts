@@ -127,6 +127,63 @@ describe("CLI integration: install carries the source repo LICENSE (#1014)", () 
     }
   });
 
+  test("--all carries the root LICENSE into each skill without its own, and eval scores it as the source", async () => {
+    const repo = await mkdtemp(join(tmpdir(), "asm-1014-all-"));
+    const names = ["carry-1014-all-a", "carry-1014-all-b"];
+    try {
+      await mkdir(join(repo, ".git"), { recursive: true });
+      await writeFile(join(repo, "LICENSE"), ROOT_LICENSE);
+      for (const name of names) {
+        await mkdir(join(repo, "skills", name), { recursive: true });
+        await writeFile(
+          join(repo, "skills", name, "SKILL.md"),
+          `---\nname: ${name}\nversion: 1.0.0\nlicense: MIT\n---\n# Demo\n`,
+        );
+      }
+      await writeFile(join(repo, "skills", names[1], "LICENSE.md"), "own\n");
+      const { stdout, exitCode } = await runCLI(
+        "install",
+        repo,
+        "--all",
+        "-p",
+        "claude",
+        "-s",
+        "global",
+        "--yes",
+        "--json",
+      );
+      expect(exitCode).toBe(0);
+      const out = JSON.parse(stdout) as Array<Record<string, unknown>>;
+      const byName = Object.fromEntries(out.map((r) => [r.name, r]));
+      expect(byName[names[0]].licenseCarried).toEqual({
+        file: "LICENSE",
+        from: "LICENSE",
+      });
+      expect(byName[names[1]]).not.toHaveProperty("licenseCarried");
+      const installedA = join(homedir(), ".claude", "skills", names[0]);
+      expect(await readFile(join(installedA, "LICENSE"), "utf-8")).toBe(
+        ROOT_LICENSE,
+      );
+      expect(
+        await readdir(join(homedir(), ".claude", "skills", names[1])),
+      ).not.toContain("LICENSE");
+
+      // The installed copy scores the licence as the source checkout does.
+      const licenseScore = async (dir: string) => {
+        const res = await runCLI("eval", dir, "--json");
+        const parsed = JSON.parse(res.stdout);
+        return parsed.categories.find((c: { id: string }) => c.id === "license")
+          .score;
+      };
+      const sourceScore = await licenseScore(join(repo, "skills", names[0]));
+      expect(sourceScore).toBe(10);
+      expect(await licenseScore(installedA)).toBe(sourceScore);
+    } finally {
+      for (const name of names) await runCLI("uninstall", name, "--yes");
+      await rm(repo, { recursive: true, force: true });
+    }
+  });
+
   test("--json has no licenseCarried when the repo has no LICENSE", async () => {
     const name = "carry-1014-none";
     const { repo, skillDir } = await makeCheckout(name, false);

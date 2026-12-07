@@ -24,6 +24,7 @@ import { absolutePathEnv, untrustedRepoGitEnv } from "./utils/spawn";
 import { fetchRegistryIndex } from "./registry";
 import type { RegistryIndex } from "./registry";
 import type { CarriedLicense, LockEntry } from "./utils/types";
+import { isLicenseFileName } from "./evaluator-scorers-policy";
 
 import type { SecurityVerdict } from "./utils/types";
 
@@ -367,6 +368,20 @@ function isUnderSkillPath(file: string, skillPath: string): boolean {
   );
 }
 
+/**
+ * True when `file` is a licence file in a folder above `skillPath`: the file
+ * an install carries into a skill without its own (#1014), so a change to it
+ * alone makes the installed copy outdated.
+ */
+function isAncestorLicense(file: string, skillPath: string): boolean {
+  const slash = file.lastIndexOf("/");
+  const dir = slash === -1 ? "" : file.slice(0, slash);
+  return (
+    isLicenseFileName(file.slice(slash + 1)) &&
+    (dir === "" || skillPath.startsWith(`${dir}/`))
+  );
+}
+
 /** Version from SKILL.md frontmatter: `metadata.version`, else `version`. */
 export function readSkillVersion(content: string): string | null {
   const fm = parseFrontmatter(content);
@@ -614,7 +629,11 @@ export async function inspectSkillFolders(
         error = `no SKILL.md at "${skillPath}" in installed commit ${shortHash(installed)}`;
       } else {
         const files = changedByCommit.get(installed);
-        if (files) changed = files.some((f) => isUnderSkillPath(f, skillPath));
+        if (files)
+          changed = files.some(
+            (f) =>
+              isUnderSkillPath(f, skillPath) || isAncestorLicense(f, skillPath),
+          );
         else
           error = `could not compare commits: ${diffErrors.get(installed) ?? "unknown error"}`;
       }
