@@ -85,6 +85,7 @@ import type {
   InstallResult,
   ProviderConfig,
   DiscoveredSkill,
+  DroppedLink,
   TransportMode,
 } from "./utils/types";
 
@@ -1178,8 +1179,10 @@ export async function readSourceLicense(
 ): Promise<LicenseLookup> {
   const lookup = await lookUpSourceLicense(skillDir, within);
   if (!lookup.license) return lookup;
-  // Judged on the path exactly as the copy is given it (`fs.cp` keeps a
-  // linked root; `link/` is followed and copied).
+  // Judged on the path exactly as the copy is given it: `fs.cp` keeps a
+  // linked root. Only a direct caller's `link/` is followed and copied; the
+  // CLI resolves a trailing slash away (`parseLocalSource`), so
+  // `asm install link/` installs as the link and names `linked-skill-folder`.
   const linked = await lstat(skillDir).then(
     (info) => info.isSymbolicLink(),
     () => false,
@@ -1273,6 +1276,118 @@ export async function carryLicense(
   return { file: license.file, from: license.from };
 }
 
+// ─── The install target is never the source (#1019) ─────────────────────────
+
+/** An install target that is its source folder, holds it, or sits in it. */
+export interface TargetSourceOverlap {
+  /** The install target, as the install names it. */
+  target: string;
+  /** The source skill folder, as the install names it. */
+  source: string;
+  relation: "same" | "target-inside-source" | "source-inside-target";
+}
+
+/** The refusal an overlap gets: what it is, and that nothing was touched. */
+export function describeTargetSourceOverlap(o: TargetSourceOverlap): string {
+  const target = stripControlBytes(o.target);
+  const source = stripControlBytes(o.source);
+  const what =
+    o.relation === "same"
+      ? `is the source ${source} itself: this skill is already installed here (a link leads from one to the other)`
+      : o.relation === "target-inside-source"
+        ? `is inside the source ${source}: installing would copy the source into itself`
+        : `contains the source ${source}: replacing it would delete the source`;
+  return `The install target ${target} ${what}. Nothing was removed or copied.`;
+}
+
+/**
+ * Thrown before anything is removed or copied when an install target and
+ * its source are one folder or nest (#1019), as when `.claude/skills` links
+ * to `../skills` and `asm install ./skills/x` names it: replacing the target
+ * would delete the source.
+ */
+export class TargetIsSourceError extends Error {
+  readonly overlap: TargetSourceOverlap;
+  constructor(overlap: TargetSourceOverlap) {
+    super(describeTargetSourceOverlap(overlap));
+    this.name = "TargetIsSourceError";
+    this.overlap = overlap;
+  }
+}
+
+/**
+ * The real path of the entry `path` names, without following `path` itself:
+ * its parent's real path and its own name. A parent that does not exist yet
+ * resolves through its nearest existing ancestor.
+ */
+async function realEntryPath(path: string): Promise<string> {
+  const abs = resolve(path);
+  const parent = dirname(abs);
+  if (parent === abs) return abs;
+  const parentReal = await realpath(parent).catch(() => realEntryPath(parent));
+  return join(parentReal, basename(abs));
+}
+
+/**
+ * The first of `targets` that is `sourceDir`, holds it or sits inside it,
+ * judged on real paths (#1019): each path both as the entry it names (its
+ * linked parents resolved: what a removal or copy acts on) and, when it
+ * exists, as what it leads to (a link followed). Null when every target is
+ * apart from the source.
+ */
+export async function findTargetSourceOverlap(
+  sourceDir: string,
+  targets: string[],
+): Promise<TargetSourceOverlap | null> {
+  const realForms = async (path: string): Promise<string[]> => {
+    const entry = await realEntryPath(path);
+    const followed = await realpath(path).catch(() => entry);
+    return followed === entry ? [entry] : [entry, followed];
+  };
+  const sources = await realForms(sourceDir);
+  for (const target of targets) {
+    for (const t of await realForms(target)) {
+      for (const s of sources) {
+        const relation =
+          t === s
+            ? "same"
+            : isPathInside(s, t)
+              ? "target-inside-source"
+              : isPathInside(t, s)
+                ? "source-inside-target"
+                : null;
+        if (relation) return { target, source: sourceDir, relation };
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Every path an install of `plan` removes, copies or links at: its target
+ * and, with `-p all`, each other provider's link (#1019).
+ */
+export function installTargets(
+  plan: InstallPlan,
+  allProviders?: ProviderConfig[] | null,
+): string[] {
+  const targets = [plan.targetDir];
+  for (const provider of allProviders ?? []) {
+    if (provider.name === plan.providerName) continue;
+    const base = plan.scope === "project" ? provider.project : provider.global;
+    targets.push(join(resolveProviderPath(base), plan.skillName));
+  }
+  return targets;
+}
+
+async function assertTargetsApartFromSource(
+  sourceDir: string,
+  targets: string[],
+): Promise<void> {
+  const overlap = await findTargetSourceOverlap(sourceDir, targets);
+  if (overlap) throw new TargetIsSourceError(overlap);
+}
+
 export async function executeInstall(
   plan: InstallPlan,
 ): Promise<InstallResult> {
@@ -1280,6 +1395,8 @@ export async function executeInstall(
   // is removed or copied (#869).
   const outside = await skillMdOutside(join(plan.sourceDir, SKILL_MD));
   if (outside) throw new SkillMdOutsideFolderError(outside);
+  // And a target that is the source, holds it or sits in it (#1019).
+  await assertTargetsApartFromSource(plan.sourceDir, [plan.targetDir]);
 
   const sourceStr = plan.source.isLocal
     ? `local:${plan.source.localPath}`
@@ -1298,20 +1415,29 @@ export async function executeInstall(
   // Use sourceDir (may be a subdirectory of tempDir for multi-skill repos)
   const installSource = plan.sourceDir;
 
-  // Copy source to target (always copy since sourceDir may be a subdirectory)
+  // Copy source to target (always copy since sourceDir may be a subdirectory).
+  // Links out of the skill are left out and named (#1019).
+  let linksDropped: DroppedLink[];
   try {
-    await copySkillTree(installSource, plan.targetDir);
+    linksDropped = await copySkillTree(installSource, plan.targetDir);
   } catch (cpErr: unknown) {
     const msg = cpErr instanceof Error ? cpErr.message : String(cpErr);
     throw new Error(`Failed to install: ${msg}`, { cause: cpErr });
   }
 
-  // Remove .git directory from installed skill (in case it was the root)
-  const gitDir = join(plan.targetDir, ".git");
-  try {
-    await rm(gitDir, { recursive: true, force: true });
-  } catch {
-    // .git might not exist, that's fine
+  // Remove .git from the installed copy (a repo-root skill). A target that is
+  // a link (a linked skill folder is copied as that link) is the source
+  // folder: nothing is removed through it (#1019).
+  const targetIsLink = await lstat(plan.targetDir).then(
+    (info) => info.isSymbolicLink(),
+    () => true,
+  );
+  if (!targetIsLink) {
+    try {
+      await rm(join(plan.targetDir, ".git"), { recursive: true, force: true });
+    } catch {
+      // .git might not exist, that's fine
+    }
   }
 
   debug(`install: copied files to ${plan.targetDir}`);
@@ -1355,6 +1481,7 @@ export async function executeInstall(
     source: sourceStr,
     ...(licenseCarried ? { licenseCarried } : {}),
     ...(lookup.refused ? { licenseNotCarried: lookup.refused } : {}),
+    ...(linksDropped.length > 0 ? { linksDropped } : {}),
   };
 }
 
@@ -1362,6 +1489,13 @@ export async function executeInstallAllProviders(
   plan: InstallPlan,
   allProviders: ProviderConfig[],
 ): Promise<InstallResult> {
+  // No target, the other providers' links included, may be the source: all
+  // are checked before the primary install removes or copies anything (#1019).
+  await assertTargetsApartFromSource(
+    plan.sourceDir,
+    installTargets(plan, allProviders),
+  );
+
   // Step 1: Install to the "agents" provider as primary (the canonical location)
   const primaryResult = await executeInstall(plan);
 

@@ -16,7 +16,7 @@
 
 import { loadConfig, getLibrarySkillsDir } from "../config";
 import { scanAllSkills, skillMdOutsideWarning } from "../scanner";
-import { ansi, formatLicenseCarried } from "../formatter";
+import { ansi, formatLicenseCarried, formatLinksDropped } from "../formatter";
 import {
   parseSource,
   isLocalPath,
@@ -40,6 +40,9 @@ import {
   buildRepoUrl,
   linkExistingSkill,
   SkillMdOutsideFolderError,
+  describeTargetSourceOverlap,
+  findTargetSourceOverlap,
+  installTargets,
 } from "../installer";
 import type { InstallResult, ProviderConfig } from "../utils/types";
 import { checkboxPicker } from "../utils/checkbox-picker";
@@ -737,6 +740,30 @@ export async function cmdInstall(args: ParsedArgs) {
       console.info(`    ${ansi.bold("Risk:")}        ${riskParts.join(", ")}`);
     }
 
+    // No install target may be its source, hold it or sit in it (#1019),
+    // as when `.claude/skills` links to `../skills`: replacing the target
+    // would delete the source. Every skill is checked before anything is
+    // removed or copied; a library install writes only the library.
+    if (!args.flags.library) {
+      const overlaps: string[] = [];
+      for (const inspection of inspections) {
+        const overlap = await findTargetSourceOverlap(
+          inspection.plan.sourceDir,
+          installTargets(inspection.plan, allProviders),
+        );
+        if (overlap)
+          overlaps.push(
+            `${stripControlBytes(inspection.metadata.name)}: ${describeTargetSourceOverlap(overlap)}`,
+          );
+      }
+      if (overlaps.length === 1) throw new InstallStop(overlaps[0], 1);
+      if (overlaps.length > 1)
+        throw new InstallStop(
+          `${overlaps.length} skills cannot be installed; nothing was installed:\n  ${overlaps.join("\n  ")}`,
+          1,
+        );
+    }
+
     // Step 8: Confirm & Install
     console.info(stepHeader("Installing"));
 
@@ -922,6 +949,11 @@ export async function cmdInstall(args: ParsedArgs) {
             `${progress}  ${ansi.dim(formatLicenseCarried(result.licenseCarried))}`,
           );
         }
+        if (result.linksDropped) {
+          console.info(
+            `${progress}  ${ansi.dim(`Links dropped: ${formatLinksDropped(result.linksDropped)}`)}`,
+          );
+        }
 
         // Write lock entry for tracking
         if (!args.flags.library) {
@@ -999,6 +1031,7 @@ export async function cmdInstall(args: ParsedArgs) {
         resolution_source: resolutionSource,
         license_carried: r.licenseCarried ?? null,
         license_not_carried: r.licenseNotCarried ?? null,
+        links_dropped: r.linksDropped ?? null,
       }));
       console.log(
         formatMachineOutput(

@@ -5,7 +5,12 @@
  */
 
 import { loadConfig } from "../config";
-import { ansi, colorEffort, formatLicenseCarried } from "../formatter";
+import {
+  ansi,
+  colorEffort,
+  formatLicenseCarried,
+  formatLinksDropped,
+} from "../formatter";
 import {
   parseSource,
   sanitizeName,
@@ -20,11 +25,16 @@ import {
   checkCrossToolLink,
   type CrossToolLinkInfo,
 } from "../installer";
-import type { InstallResult, ProviderConfig, SkillInfo } from "../utils/types";
+import type {
+  DroppedLink,
+  InstallResult,
+  ProviderConfig,
+  SkillInfo,
+} from "../utils/types";
 import type { ResolutionSource } from "../registry";
 import { installLibrarySkill } from "../library";
 import { relative as relativePath } from "path";
-import { toPortableRelativePath } from "../utils/fs";
+import { linksLeavingFolder, toPortableRelativePath } from "../utils/fs";
 import {
   clipText,
   stripControlBytes,
@@ -135,6 +145,8 @@ export interface SkillInspection {
   riskLevel: "high" | "medium" | "safe";
   riskLabel: string;
   plan: ReturnType<typeof buildInstallPlan>;
+  /** Links out of the skill the copy will leave out (#1019). */
+  linksDropped?: DroppedLink[];
   /** When set, the skill exists in another tool — user can Link instead of reinstall. */
   crossToolLink?: CrossToolLinkInfo | null;
 }
@@ -161,6 +173,7 @@ export async function inspectSkillForInstall(
     root: tempDir,
     carried: lookup.license,
   });
+  const linksDropped = await linksLeavingFolder(skillDir);
 
   const dirName = skillDir === tempDir ? null : skillDir.split(/[/\\]/).pop();
   const rawName = skillNameOverride || dirName || source.repo;
@@ -221,6 +234,7 @@ export async function inspectSkillForInstall(
     riskLevel,
     riskLabel,
     plan,
+    linksDropped,
     crossToolLink: crossToolLink ?? null,
   };
 }
@@ -328,6 +342,11 @@ export function displaySkillInspection(
     if (plan.license?.license) {
       console.info(
         `    ${ansi.bold("License:")}     ${formatLicenseCarried(plan.license.license, { pending: true })}`,
+      );
+    }
+    if (inspection.linksDropped?.length) {
+      console.info(
+        `    ${ansi.bold("Links dropped:")} ${formatLinksDropped(inspection.linksDropped, { pending: true })}`,
       );
     }
     console.info(`    ${ansi.bold("Status:")}      ${statusColor}`);

@@ -22,6 +22,7 @@ import { formatSkippedProviders } from "./installer";
 import { runInlineTs } from "./utils/test-spawn";
 import { runCLI, runCliInProcess, CLI_BIN } from "./cli-test-harness";
 import * as checkboxPickerMod from "./utils/checkbox-picker";
+import { snapshotTree } from "./utils/test-tree-snapshot";
 
 // `asm install` CLI tests — split from cli.test.ts (issue #678).
 // ─── CLI integration: install ──────────────────────────────────────────────
@@ -451,6 +452,150 @@ describe("CLI integration: install carries the source repo LICENSE (#1014)", () 
     }
   });
 });
+
+// ─── CLI integration: never delete the source through a link (#1019) ───────
+
+describe.skipIf(process.platform === "win32")(
+  "CLI integration: install never deletes or writes into the source through a link (#1019)",
+  () => {
+    let base: string;
+    let home: string;
+    let repo: string;
+
+    const writeSkill = async (dir: string, name: string) => {
+      await mkdir(dir, { recursive: true });
+      await writeFile(
+        join(dir, "SKILL.md"),
+        `---\nname: ${name}\ndescription: "Use when testing. Does a thing."\nlicense: MIT\nmetadata:\n  version: 1.0.0\n---\n\n# ${name}\n\nBody.\n`,
+      );
+    };
+
+    beforeEach(async () => {
+      base = await realpath(await mkdtemp(join(tmpdir(), "asm-1019-cli-")));
+      home = join(base, "home");
+      repo = join(base, "R");
+      await mkdir(home);
+      await mkdir(join(repo, ".git", "objects"), { recursive: true });
+      await writeFile(join(repo, ".git", "HEAD"), "ref: refs/heads/main\n");
+      await writeSkill(join(repo, "skills", "w4"), "w4");
+      await writeFile(join(repo, "skills", "w4", "notes.md"), "notes\n");
+      await writeSkill(join(repo, "skills", "w5"), "w5");
+      await mkdir(join(repo, ".claude"));
+      await symlink("../skills", join(repo, ".claude", "skills"));
+    });
+
+    afterEach(async () => {
+      await rm(base, { recursive: true, force: true });
+    });
+
+    const asm = (...args: string[]) =>
+      runCliInProcess(args, { cwd: repo, env: { HOME: home } });
+    const project = ["-p", "claude", "-s", "project", "-y"];
+
+    for (const flags of [[], ["-f"]]) {
+      test(`W4 ${flags.join(" ") || "(no -f)"}: a provider folder linked to the source exits 1, names why, and leaves the source byte-identical`, async () => {
+        const before = await snapshotTree(repo);
+        const res = await asm("install", "./skills/w4", ...project, ...flags);
+        expect(res.exitCode).toBe(1);
+        expect(res.stderr).toContain("w4");
+        expect(res.stderr).toContain("already installed here");
+        expect(res.stderr).toContain("Nothing was removed or copied");
+        expect(res.stdout + res.stderr).not.toContain("installed to");
+        expect(await snapshotTree(repo)).toEqual(before);
+      });
+    }
+
+    test("W4 --all: every skill is named and nothing is removed", async () => {
+      const before = await snapshotTree(repo);
+      const res = await asm("install", "./skills", "--all", ...project, "-f");
+      expect(res.exitCode).toBe(1);
+      expect(res.stderr).toContain("w4");
+      expect(res.stderr).toContain("w5");
+      expect(res.stderr).toContain("already installed here");
+      expect(await snapshotTree(repo)).toEqual(before);
+    });
+
+    test("W4 --json: one JSON error document, exit 1", async () => {
+      const before = await snapshotTree(repo);
+      const res = await asm("install", "./skills/w4", ...project, "--json");
+      expect(res.exitCode).toBe(1);
+      const out = JSON.parse(res.stdout);
+      expect(out.success).toBe(false);
+      expect(out.error).toContain("already installed here");
+      expect(await snapshotTree(repo)).toEqual(before);
+    });
+
+    test("W4 bundle install --force: the skill fails, exit 1, the source is untouched", async () => {
+      const bundlePath = join(base, "w4-bundle.json");
+      await writeFile(
+        bundlePath,
+        JSON.stringify({
+          version: 1,
+          name: "w4-bundle",
+          description: "d",
+          author: "tester",
+          createdAt: new Date().toISOString(),
+          skills: [
+            {
+              name: "w4",
+              installUrl: join(repo, "skills", "w4"),
+              description: "d",
+              version: "1.0.0",
+            },
+          ],
+        }),
+      );
+      const before = await snapshotTree(repo);
+      const res = await asm(
+        "bundle",
+        "install",
+        bundlePath,
+        "--json",
+        "--force",
+        "--tool",
+        "claude",
+        "--scope",
+        "project",
+        "--yes",
+      );
+      expect(res.exitCode).toBe(1);
+      const out = JSON.parse(res.stdout);
+      expect(out.results[0].status).toBe("failed");
+      expect(out.results[0].reason).toContain("already installed here");
+      expect(await snapshotTree(repo)).toEqual(before);
+    });
+
+    test("A37: the preview, --json and --machine name a link out of the skill, and the install holds no such link", async () => {
+      const skill = join(base, "a37");
+      await writeSkill(skill, "a37");
+      await symlink("/etc/passwd", join(skill, "LICENSE"));
+      const flags = ["-p", "claude", "-s", "global", "-y"];
+      const dropped = [{ path: "LICENSE", target: "/etc/passwd" }];
+      const installed = join(home, ".claude", "skills", "a37");
+
+      const text = await asm("install", skill, ...flags);
+      expect(text.exitCode).toBe(0);
+      expect(text.stdout).toMatch(/Links dropped:.*LICENSE -> \/etc\/passwd/);
+      await expect(lstat(join(installed, "LICENSE"))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      await asm("uninstall", "a37", "--yes");
+
+      const json = await asm("install", skill, ...flags, "--json");
+      expect(json.exitCode).toBe(0);
+      expect(JSON.parse(json.stdout).linksDropped).toEqual(dropped);
+      await asm("uninstall", "a37", "--yes");
+
+      const machine = await asm("install", skill, ...flags, "--machine");
+      expect(machine.exitCode).toBe(0);
+      expect(JSON.parse(machine.stdout).data.links_dropped).toEqual(dropped);
+      await expect(lstat(join(installed, "LICENSE"))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      expect(await readlink(join(skill, "LICENSE"))).toBe("/etc/passwd");
+    });
+  },
+);
 
 // ─── CLI integration: install -p all (#908) ─────────────────────────────────
 

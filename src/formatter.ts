@@ -53,6 +53,7 @@ export {
   wordWrap,
   // ── Licence carry (#1014) ──
   formatLicenseCarried,
+  formatLinksDropped,
   // ── JSON ──
   formatJSON,
 } from "./formatter-core";

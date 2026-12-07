@@ -65,6 +65,7 @@ import {
   writeGlobalGitConfig,
 } from "./utils/test-git-hooks";
 import type { AppConfig, ProviderConfig } from "./utils/types";
+import { snapshotTree } from "./utils/test-tree-snapshot";
 
 // ─── Module mocks for resolveProvider interactive picker tests ───────────────
 // `vi.mock` is hoisted; route through `vi.hoisted` so tests can swap the
@@ -3911,6 +3912,226 @@ describe("executeInstall", () => {
   });
 });
 
+// ─── Never remove or write into the source through a link (#1019) ──────────
+
+describe.skipIf(process.platform === "win32")(
+  "executeInstall never removes or writes into its source through a link (#1019)",
+  () => {
+    let base: string;
+
+    beforeEach(async () => {
+      base = await realpath(await mkdtemp(join(tmpdir(), "asm-1019-")));
+    });
+
+    afterEach(async () => {
+      await rm(base, { recursive: true, force: true });
+    });
+
+    const writeSkill = async (dir: string) => {
+      await mkdir(dir, { recursive: true });
+      await writeFile(
+        join(dir, "SKILL.md"),
+        `---\nname: ${basename(dir)}\nversion: 1.0.0\nlicense: MIT\n---\n# Demo\n`,
+      );
+    };
+
+    /** A checkout R with skills/w4 (uncommitted notes) and `.claude/skills -> ../skills`. */
+    async function w4Repo(): Promise<string> {
+      const repo = join(base, "R");
+      await mkdir(join(repo, ".git", "objects"), { recursive: true });
+      await writeFile(join(repo, ".git", "HEAD"), "ref: refs/heads/main\n");
+      await writeFile(join(repo, "LICENSE"), "MIT\n");
+      await writeSkill(join(repo, "skills", "w4"));
+      await writeFile(join(repo, "skills", "w4", "notes.md"), "uncommitted\n");
+      await mkdir(join(repo, ".claude"));
+      await symlink("../skills", join(repo, ".claude", "skills"));
+      return repo;
+    }
+
+    const planFor = (
+      sourceDir: string,
+      targetDir: string,
+      force: boolean,
+    ): import("./utils/types").InstallPlan => ({
+      source: parseSource(sourceDir),
+      tempDir: sourceDir,
+      sourceDir,
+      targetDir,
+      skillName: basename(targetDir),
+      force,
+      providerName: "claude",
+      providerLabel: "Claude Code",
+      scope: "project",
+    });
+
+    for (const force of [false, true]) {
+      test(`W4: a provider folder that links to the source is refused and nothing is removed (force: ${force})`, async () => {
+        const repo = await w4Repo();
+        const before = await snapshotTree(repo);
+        await expect(
+          executeInstall(
+            planFor(
+              join(repo, "skills", "w4"),
+              join(repo, ".claude", "skills", "w4"),
+              force,
+            ),
+          ),
+        ).rejects.toThrow(
+          /is the source .* itself: this skill is already installed here.*Nothing was removed or copied/s,
+        );
+        expect(await snapshotTree(repo)).toEqual(before);
+      });
+    }
+
+    test("W4: a target that contains the source is refused", async () => {
+      const repo = await w4Repo();
+      // A provider folder that links to the repo: its `skills` entry holds w4.
+      await symlink(repo, join(base, "provider"));
+      const before = await snapshotTree(repo);
+      await expect(
+        executeInstall(
+          planFor(
+            join(repo, "skills", "w4"),
+            join(base, "provider", "skills"),
+            true,
+          ),
+        ),
+      ).rejects.toThrow(/contains the source/);
+      expect(await snapshotTree(repo)).toEqual(before);
+    });
+
+    test("W4: a target inside the source is refused", async () => {
+      const repo = await w4Repo();
+      const skill = join(repo, "skills", "w4");
+      // `asm install .` from the skill folder into its own provider folder,
+      // over an earlier copy.
+      await writeSkill(join(skill, ".claude", "skills", "w4"));
+      const before = await snapshotTree(repo);
+      await expect(
+        executeInstall(
+          planFor(skill, join(skill, ".claude", "skills", "w4"), true),
+        ),
+      ).rejects.toThrow(/is inside the source/);
+      expect(await snapshotTree(repo)).toEqual(before);
+    });
+
+    test("W4: a target that is a link to the source is refused", async () => {
+      const repo = await w4Repo();
+      const skill = join(repo, "skills", "w4");
+      await mkdir(join(base, "installed"));
+      await symlink(skill, join(base, "installed", "w4"));
+      const before = await snapshotTree(base);
+      await expect(
+        executeInstall(planFor(skill, join(base, "installed", "w4"), true)),
+      ).rejects.toThrow(/already installed here/);
+      expect(await snapshotTree(base)).toEqual(before);
+    });
+
+    test("W4 with -p all: another provider folder that links to the source stops the install before anything is copied", async () => {
+      const repo = await w4Repo();
+      const skill = join(repo, "skills", "w4");
+      const primary = join(base, "agents", "skills");
+      const providers: ProviderConfig[] = [
+        {
+          name: "agents",
+          label: "Agents",
+          global: primary,
+          project: ".agents/skills",
+          enabled: true,
+        },
+        {
+          name: "claude",
+          label: "Claude Code",
+          global: join(repo, ".claude", "skills"),
+          project: ".claude/skills",
+          enabled: true,
+        },
+      ];
+      const before = await snapshotTree(repo);
+      await expect(
+        executeInstallAllProviders(
+          {
+            ...planFor(skill, join(primary, "w4"), true),
+            providerName: "agents",
+            providerLabel: "Agents",
+            scope: "global",
+          },
+          providers,
+        ),
+      ).rejects.toThrow(/already installed here/);
+      expect(await snapshotTree(repo)).toEqual(before);
+      expect(existsSync(join(primary, "w4"))).toBe(false);
+    });
+
+    test("W3: a skill folder that links to a git checkout keeps the checkout's .git", async () => {
+      const checkout = join(base, "checkout");
+      await writeSkill(checkout);
+      await mkdir(join(checkout, ".git", "objects", "ab"), { recursive: true });
+      await writeFile(join(checkout, ".git", "HEAD"), "ref: refs/heads/main\n");
+      await writeFile(join(checkout, ".git", "objects", "ab", "cdef"), "obj\n");
+      await mkdir(join(base, "R", "skills"), { recursive: true });
+      const link = join(base, "R", "skills", "checkout");
+      await symlink(checkout, link);
+      const before = await snapshotTree(checkout);
+      const result = await executeInstall(
+        planFor(link, join(base, "target", "checkout"), false),
+      );
+      expect(await snapshotTree(checkout)).toEqual(before);
+      // A linked skill folder still installs as that link (#1014).
+      expect((await lstat(result.path)).isSymbolicLink()).toBe(true);
+    });
+
+    test("W3: a repo-root skill still loses .git in its real copy", async () => {
+      const checkout = join(base, "checkout");
+      await writeSkill(checkout);
+      await mkdir(join(checkout, ".git"));
+      await writeFile(join(checkout, ".git", "HEAD"), "ref: refs/heads/main\n");
+      const result = await executeInstall(
+        planFor(checkout, join(base, "target", "checkout"), false),
+      );
+      expect(existsSync(join(result.path, ".git"))).toBe(false);
+      expect(existsSync(join(checkout, ".git", "HEAD"))).toBe(true);
+    });
+
+    test("A37: a link out of the skill is not installed as a link, and each one is named", async () => {
+      const OUTSIDE_MARKER = "outside-content-1019-a37";
+      const outside = join(base, "outside.md");
+      await writeFile(outside, OUTSIDE_MARKER);
+      const skill = join(base, "R", "skills", "a37");
+      await writeSkill(skill);
+      await mkdir(join(base, "R", ".git"));
+      await mkdir(join(skill, "docs"));
+      await symlink("/etc/passwd", join(skill, "LICENSE"));
+      await symlink(outside, join(skill, "docs", "abs.md"));
+      await symlink("../../../../outside.md", join(skill, "docs", "rel.md"));
+      await symlink("SKILL.md", join(skill, "in.md"));
+      const result = await executeInstall(
+        planFor(skill, join(base, "target", "a37"), false),
+      );
+      expect(result.linksDropped).toEqual([
+        { path: "LICENSE", target: "/etc/passwd" },
+        { path: "docs/abs.md", target: outside },
+        { path: "docs/rel.md", target: "../../../../outside.md" },
+      ]);
+      for (const rel of ["LICENSE", "docs/abs.md", "docs/rel.md"])
+        expect(existsSync(join(result.path, rel))).toBe(false);
+      // An internal link stays a link.
+      expect(await readlink(join(result.path, "in.md"))).toBe("SKILL.md");
+      expect(result.licenseNotCarried?.reason).toBe("outside-repository");
+    });
+
+    test("A37: a skill with only internal links names nothing dropped", async () => {
+      const skill = join(base, "plain");
+      await writeSkill(skill);
+      await symlink("SKILL.md", join(skill, "in.md"));
+      const result = await executeInstall(
+        planFor(skill, join(base, "target", "plain"), false),
+      );
+      expect(result).not.toHaveProperty("linksDropped");
+    });
+  },
+);
+
 // ─── Carry the source repo's LICENSE into the installed skill (#1014) ───────
 
 describe("scanForWarnings scans the carried licence bytes (#1014)", () => {
@@ -4336,9 +4557,9 @@ describe("executeInstall carries the source repo LICENSE (#1014)", () => {
           file: "LICENSE",
           reason,
         });
-        expect(
-          (await lstat(join(result.path, "LICENSE"))).isSymbolicLink(),
-        ).toBe(true);
+        // The link is left out of the copy and named (#1019).
+        expect(existsSync(join(result.path, "LICENSE"))).toBe(false);
+        expect(result.linksDropped).toEqual([{ path: "LICENSE", target }]);
         await rm(join(tempDir, "repo"), { recursive: true, force: true });
         await rm(join(tempDir, "target"), { recursive: true, force: true });
       }
@@ -5469,7 +5690,7 @@ describe.skipIf(process.platform === "win32")(
       await rm(tempDir, { recursive: true, force: true });
     });
 
-    test("keeps an internal relative link and the fs.cp rewrite of a link out of the folder", async () => {
+    test("keeps an internal relative link and drops a link out of the folder (#1019)", async () => {
       const sourceDir = join(tempDir, "source");
       const targetDir = join(tempDir, "target", "linked");
       await mkdir(join(sourceDir, "shared"), { recursive: true });
@@ -5502,9 +5723,12 @@ describe.skipIf(process.platform === "win32")(
       const link = join(targetDir, "skills", "s", "shared");
       expect(await readlink(link)).toBe("../../shared");
       await access(join(link, "notes.md"));
-      expect(await readlink(join(targetDir, "escape"))).toBe(
-        resolve(sourceDir, "../outside"),
-      );
+      await expect(lstat(join(targetDir, "escape"))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      expect(result.linksDropped).toEqual([
+        { path: "escape", target: "../outside" },
+      ]);
     });
   },
 );

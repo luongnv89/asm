@@ -693,6 +693,18 @@ export interface LicenseLookup {
   refused?: LicenseNotCarried;
 }
 
+/**
+ * A link the install left out of the copy because it points out of the
+ * installed skill (#1019): absolute, leaving the folder, walking through
+ * another link, dangling or looping.
+ */
+export interface DroppedLink {
+  /** The link's path inside the skill folder (POSIX). */
+  path: string;
+  /** The link's text in the source, as written there. */
+  target: string;
+}
+
 export interface InstallResult {
   success: boolean;
   path: string;
@@ -705,6 +717,8 @@ export interface InstallResult {
   licenseCarried?: CarriedLicense;
   /** Set when the licence `asm eval` credits was refused (#1014). */
   licenseNotCarried?: LicenseNotCarried;
+  /** Set when links out of the skill were left out of the copy (#1019). */
+  linksDropped?: DroppedLink[];
 }
 
 export interface DiscoveredSkill {
