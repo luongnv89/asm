@@ -330,9 +330,14 @@ export async function scorePII(
       let inCodeFence = false;
       for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
         const line = lines[lineIdx];
-        // Toggle frontmatter block
-        if (line.trim() === "---") {
-          inFrontmatter = !inFrontmatter;
+        // Only a leading delimiter pair is frontmatter. A later --- line is
+        // a Markdown horizontal rule, not a state toggle.
+        if (lineIdx === 0 && line.trim() === "---") {
+          inFrontmatter = true;
+          continue;
+        }
+        if (inFrontmatter && line.trim() === "---") {
+          inFrontmatter = false;
           continue;
         }
         // Toggle code fence blocks

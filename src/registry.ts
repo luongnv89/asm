@@ -155,12 +155,45 @@ export function validateManifest(manifest: unknown): ValidationError[] {
   // Date.parse() is too lenient (e.g. accepts "2026"), so use a regex instead.
   if (typeof m.published_at === "string" && m.published_at.length > 0) {
     const ISO8601_DATETIME =
-      /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
-    if (!ISO8601_DATETIME.test(m.published_at)) {
+      /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|([+-])(\d{2}):(\d{2}))$/;
+    const match = ISO8601_DATETIME.exec(m.published_at);
+    if (!match) {
       errors.push({
         field: "published_at",
         message: '"published_at" must be a valid ISO 8601 date-time',
       });
+    } else {
+      const year = Number(match[1]);
+      const month = Number(match[2]);
+      const day = Number(match[3]);
+      const hour = Number(match[4]);
+      const minute = Number(match[5]);
+      const second = Number(match[6]);
+      const tzHour = match[8] === undefined ? 0 : Number(match[8]);
+      const tzMinute = match[9] === undefined ? 0 : Number(match[9]);
+      // setUTCFullYear, unlike Date.UTC, does not map years 0-99 to 1900-1999.
+      const utcDay = new Date(0);
+      utcDay.setUTCFullYear(year, month - 1, day);
+      const validCalendar =
+        utcDay.getUTCFullYear() === year &&
+        utcDay.getUTCMonth() === month - 1 &&
+        utcDay.getUTCDate() === day;
+      const valid =
+        month >= 1 &&
+        month <= 12 &&
+        hour <= 23 &&
+        minute <= 59 &&
+        second <= 59 &&
+        tzHour <= 23 &&
+        tzMinute <= 59 &&
+        validCalendar &&
+        !Number.isNaN(Date.parse(m.published_at));
+      if (!valid) {
+        errors.push({
+          field: "published_at",
+          message: '"published_at" must be a valid ISO 8601 date-time',
+        });
+      }
     }
   }
 

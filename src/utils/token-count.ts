@@ -18,7 +18,7 @@
  *          number of space characters (literal U+0020 only).
  *
  * Notes:
- *   - Empty / whitespace-only input → 0.
+ *   - Empty input → 0; whitespace-only input counts literal U+0020 spaces only.
  *   - Newlines and tabs are whitespace separators but do NOT count toward
  *     the "spaces" portion (only literal space characters do).
  *   - Multiple consecutive spaces each count individually.
