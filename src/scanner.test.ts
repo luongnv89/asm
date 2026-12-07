@@ -12,6 +12,7 @@ const scanFsControl = vi.hoisted(() => ({
   failingLstatPaths: new Set<string>(),
   afterReaddir: new Map<string, () => Promise<void>>(),
   afterRealpath: new Map<string, () => Promise<void>>(),
+  afterLstat: new Map<string, () => Promise<void>>(),
   failingReadlinkPaths: new Set<string>(),
   failingRealpathPaths: new Set<string>(),
   invalidReadPaths: new Set<string>(),
@@ -62,7 +63,13 @@ vi.mock("fs/promises", async (importOriginal) => {
       if (scanFsControl.failingLstatPaths.has(String(args[0]))) {
         throw new Error("injected lstat failure");
       }
-      return actual.lstat(...args);
+      const result = await actual.lstat(...args);
+      const hook = scanFsControl.afterLstat.get(String(args[0]));
+      if (hook) {
+        scanFsControl.afterLstat.delete(String(args[0]));
+        await hook();
+      }
+      return result;
     },
     readlink: async (...args: Parameters<typeof actual.readlink>) => {
       if (scanFsControl.failingReadlinkPaths.has(String(args[0]))) {
@@ -146,6 +153,7 @@ function resetScanFsControl(): void {
   scanFsControl.failingLstatPaths.clear();
   scanFsControl.afterReaddir.clear();
   scanFsControl.afterRealpath.clear();
+  scanFsControl.afterLstat.clear();
   scanFsControl.failingReadlinkPaths.clear();
   scanFsControl.failingRealpathPaths.clear();
   scanFsControl.invalidReadPaths.clear();
@@ -1056,7 +1064,7 @@ describe("scanAllSkills", () => {
     const link = join(scanRoot, "linked");
     await symlink(targetA, link, "dir");
     // Retarget A -> B after the SKILL.md confinement check, before the read.
-    scanFsControl.afterRealpath.set(join(link, "SKILL.md"), async () => {
+    scanFsControl.afterLstat.set(join(link, "SKILL.md"), async () => {
       await rm(link, { force: true });
       await symlink(targetB, link, "dir");
     });
