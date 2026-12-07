@@ -43,6 +43,7 @@ import {
   checkConflict,
   isAuthError,
   findDuplicateInstallNames,
+  readSourceLicense,
   buildRepoUrl,
   checkNpxAvailable,
   resolveNpxCli,
@@ -4118,6 +4119,82 @@ describe("executeInstall carries the source repo LICENSE (#1014)", () => {
         "own terms\n",
       );
       expect(result.licenseCarried).toBeUndefined();
+    },
+  );
+
+  test.skipIf(process.platform === "win32")(
+    "a skill LICENSE linking to a different licence in the repo carries that one, not the root's",
+    async () => {
+      const { root, skillDir } = await makeRepo({
+        LICENSE: "Apache root\n",
+        "licenses/CC-BY.txt": "CC-BY text\n",
+      });
+      await symlink("../../licenses/CC-BY.txt", join(skillDir, "LICENSE"));
+      const result = await install(root, skillDir);
+      const installed = join(result.path, "LICENSE");
+      expect((await lstat(installed)).isSymbolicLink()).toBe(false);
+      expect(await readFile(installed, "utf-8")).toBe("CC-BY text\n");
+      expect(result.licenseCarried).toEqual({
+        file: "LICENSE",
+        from: "licenses/CC-BY.txt",
+      });
+    },
+  );
+
+  test.skipIf(process.platform === "win32")(
+    "a skill LICENSE link that dangles or leaves the repo carries nothing in its place",
+    async () => {
+      const outside = join(tempDir, "outside-terms.txt");
+      await writeFile(outside, "outside-content-1014\n");
+      for (const target of ["../../missing.txt", outside]) {
+        const { root, skillDir } = await makeRepo({ LICENSE: "MIT root\n" });
+        await symlink(target, join(skillDir, "LICENSE"));
+        const result = await install(root, skillDir);
+        expect(result.licenseCarried).toBeUndefined();
+        expect(
+          (await lstat(join(result.path, "LICENSE"))).isSymbolicLink(),
+        ).toBe(true);
+        await rm(join(tempDir, "repo"), { recursive: true, force: true });
+        await rm(join(tempDir, "target"), { recursive: true, force: true });
+      }
+    },
+  );
+
+  test("a skill with a LICENSE folder names its own: nothing is read or carried", async () => {
+    const { root, skillDir } = await makeRepo({
+      LICENSE: ROOT_LICENSE,
+      "skills/demo/LICENSE/README": "see the terms\n",
+    });
+    expect(await readSourceLicense(skillDir, root)).toBeUndefined();
+    const result = await install(root, skillDir);
+    expect(result.licenseCarried).toBeUndefined();
+  });
+
+  test.skipIf(process.platform === "win32")(
+    "a local path that is a symlink carries the licence of the repo it really lives in",
+    async () => {
+      const a = join(tempDir, "A");
+      const b = join(tempDir, "B");
+      await mkdir(join(a, ".git"), { recursive: true });
+      await mkdir(join(a, "vendor"), { recursive: true });
+      await writeFile(join(a, "LICENSE"), "A proprietary\n");
+      await mkdir(join(b, ".git"), { recursive: true });
+      await mkdir(join(b, "skills", "foo"), { recursive: true });
+      await writeFile(join(b, "LICENSE"), "B MIT\n");
+      await writeFile(
+        join(b, "skills", "foo", "SKILL.md"),
+        "---\nname: foo\nversion: 1.0.0\n---\n# Foo\n",
+      );
+      await symlink(join(b, "skills", "foo"), join(a, "vendor", "foo"));
+      const link = join(a, "vendor", "foo");
+      const result = await install(link, link, parseSource(link));
+      expect(await readFile(join(result.path, "LICENSE"), "utf-8")).toBe(
+        "B MIT\n",
+      );
+      expect(result.licenseCarried).toEqual({
+        file: "LICENSE",
+        from: "LICENSE",
+      });
     },
   );
 

@@ -1042,15 +1042,22 @@ export function classifyWarningRisk(
 
 /**
  * The folder a licence search stops at: the clone root for a remote source;
- * for a local path, the root of the git checkout holding it, else the path
- * itself. A local folder outside any checkout carries nothing from above.
+ * for a local path, the root of the git checkout that really holds it (the
+ * path's symlinks resolved), else that real path. A local folder outside any
+ * checkout carries nothing from above.
  */
 export async function licenseRootFor(
   source: ParsedSource,
   root: string,
 ): Promise<string> {
   if (!source.isLocal) return root;
-  for (let dir = resolve(root); ;) {
+  let start: string;
+  try {
+    start = await realpath(root);
+  } catch {
+    return root;
+  }
+  for (let dir = start; ;) {
     try {
       await lstat(join(dir, ".git"));
       return dir;
@@ -1058,65 +1065,96 @@ export async function licenseRootFor(
       // not a checkout root — keep climbing
     }
     const parent = dirname(dir);
-    if (parent === dir) return root;
+    if (parent === dir) return start;
     dir = parent;
   }
 }
 
+/** Licence names in the order a folder's are tried: LICENSE before COPYING. */
+const copyingLast = (a: string, b: string) =>
+  Number(/^copying/i.test(a)) - Number(/^copying/i.test(b)) ||
+  (a < b ? -1 : a > b ? 1 : 0);
+
 /**
- * True when `dir` holds a licence file of its own: a licence-named entry that
- * is a regular file (a link is followed) whose real path stays inside `dir`.
- * A link out of the folder, a dangling link or a `LICENSE` folder is not one:
- * the installed copy would not hold that licence text.
+ * The licence at `path`, carried under `file`: a regular file (a link is
+ * followed) of at most MAX_FILE_SIZE whose real path is inside `rootReal`.
+ * `from` is that real path, relative to `rootReal`.
  */
-async function hasOwnLicenseFile(dir: string): Promise<boolean> {
-  const dirReal = await realpath(dir);
-  for (const name of (await readdir(dir)).filter(isLicenseFileName)) {
-    try {
-      const path = join(dir, name);
-      if (
-        (await stat(path)).isFile() &&
-        isPathInside(dirReal, await realpath(path))
-      )
-        return true;
-    } catch {
-      // dangling or unreadable: not a licence the copy holds
-    }
+async function readLicenseAt(
+  path: string,
+  file: string,
+  rootReal: string,
+): Promise<SourceLicense | undefined> {
+  const bytes = await readBoundedFile(path, MAX_FILE_SIZE, rootReal);
+  if (bytes === null) return undefined;
+  try {
+    const real = await realpath(path);
+    return {
+      file,
+      from: toPortableRelativePath(relative(rootReal, real)),
+      bytes,
+    };
+  } catch {
+    return undefined;
   }
-  return false;
 }
 
 /**
- * The licence file a skill folder inherits from its source repository, as
- * `asm eval` credits it (#771): when the skill folder holds no LICENSE /
- * LICENSE.md / LICENSE.txt / COPYING (any case, `.md` / `.txt`) of its own
- * (`hasOwnLicenseFile`), the one in the nearest folder above it, up to and
- * including `rootDir`, that has a licence-named entry. LICENSE names come
- * before COPYING ones in a folder.
+ * The licence a skill folder's installed copy must be given (#1014), read
+ * from its source repository, bounded by `rootDir` (both paths' symlinks
+ * resolved):
  *
- * The search stops at that folder: its first licence file that is a regular
- * file of at most MAX_FILE_SIZE whose real path is inside `rootDir` is read,
- * and if none can be, nothing is carried — a licence further up never stands
- * in for a nearer one. Undefined for a skill at `rootDir` (its own files are
- * copied as they are) or outside it.
+ * - A skill folder with a licence-named entry (LICENSE / LICENSE.md /
+ *   LICENSE.txt / COPYING, any case, `.md` / `.txt`) names its own licence.
+ *   Its copy holds it — a regular file, a folder, or a link inside the
+ *   folder — so nothing is carried; unless every such entry is a link out of
+ *   the folder, which the copy cannot follow: then the first one that reaches
+ *   a readable licence file inside the repository is carried, with that
+ *   file's bytes under the link's own name. A dangling link or one leaving
+ *   the repository carries nothing: another licence never stands in for the
+ *   one the skill names.
+ * - Otherwise, as `asm eval` credits it (#771): the nearest folder above the
+ *   skill, up to and including `rootDir`, that has a licence-named entry. Its
+ *   first licence file that is a regular file of at most MAX_FILE_SIZE whose
+ *   real path is inside `rootDir` is carried; if none can be read, nothing
+ *   is — a licence further up never stands in for a nearer one.
+ *
+ * Undefined for a skill at `rootDir` (its own files are copied as they are)
+ * or outside it.
  */
 export async function readSourceLicense(
   skillDir: string,
   rootDir: string,
 ): Promise<SourceLicense | undefined> {
-  const start = resolve(skillDir);
-  const root = resolve(rootDir);
-  if (start === root || !isPathInside(root, start)) return undefined;
-  let rootReal: string;
+  let start: string;
+  let root: string;
+  let own: string[];
   try {
-    if (await hasOwnLicenseFile(start)) return undefined;
-    rootReal = await realpath(root);
+    start = await realpath(skillDir);
+    root = await realpath(rootDir);
+    own = (await readdir(start)).filter(isLicenseFileName).sort(copyingLast);
   } catch {
     return undefined;
   }
-  const copyingLast = (a: string, b: string) =>
-    Number(/^copying/i.test(a)) - Number(/^copying/i.test(b)) ||
-    (a < b ? -1 : a > b ? 1 : 0);
+  if (start === root || !isPathInside(root, start)) return undefined;
+
+  if (own.length > 0) {
+    for (const name of own) {
+      const path = join(start, name);
+      try {
+        if (!(await lstat(path)).isSymbolicLink()) return undefined;
+        if (isPathInside(start, await realpath(path))) return undefined;
+      } catch {
+        // dangling link: the copy cannot hold it either
+      }
+    }
+    for (const name of own) {
+      const license = await readLicenseAt(join(start, name), name, root);
+      if (license) return license;
+    }
+    return undefined;
+  }
+
   for (let dir = dirname(start); ; dir = dirname(dir)) {
     let names: string[] = [];
     try {
@@ -1125,40 +1163,35 @@ export async function readSourceLicense(
       // unlistable folder: nothing here
     }
     for (const name of names) {
-      const path = join(dir, name);
-      const bytes = await readBoundedFile(path, MAX_FILE_SIZE, rootReal);
-      if (bytes === null) continue;
-      return {
-        file: name,
-        from: toPortableRelativePath(relative(root, path)),
-        bytes,
-      };
+      const license = await readLicenseAt(join(dir, name), name, root);
+      if (license) return license;
     }
     if (names.length > 0 || dir === root) return undefined;
   }
 }
 
 /**
- * Write `license` into the installed `targetDir` unless the copy already
- * holds a licence file. A licence-named link in the copy (one the skill
- * pointed out of its folder, which would dangle or reach the source tree) is
- * replaced. Never fatal: a failed write leaves the install as it is and
- * reports nothing carried.
+ * Write `license` into the installed `targetDir`. The copy may hold only
+ * licence-named links (the skill's links out of its folder, which would
+ * dangle or reach the source tree); the one named `license.file` is replaced
+ * by the bytes. Any other licence-named entry means the copy has its own, and
+ * nothing is written. Never fatal: a failed write leaves the install as it is
+ * and reports nothing carried.
  */
 export async function carryLicense(
   targetDir: string,
   license: SourceLicense | null | undefined,
 ): Promise<CarriedLicense | undefined> {
   if (!license) return undefined;
+  const dest = join(targetDir, license.file);
   try {
-    for (const name of (await readdir(targetDir)).filter(isLicenseFileName)) {
-      const path = join(targetDir, name);
-      if (!(await lstat(path)).isSymbolicLink()) return undefined;
-      await rm(path);
+    const names = (await readdir(targetDir)).filter(isLicenseFileName);
+    for (const name of names) {
+      if (!(await lstat(join(targetDir, name))).isSymbolicLink())
+        return undefined;
     }
-    await writeFile(join(targetDir, license.file), license.bytes, {
-      flag: "wx",
-    });
+    if (names.includes(license.file)) await rm(dest);
+    await writeFile(dest, license.bytes, { flag: "wx" });
   } catch (err) {
     debug(`install: could not carry ${license.from}: ${err}`);
     return undefined;
