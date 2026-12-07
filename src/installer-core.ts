@@ -1218,8 +1218,10 @@ export async function readSourceLicense(
  * licence-named links (the skill's links out of its folder, which would
  * dangle or reach the source tree); the one named `license.file` is replaced
  * by the bytes. Any other licence-named entry means the copy has its own, and
- * nothing is written. Never fatal: a failed write leaves the install as it is
- * and reports nothing carried.
+ * nothing is written. A `targetDir` that is itself a link (a skill folder
+ * named by a link is copied as that link) is the source folder, never
+ * written to. Never fatal: a failed write leaves the install as it is and
+ * reports nothing carried.
  */
 export async function carryLicense(
   targetDir: string,
@@ -1228,6 +1230,10 @@ export async function carryLicense(
   if (!license) return undefined;
   const dest = join(targetDir, license.file);
   try {
+    if ((await lstat(targetDir)).isSymbolicLink()) {
+      debug(`install: ${targetDir} links to its source; nothing carried`);
+      return undefined;
+    }
     const names = (await readdir(targetDir)).filter(isLicenseFileName);
     for (const name of names) {
       if (!(await lstat(join(targetDir, name))).isSymbolicLink())

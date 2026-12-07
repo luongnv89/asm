@@ -4069,6 +4069,15 @@ describe("executeInstall carries the source repo LICENSE (#1014)", () => {
       .readdir(dir)
       .then((names) => names.filter((n) => /^(license|copying)/i.test(n)));
 
+  /** `---` SKILL.md for a skill named after its folder. */
+  const writeSkill = async (dir: string) => {
+    await mkdir(dir, { recursive: true });
+    await writeFile(
+      join(dir, "SKILL.md"),
+      `---\nname: ${basename(dir)}\nversion: 1.0.0\nlicense: MIT\n---\n# Demo\n`,
+    );
+  };
+
   test("copies the root LICENSE byte for byte into a skill that has none", async () => {
     const { root, skillDir } = await makeRepo({ LICENSE: ROOT_LICENSE });
     const result = await install(root, skillDir);
@@ -4337,7 +4346,7 @@ describe("executeInstall carries the source repo LICENSE (#1014)", () => {
   });
 
   test.skipIf(process.platform === "win32")(
-    "a local path that is a symlink carries the licence asm eval credits on the path as named",
+    "a skill folder that is a link installs as that link: nothing is written into the source",
     async () => {
       const a = join(tempDir, "A");
       const b = join(tempDir, "B");
@@ -4359,6 +4368,28 @@ describe("executeInstall carries the source repo LICENSE (#1014)", () => {
         source: "repository",
       });
       const result = await install(link, link, parseSource(link));
+      // The install is a link to B/skills/foo itself (fs.cp keeps a linked
+      // root): carrying would write into the user's source folder.
+      expect((await lstat(result.path)).isSymbolicLink()).toBe(true);
+      expect(result.licenseCarried).toBeUndefined();
+      expect(await licenseFiles(join(b, "skills", "foo"))).toEqual([]);
+    },
+  );
+
+  test.skipIf(process.platform === "win32")(
+    "a skill named through a linked parent folder carries the licence asm eval credits on that path",
+    async () => {
+      const a = join(tempDir, "A");
+      const b = join(tempDir, "B");
+      await mkdir(join(a, ".git"), { recursive: true });
+      await writeFile(join(a, "LICENSE"), "A proprietary\n");
+      await mkdir(join(b, ".git"), { recursive: true });
+      await writeFile(join(b, "LICENSE"), "B MIT\n");
+      await writeSkill(join(b, "skills", "foo"));
+      await symlink(join(b, "skills"), join(a, "vendor"));
+      const skill = join(a, "vendor", "foo");
+      const result = await install(skill, skill, parseSource(skill));
+      expect((await lstat(result.path)).isSymbolicLink()).toBe(false);
       expect(await readFile(join(result.path, "LICENSE"), "utf-8")).toBe(
         "A proprietary\n",
       );
@@ -4366,6 +4397,7 @@ describe("executeInstall carries the source repo LICENSE (#1014)", () => {
         file: "LICENSE",
         from: "LICENSE",
       });
+      expect(await licenseFiles(join(b, "skills", "foo"))).toEqual([]);
     },
   );
 
@@ -4537,15 +4569,6 @@ describe("executeInstall carries the source repo LICENSE (#1014)", () => {
     expect(result.licenseCarried).toBeUndefined();
     expect(existsSync(join(root, ".git"))).toBe(false);
   });
-
-  /** `---` SKILL.md for a skill named after its folder. */
-  const writeSkill = async (dir: string) => {
-    await mkdir(dir, { recursive: true });
-    await writeFile(
-      join(dir, "SKILL.md"),
-      `---\nname: ${basename(dir)}\nversion: 1.0.0\nlicense: MIT\n---\n# Demo\n`,
-    );
-  };
 
   test.skipIf(process.platform === "win32")(
     "a skills link to an outside collection carries the named repo's LICENSE, never the collection's (direct and --all)",
