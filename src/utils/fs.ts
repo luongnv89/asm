@@ -5,6 +5,7 @@ import {
   lstat,
   open,
   readdir,
+  readFile,
   readlink,
   realpath,
   stat,
@@ -12,6 +13,7 @@ import {
   unlink,
 } from "fs/promises";
 import type { ExternalSymlink } from "./types";
+import { errorMessage } from "./errors";
 import {
   basename,
   dirname,
@@ -63,6 +65,39 @@ export async function createDirSymlink(
  */
 export function toPortableRelativePath(relPath: string): string {
   return relPath.split("\\").join("/");
+}
+
+export async function readValidatedJsonFile<T>(
+  filePath: string,
+  label: string,
+  validate: (data: unknown) => { valid: boolean; errors: string[] },
+): Promise<T> {
+  const lower = label.toLowerCase();
+  let raw: string;
+  try {
+    raw = await readFile(filePath, "utf-8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException | null)?.code === "ENOENT") {
+      throw new Error(`${label} file not found: ${filePath}`, { cause: err });
+    }
+    throw new Error(`Failed to read ${lower} file: ${errorMessage(err)}`, {
+      cause: err,
+    });
+  }
+
+  let data: unknown;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    throw new Error(`${label} file is not valid JSON.`);
+  }
+
+  const validation = validate(data);
+  if (!validation.valid) {
+    throw new Error(`Invalid ${lower}:\n  ${validation.errors.join("\n  ")}`);
+  }
+
+  return data as T;
 }
 
 export const BINARY_EXTENSIONS = new Set([

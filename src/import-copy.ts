@@ -72,7 +72,7 @@ export interface ImportCopyPlan {
 }
 
 /** Reason words for each kind of entry `walkSkillTree` names but does not read. */
-const UNREAD_REASON: Record<string, string> = {
+export const UNREAD_REASON: Record<string, string> = {
   file: "link to a file outside the skill folder",
   directory: "link to a folder outside the skill folder",
   special: "link to a special file outside the skill folder",
@@ -81,6 +81,7 @@ const UNREAD_REASON: Record<string, string> = {
   other: "not a regular file",
   unreadable: "could not be read",
   limit: "folder reached through too many in-folder links",
+  depth: "folder nested past the maximum depth",
 };
 
 const ABSOLUTE_LINK = "absolute link";

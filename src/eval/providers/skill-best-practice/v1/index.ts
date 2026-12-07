@@ -1,14 +1,13 @@
-import { stat } from "fs/promises";
 import { basename, dirname, join, posix } from "path";
 import { parse as parseYaml } from "yaml";
 import type {
-  ApplicableResult,
   EvalOpts,
   EvalProvider,
   EvalResult,
   Finding,
   SkillContext,
 } from "../../../types";
+import { skillMdApplicable } from "../../../summary";
 import { errorMessage } from "../../../../utils/errors";
 import {
   listSkillFiles,
@@ -1011,25 +1010,7 @@ export const skillBestPracticeProviderV1: EvalProvider = {
   description:
     "Deterministic SKILL.md best-practice validation (rules aligned with the skill-creator standard, v1.7.1).",
 
-  async applicable(ctx: SkillContext): Promise<ApplicableResult> {
-    try {
-      const file = await stat(
-        ctx.skillDir ? join(ctx.skillDir, "SKILL.md") : ctx.skillMdPath,
-      );
-      if (!file.isFile()) {
-        return {
-          ok: false,
-          reason: `${ctx.skillMdPath} is not a file`,
-        };
-      }
-      return { ok: true };
-    } catch {
-      return {
-        ok: false,
-        reason: `SKILL.md not found at ${ctx.skillMdPath}`,
-      };
-    }
-  },
+  applicable: skillMdApplicable,
 
   async run(ctx: SkillContext, _opts: EvalOpts): Promise<EvalResult> {
     const result = await validate(ctx);

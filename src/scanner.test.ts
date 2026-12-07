@@ -1,19 +1,24 @@
 import { createDirSymlink } from "./utils/fs";
+import type { Dirent } from "fs";
 import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
 
 const scanFsControl = vi.hoisted(() => ({
-  blockedStatPaths: new Set<string>(),
-  statWaiters: new Map<string, () => void>(),
-  completedStatPaths: [] as string[],
+  blockedReadPaths: new Set<string>(),
+  readWaiters: new Map<string, () => void>(),
+  completedReadPaths: [] as string[],
   completedReaddirPaths: new Set<string>(),
+  unknownDirentEntries: new Map<string, Set<string>>(),
   failingStatPaths: new Set<string>(),
   failingLstatPaths: new Set<string>(),
+  afterReaddir: new Map<string, () => Promise<void>>(),
+  afterRealpath: new Map<string, () => Promise<void>>(),
+  afterLstat: new Map<string, () => Promise<void>>(),
   failingReadlinkPaths: new Set<string>(),
   failingRealpathPaths: new Set<string>(),
   invalidReadPaths: new Set<string>(),
-  activeStats: 0,
-  maxActiveStats: 0,
-  startedStats: 0,
+  activeReads: 0,
+  maxActiveReads: 0,
+  startedReads: 0,
 }));
 
 vi.mock("fs/promises", async (importOriginal) => {
@@ -22,26 +27,35 @@ vi.mock("fs/promises", async (importOriginal) => {
     ...actual,
     readdir: async (...args: Parameters<typeof actual.readdir>) => {
       const entries = await actual.readdir(...args);
-      scanFsControl.completedReaddirPaths.add(String(args[0]));
-      return entries;
+      const parent = String(args[0]);
+      scanFsControl.completedReaddirPaths.add(parent);
+      const hook = scanFsControl.afterReaddir.get(parent);
+      if (hook) {
+        scanFsControl.afterReaddir.delete(parent);
+        await hook();
+      }
+      const unknownNames = scanFsControl.unknownDirentEntries.get(parent);
+      if (!unknownNames?.size) return entries;
+      return entries.map((entry) => {
+        if (typeof entry !== "object" || !("name" in entry)) return entry;
+        const dirent = entry as unknown as Dirent;
+        if (!unknownNames.has(dirent.name)) return entry;
+        return {
+          name: dirent.name,
+          isFile: () => false,
+          isDirectory: () => false,
+          isBlockDevice: () => false,
+          isCharacterDevice: () => false,
+          isSymbolicLink: () => false,
+          isFIFO: () => false,
+          isSocket: () => false,
+        } as unknown as Dirent;
+      });
     },
     stat: async (...args: Parameters<typeof actual.stat>) => {
       const path = String(args[0]);
       if (scanFsControl.failingStatPaths.has(path)) {
         throw new Error("injected stat failure");
-      }
-      if (scanFsControl.blockedStatPaths.has(path)) {
-        scanFsControl.startedStats++;
-        scanFsControl.activeStats++;
-        scanFsControl.maxActiveStats = Math.max(
-          scanFsControl.maxActiveStats,
-          scanFsControl.activeStats,
-        );
-        await new Promise<void>((resolve) => {
-          scanFsControl.statWaiters.set(path, resolve);
-        });
-        scanFsControl.activeStats--;
-        scanFsControl.completedStatPaths.push(path);
       }
       return actual.stat(...args);
     },
@@ -49,7 +63,13 @@ vi.mock("fs/promises", async (importOriginal) => {
       if (scanFsControl.failingLstatPaths.has(String(args[0]))) {
         throw new Error("injected lstat failure");
       }
-      return actual.lstat(...args);
+      const result = await actual.lstat(...args);
+      const hook = scanFsControl.afterLstat.get(String(args[0]));
+      if (hook) {
+        scanFsControl.afterLstat.delete(String(args[0]));
+        await hook();
+      }
+      return result;
     },
     readlink: async (...args: Parameters<typeof actual.readlink>) => {
       if (scanFsControl.failingReadlinkPaths.has(String(args[0]))) {
@@ -61,11 +81,31 @@ vi.mock("fs/promises", async (importOriginal) => {
       if (scanFsControl.failingRealpathPaths.has(String(args[0]))) {
         throw new Error("injected realpath failure");
       }
-      return actual.realpath(...args);
+      const resolved = await actual.realpath(...args);
+      const hook = scanFsControl.afterRealpath.get(String(args[0]));
+      if (hook) {
+        scanFsControl.afterRealpath.delete(String(args[0]));
+        await hook();
+      }
+      return resolved;
     },
     readFile: async (...args: Parameters<typeof actual.readFile>) => {
-      if (scanFsControl.invalidReadPaths.has(String(args[0]))) {
+      const path = String(args[0]);
+      if (scanFsControl.invalidReadPaths.has(path)) {
         return undefined as never;
+      }
+      if (scanFsControl.blockedReadPaths.has(path)) {
+        scanFsControl.startedReads++;
+        scanFsControl.activeReads++;
+        scanFsControl.maxActiveReads = Math.max(
+          scanFsControl.maxActiveReads,
+          scanFsControl.activeReads,
+        );
+        await new Promise<void>((resolve) => {
+          scanFsControl.readWaiters.set(path, resolve);
+        });
+        scanFsControl.activeReads--;
+        scanFsControl.completedReadPaths.push(path);
       }
       return actual.readFile(...args);
     },
@@ -93,6 +133,8 @@ import {
   readCodexMarketplaceFiles,
   compareSemver,
   countFiles,
+  scanDirectory,
+  createScanEntryScheduler,
   skillFieldsFromSkillMd,
 } from "./scanner";
 import { setVerbose } from "./logger";
@@ -101,25 +143,29 @@ import { getDefaultConfig } from "./config";
 import type { AppConfig, SkillInfo } from "./utils/types";
 
 function resetScanFsControl(): void {
-  for (const release of scanFsControl.statWaiters.values()) release();
-  scanFsControl.blockedStatPaths.clear();
-  scanFsControl.statWaiters.clear();
-  scanFsControl.completedStatPaths.length = 0;
+  for (const release of scanFsControl.readWaiters.values()) release();
+  scanFsControl.blockedReadPaths.clear();
+  scanFsControl.readWaiters.clear();
+  scanFsControl.completedReadPaths.length = 0;
   scanFsControl.completedReaddirPaths.clear();
+  scanFsControl.unknownDirentEntries.clear();
   scanFsControl.failingStatPaths.clear();
   scanFsControl.failingLstatPaths.clear();
+  scanFsControl.afterReaddir.clear();
+  scanFsControl.afterRealpath.clear();
+  scanFsControl.afterLstat.clear();
   scanFsControl.failingReadlinkPaths.clear();
   scanFsControl.failingRealpathPaths.clear();
   scanFsControl.invalidReadPaths.clear();
-  scanFsControl.activeStats = 0;
-  scanFsControl.maxActiveStats = 0;
-  scanFsControl.startedStats = 0;
+  scanFsControl.activeReads = 0;
+  scanFsControl.maxActiveReads = 0;
+  scanFsControl.startedReads = 0;
 }
 
-function releaseBlockedStats(): void {
-  scanFsControl.blockedStatPaths.clear();
-  for (const release of scanFsControl.statWaiters.values()) release();
-  scanFsControl.statWaiters.clear();
+function releaseBlockedReads(): void {
+  scanFsControl.blockedReadPaths.clear();
+  for (const release of scanFsControl.readWaiters.values()) release();
+  scanFsControl.readWaiters.clear();
 }
 
 async function createSkills(
@@ -324,6 +370,33 @@ describe("compareSemver", () => {
   it("falls back to localeCompare for non-numeric segments", () => {
     const result = compareSemver("1.0.0", "unknown");
     expect(typeof result).toBe("number");
+  });
+
+  it("ranks a prerelease below its release and a newer release", () => {
+    expect(compareSemver("1.0.0-beta", "1.0.0")).toBeLessThan(0);
+    expect(compareSemver("1.0.0-beta", "2.0.0")).toBeLessThan(0);
+    expect(compareSemver("2.0.0", "1.0.0-beta")).toBeGreaterThan(0);
+  });
+
+  it("ignores build metadata for precedence", () => {
+    expect(compareSemver("1.0.0-alpha.1+build", "1.0.0-alpha.2")).toBeLessThan(
+      0,
+    );
+    expect(compareSemver("1.0.0+build", "1.0.1")).toBeLessThan(0);
+    expect(compareSemver("1.0.0-beta+x", "1.0.0")).toBeLessThan(0);
+    expect(compareSemver("1.0.0", "1.0.0-beta+x")).toBeGreaterThan(0);
+    // Build text only breaks ties, consistently in both directions.
+    expect(compareSemver("1.0.0+a", "1.0.0+b")).toBeLessThan(0);
+    expect(compareSemver("1.0.0+b", "1.0.0+a")).toBeGreaterThan(0);
+  });
+
+  it("orders prerelease identifiers by SemVer precedence", () => {
+    expect(compareSemver("1.0.0-beta.9", "1.0.0-beta.10")).toBeLessThan(0);
+    expect(compareSemver("1.0.0-beta.10", "1.0.0-beta.9")).toBeGreaterThan(0);
+    expect(compareSemver("1.0.0-alpha", "1.0.0-beta")).toBeLessThan(0);
+    expect(compareSemver("1.0.0-beta", "1.0.0-beta.1")).toBeLessThan(0);
+    expect(compareSemver("1.0.0-1", "1.0.0-alpha")).toBeLessThan(0);
+    expect(compareSemver("1.0.0-beta.1", "1.0.0")).toBeLessThan(0);
   });
 
   it("sorts 0.0.0 before 1.0.0", () => {
@@ -730,17 +803,17 @@ describe("scanAllSkills", () => {
     const names = ["one", "two", "three", "four"];
     await createSkills(tempDir, names);
     for (const name of names) {
-      scanFsControl.blockedStatPaths.add(join(tempDir, name));
+      scanFsControl.blockedReadPaths.add(join(tempDir, name, "SKILL.md"));
     }
 
     const scanPromise = scanAllSkills(makeScanConfig([tempDir]), "project");
     let skills: SkillInfo[];
     try {
-      await vi.waitFor(() => expect(scanFsControl.startedStats).toBe(4));
-      expect(scanFsControl.activeStats).toBe(4);
-      expect(scanFsControl.maxActiveStats).toBe(4);
+      await vi.waitFor(() => expect(scanFsControl.startedReads).toBe(4));
+      expect(scanFsControl.activeReads).toBe(4);
+      expect(scanFsControl.maxActiveReads).toBe(4);
     } finally {
-      releaseBlockedStats();
+      releaseBlockedReads();
       skills = await scanPromise;
     }
 
@@ -760,7 +833,7 @@ describe("scanAllSkills", () => {
     for (const root of stalledRoots) {
       await createSkills(root, stalledNames);
       for (const name of stalledNames) {
-        scanFsControl.blockedStatPaths.add(join(root, name));
+        scanFsControl.blockedReadPaths.add(join(root, name, "SKILL.md"));
       }
     }
     await createSkills(laterRoot, ["responsive"]);
@@ -770,7 +843,7 @@ describe("scanAllSkills", () => {
     let laterFinished = false;
 
     try {
-      await vi.waitFor(() => expect(scanFsControl.startedStats).toBe(15));
+      await vi.waitFor(() => expect(scanFsControl.startedReads).toBe(15));
 
       laterScan = scanAllSkills(makeScanConfig([laterRoot]), "project");
       void laterScan.then(() => {
@@ -781,9 +854,9 @@ describe("scanAllSkills", () => {
       await expect(laterScan).resolves.toMatchObject([
         { dirName: "responsive" },
       ]);
-      expect(scanFsControl.startedStats).toBe(15);
+      expect(scanFsControl.startedReads).toBe(15);
     } finally {
-      releaseBlockedStats();
+      releaseBlockedReads();
       await Promise.all([stalledScan, laterScan]);
     }
   });
@@ -794,7 +867,7 @@ describe("scanAllSkills", () => {
     for (const root of roots) {
       await createSkills(root, names);
       for (const name of names) {
-        scanFsControl.blockedStatPaths.add(join(root, name));
+        scanFsControl.blockedReadPaths.add(join(root, name, "SKILL.md"));
       }
     }
 
@@ -810,26 +883,26 @@ describe("scanAllSkills", () => {
         ).toBe(true),
       );
       await vi.waitFor(() =>
-        expect(scanFsControl.startedStats).toBeGreaterThanOrEqual(16),
+        expect(scanFsControl.startedReads).toBeGreaterThanOrEqual(16),
       );
-      expect(scanFsControl.startedStats).toBe(16);
-      expect(scanFsControl.activeStats).toBe(16);
-      expect(scanFsControl.maxActiveStats).toBe(16);
+      expect(scanFsControl.startedReads).toBe(16);
+      expect(scanFsControl.activeReads).toBe(16);
+      expect(scanFsControl.maxActiveReads).toBe(16);
 
-      const [firstBlockedPath, releaseFirst] = scanFsControl.statWaiters
+      const [firstBlockedPath, releaseFirst] = scanFsControl.readWaiters
         .entries()
         .next().value!;
-      scanFsControl.blockedStatPaths.delete(firstBlockedPath);
-      scanFsControl.statWaiters.delete(firstBlockedPath);
+      scanFsControl.blockedReadPaths.delete(firstBlockedPath);
+      scanFsControl.readWaiters.delete(firstBlockedPath);
       releaseFirst();
-      await vi.waitFor(() => expect(scanFsControl.startedStats).toBe(17));
-      expect(scanFsControl.activeStats).toBe(16);
-      expect(scanFsControl.maxActiveStats).toBe(16);
+      await vi.waitFor(() => expect(scanFsControl.startedReads).toBe(17));
+      expect(scanFsControl.activeReads).toBe(16);
+      expect(scanFsControl.maxActiveReads).toBe(16);
     } finally {
-      releaseBlockedStats();
+      releaseBlockedReads();
       await Promise.all([firstScan, secondScan]);
     }
-    expect(scanFsControl.maxActiveStats).toBe(16);
+    expect(scanFsControl.maxActiveReads).toBe(16);
   });
 
   it("preserves readdir and provider order despite out-of-order completion", async () => {
@@ -850,11 +923,11 @@ describe("scanAllSkills", () => {
 
     const providerPaths = [firstRoot, secondRoot].flatMap((root) =>
       root === firstRoot
-        ? expectedFirst.map((entry) => join(root, entry))
-        : expectedSecond.map((entry) => join(root, entry)),
+        ? expectedFirst.map((entry) => join(root, entry, "SKILL.md"))
+        : expectedSecond.map((entry) => join(root, entry, "SKILL.md")),
     );
     for (const path of providerPaths) {
-      scanFsControl.blockedStatPaths.add(path);
+      scanFsControl.blockedReadPaths.add(path);
     }
 
     const scanPromise = scanAllSkills(
@@ -865,19 +938,19 @@ describe("scanAllSkills", () => {
     );
     let skills: SkillInfo[];
     try {
-      await vi.waitFor(() => expect(scanFsControl.startedStats).toBe(4));
+      await vi.waitFor(() => expect(scanFsControl.startedReads).toBe(4));
       for (const path of [...providerPaths].reverse()) {
-        scanFsControl.blockedStatPaths.delete(path);
-        const release = scanFsControl.statWaiters.get(path);
+        scanFsControl.blockedReadPaths.delete(path);
+        const release = scanFsControl.readWaiters.get(path);
         expect(release).toBeDefined();
-        scanFsControl.statWaiters.delete(path);
+        scanFsControl.readWaiters.delete(path);
         release!();
         await vi.waitFor(() =>
-          expect(scanFsControl.completedStatPaths).toContain(path),
+          expect(scanFsControl.completedReadPaths).toContain(path),
         );
       }
     } finally {
-      releaseBlockedStats();
+      releaseBlockedReads();
       skills = await scanPromise;
     }
 
@@ -896,23 +969,22 @@ describe("scanAllSkills", () => {
 
   it("isolates entry failures and preserves filesystem fallbacks", async () => {
     const scanRoot = join(tempDir, "inventory");
-    await createSkills(scanRoot, [
-      "good",
-      "lstat-fails",
-      "realpath-fails",
-      "stat-fails",
-      "invalid-content",
-    ]);
+    await createSkills(scanRoot, ["good", "lstat-fails", "invalid-content"]);
     await mkdir(join(scanRoot, "no-skill"));
     await writeFile(join(scanRoot, "not-a-directory"), "ignored");
 
     const symlinkTarget = join(tempDir, "symlink-target");
     await createSkills(symlinkTarget, ["target"]);
-    const linkedPath = join(scanRoot, "readlink-fails");
-    await symlink(join(symlinkTarget, "target"), linkedPath, "dir");
+    for (const name of ["stat-fails", "realpath-fails", "readlink-fails"]) {
+      await symlink(join(symlinkTarget, "target"), join(scanRoot, name), "dir");
+    }
 
+    // A DT_UNKNOWN entry still exercises the complete lstat fallback, while
+    // typed symlinks exercise the symlink stat/readlink/realpath branches.
+    scanFsControl.unknownDirentEntries.set(scanRoot, new Set(["lstat-fails"]));
     const lstatFailurePath = join(scanRoot, "lstat-fails");
     const realpathFailurePath = join(scanRoot, "realpath-fails");
+    const linkedPath = join(scanRoot, "readlink-fails");
     scanFsControl.failingLstatPaths.add(lstatFailurePath);
     scanFsControl.failingRealpathPaths.add(realpathFailurePath);
     scanFsControl.failingStatPaths.add(join(scanRoot, "stat-fails"));
@@ -941,6 +1013,108 @@ describe("scanAllSkills", () => {
     expect(
       skills.find((skill) => skill.dirName === "realpath-fails")?.realPath,
     ).toBe(resolve(realpathFailurePath));
+  });
+
+  it("reports symlink metadata for a directory swapped for a symlink after readdir", async () => {
+    const scanRoot = join(tempDir, "swap");
+    const original = join(scanRoot, "swapped");
+    await mkdir(original, { recursive: true });
+    await writeFile(
+      join(original, "SKILL.md"),
+      "---\nname: original\ndescription: d\n---\n",
+    );
+    const target = join(tempDir, "swap-target");
+    await mkdir(target, { recursive: true });
+    await writeFile(
+      join(target, "SKILL.md"),
+      "---\nname: linked\ndescription: d\n---\n",
+    );
+    // The Dirent still says "directory" while the entry is now a symlink.
+    scanFsControl.afterReaddir.set(scanRoot, async () => {
+      await rm(original, { recursive: true, force: true });
+      await symlink(target, original, "dir");
+    });
+
+    const skills = await scanAllSkills(makeScanConfig([scanRoot]), "project");
+
+    expect(skills).toHaveLength(1);
+    expect(skills[0]).toMatchObject({
+      name: "linked",
+      isSymlink: true,
+      symlinkTarget: target,
+      realPath: await realpath(target),
+    });
+  });
+
+  it("reports the target that was read for a symlink retargeted mid-scan", async () => {
+    const scanRoot = join(tempDir, "retarget");
+    await mkdir(scanRoot, { recursive: true });
+    const targetA = join(tempDir, "retarget-a");
+    const targetB = join(tempDir, "retarget-b");
+    for (const [dir, name] of [
+      [targetA, "a"],
+      [targetB, "b"],
+    ]) {
+      await mkdir(dir, { recursive: true });
+      await writeFile(
+        join(dir, "SKILL.md"),
+        `---\nname: ${name}\ndescription: d\n---\n`,
+      );
+    }
+    const link = join(scanRoot, "linked");
+    await symlink(targetA, link, "dir");
+    // Retarget A -> B after the SKILL.md confinement check, before the read.
+    scanFsControl.afterLstat.set(join(link, "SKILL.md"), async () => {
+      await rm(link, { force: true });
+      await symlink(targetB, link, "dir");
+    });
+
+    const skills = await scanAllSkills(makeScanConfig([scanRoot]), "project");
+
+    expect(skills).toHaveLength(1);
+    expect(skills[0].name).toBe("b");
+    expect(skills[0]).toMatchObject({
+      isSymlink: true,
+      symlinkTarget: targetB,
+      realPath: await realpath(targetB),
+    });
+  });
+
+  it("re-resolves real paths when the scanned dir is retargeted mid-scan", async () => {
+    const dirA = join(tempDir, "parent-a");
+    const dirB = join(tempDir, "parent-b");
+    for (const [dir, name] of [
+      [dirA, "a"],
+      [dirB, "b"],
+    ]) {
+      await mkdir(join(dir, "s"), { recursive: true });
+      await writeFile(
+        join(dir, "s", "SKILL.md"),
+        `---\nname: ${name}\ndescription: d\n---\n`,
+      );
+    }
+    const scanned = join(tempDir, "parent-link");
+    await symlink(dirA, scanned, "dir");
+    // Retarget after scanDirectory caches the parent's real path.
+    scanFsControl.afterRealpath.set(scanned, async () => {
+      await rm(scanned, { force: true });
+      await symlink(dirB, scanned, "dir");
+    });
+
+    const skills = await scanDirectory(
+      {
+        dir: scanned,
+        location: "test",
+        scope: "global",
+        providerName: "test",
+        providerLabel: "Test",
+      },
+      createScanEntryScheduler(),
+    );
+
+    expect(skills).toHaveLength(1);
+    expect(skills[0].name).toBe("b");
+    expect(skills[0].realPath).toBe(join(await realpath(dirB), "s"));
   });
 
   it("scans a very large inventory without descriptor exhaustion", async () => {
@@ -1376,6 +1550,51 @@ describe("scanCodexPluginCache", () => {
       "/tmp/nonexistent-codex-cache-xyz",
     );
     expect(skills).toEqual([]);
+  });
+
+  it("picks a newer prerelease over an older one with build metadata", async () => {
+    for (const version of ["1.0.0-alpha.1+build", "1.0.0-alpha.2"]) {
+      await makeCodexPlugin(tempDir, "official", "my-plugin", version, {
+        name: "my-plugin",
+        version,
+        description: version,
+      });
+    }
+
+    const skills = await scanCodexPluginCache(tempDir);
+    expect(skills).toHaveLength(1);
+    expect(skills[0].version).toBe("1.0.0-alpha.2");
+  });
+
+  it("picks the numerically newer prerelease", async () => {
+    for (const version of ["1.0.0-beta.9", "1.0.0-beta.10"]) {
+      await makeCodexPlugin(tempDir, "official", "my-plugin", version, {
+        name: "my-plugin",
+        version,
+        description: version,
+      });
+    }
+
+    const skills = await scanCodexPluginCache(tempDir);
+    expect(skills).toHaveLength(1);
+    expect(skills[0].version).toBe("1.0.0-beta.10");
+  });
+
+  it("picks a newer release over an older prerelease", async () => {
+    await makeCodexPlugin(tempDir, "official", "my-plugin", "1.0.0-beta", {
+      name: "my-plugin",
+      version: "1.0.0-beta",
+      description: "beta",
+    });
+    await makeCodexPlugin(tempDir, "official", "my-plugin", "2.0.0", {
+      name: "my-plugin",
+      version: "2.0.0",
+      description: "release",
+    });
+
+    const skills = await scanCodexPluginCache(tempDir);
+    expect(skills).toHaveLength(1);
+    expect(skills[0].version).toBe("2.0.0");
   });
 
   it("discovers a basic Codex plugin from cache", async () => {

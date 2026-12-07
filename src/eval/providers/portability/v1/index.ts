@@ -20,10 +20,8 @@
  * outside the skill folder is opened. Detection is line-based and heuristic.
  */
 
-import { stat } from "fs/promises";
-import { dirname, join } from "path";
+import { dirname } from "path";
 import type {
-  ApplicableResult,
   EvalOpts,
   EvalProvider,
   EvalResult,
@@ -31,6 +29,7 @@ import type {
   FindingEvidence,
   SkillContext,
 } from "../../../types";
+import { skillMdApplicable } from "../../../summary";
 import { listSkillFiles, readSkillFile } from "../../../../evaluator-files";
 import { stripControlBytes } from "../../../../security-auditor-scan";
 
@@ -486,19 +485,7 @@ export const portabilityProviderV1: EvalProvider = {
   description:
     "Advisory portability lint: fixed /tmp paths, author home paths, polling loops without a timeout. Warnings only; not scored or indexed.",
 
-  async applicable(ctx: SkillContext): Promise<ApplicableResult> {
-    try {
-      const file = await stat(
-        ctx.skillDir ? join(ctx.skillDir, "SKILL.md") : ctx.skillMdPath,
-      );
-      if (!file.isFile()) {
-        return { ok: false, reason: `${ctx.skillMdPath} is not a file` };
-      }
-      return { ok: true };
-    } catch {
-      return { ok: false, reason: `SKILL.md not found at ${ctx.skillMdPath}` };
-    }
-  },
+  applicable: skillMdApplicable,
 
   async run(ctx: SkillContext, _opts: EvalOpts): Promise<EvalResult> {
     // The confined walk (#825): nothing outside the skill folder is read,

@@ -1,5 +1,4 @@
 import {
-  readFile,
   access,
   mkdir,
   rm,
@@ -25,6 +24,7 @@ import {
   createDirSymlink,
   isPathInside,
   readBoundedFile,
+  readValidatedJsonFile,
   type WalkedFile,
 } from "./utils/fs";
 import { debug } from "./logger";
@@ -33,6 +33,7 @@ import {
   applyImportCopy,
   notCopiedReason,
   planImportCopy,
+  UNREAD_REASON,
   type ImportCopyPlan,
 } from "./import-copy";
 import type {
@@ -113,31 +114,11 @@ export function validateManifest(data: unknown): ManifestValidation {
 export async function readManifestFile(
   filePath: string,
 ): Promise<ExportManifest> {
-  let raw: string;
-  try {
-    raw = await readFile(filePath, "utf-8");
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException | null)?.code === "ENOENT") {
-      throw new Error(`Manifest file not found: ${filePath}`, { cause: err });
-    }
-    throw new Error(`Failed to read manifest file: ${errorMessage(err)}`, {
-      cause: err,
-    });
-  }
-
-  let data: unknown;
-  try {
-    data = JSON.parse(raw);
-  } catch {
-    throw new Error("Manifest file is not valid JSON.");
-  }
-
-  const validation = validateManifest(data);
-  if (!validation.valid) {
-    throw new Error(`Invalid manifest:\n  ${validation.errors.join("\n  ")}`);
-  }
-
-  return data as ExportManifest;
+  return readValidatedJsonFile<ExportManifest>(
+    filePath,
+    "Manifest",
+    validateManifest,
+  );
 }
 
 // ─── Import Logic ───────────────────────────────────────────────────────────
@@ -310,19 +291,6 @@ export async function buildImportConflict(
   };
 }
 
-/** Reason words for each kind of entry `walkSkillTree` names but does not read. */
-const UNREAD_KIND: Record<string, string> = {
-  file: "link to a file outside the skill folder",
-  directory: "link to a folder outside the skill folder",
-  special: "link to a special file outside the skill folder",
-  dangling: "dangling link",
-  loop: "looping link",
-  other: "not a regular file",
-  unreadable: "could not be read",
-  limit: "folder reached through too many in-folder links",
-  depth: "folder nested past the maximum depth",
-};
-
 /** True when `rel` is `unreadPath` or lies under it (`.` covers everything). */
 function isUnder(rel: string, unreadPath: string): boolean {
   return (
@@ -366,7 +334,7 @@ export async function renderConflictDiff(
       x.path < y.path ? -1 : x.path > y.path ? 1 : 0,
     )) {
       sections.push(
-        `not read in ${side} (${UNREAD_KIND[u.kind] ?? u.kind}): ${name(u.path)}`,
+        `not read in ${side} (${UNREAD_REASON[u.kind] ?? u.kind}): ${name(u.path)}`,
       );
     }
   }

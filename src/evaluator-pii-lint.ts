@@ -10,6 +10,7 @@ import type { CategoryResult } from "./evaluator-core";
 import {
   absolutePathEntries,
   absolutePathEnv,
+  runCommand,
   type RunCommandOptions,
 } from "./utils/spawn";
 import {
@@ -345,9 +346,14 @@ export async function scorePII(
       let inCodeFence = false;
       for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
         const line = lines[lineIdx];
-        // Toggle frontmatter block
-        if (line.trim() === "---") {
-          inFrontmatter = !inFrontmatter;
+        // Only a leading delimiter pair is frontmatter. A later --- line is
+        // a Markdown horizontal rule, not a state toggle.
+        if (lineIdx === 0 && line.trim() === "---") {
+          inFrontmatter = true;
+          continue;
+        }
+        if (inFrontmatter && line.trim() === "---") {
+          inFrontmatter = false;
           continue;
         }
         // Toggle code fence blocks
@@ -661,7 +667,6 @@ export async function runLinter(
   if (linter === null) return notInstalled;
 
   try {
-    const { runCommand } = await import("./utils/spawn");
     const argv = [linter, ...config.args, filePath];
     const result = await runCommand(argv, linterSpawnOptions(cwd));
 
@@ -845,6 +850,8 @@ async function isUnreadable(path: string): Promise<boolean> {
  * copy of the bytes read from the folder the walk was confined to, so a
  * folder swapped for a link after the walk is never read through.
  */
+const SCRIPT_LINT_CONCURRENCY = 8;
+
 export async function scoreScriptLint(
   skillPath: string,
   files?: SkillFiles,
@@ -862,33 +869,59 @@ export async function scoreScriptLint(
   const depthLimited = walk.depthLimited ?? [];
 
   try {
+    const scriptEntries: Array<{ file: SkillFile; ext: string }> = [];
     for (const file of walk.files) {
       const entry = file.name;
       const ext = entry.includes(".") ? "." + entry.split(".").pop() : "";
-      if (!SCRIPT_EXTENSIONS.has(ext)) continue;
-      const relPath = file.relPath;
+      if (SCRIPT_EXTENSIONS.has(ext)) scriptEntries.push({ file, ext });
+    }
+
+    if (scriptEntries.length > 0) {
       // Absolute even under a relative TMPDIR: the linter runs with `copies`
       // as its cwd (#890), so a relative copy path would not resolve there.
-      copies ??= await mkdtemp(join(resolve(tmpdir()), "asm-lint-"));
-      const copy = await lintCopy(file, copies);
-      // Not read (it changed, or is not a regular file): nothing to lint.
-      if (copy === null) continue;
-      const linterResult = await runLinter(copy, ext, {
-        paths: linterPaths,
-        cwd: copies,
-      });
-      if (!Array.isArray(linterResult)) {
-        skips.push(linterResult.skipped);
-        const lang = LINTER_CONFIG[ext]?.language || ext;
-        findings.push(
-          `[${lang}] ${relPath}: lint skipped — ${linterResult.skipped}`,
-        );
-      } else {
-        lintedCount++;
-        allFindings.push(...linterResult);
-        for (const f of linterResult) {
-          const sev = f.severity.toUpperCase();
-          findings.push(`[${sev}] ${relPath}:${f.line || "*"} — ${f.message}`);
+      copies = await mkdtemp(join(resolve(tmpdir()), "asm-lint-"));
+      const results: Array<LintFinding[] | LintSkip | null> = new Array(
+        scriptEntries.length,
+      ).fill(null);
+      let next = 0;
+      const workers = Array.from(
+        { length: Math.min(SCRIPT_LINT_CONCURRENCY, scriptEntries.length) },
+        async () => {
+          while (next < scriptEntries.length) {
+            const idx = next++;
+            const { file, ext } = scriptEntries[idx];
+            const copy = await lintCopy(file, copies!);
+            // Not read (it changed, or is not a regular file): nothing to lint.
+            if (copy === null) continue;
+            results[idx] = await runLinter(copy, ext, {
+              paths: linterPaths,
+              cwd: copies!,
+            });
+          }
+        },
+      );
+      await Promise.all(workers);
+
+      for (let i = 0; i < scriptEntries.length; i++) {
+        const linterResult = results[i];
+        if (linterResult === null) continue;
+        const { file, ext } = scriptEntries[i];
+        const relPath = file.relPath;
+        if (!Array.isArray(linterResult)) {
+          skips.push(linterResult.skipped);
+          const lang = LINTER_CONFIG[ext]?.language || ext;
+          findings.push(
+            `[${lang}] ${relPath}: lint skipped — ${linterResult.skipped}`,
+          );
+        } else {
+          lintedCount++;
+          allFindings.push(...linterResult);
+          for (const f of linterResult) {
+            const sev = f.severity.toUpperCase();
+            findings.push(
+              `[${sev}] ${relPath}:${f.line || "*"} — ${f.message}`,
+            );
+          }
         }
       }
     }
