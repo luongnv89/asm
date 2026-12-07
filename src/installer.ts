@@ -39,6 +39,13 @@ export {
   executeInstall,
   executeInstallAllProviders,
   cleanupTemp,
+  // ── The install target is never the source (#1019) ──
+  type TargetSourceOverlap,
+  TargetIsSourceError,
+  describeTargetSourceOverlap,
+  findTargetSourceOverlap,
+  blockingTargetOverlap,
+  findInstallBlocker,
   // ── Licence carry (#1014) ──
   readSourceLicense,
   carryLicense,

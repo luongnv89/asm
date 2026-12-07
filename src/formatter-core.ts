@@ -7,6 +7,8 @@
 import type {
   CarriedLicense,
   DependencyAcquireResult,
+  DroppedLink,
+  SkippedProvider,
   DependencyReleaseResult,
   DependencyStaleCleanupResult,
   GetBorrowCleanupResult,
@@ -16,6 +18,7 @@ import type {
 import { formatTokenCount } from "./utils/token-count";
 import { ansi } from "./formatter-colors";
 import {
+  clipText,
   stringifyForOutput,
   stripControlBytes,
   stripControlBytesDeep,
@@ -33,6 +36,42 @@ export function formatLicenseCarried(
 ): string {
   const verb = options.pending ? "will be carried" : "carried";
   return `${stripControlBytes(carried.file)} ${verb} from the source repository (${stripControlBytes(carried.from)})`;
+}
+
+/**
+ * One line naming the links left out of an installed copy because they point
+ * out of the skill (#1019): the first three as `path -> target`, then a
+ * count. With `pending`, what the install preview says it will leave out.
+ */
+export function formatLinksDropped(
+  links: DroppedLink[],
+  options: { pending?: boolean } = {},
+): string {
+  const shown = links
+    .slice(0, 3)
+    .map(
+      (l) =>
+        `${clipText(stripControlBytes(l.path), 80, "…")} -> ${clipText(stripControlBytes(l.target), 80, "…")}`,
+    )
+    .join(", ");
+  const more = links.length > 3 ? ` and ${links.length - 3} more` : "";
+  const verb = options.pending ? "will not be installed" : "not installed";
+  return `${shown}${more} (${links.length === 1 ? "it leads" : "they lead"} out of the skill; ${verb})`;
+}
+
+/**
+ * One line naming a `-p all` provider left alone because its folder is the
+ * source, or holds it (#1019).
+ */
+export function formatProviderSkipped(skipped: SkippedProvider): string {
+  const path = stripControlBytes(skipped.path);
+  const what =
+    skipped.relation === "same"
+      ? `${path} is the source itself (its folder links to the source)`
+      : skipped.relation === "source-inside-target"
+        ? `${path} holds the source (its folder links to it)`
+        : `${path} is inside the source`;
+  return `Skipped ${stripControlBytes(skipped.label)}: ${what}; nothing was linked there.`;
 }
 
 // ─── Tag editing ─────────────────────────────────────────────────────────────

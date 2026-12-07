@@ -13,7 +13,7 @@ import {
 } from "fs/promises";
 import { existsSync } from "fs";
 import { tmpdir } from "os";
-import { isAbsolute, join } from "path";
+import { join } from "path";
 import { isPathInside } from "./utils/fs";
 import {
   shortHash,
@@ -38,6 +38,7 @@ import type {
   _UpdateTestOverrides,
 } from "./updater";
 import type { LockEntry } from "./utils/types";
+import { snapshotTree } from "./utils/test-tree-snapshot";
 import {
   git,
   HOOKS_PATH_FORMS,
@@ -638,6 +639,29 @@ describe("formatUpdateJSON", () => {
     expect(parsed.results[0].licenseNotCarried).toEqual(refused);
     expect(parsed.results[0]).not.toHaveProperty("licenseCarried");
   });
+
+  test("names the links left out of the copy (#1019)", () => {
+    const linksDropped = [{ path: "LICENSE", target: "/etc/passwd" }];
+    const parsed = JSON.parse(
+      formatUpdateJSON({
+        results: [{ name: "my-skill", status: "updated", linksDropped }],
+        updatedCount: 1,
+        skippedCount: 0,
+        failedCount: 0,
+      }),
+    );
+    expect(parsed.results[0].linksDropped).toEqual(linksDropped);
+    expect(
+      JSON.parse(
+        formatUpdateJSON({
+          results: [{ name: "my-skill", status: "updated" }],
+          updatedCount: 1,
+          skippedCount: 0,
+          failedCount: 0,
+        }),
+      ).results[0],
+    ).not.toHaveProperty("linksDropped");
+  });
 });
 
 // ─── updateSkill carries the source repo LICENSE (#1014) ────────────────────
@@ -788,6 +812,196 @@ describe("updateSkill carries the source repo LICENSE (#1014)", () => {
     expect(existsSync(join(skillsDir, "demo", "LICENSE"))).toBe(false);
   });
 });
+
+// ─── update / rollback never act through a link (#1019) ─────────────────────
+
+describe.skipIf(process.platform === "win32")(
+  "updateSkill and rollbackSkill never act through a link into a checkout (#1019)",
+  () => {
+    let base: string;
+    let work: string;
+    let bare: string;
+    let first: string;
+    let second: string;
+
+    const commitAll = (msg: string) => {
+      git(["add", "-A"], work);
+      git(
+        ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", msg],
+        work,
+      );
+      git(["push", "-q", bare, "HEAD:refs/heads/main"], work);
+      return git(["rev-parse", "HEAD"], work);
+    };
+
+    beforeEach(async () => {
+      base = await realpath(await mkdtemp(join(tmpdir(), "asm-1019-update-")));
+      work = join(base, "work");
+      bare = join(base, "remote.git");
+      await mkdir(join(work, "skills", "demo"), { recursive: true });
+      git(["init", "-q", "-b", "main", work]);
+      git(["init", "-q", "--bare", "-b", "main", bare]);
+      await writeFile(join(work, "skills", "demo", "SKILL.md"), "v1\n");
+      first = commitAll("v1");
+      await writeFile(join(work, "skills", "demo", "SKILL.md"), "v2\n");
+      second = commitAll("v2");
+    });
+
+    afterEach(async () => {
+      await rm(base, { recursive: true, force: true });
+    });
+
+    const entryAt = (commitHash: string, previous?: string): LockEntry => ({
+      source: `file://${bare}`,
+      commitHash,
+      ...(previous ? { previousCommitHash: previous } : {}),
+      ref: null,
+      installedAt: "2026-01-01T00:00:00.000Z",
+      provider: "claude",
+      sourceType: "github",
+      skillPath: "skills/demo",
+    });
+
+    const overrides = (skillsDir: string, lockEntry?: LockEntry) => ({
+      auditFn: async () => ({ verdict: "safe" as const }),
+      loadConfigFn: async () =>
+        ({ providers: [{ name: "claude", global: skillsDir }] }) as any,
+      resolveProviderPathFn: (p: string) => p,
+      writeLockEntryFn: async () => {},
+      readLockFn: async () =>
+        ({ version: 1, skills: lockEntry ? { demo: lockEntry } : {} }) as any,
+    });
+
+    /** A git checkout whose root is a skill, as a linked skill folder installs it. */
+    async function checkout(): Promise<string> {
+      const dir = join(base, "checkout");
+      await mkdir(join(dir, ".git", "objects", "ab"), { recursive: true });
+      await writeFile(join(dir, ".git", "HEAD"), "ref: refs/heads/main\n");
+      await writeFile(join(dir, ".git", "objects", "ab", "cdef"), "obj\n");
+      await writeFile(join(dir, "SKILL.md"), "v1\n");
+      await writeFile(join(dir, "notes.md"), "uncommitted\n");
+      return dir;
+    }
+
+    test("W3: update and rollback of an install that is a link to a checkout leave the checkout untouched", async () => {
+      const dir = await checkout();
+      const skillsDir = join(base, "installed");
+      await mkdir(skillsDir);
+      const before = await snapshotTree(dir);
+
+      await symlink(dir, join(skillsDir, "demo"));
+      const updated = await updateSkill(
+        "demo",
+        entryAt(first),
+        true,
+        overrides(skillsDir),
+      );
+      expect(updated.status).toBe("updated");
+      expect(await snapshotTree(dir)).toEqual(before);
+      expect(await readFile(join(skillsDir, "demo", "SKILL.md"), "utf-8")).toBe(
+        "v2\n",
+      );
+
+      await rm(join(skillsDir, "demo"), { recursive: true });
+      await symlink(dir, join(skillsDir, "demo"));
+      const rolled = await rollbackSkill(
+        "demo",
+        true,
+        overrides(skillsDir, entryAt(second, first)),
+      );
+      expect(rolled.status).toBe("updated");
+      expect(await snapshotTree(dir)).toEqual(before);
+      expect(await readFile(join(skillsDir, "demo", "SKILL.md"), "utf-8")).toBe(
+        "v1\n",
+      );
+    });
+
+    test("W4: update and rollback through a provider folder linked into a checkout touch only the skill's own folder", async () => {
+      // provider -> repo/skills, as `.claude/skills -> ../skills`.
+      const repo = join(base, "repo");
+      await mkdir(join(repo, ".git", "objects"), { recursive: true });
+      await writeFile(join(repo, ".git", "HEAD"), "ref: refs/heads/main\n");
+      await mkdir(join(repo, "skills", "other"), { recursive: true });
+      await writeFile(join(repo, "skills", "other", "SKILL.md"), "other\n");
+      await mkdir(join(repo, "skills", "demo"));
+      await writeFile(join(repo, "skills", "demo", "SKILL.md"), "v1\n");
+      const provider = join(base, "provider");
+      await symlink(join(repo, "skills"), provider);
+      const outsideDemo = async () => {
+        const all = await snapshotTree(repo);
+        return Object.fromEntries(
+          Object.entries(all).filter(
+            ([k]) =>
+              k !== join("skills", "demo") &&
+              !k.startsWith(join("skills", "demo", "")),
+          ),
+        );
+      };
+      const before = await outsideDemo();
+
+      const updated = await updateSkill(
+        "demo",
+        entryAt(first),
+        true,
+        overrides(provider),
+      );
+      expect(updated.status).toBe("updated");
+      expect(await outsideDemo()).toEqual(before);
+      expect(
+        await readFile(join(repo, "skills", "demo", "SKILL.md"), "utf-8"),
+      ).toBe("v2\n");
+
+      const rolled = await rollbackSkill(
+        "demo",
+        true,
+        overrides(provider, entryAt(second, first)),
+      );
+      expect(rolled.status).toBe("updated");
+      expect(await outsideDemo()).toEqual(before);
+      expect(
+        await readFile(join(repo, "skills", "demo", "SKILL.md"), "utf-8"),
+      ).toBe("v1\n");
+    });
+
+    test("an update whose target is the incoming copy itself is refused before anything moves (review NIT 1)", async () => {
+      // The provider folder is made, while the audit runs, a link to the
+      // clone's skills folder: the target then is the update's own source.
+      const provider = join(base, "provider");
+      let cloneSkill = "";
+      const result = await updateSkill("demo", entryAt(first), true, {
+        ...overrides(provider),
+        auditFn: async (skillPath: string) => {
+          cloneSkill = skillPath;
+          await symlink(join(skillPath, ".."), provider);
+          return { verdict: "safe" as const };
+        },
+      });
+      expect(result.status).toBe("failed");
+      expect(result.reason).toMatch(
+        /is the source .* itself.*Nothing was removed or copied/s,
+      );
+      expect(cloneSkill).not.toBe("");
+    });
+
+    test("A37: an update drops a link out of the skill and names it", async () => {
+      await symlink("/etc/passwd", join(work, "skills", "demo", "passwd"));
+      await writeFile(join(work, "skills", "demo", "SKILL.md"), "v3\n");
+      commitAll("v3");
+      const skillsDir = join(base, "installed");
+      const updated = await updateSkill(
+        "demo",
+        entryAt(second),
+        true,
+        overrides(skillsDir),
+      );
+      expect(updated.status).toBe("updated");
+      expect(updated.linksDropped).toEqual([
+        { path: "passwd", target: "/etc/passwd" },
+      ]);
+      expect(existsSync(join(skillsDir, "demo", "passwd"))).toBe(false);
+    });
+  },
+);
 
 // ─── formatUpdateMachine ────────────────────────────────────────────────────
 
@@ -3777,13 +3991,14 @@ describe.skipIf(process.platform === "win32")(
       },
     );
 
-    test("a link that leaves the skill folder keeps the fs.cp rewrite", async () => {
+    test("a link that leaves the skill folder is dropped and named (#1019)", async () => {
       const skillsDir = join(tempDir, "skills-root");
       const result = await runUpdate(skillsDir);
       expect(result.status).toBe("updated");
-      const target = await readlink(join(skillsDir, "linked", "escape"));
-      expect(isAbsolute(target)).toBe(true);
-      expect(target).not.toBe("../outside");
+      expect(existsSync(join(skillsDir, "linked", "escape"))).toBe(false);
+      expect(result.linksDropped).toEqual([
+        { path: "escape", target: "../outside" },
+      ]);
     });
 
     test("clones under getConfigDir(), so ASM_CONFIG_DIR covers the temp dir", async () => {

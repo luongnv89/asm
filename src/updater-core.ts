@@ -25,6 +25,7 @@ import { fetchRegistryIndex } from "./registry";
 import type { RegistryIndex } from "./registry";
 import type {
   CarriedLicense,
+  DroppedLink,
   LicenseNotCarried,
   LockEntry,
 } from "./utils/types";
@@ -141,6 +142,8 @@ export interface UpdateResult {
   licenseCarried?: CarriedLicense;
   /** Set when the licence `asm eval` credits was refused (#1014). */
   licenseNotCarried?: LicenseNotCarried;
+  /** Set when links out of the skill were left out of the copy (#1019). */
+  linksDropped?: DroppedLink[];
 }
 
 export interface UpdateSummary {

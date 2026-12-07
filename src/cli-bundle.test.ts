@@ -4,7 +4,16 @@ import { cmdBundle } from "./commands/bundle";
 import * as shared from "./commands/shared";
 import * as checkboxPickerMod from "./utils/checkbox-picker";
 import { join } from "path";
-import { mkdtemp, rm, writeFile, mkdir, readdir, readFile } from "fs/promises";
+import {
+  mkdtemp,
+  rm,
+  writeFile,
+  mkdir,
+  readdir,
+  readFile,
+  lstat,
+  symlink,
+} from "fs/promises";
 import { tmpdir, homedir } from "os";
 import { spawnCollect } from "./utils/test-spawn";
 import { loadConfig, resolveProviderPath } from "./config";
@@ -345,6 +354,65 @@ describe("CLI integration: bundle", () => {
         from: "LICENSE",
         reason: "over-size-limit",
       });
+    } finally {
+      await runCLI("uninstall", name, "--yes");
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test("bundle install names the links it left out, in --json and in text (#1019 review SHOULD-FIX 3)", async () => {
+    if (process.platform === "win32") return;
+    const tmpDir = await mkdtemp(join(tmpdir(), "cli-bundle-1019-"));
+    const name = "a37-1019-bundle";
+    try {
+      const skillDir = join(tmpDir, name);
+      await mkdir(skillDir, { recursive: true });
+      await writeFile(
+        join(skillDir, "SKILL.md"),
+        `---\nname: ${name}\nversion: 1.0.0\n---\n# A37\n`,
+      );
+      await symlink("/etc/passwd", join(skillDir, "LICENSE"));
+      const bundlePath = join(tmpDir, "a37-bundle.json");
+      await writeFile(
+        bundlePath,
+        JSON.stringify({
+          version: 1,
+          name: "a37-bundle",
+          description: "d",
+          author: "tester",
+          createdAt: new Date().toISOString(),
+          skills: [
+            { name, installUrl: skillDir, description: "d", version: "1.0.0" },
+          ],
+        }),
+      );
+      const dropped = [{ path: "LICENSE", target: "/etc/passwd" }];
+      const json = await runCLI(
+        "bundle",
+        "install",
+        bundlePath,
+        "--json",
+        "--force",
+        "--tool",
+        "claude",
+      );
+      expect(json.exitCode).toBe(0);
+      expect(JSON.parse(json.stdout).results[0].linksDropped).toEqual(dropped);
+      const installed = join(homedir(), ".claude", "skills", name);
+      await expect(lstat(join(installed, "LICENSE"))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+
+      const text = await runCLI(
+        "bundle",
+        "install",
+        bundlePath,
+        "--force",
+        "--tool",
+        "claude",
+      );
+      expect(text.exitCode).toBe(0);
+      expect(text.stderr).toMatch(/Links dropped: LICENSE -> \/etc\/passwd/);
     } finally {
       await runCLI("uninstall", name, "--yes");
       await rm(tmpDir, { recursive: true, force: true });

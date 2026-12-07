@@ -12,7 +12,7 @@ import {
   symlink,
   unlink,
 } from "fs/promises";
-import type { ExternalSymlink } from "./types";
+import type { DroppedLink, ExternalSymlink } from "./types";
 import { errorMessage } from "./errors";
 import {
   basename,
@@ -152,21 +152,28 @@ export function isPathInside(parent: string, child: string): boolean {
 
 /**
  * Copy a skill folder the way `fs.cp` does, but keep its internal relative
- * symlinks relative (#819).
+ * symlinks relative (#819) and drop every other link (#1019).
  *
  * `fs.cp` without `verbatimSymlinks` rewrites every relative link into an
  * absolute path into `src` — a temp clone that is deleted after install or
  * update, so the link dangles. This restores the link text for a relative
  * link whose target stays inside `src`, both by its text (no `..` above the
- * folder, no part that is itself a link) and by its real path. Every other link — absolute, leaving the
- * folder, dangling or looping — keeps the `fs.cp` result unchanged, so the
- * outside-folder symlink policy does not change.
+ * folder, no part that is itself a link) and by its real path. Every other
+ * link — absolute, leaving the folder, walking through another link,
+ * dangling or looping — would point out of the copy (into the user's source,
+ * the deleted clone, or anywhere on disk), so it is removed from the copy
+ * and returned, by path and source link text, sorted by path. A `src` that
+ * is itself a link is copied as that link and nothing in it is touched.
  */
-export async function copySkillTree(src: string, dest: string): Promise<void> {
+export async function copySkillTree(
+  src: string,
+  dest: string,
+): Promise<DroppedLink[]> {
   await cp(src, dest, { recursive: true });
-  if (!(await lstat(dest)).isDirectory()) return;
+  if (!(await lstat(dest)).isDirectory()) return [];
   const srcReal = await realpath(src);
   const destReal = await realpath(dest);
+  const dropped: DroppedLink[] = [];
   const walk = async (rel: string): Promise<void> => {
     const entries = await readdir(join(dest, rel), { withFileTypes: true });
     for (const entry of entries) {
@@ -175,28 +182,60 @@ export async function copySkillTree(src: string, dest: string): Promise<void> {
         await walk(childRel);
       } else if (entry.isSymbolicLink()) {
         const text = await readlink(join(src, childRel));
+        const linkPath = join(dest, childRel);
         if (await isInternalLink(src, srcReal, childRel, text)) {
-          const linkPath = join(dest, childRel);
-          const cpText = await readlink(linkPath);
           await unlink(linkPath);
           await symlink(text, linkPath);
           // The restored link must reach the copy of what it reached in
-          // `src`; anything else resolves differently once copied, so put
-          // back the `fs.cp` text.
+          // `src`; anything else resolves differently once copied.
           const expected = join(
             destReal,
             relative(srcReal, await realpath(join(src, childRel))),
           );
           const actual = await realpath(linkPath).catch(() => null);
-          if (actual !== expected) {
-            await unlink(linkPath);
-            await symlink(cpText, linkPath);
-          }
+          if (actual === expected) continue;
         }
+        await unlink(linkPath);
+        dropped.push({ path: toPortableRelativePath(childRel), target: text });
       }
     }
   };
   await walk("");
+  return dropped.sort(byPath);
+}
+
+/**
+ * The links `copySkillTree(src, …)` drops, named before the copy (#1019):
+ * every link under `src` that is not an internal relative link
+ * (`isInternalLink`). Folders are walked, links never followed. Empty when
+ * `src` is itself a link, which is copied as that link.
+ */
+export async function linksLeavingFolder(src: string): Promise<DroppedLink[]> {
+  if (!(await lstat(src)).isDirectory()) return [];
+  const srcReal = await realpath(src);
+  const leaving: DroppedLink[] = [];
+  const walk = async (rel: string): Promise<void> => {
+    const entries = await readdir(join(src, rel), { withFileTypes: true });
+    for (const entry of entries) {
+      const childRel = join(rel, entry.name);
+      if (entry.isDirectory()) {
+        await walk(childRel);
+      } else if (entry.isSymbolicLink()) {
+        const text = await readlink(join(src, childRel));
+        if (!(await isInternalLink(src, srcReal, childRel, text)))
+          leaving.push({
+            path: toPortableRelativePath(childRel),
+            target: text,
+          });
+      }
+    }
+  };
+  await walk("");
+  return leaving.sort(byPath);
+}
+
+function byPath(a: DroppedLink, b: DroppedLink): number {
+  return a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
 }
 
 /**

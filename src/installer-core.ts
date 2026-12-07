@@ -85,8 +85,11 @@ import type {
   InstallResult,
   ProviderConfig,
   DiscoveredSkill,
+  DroppedLink,
+  SkippedProvider,
   TransportMode,
 } from "./utils/types";
+import { findPathOverlap, type PathOverlap } from "./utils/path-overlap";
 
 const execFileAsync = promisify(execFile);
 
@@ -1178,8 +1181,10 @@ export async function readSourceLicense(
 ): Promise<LicenseLookup> {
   const lookup = await lookUpSourceLicense(skillDir, within);
   if (!lookup.license) return lookup;
-  // Judged on the path exactly as the copy is given it (`fs.cp` keeps a
-  // linked root; `link/` is followed and copied).
+  // Judged on the path exactly as the copy is given it: `fs.cp` keeps a
+  // linked root. Only a direct caller's `link/` is followed and copied; the
+  // CLI resolves a trailing slash away (`parseLocalSource`), so
+  // `asm install link/` installs as the link and names `linked-skill-folder`.
   const linked = await lstat(skillDir).then(
     (info) => info.isSymbolicLink(),
     () => false,
@@ -1273,6 +1278,142 @@ export async function carryLicense(
   return { file: license.file, from: license.from };
 }
 
+// ─── The install target is never the source (#1019) ─────────────────────────
+
+/** An install target that is its source folder, holds it, or sits in it. */
+export interface TargetSourceOverlap {
+  /** The install target, as the install names it. */
+  target: string;
+  /** The source skill folder, as the install names it. */
+  source: string;
+  relation: "same" | "target-inside-source" | "source-inside-target";
+  /**
+   * Which form of the target matched (`findPathOverlap`): the entry it names,
+   * or where it leads when it is a link.
+   */
+  via: PathOverlap["via"];
+  /** The target entry is itself a link. */
+  targetIsLink: boolean;
+}
+
+/** The refusal an overlap gets: what it is, and that nothing was touched. */
+export function describeTargetSourceOverlap(o: TargetSourceOverlap): string {
+  const target = stripControlBytes(o.target);
+  const source = stripControlBytes(o.source);
+  const what =
+    o.relation === "same"
+      ? `is the source ${source} itself: this skill is already installed here (a link leads from one to the other)`
+      : o.relation === "target-inside-source"
+        ? `is inside the source ${source}: installing would copy the source into itself`
+        : `contains the source ${source}: replacing it would delete the source`;
+  // A link target is only ever unlinked; outside the source's own entry,
+  // removing it first lets the install copy (review of #1020, NIT 2).
+  const hint =
+    o.targetIsLink && o.relation !== "same"
+      ? ` To replace the link with a copy, run "asm uninstall ${stripControlBytes(basename(o.target))}" first.`
+      : "";
+  return `The install target ${target} ${what}. Nothing was removed or copied.${hint}`;
+}
+
+/**
+ * Thrown before anything is removed or copied when an install target and
+ * its source are one folder or nest (#1019), as when `.claude/skills` links
+ * to `../skills` and `asm install ./skills/x` names it: replacing the target
+ * would delete the source.
+ */
+export class TargetIsSourceError extends Error {
+  readonly overlap: TargetSourceOverlap;
+  constructor(overlap: TargetSourceOverlap) {
+    super(describeTargetSourceOverlap(overlap));
+    this.name = "TargetIsSourceError";
+    this.overlap = overlap;
+  }
+}
+
+/**
+ * How `target` overlaps `sourceDir` (`findPathOverlap`: real paths, device
+ * and inode), or null when they are apart.
+ */
+export async function findTargetSourceOverlap(
+  sourceDir: string,
+  target: string,
+): Promise<TargetSourceOverlap | null> {
+  const o = await findPathOverlap(target, sourceDir);
+  if (!o) return null;
+  const targetIsLink = await lstat(target).then(
+    (info) => info.isSymbolicLink(),
+    () => false,
+  );
+  return {
+    target,
+    source: sourceDir,
+    relation:
+      o.relation === "a-inside-b"
+        ? "target-inside-source"
+        : o.relation === "b-inside-a"
+          ? "source-inside-target"
+          : "same",
+    via: o.via,
+    targetIsLink,
+  };
+}
+
+/**
+ * The overlap that must stop a removal or copy at `target`, or null. A
+ * target that is a link and meets the source only where it leads is not one:
+ * it is unlinked, never followed, and the copy lands at its own entry, apart
+ * from the source (as main did after `asm link`; review of #1020, NIT 2).
+ */
+export async function blockingTargetOverlap(
+  sourceDir: string,
+  target: string,
+): Promise<TargetSourceOverlap | null> {
+  const o = await findTargetSourceOverlap(sourceDir, target);
+  if (!o || (o.via === "followed" && o.targetIsLink)) return null;
+  return o;
+}
+
+/** Each other provider's link path for a `-p all` install of `plan`. */
+function otherProviderTargets(
+  plan: InstallPlan,
+  allProviders: ProviderConfig[] | null | undefined,
+): Array<{ provider: ProviderConfig; providerDir: string; path: string }> {
+  const out = [];
+  for (const provider of allProviders ?? []) {
+    if (provider.name === plan.providerName) continue;
+    const base = plan.scope === "project" ? provider.project : provider.global;
+    const providerDir = resolveProviderPath(base);
+    out.push({
+      provider,
+      providerDir,
+      path: join(providerDir, plan.skillName),
+    });
+  }
+  return out;
+}
+
+/**
+ * The overlap that stops an install of `plan` before anything is removed or
+ * copied (#1019), or null. The primary target may not meet the source at
+ * all (`blockingTargetOverlap`). With `-p all`, another provider's link path
+ * stops it only when it sits inside the source, where a link would be
+ * written into the source tree; a provider folder that is the source, or
+ * holds it, is skipped by `executeInstallAllProviders` instead (review of
+ * #1020, SHOULD-FIX 1).
+ */
+export async function findInstallBlocker(
+  plan: InstallPlan,
+  allProviders?: ProviderConfig[] | null,
+): Promise<TargetSourceOverlap | null> {
+  const primary = await blockingTargetOverlap(plan.sourceDir, plan.targetDir);
+  if (primary) return primary;
+  for (const other of otherProviderTargets(plan, allProviders)) {
+    const o = await blockingTargetOverlap(plan.sourceDir, other.path);
+    if (o?.relation === "target-inside-source") return o;
+  }
+  return null;
+}
+
 export async function executeInstall(
   plan: InstallPlan,
 ): Promise<InstallResult> {
@@ -1280,6 +1421,9 @@ export async function executeInstall(
   // is removed or copied (#869).
   const outside = await skillMdOutside(join(plan.sourceDir, SKILL_MD));
   if (outside) throw new SkillMdOutsideFolderError(outside);
+  // And a target that is the source, holds it or sits in it (#1019).
+  const blocker = await blockingTargetOverlap(plan.sourceDir, plan.targetDir);
+  if (blocker) throw new TargetIsSourceError(blocker);
 
   const sourceStr = plan.source.isLocal
     ? `local:${plan.source.localPath}`
@@ -1298,20 +1442,29 @@ export async function executeInstall(
   // Use sourceDir (may be a subdirectory of tempDir for multi-skill repos)
   const installSource = plan.sourceDir;
 
-  // Copy source to target (always copy since sourceDir may be a subdirectory)
+  // Copy source to target (always copy since sourceDir may be a subdirectory).
+  // Links out of the skill are left out and named (#1019).
+  let linksDropped: DroppedLink[];
   try {
-    await copySkillTree(installSource, plan.targetDir);
+    linksDropped = await copySkillTree(installSource, plan.targetDir);
   } catch (cpErr: unknown) {
     const msg = cpErr instanceof Error ? cpErr.message : String(cpErr);
     throw new Error(`Failed to install: ${msg}`, { cause: cpErr });
   }
 
-  // Remove .git directory from installed skill (in case it was the root)
-  const gitDir = join(plan.targetDir, ".git");
-  try {
-    await rm(gitDir, { recursive: true, force: true });
-  } catch {
-    // .git might not exist, that's fine
+  // Remove .git from the installed copy (a repo-root skill). A target that is
+  // a link (a linked skill folder is copied as that link) is the source
+  // folder: nothing is removed through it (#1019).
+  const targetIsLink = await lstat(plan.targetDir).then(
+    (info) => info.isSymbolicLink(),
+    () => true,
+  );
+  if (!targetIsLink) {
+    try {
+      await rm(join(plan.targetDir, ".git"), { recursive: true, force: true });
+    } catch {
+      // .git might not exist, that's fine
+    }
   }
 
   debug(`install: copied files to ${plan.targetDir}`);
@@ -1355,6 +1508,7 @@ export async function executeInstall(
     source: sourceStr,
     ...(licenseCarried ? { licenseCarried } : {}),
     ...(lookup.refused ? { licenseNotCarried: lookup.refused } : {}),
+    ...(linksDropped.length > 0 ? { linksDropped } : {}),
   };
 }
 
@@ -1362,17 +1516,35 @@ export async function executeInstallAllProviders(
   plan: InstallPlan,
   allProviders: ProviderConfig[],
 ): Promise<InstallResult> {
+  // Checked before the primary install removes or copies anything (#1019).
+  const blocker = await findInstallBlocker(plan, allProviders);
+  if (blocker) throw new TargetIsSourceError(blocker);
+
   // Step 1: Install to the "agents" provider as primary (the canonical location)
   const primaryResult = await executeInstall(plan);
 
   // Step 2: Create symlinks in all other enabled providers
-  for (const provider of allProviders) {
-    if (provider.name === plan.providerName) continue; // skip primary
-
-    const providerBasePath =
-      plan.scope === "project" ? provider.project : provider.global;
-    const providerDir = resolveProviderPath(providerBasePath);
-    const targetPath = join(providerDir, plan.skillName);
+  const providersSkipped: SkippedProvider[] = [];
+  for (const {
+    provider,
+    providerDir,
+    path: targetPath,
+  } of otherProviderTargets(plan, allProviders)) {
+    // A provider folder that is the source, or holds it, already has the
+    // skill: nothing is removed or linked there (#1019).
+    const overlap = await blockingTargetOverlap(plan.sourceDir, targetPath);
+    if (overlap) {
+      providersSkipped.push({
+        provider: provider.name,
+        label: provider.label,
+        path: targetPath,
+        relation: overlap.relation,
+      });
+      debug(
+        `install: skipping ${targetPath} — ${describeTargetSourceOverlap(overlap)}`,
+      );
+      continue;
+    }
 
     // Ensure parent directory exists
     await mkdir(providerDir, { recursive: true });
@@ -1397,6 +1569,8 @@ export async function executeInstallAllProviders(
     await createDirSymlink(relTarget, targetPath);
     debug(`install: symlinked ${targetPath} -> ${relTarget}`);
   }
+  if (providersSkipped.length > 0)
+    primaryResult.providersSkipped = providersSkipped;
 
   // Update result to indicate all-providers install
   primaryResult.provider = `All (${allProviders.map((p) => p.label).join(", ")})`;
