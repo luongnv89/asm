@@ -5,6 +5,7 @@
  */
 
 import type {
+  CarriedLicense,
   DependencyAcquireResult,
   DependencyReleaseResult,
   DependencyStaleCleanupResult,
@@ -16,8 +17,16 @@ import { formatTokenCount } from "./utils/token-count";
 import { ansi } from "./formatter-colors";
 import {
   stringifyForOutput,
+  stripControlBytes,
   stripControlBytesDeep,
 } from "./utils/control-chars";
+
+// ─── Licence carried into an install (#1014) ─────────────────────────────────
+
+/** One line naming the licence file an install or update carried in. */
+export function formatLicenseCarried(carried: CarriedLicense): string {
+  return `${stripControlBytes(carried.file)} carried from the source repository (${stripControlBytes(carried.from)})`;
+}
 
 // ─── Tag editing ─────────────────────────────────────────────────────────────
 

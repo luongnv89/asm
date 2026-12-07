@@ -16,7 +16,7 @@
 
 import { loadConfig, getLibrarySkillsDir } from "../config";
 import { scanAllSkills, skillMdOutsideWarning } from "../scanner";
-import { ansi } from "../formatter";
+import { ansi, formatLicenseCarried } from "../formatter";
 import {
   parseSource,
   isLocalPath,
@@ -917,6 +917,11 @@ export async function cmdInstall(args: ParsedArgs) {
         console.info(
           `${progress}${ansi.green("✓")} ${stripControlBytes(inspection.metadata.name)} installed to ${ansi.dim(stripControlBytes(result.path))}`,
         );
+        if (result.licenseCarried) {
+          console.info(
+            `${progress}  ${ansi.dim(formatLicenseCarried(result.licenseCarried))}`,
+          );
+        }
 
         // Write lock entry for tracking
         if (!args.flags.library) {

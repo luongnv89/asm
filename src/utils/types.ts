@@ -640,6 +640,17 @@ export interface InstallPlan {
   scope: "global" | "project";
 }
 
+/**
+ * A licence file copied into an installed skill from its source repository,
+ * because the skill folder had none of its own (#1014).
+ */
+export interface CarriedLicense {
+  /** File name written into the installed skill folder (kept from the source). */
+  file: string;
+  /** Where it came from, relative to the source repository root (POSIX). */
+  from: string;
+}
+
 export interface InstallResult {
   success: boolean;
   path: string;
@@ -648,6 +659,8 @@ export interface InstallResult {
   provider: string;
   source: string;
   error?: string;
+  /** Set when the source repository's licence file was carried in (#1014). */
+  licenseCarried?: CarriedLicense;
 }
 
 export interface DiscoveredSkill {

@@ -237,6 +237,65 @@ describe("CLI integration: bundle", () => {
     }
   });
 
+  test("bundle install carries the source repo LICENSE and names it (#1014)", async () => {
+    const tmpDir = await mkdtemp(join(tmpdir(), "cli-bundle-1014-"));
+    try {
+      const repo = join(tmpDir, "repo");
+      const skillDir = join(repo, "skills", "carry-1014-bundle");
+      await mkdir(join(repo, ".git"), { recursive: true });
+      await mkdir(skillDir, { recursive: true });
+      await writeFile(join(repo, "LICENSE"), "MIT License\n");
+      await writeFile(
+        join(skillDir, "SKILL.md"),
+        `---\nname: carry-1014-bundle\nversion: 1.0.0\n---\n# Carry\n`,
+      );
+      const bundlePath = join(tmpDir, "carry-bundle.json");
+      await writeFile(
+        bundlePath,
+        JSON.stringify({
+          version: 1,
+          name: "carry-bundle",
+          description: "d",
+          author: "tester",
+          createdAt: new Date().toISOString(),
+          skills: [
+            {
+              name: "carry-1014-bundle",
+              installUrl: skillDir,
+              description: "d",
+              version: "1.0.0",
+            },
+          ],
+        }),
+      );
+
+      const { stdout, exitCode } = await runCLI(
+        "bundle",
+        "install",
+        bundlePath,
+        "--json",
+        "--force",
+        "--tool",
+        "claude",
+      );
+      expect(exitCode).toBe(0);
+      const parsed = JSON.parse(stdout);
+      expect(parsed.results[0]).toMatchObject({
+        status: "installed",
+        licenseCarried: { file: "LICENSE", from: "LICENSE" },
+      });
+      expect(
+        await readFile(
+          join(homedir(), ".claude", "skills", "carry-1014-bundle", "LICENSE"),
+          "utf-8",
+        ),
+      ).toBe("MIT License\n");
+    } finally {
+      await runCLI("uninstall", "carry-1014-bundle", "--yes");
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
   test("bundle install TTY confirm without --tool does not abort as non-interactive", async () => {
     const tmpDir = await mkdtemp(join(tmpdir(), "cli-bundle-tty-"));
     const origIsTTY = process.stdin.isTTY;

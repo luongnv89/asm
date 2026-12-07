@@ -23,7 +23,7 @@ import {
 import { absolutePathEnv, untrustedRepoGitEnv } from "./utils/spawn";
 import { fetchRegistryIndex } from "./registry";
 import type { RegistryIndex } from "./registry";
-import type { LockEntry } from "./utils/types";
+import type { CarriedLicense, LockEntry } from "./utils/types";
 
 import type { SecurityVerdict } from "./utils/types";
 
@@ -132,6 +132,8 @@ export interface UpdateResult {
    * more") or the verdict reason (#791).
    */
   securityReasons?: string[];
+  /** Set when the source repository's licence file was carried in (#1014). */
+  licenseCarried?: CarriedLicense;
 }
 
 export interface UpdateSummary {

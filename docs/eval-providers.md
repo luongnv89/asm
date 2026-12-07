@@ -109,6 +109,11 @@ scores the frontmatter `license:` declaration against a licence file.
   inside the bound. A `LICENSE` directory, a broken symlink, or a symlink to
   a file outside the bound does not count.
 
+  An installed copy has neither the checkout nor the collection above it, so
+  `asm install` and `asm update` copy that same nearest licence file into a
+  skill that has none (#1014); the installed copy then scores as the source
+  does, through `LICENSE file present at skill root.`
+
 - **Private licence:** a `license:` value that is not an SPDX identifier but
   marks the skill as private. The accepted forms, in any case, are: a value
   starting with `Proprietary` (e.g. `Proprietary-1.0`), exactly `UNLICENSED`

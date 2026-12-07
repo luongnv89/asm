@@ -57,6 +57,102 @@ describe("CLI integration: install", () => {
   });
 });
 
+// ─── CLI integration: install carries the repo LICENSE (#1014) ──────────────
+
+describe("CLI integration: install carries the source repo LICENSE (#1014)", () => {
+  const ROOT_LICENSE = "MIT License\n\nCopyright (c) 2026 Example\n";
+
+  async function makeCheckout(name: string, withLicense: boolean) {
+    const repo = await mkdtemp(join(tmpdir(), "asm-1014-cli-"));
+    const skillDir = join(repo, "skills", name);
+    await mkdir(join(repo, ".git"), { recursive: true });
+    await mkdir(skillDir, { recursive: true });
+    await writeFile(
+      join(skillDir, "SKILL.md"),
+      `---\nname: ${name}\nversion: 1.0.0\nlicense: MIT\n---\n# Demo\n`,
+    );
+    if (withLicense) await writeFile(join(repo, "LICENSE"), ROOT_LICENSE);
+    return { repo, skillDir };
+  }
+
+  test("--json names the carried LICENSE and the file lands in the skill", async () => {
+    const name = "carry-1014-json";
+    const { repo, skillDir } = await makeCheckout(name, true);
+    try {
+      const { stdout, exitCode } = await runCLI(
+        "install",
+        skillDir,
+        "-p",
+        "claude",
+        "-s",
+        "global",
+        "--yes",
+        "--json",
+      );
+      expect(exitCode).toBe(0);
+      const out = JSON.parse(stdout);
+      expect(out.licenseCarried).toEqual({ file: "LICENSE", from: "LICENSE" });
+      expect(
+        await readFile(
+          join(homedir(), ".claude", "skills", name, "LICENSE"),
+          "utf-8",
+        ),
+      ).toBe(ROOT_LICENSE);
+    } finally {
+      await runCLI("uninstall", name, "--yes");
+      await rm(repo, { recursive: true, force: true });
+    }
+  });
+
+  test("the text summary says the LICENSE was carried", async () => {
+    const name = "carry-1014-text";
+    const { repo, skillDir } = await makeCheckout(name, true);
+    try {
+      const { stdout, stderr, exitCode } = await runCLI(
+        "install",
+        skillDir,
+        "-p",
+        "claude",
+        "-s",
+        "global",
+        "--yes",
+      );
+      expect(exitCode).toBe(0);
+      expect(stdout + stderr).toContain(
+        "LICENSE carried from the source repository (LICENSE)",
+      );
+    } finally {
+      await runCLI("uninstall", name, "--yes");
+      await rm(repo, { recursive: true, force: true });
+    }
+  });
+
+  test("--json has no licenseCarried when the repo has no LICENSE", async () => {
+    const name = "carry-1014-none";
+    const { repo, skillDir } = await makeCheckout(name, false);
+    try {
+      const { stdout, exitCode } = await runCLI(
+        "install",
+        skillDir,
+        "-p",
+        "claude",
+        "-s",
+        "global",
+        "--yes",
+        "--json",
+      );
+      expect(exitCode).toBe(0);
+      expect(JSON.parse(stdout)).not.toHaveProperty("licenseCarried");
+      expect(
+        existsSync(join(homedir(), ".claude", "skills", name, "LICENSE")),
+      ).toBe(false);
+    } finally {
+      await runCLI("uninstall", name, "--yes");
+      await rm(repo, { recursive: true, force: true });
+    }
+  });
+});
+
 // ─── CLI integration: install -p all (#908) ─────────────────────────────────
 
 describe("CLI integration: install -p all detects agents (#908)", () => {

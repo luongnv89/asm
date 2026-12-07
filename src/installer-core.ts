@@ -13,6 +13,7 @@ import {
   lstat,
   mkdir,
   realpath,
+  writeFile,
 } from "fs/promises";
 
 import { join, resolve, relative, basename, dirname, sep } from "path";
@@ -38,8 +39,14 @@ import { isSkillDocsFolder } from "./skill-docs-folder";
 import {
   copySkillTree,
   createDirSymlink,
+  isPathInside,
+  MAX_FILE_SIZE,
+  readBoundedFile,
   readFilesRecursive,
+  toPortableRelativePath,
+  type FileContent,
 } from "./utils/fs";
+import { isLicenseFileName } from "./evaluator-scorers-policy";
 import {
   AGENT_CONFIG_CATEGORY,
   AGENT_CONFIG_RISK_CATEGORY,
@@ -67,6 +74,7 @@ import {
 import { skillMdOutsideWarning } from "./scanner";
 
 import type {
+  CarriedLicense,
   ExternalSymlink,
   ParsedSource,
   InstallPlan,
@@ -918,15 +926,18 @@ export const OUTSIDE_SYMLINK_CATEGORY = "Symlinks not read";
  * a fence delimiter and nothing else (```` ```bash ````, `~~~`), which is
  * skipped; a fence run before more text is blanked, so the command after it
  * is read and quoted.
+ *
+ * `carried` is a licence file the install will copy in from above the skill
+ * folder (#1014): it is scanned as the file it becomes, at the skill root.
  */
 export async function scanForWarnings(
   dir: string,
-  options: { root?: string } = {},
+  options: { root?: string; carried?: SourceLicense } = {},
 ): Promise<SecurityWarning[]> {
   const warnings: SecurityWarning[] = [];
   const links: ExternalSymlink[] = [];
   const unread: string[] = [];
-  const files = await readFilesRecursive(dir, {
+  const files: FileContent[] = await readFilesRecursive(dir, {
     root: options.root,
     onUnreadFile: (relPath) => unread.push(relPath),
     onExternalSymlink: (link) => {
@@ -942,6 +953,14 @@ export async function scanForWarnings(
       });
     },
   });
+  if (options.carried) {
+    const content = options.carried.bytes.toString("utf-8");
+    files.push({
+      relPath: options.carried.file,
+      content,
+      lineCount: content.split("\n").length,
+    });
+  }
 
   // MCP servers and hooks (#886), as `asm audit security` finds them. Kept
   // as the original strings; the preview strips and clips them to print.
@@ -1018,6 +1037,109 @@ export function classifyWarningRisk(
   return "safe";
 }
 
+// ─── Carry the source repo's licence (#1014) ───────────────────────────────
+
+/** A licence file above a skill folder in its source repository. */
+export interface SourceLicense extends CarriedLicense {
+  /** The file's bytes, read bounded and confined to the source root. */
+  bytes: Buffer;
+}
+
+/**
+ * The folder a licence search stops at: the clone root for a remote source;
+ * for a local path, the root of the git checkout holding it, else the path
+ * itself. A local folder outside any checkout carries nothing from above.
+ */
+export async function licenseRootFor(
+  source: ParsedSource,
+  root: string,
+): Promise<string> {
+  if (!source.isLocal) return root;
+  for (let dir = resolve(root); ;) {
+    try {
+      await lstat(join(dir, ".git"));
+      return dir;
+    } catch {
+      // not a checkout root — keep climbing
+    }
+    const parent = dirname(dir);
+    if (parent === dir) return root;
+    dir = parent;
+  }
+}
+
+/**
+ * The licence file a skill folder inherits from its source repository, as
+ * `asm eval` credits it (#771): when the skill folder holds no LICENSE /
+ * LICENSE.md / LICENSE.txt / COPYING (any case, `.md` / `.txt`), the nearest
+ * one in a folder above it, up to and including `rootDir`. LICENSE names come
+ * before COPYING ones in a folder.
+ *
+ * Only a regular file whose real path is inside `rootDir`, at most
+ * MAX_FILE_SIZE, counts; its bytes are read once, so what the preview scans
+ * is what the install writes. Undefined for a skill at `rootDir` (its own
+ * files are copied as they are) or outside it.
+ */
+export async function readSourceLicense(
+  skillDir: string,
+  rootDir: string,
+): Promise<SourceLicense | undefined> {
+  const start = resolve(skillDir);
+  const root = resolve(rootDir);
+  if (start === root || !isPathInside(root, start)) return undefined;
+  let rootReal: string;
+  try {
+    if ((await readdir(start)).some(isLicenseFileName)) return undefined;
+    rootReal = await realpath(root);
+  } catch {
+    return undefined;
+  }
+  const copyingLast = (a: string, b: string) =>
+    Number(/^copying/i.test(a)) - Number(/^copying/i.test(b)) ||
+    (a < b ? -1 : a > b ? 1 : 0);
+  for (let dir = dirname(start); ; dir = dirname(dir)) {
+    let names: string[] = [];
+    try {
+      names = (await readdir(dir)).filter(isLicenseFileName).sort(copyingLast);
+    } catch {
+      // unlistable folder: nothing here
+    }
+    for (const name of names) {
+      const path = join(dir, name);
+      const bytes = await readBoundedFile(path, MAX_FILE_SIZE, rootReal);
+      if (bytes === null) continue;
+      return {
+        file: name,
+        from: toPortableRelativePath(relative(root, path)),
+        bytes,
+      };
+    }
+    if (dir === root) return undefined;
+  }
+}
+
+/**
+ * Write `license` into the installed `targetDir` unless the copy already
+ * holds a licence file. Never fatal: a failed write leaves the install as
+ * it is and reports nothing carried.
+ */
+export async function carryLicense(
+  targetDir: string,
+  license: SourceLicense | undefined,
+): Promise<CarriedLicense | undefined> {
+  if (!license) return undefined;
+  try {
+    if ((await readdir(targetDir)).some(isLicenseFileName)) return undefined;
+    await writeFile(join(targetDir, license.file), license.bytes, {
+      flag: "wx",
+    });
+  } catch (err) {
+    debug(`install: could not carry ${license.from}: ${err}`);
+    return undefined;
+  }
+  return { file: license.file, from: license.from };
+}
+
 export async function executeInstall(
   plan: InstallPlan,
 ): Promise<InstallResult> {
@@ -1077,6 +1199,15 @@ export async function executeInstall(
     );
   }
 
+  // A skill without its own licence file gets its source repo's (#1014).
+  const licenseCarried = await carryLicense(
+    plan.targetDir,
+    await readSourceLicense(
+      plan.sourceDir,
+      await licenseRootFor(plan.source, plan.tempDir),
+    ),
+  );
+
   await installScriptDependencies(plan.targetDir);
   const fm = parseFrontmatter(content);
 
@@ -1087,6 +1218,7 @@ export async function executeInstall(
     version: resolveVersion(fm),
     provider: plan.providerLabel,
     source: sourceStr,
+    ...(licenseCarried ? { licenseCarried } : {}),
   };
 }
 

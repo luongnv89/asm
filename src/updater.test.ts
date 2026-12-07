@@ -595,6 +595,161 @@ describe("formatUpdateJSON", () => {
     expect(parsed.results[1].status).toBe("skipped");
     expect(parsed.summary.updated).toBe(1);
     expect(parsed.summary.skipped).toBe(1);
+    expect(parsed.results[0]).not.toHaveProperty("licenseCarried");
+  });
+
+  test("names a carried LICENSE (#1014)", () => {
+    const parsed = JSON.parse(
+      formatUpdateJSON({
+        results: [
+          {
+            name: "my-skill",
+            status: "updated",
+            licenseCarried: { file: "LICENSE", from: "LICENSE" },
+          },
+        ],
+        updatedCount: 1,
+        skippedCount: 0,
+        failedCount: 0,
+      }),
+    );
+    expect(parsed.results[0].licenseCarried).toEqual({
+      file: "LICENSE",
+      from: "LICENSE",
+    });
+  });
+});
+
+// ─── updateSkill carries the source repo LICENSE (#1014) ────────────────────
+
+describe("updateSkill carries the source repo LICENSE (#1014)", () => {
+  let base: string;
+  let work: string;
+  let bare: string;
+  let skillsDir: string;
+
+  const commitAll = (msg: string) => {
+    git(["add", "-A"], work);
+    git(
+      ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", msg],
+      work,
+    );
+    git(["push", "-q", bare, "HEAD:refs/heads/main"], work);
+    return git(["rev-parse", "HEAD"], work);
+  };
+
+  beforeEach(async () => {
+    base = await realpath(await mkdtemp(join(tmpdir(), "asm-1014-update-")));
+    work = join(base, "work");
+    bare = join(base, "remote.git");
+    skillsDir = join(base, "installed");
+    await mkdir(join(work, "skills", "demo"), { recursive: true });
+    git(["init", "-q", "-b", "main", work]);
+    git(["init", "-q", "--bare", "-b", "main", bare]);
+  });
+
+  afterEach(async () => {
+    await rm(base, { recursive: true, force: true });
+  });
+
+  const update = (entry: LockEntry) =>
+    updateSkill("demo", entry, true, {
+      auditFn: async () => ({ verdict: "safe" }),
+      loadConfigFn: async () =>
+        ({ providers: [{ name: "claude", global: skillsDir }] }) as any,
+      resolveProviderPathFn: (p: string) => p,
+      writeLockEntryFn: async () => {},
+    });
+
+  const entryAt = (commitHash: string): LockEntry => ({
+    source: `file://${bare}`,
+    commitHash,
+    ref: null,
+    installedAt: "2026-01-01T00:00:00.000Z",
+    provider: "claude",
+    sourceType: "github",
+    skillPath: "skills/demo",
+  });
+
+  test("an update brings the changed root LICENSE into the installed skill", async () => {
+    await writeFile(join(work, "LICENSE"), "MIT License\nCopyright 2025 A\n");
+    await writeFile(join(work, "skills", "demo", "SKILL.md"), "v1\n");
+    const first = commitAll("v1");
+    // Installed copy of v1, with the v1 root LICENSE carried in.
+    await mkdir(join(skillsDir, "demo"), { recursive: true });
+    await writeFile(join(skillsDir, "demo", "SKILL.md"), "v1\n");
+    await writeFile(
+      join(skillsDir, "demo", "LICENSE"),
+      "MIT License\nCopyright 2025 A\n",
+    );
+
+    const V2_LICENSE = Buffer.from("MIT License\r\nCopyright 2026 B\r\n\xff");
+    await writeFile(join(work, "LICENSE"), V2_LICENSE);
+    await writeFile(join(work, "skills", "demo", "SKILL.md"), "v2\n");
+    commitAll("v2");
+
+    const result = await update(entryAt(first));
+    expect(result.status).toBe("updated");
+    expect(result.licenseCarried).toEqual({ file: "LICENSE", from: "LICENSE" });
+    expect(await readFile(join(skillsDir, "demo", "SKILL.md"), "utf-8")).toBe(
+      "v2\n",
+    );
+    expect(await readFile(join(skillsDir, "demo", "LICENSE"))).toEqual(
+      V2_LICENSE,
+    );
+  });
+
+  test("an update into a fresh target carries the root LICENSE too", async () => {
+    await writeFile(join(work, "LICENSE"), "MIT\n");
+    await writeFile(join(work, "skills", "demo", "SKILL.md"), "v1\n");
+    const first = commitAll("v1");
+    await writeFile(join(work, "skills", "demo", "SKILL.md"), "v2\n");
+    commitAll("v2");
+
+    const result = await update(entryAt(first));
+    expect(result.status).toBe("updated");
+    expect(result.licenseCarried).toEqual({ file: "LICENSE", from: "LICENSE" });
+    expect(await readFile(join(skillsDir, "demo", "LICENSE"), "utf-8")).toBe(
+      "MIT\n",
+    );
+  });
+
+  test("an update whose skill ships its own LICENSE keeps it", async () => {
+    await writeFile(join(work, "LICENSE"), "root\n");
+    await writeFile(join(work, "skills", "demo", "SKILL.md"), "v1\n");
+    const first = commitAll("v1");
+    await writeFile(join(work, "skills", "demo", "LICENSE.md"), "own\n");
+    await writeFile(join(work, "skills", "demo", "SKILL.md"), "v2\n");
+    commitAll("v2");
+    await mkdir(join(skillsDir, "demo"), { recursive: true });
+    await writeFile(join(skillsDir, "demo", "SKILL.md"), "v1\n");
+    await writeFile(join(skillsDir, "demo", "LICENSE"), "root\n");
+
+    const result = await update(entryAt(first));
+    expect(result.status).toBe("updated");
+    expect(result.licenseCarried).toBeUndefined();
+    expect(
+      (await readdir(join(skillsDir, "demo"))).filter((n) =>
+        /^license/i.test(n),
+      ),
+    ).toEqual(["LICENSE.md"]);
+  });
+
+  test("an update whose repo dropped its LICENSE leaves none behind", async () => {
+    await writeFile(join(work, "LICENSE"), "MIT\n");
+    await writeFile(join(work, "skills", "demo", "SKILL.md"), "v1\n");
+    const first = commitAll("v1");
+    await rm(join(work, "LICENSE"));
+    await writeFile(join(work, "skills", "demo", "SKILL.md"), "v2\n");
+    commitAll("v2");
+    await mkdir(join(skillsDir, "demo"), { recursive: true });
+    await writeFile(join(skillsDir, "demo", "SKILL.md"), "v1\n");
+    await writeFile(join(skillsDir, "demo", "LICENSE"), "MIT\n");
+
+    const result = await update(entryAt(first));
+    expect(result.status).toBe("updated");
+    expect(result.licenseCarried).toBeUndefined();
+    expect(existsSync(join(skillsDir, "demo", "LICENSE"))).toBe(false);
   });
 });
 

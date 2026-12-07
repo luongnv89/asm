@@ -11,6 +11,8 @@ import {
   sanitizeName,
   validateSkill,
   scanForWarnings,
+  readSourceLicense,
+  licenseRootFor,
   classifyWarningRisk,
   HIGH_RISK_WARNING_CATEGORIES,
   executeInstall,
@@ -150,7 +152,13 @@ export async function inspectSkillForInstall(
   scope: "global" | "project" = "global",
 ): Promise<SkillInspection> {
   const metadata = await validateSkill(skillDir);
-  const warnings = await scanForWarnings(skillDir, { root: tempDir });
+  // The licence file the install will carry in is scanned as part of the
+  // skill (#1014).
+  const carried = await readSourceLicense(
+    skillDir,
+    await licenseRootFor(source, tempDir),
+  );
+  const warnings = await scanForWarnings(skillDir, { root: tempDir, carried });
 
   const dirName = skillDir === tempDir ? null : skillDir.split(/[/\\]/).pop();
   const rawName = skillNameOverride || dirName || source.repo;

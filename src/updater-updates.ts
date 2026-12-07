@@ -7,9 +7,11 @@ import { promisify } from "util";
 import { getConfigDir, loadConfig } from "./config";
 import { resolveProviderPath } from "./config";
 import { copySkillTree } from "./utils/fs";
+import { carryLicense, readSourceLicense } from "./installer-core";
 import { writeLockEntry } from "./utils/lock";
 import { untrustedRepoGitEnv } from "./utils/spawn";
 import type {
+  CarriedLicense,
   LockEntry,
   SecurityAuditReport,
   SecurityVerdict,
@@ -512,6 +514,11 @@ export async function updateSkill(
       // .git might not exist
     }
 
+    // A skill without its own licence file gets its source repo's (#1014),
+    // read from the new commit, so a changed licence arrives with it.
+    const license = await readSourceLicense(updateSourceDir, tempDir);
+    let licenseCarried: CarriedLicense | undefined;
+
     let targetExists = true;
     try {
       await access(targetDir);
@@ -545,6 +552,7 @@ export async function updateSkill(
       try {
         await mkdir(installedPath, { recursive: true });
         await copySkillTree(updateSourceDir, targetDir);
+        licenseCarried = await carryLicense(targetDir, license);
       } catch (copyErr: unknown) {
         await rm(targetDir, { recursive: true, force: true });
         const msg =
@@ -590,6 +598,7 @@ export async function updateSkill(
         newCommit: shortHash(newCommit),
         securityVerdict,
         ...(securityReasons ? { securityReasons } : {}),
+        ...(licenseCarried ? { licenseCarried } : {}),
       };
     }
 
@@ -600,6 +609,7 @@ export async function updateSkill(
       await rename(targetDir, backupDir);
       backupCreated = true;
       await copySkillTree(updateSourceDir, targetDir);
+      licenseCarried = await carryLicense(targetDir, license);
     } catch (swapErr: unknown) {
       if (backupCreated) {
         try {
@@ -674,6 +684,7 @@ export async function updateSkill(
       newCommit: shortHash(newCommit),
       securityVerdict,
       ...(securityReasons ? { securityReasons } : {}),
+      ...(licenseCarried ? { licenseCarried } : {}),
     };
   } finally {
     // Cleanup temp directory
@@ -1088,6 +1099,7 @@ export function formatUpdateJSON(summary: UpdateSummary): string {
         ...(r.newCommit ? { newCommit: r.newCommit } : {}),
         ...(r.securityVerdict ? { securityVerdict: r.securityVerdict } : {}),
         ...(r.securityReasons ? { securityReasons: r.securityReasons } : {}),
+        ...(r.licenseCarried ? { licenseCarried: r.licenseCarried } : {}),
       })),
       summary: {
         updated: summary.updatedCount,

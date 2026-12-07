@@ -1,6 +1,6 @@
 import { loadConfig } from "../config";
 import { scanAllSkills } from "../scanner";
-import { ansi } from "../formatter";
+import { ansi, formatLicenseCarried } from "../formatter";
 import {
   parseSource,
   sanitizeName,
@@ -27,7 +27,11 @@ import {
   listPredefinedBundles,
   removeBundle,
 } from "../bundler";
-import type { BundleSkillRef, ProviderConfig } from "../utils/types";
+import type {
+  BundleSkillRef,
+  CarriedLicense,
+  ProviderConfig,
+} from "../utils/types";
 import { errorMessage } from "../utils/errors";
 import { absolutePathEnv } from "../utils/spawn";
 import { join as joinPath } from "path";
@@ -338,6 +342,7 @@ export async function cmdBundle(args: ParsedArgs) {
         name: string;
         status: "installed" | "skipped" | "failed";
         reason?: string;
+        licenseCarried?: CarriedLicense;
       }> = [];
 
       for (const skill of skillsToInstall) {
@@ -413,13 +418,20 @@ export async function cmdBundle(args: ParsedArgs) {
               throw conflictErr;
             }
 
-            if (allProviders) {
-              await executeInstallAllProviders(plan, allProviders);
-            } else {
-              await executeInstall(plan);
-            }
-            results.push({ name: skill.name, status: "installed" });
+            const { licenseCarried } = allProviders
+              ? await executeInstallAllProviders(plan, allProviders)
+              : await executeInstall(plan);
+            results.push({
+              name: skill.name,
+              status: "installed",
+              ...(licenseCarried ? { licenseCarried } : {}),
+            });
             console.error(`    ${ansi.green("+++")} ${shownName} installed`);
+            if (licenseCarried) {
+              console.error(
+                `        ${ansi.dim(formatLicenseCarried(licenseCarried))}`,
+              );
+            }
           } finally {
             if (tempDir) {
               await cleanupTemp(tempDir);
