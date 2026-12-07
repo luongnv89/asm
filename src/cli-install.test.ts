@@ -184,6 +184,53 @@ describe("CLI integration: install carries the source repo LICENSE (#1014)", () 
     }
   });
 
+  test("one skill from an export without .git carries the root LICENSE, and eval scores it as the source (#856)", async () => {
+    // A ZIP or `git archive` export: no .git, the skill under skills/.
+    const name = "carry-1014-export";
+    const repo = await mkdtemp(join(tmpdir(), "asm-1014-export-"));
+    const skillDir = join(repo, "skills", name);
+    try {
+      await mkdir(skillDir, { recursive: true });
+      await writeFile(
+        join(skillDir, "SKILL.md"),
+        `---\nname: ${name}\nversion: 1.0.0\nlicense: MIT\n---\n# Demo\n`,
+      );
+      await writeFile(join(repo, "LICENSE"), ROOT_LICENSE);
+      const { stdout, exitCode } = await runCLI(
+        "install",
+        skillDir,
+        "-p",
+        "claude",
+        "-s",
+        "global",
+        "--yes",
+        "--json",
+      );
+      expect(exitCode).toBe(0);
+      expect(JSON.parse(stdout).licenseCarried).toEqual({
+        file: "LICENSE",
+        from: "LICENSE",
+      });
+      const installed = join(homedir(), ".claude", "skills", name);
+      expect(await readFile(join(installed, "LICENSE"), "utf-8")).toBe(
+        ROOT_LICENSE,
+      );
+
+      const licenseScore = async (dir: string) => {
+        const res = await runCLI("eval", dir, "--json");
+        return JSON.parse(res.stdout).categories.find(
+          (c: { id: string }) => c.id === "license",
+        ).score;
+      };
+      const sourceScore = await licenseScore(skillDir);
+      expect(sourceScore).toBe(10);
+      expect(await licenseScore(installed)).toBe(sourceScore);
+    } finally {
+      await runCLI("uninstall", name, "--yes");
+      await rm(repo, { recursive: true, force: true });
+    }
+  });
+
   test("--json has no licenseCarried when the repo has no LICENSE", async () => {
     const name = "carry-1014-none";
     const { repo, skillDir } = await makeCheckout(name, false);

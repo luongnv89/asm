@@ -156,7 +156,7 @@ export async function inspectSkillForInstall(
   // skill (#1014).
   const carried = await readSourceLicense(
     skillDir,
-    await licenseRootFor(source, tempDir),
+    await licenseRootFor(source, tempDir, skillDir),
   );
   const warnings = await scanForWarnings(skillDir, { root: tempDir, carried });
 

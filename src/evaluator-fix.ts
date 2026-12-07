@@ -59,6 +59,7 @@ import {
   unreadLinkFinding,
 } from "./evaluator-files";
 import {
+  collectionBoundIndex,
   findLicenseFileName,
   isLicenseFileName,
   type InheritedLicense,
@@ -552,9 +553,8 @@ export async function findInheritedLicenseFile(
     // it, so a bound found here lies strictly below that folder; a git root,
     // if any, is at or above it, and the git rule would credit the same
     // nearest file.
-    const boundIndex =
-      ancestors.findIndex((a) => basename(a.dir) === "skills") + 1;
-    if (boundIndex === 0 || boundIndex >= ancestors.length) return undefined;
+    const boundIndex = collectionBoundIndex(ancestors.map((a) => a.dir));
+    if (boundIndex < 0) return undefined;
     candidates = ancestors.slice(0, boundIndex + 1);
     bound = ancestors[boundIndex].dir;
     source = "collection";

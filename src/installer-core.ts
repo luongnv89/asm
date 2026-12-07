@@ -46,7 +46,10 @@ import {
   toPortableRelativePath,
   type FileContent,
 } from "./utils/fs";
-import { isLicenseFileName } from "./evaluator-scorers-policy";
+import {
+  collectionBoundIndex,
+  isLicenseFileName,
+} from "./evaluator-scorers-policy";
 import {
   AGENT_CONFIG_CATEGORY,
   AGENT_CONFIG_RISK_CATEGORY,
@@ -1049,23 +1052,27 @@ export function classifyWarningRisk(
 // ─── Carry the source repo's licence (#1014) ───────────────────────────────
 
 /**
- * The folder a licence search stops at: the clone root for a remote source;
- * for a local path, the root of the git checkout that really holds it (the
- * path's symlinks resolved), else that real path. A local folder outside any
- * checkout carries nothing from above.
+ * The folder a licence search for `skillDir` stops at, as `asm eval` bounds
+ * it (#771): the clone root for a remote source; for a local path, the root
+ * of the git checkout that really holds the skill (symlinks resolved), else
+ * the parent of its nearest `skills` folder (a ZIP or `git archive` export,
+ * #856), else `root`, the path as given. A local skill outside a checkout
+ * and any `skills` folder carries nothing from above the given path.
  */
 export async function licenseRootFor(
   source: ParsedSource,
   root: string,
+  skillDir: string,
 ): Promise<string> {
   if (!source.isLocal) return root;
-  let start: string;
+  let dir: string;
   try {
-    start = await realpath(root);
+    dir = await realpath(skillDir);
   } catch {
     return root;
   }
-  for (let dir = start; ;) {
+  const ancestors: string[] = [];
+  for (;;) {
     try {
       await lstat(join(dir, ".git"));
       return dir;
@@ -1073,9 +1080,12 @@ export async function licenseRootFor(
       // not a checkout root — keep climbing
     }
     const parent = dirname(dir);
-    if (parent === dir) return start;
+    if (parent === dir) break;
+    ancestors.push(parent);
     dir = parent;
   }
+  const bound = collectionBoundIndex(ancestors);
+  return bound < 0 ? root : ancestors[bound];
 }
 
 /** Licence names in the order a folder's are tried: LICENSE before COPYING. */
@@ -1168,11 +1178,13 @@ async function readLicenseAt(
  *   file's bytes under the link's own name. A dangling link or one leaving
  *   the repository carries nothing: another licence never stands in for the
  *   one the skill names.
- * - Otherwise, as `asm eval` credits it (#771): the nearest folder above the
- *   skill, up to and including `rootDir`, that has a licence-named entry. Its
- *   first licence file that is a regular file of at most MAX_FILE_SIZE whose
- *   real path is inside `rootDir` is carried; if none can be read, nothing
- *   is — a licence further up never stands in for a nearer one.
+ * - Otherwise the file `asm eval` credits (#771): the nearest licence-named
+ *   entry above the skill, up to and including `rootDir`, that is a regular
+ *   file whose real path is inside `rootDir` — a folder, a dangling link or a
+ *   link out of the repository is passed over, as eval passes over it. That
+ *   file is carried if it is at most MAX_FILE_SIZE and, reached through a
+ *   link, a licence file (`isLicenseTarget`); otherwise nothing is — a
+ *   licence further up never stands in for the one eval credits.
  *
  * Undefined for a skill at `rootDir` (its own files are copied as they are)
  * or outside it.
@@ -1218,10 +1230,29 @@ export async function readSourceLicense(
       // unlistable folder: nothing here
     }
     for (const name of names) {
-      const license = await readLicenseAt(join(dir, name), name, root);
-      if (license) return license;
+      const path = join(dir, name);
+      if (!(await isFileInside(path, root))) continue;
+      // The file `asm eval` credits: carry it, or nothing.
+      return readLicenseAt(path, name, root);
     }
-    if (names.length > 0 || dir === root) return undefined;
+    if (dir === root) return undefined;
+  }
+}
+
+/**
+ * Whether `asm eval` would credit the licence entry at `path`: a regular
+ * file (links followed) whose real path is inside `rootReal`. Eval passes
+ * over any other entry — a folder, a dangling link, a link out of the
+ * repository — and so does the carry.
+ */
+async function isFileInside(path: string, rootReal: string): Promise<boolean> {
+  try {
+    return (
+      (await stat(path)).isFile() &&
+      isPathInside(rootReal, await realpath(path))
+    );
+  } catch {
+    return false;
   }
 }
 
@@ -1322,7 +1353,7 @@ export async function executeInstall(
       ? plan.license
       : await readSourceLicense(
           plan.sourceDir,
-          await licenseRootFor(plan.source, plan.tempDir),
+          await licenseRootFor(plan.source, plan.tempDir, plan.sourceDir),
         ),
   );
 
