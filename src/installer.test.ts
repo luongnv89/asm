@@ -4471,7 +4471,7 @@ describe("executeInstall carries the source repo LICENSE (#1014)", () => {
     // `asm install ./outer --all`: outer/repo is the checkout that holds
     // the skill; outer's own LICENSE is above it and is not the skill's.
     const outer = join(tempDir, "outer");
-    const { root, skillDir } = await makeRepo();
+    const { root } = await makeRepo();
     await mkdir(join(root, ".git"));
     await mkdir(outer);
     await rename(root, join(outer, "repo"));
