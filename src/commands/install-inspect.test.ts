@@ -450,7 +450,7 @@ describe("inspectSkillForInstall", () => {
     );
 
     expect(inspection.riskLevel).toBe("high");
-    expect(inspection.plan.license).toMatchObject({
+    expect(inspection.plan.license?.license).toMatchObject({
       file: "LICENSE",
       from: "LICENSE",
     });
@@ -506,7 +506,9 @@ describe("inspectSkillForInstall", () => {
       expect(
         inspection.warnings.filter((w) => w.file === "LICENSE"),
       ).toHaveLength(expected);
-      expect(inspection.plan.license).toMatchObject({ file: "LICENSE" });
+      expect(inspection.plan.license?.license).toMatchObject({
+        file: "LICENSE",
+      });
     },
   );
 
@@ -533,7 +535,7 @@ describe("inspectSkillForInstall", () => {
     );
 
     expect(inspection.warnings).toEqual([]);
-    expect(inspection.plan.license).toBeNull();
+    expect(inspection.plan.license).toEqual({});
     displaySkillInspection(
       inspection,
       "github:acme/demo",

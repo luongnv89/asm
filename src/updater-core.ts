@@ -23,7 +23,11 @@ import {
 import { absolutePathEnv, untrustedRepoGitEnv } from "./utils/spawn";
 import { fetchRegistryIndex } from "./registry";
 import type { RegistryIndex } from "./registry";
-import type { CarriedLicense, LockEntry } from "./utils/types";
+import type {
+  CarriedLicense,
+  LicenseNotCarried,
+  LockEntry,
+} from "./utils/types";
 import { isLicenseFileName } from "./evaluator-scorers-policy";
 
 import type { SecurityVerdict } from "./utils/types";
@@ -135,6 +139,8 @@ export interface UpdateResult {
   securityReasons?: string[];
   /** Set when the source repository's licence file was carried in (#1014). */
   licenseCarried?: CarriedLicense;
+  /** Set when the licence `asm eval` credits was refused (#1014). */
+  licenseNotCarried?: LicenseNotCarried;
 }
 
 export interface UpdateSummary {

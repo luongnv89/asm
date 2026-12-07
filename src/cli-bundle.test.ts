@@ -296,6 +296,61 @@ describe("CLI integration: bundle", () => {
     }
   });
 
+  test("bundle install --json names a licence it would not carry, and why (#1014)", async () => {
+    const tmpDir = await mkdtemp(join(tmpdir(), "cli-bundle-1014-refused-"));
+    const name = "carry-1014-bundle-refused";
+    try {
+      const repo = join(tmpDir, "repo");
+      const skillDir = join(repo, "skills", name);
+      await mkdir(join(repo, ".git"), { recursive: true });
+      await mkdir(skillDir, { recursive: true });
+      await writeFile(join(repo, "LICENSE"), Buffer.alloc(600 * 1024, "a"));
+      await writeFile(
+        join(skillDir, "SKILL.md"),
+        `---\nname: ${name}\nversion: 1.0.0\n---\n# Carry\n`,
+      );
+      const bundlePath = join(tmpDir, "refused-bundle.json");
+      await writeFile(
+        bundlePath,
+        JSON.stringify({
+          version: 1,
+          name: "refused-bundle",
+          description: "d",
+          author: "tester",
+          createdAt: new Date().toISOString(),
+          skills: [
+            {
+              name,
+              installUrl: skillDir,
+              description: "d",
+              version: "1.0.0",
+            },
+          ],
+        }),
+      );
+      const { stdout, exitCode } = await runCLI(
+        "bundle",
+        "install",
+        bundlePath,
+        "--json",
+        "--force",
+        "--tool",
+        "claude",
+      );
+      expect(exitCode).toBe(0);
+      const result = JSON.parse(stdout).results[0];
+      expect(result).not.toHaveProperty("licenseCarried");
+      expect(result.licenseNotCarried).toEqual({
+        file: "LICENSE",
+        from: "LICENSE",
+        reason: "over-size-limit",
+      });
+    } finally {
+      await runCLI("uninstall", name, "--yes");
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
   test("bundle install TTY confirm without --tool does not abort as non-interactive", async () => {
     const tmpDir = await mkdtemp(join(tmpdir(), "cli-bundle-tty-"));
     const origIsTTY = process.stdin.isTTY;

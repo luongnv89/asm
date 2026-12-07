@@ -110,13 +110,16 @@ scores the frontmatter `license:` declaration against a licence file.
   a file outside the bound does not count.
 
   An installed copy has neither the checkout nor the collection above it, so
-  `asm install` and `asm update` copy that same nearest licence file into a
-  skill that has none (#1014), within the same bound (`collectionBoundIndex`
-  is shared); the installed copy then scores as the source does, through
-  `LICENSE file present at skill root.` Two exceptions: the install never
-  copies a file over 512 KiB or a licence-named link to a file that is not a
-  licence (such as `.env`). The search then stops with nothing carried, so
-  the installed copy scores 5/10 where the source scores 10/10.
+  `asm install` and `asm update` carry the file this search credits into a
+  skill that has none (#1014): the install calls `searchInheritedLicense`
+  (the core of `findInheritedLicenseFile`) on the skill path as named and
+  reads that one file, so the installed copy scores as the source does,
+  through `LICENSE file present at skill root.` The carried file is the file
+  eval credits, or nothing: the install refuses a file over 512 KiB or a
+  licence-named link to a file that is not a licence (such as `.env`),
+  reports the refusal in `--json` (`licenseNotCarried`), and never carries
+  another file instead; that installed copy scores 5/10 where the source
+  scores 10/10.
 
 - **Private licence:** a `license:` value that is not an SPDX identifier but
   marks the skill as private. The accepted forms, in any case, are: a value

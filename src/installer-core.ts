@@ -46,10 +46,8 @@ import {
   toPortableRelativePath,
   type FileContent,
 } from "./utils/fs";
-import {
-  collectionBoundIndex,
-  isLicenseFileName,
-} from "./evaluator-scorers-policy";
+import { isLicenseFileName } from "./evaluator-scorers-policy";
+import { searchInheritedLicense } from "./evaluator-fix";
 import {
   AGENT_CONFIG_CATEGORY,
   AGENT_CONFIG_RISK_CATEGORY,
@@ -79,6 +77,8 @@ import { skillMdOutsideWarning } from "./scanner";
 import type {
   CarriedLicense,
   SourceLicense,
+  LicenseLookup,
+  LicenseRefusal,
   ExternalSymlink,
   ParsedSource,
   InstallPlan,
@@ -1051,43 +1051,6 @@ export function classifyWarningRisk(
 
 // ─── Carry the source repo's licence (#1014) ───────────────────────────────
 
-/**
- * The folder a licence search for `skillDir` stops at, as `asm eval` bounds
- * it (#771): the clone root for a remote source; for a local path, the root
- * of the git checkout that really holds the skill (symlinks resolved), else
- * the parent of its nearest `skills` folder (a ZIP or `git archive` export,
- * #856), else `root`, the path as given. A local skill outside a checkout
- * and any `skills` folder carries nothing from above the given path.
- */
-export async function licenseRootFor(
-  source: ParsedSource,
-  root: string,
-  skillDir: string,
-): Promise<string> {
-  if (!source.isLocal) return root;
-  let dir: string;
-  try {
-    dir = await realpath(skillDir);
-  } catch {
-    return root;
-  }
-  const ancestors: string[] = [];
-  for (;;) {
-    try {
-      await lstat(join(dir, ".git"));
-      return dir;
-    } catch {
-      // not a checkout root — keep climbing
-    }
-    const parent = dirname(dir);
-    if (parent === dir) break;
-    ancestors.push(parent);
-    dir = parent;
-  }
-  const bound = collectionBoundIndex(ancestors);
-  return bound < 0 ? root : ancestors[bound];
-}
-
 /** Licence names in the order a folder's are tried: LICENSE before COPYING. */
 const copyingLast = (a: string, b: string) =>
   Number(/^copying/i.test(a)) - Number(/^copying/i.test(b)) ||
@@ -1138,36 +1101,54 @@ export function isLicenseTarget(real: string): boolean {
 }
 
 /**
- * The licence at `path`, carried under `file`: a regular file (a link is
- * followed only to a licence file, `isLicenseTarget`) of at most
- * MAX_FILE_SIZE whose real path is inside `rootReal`. `from` is that real
- * path, relative to `rootReal`.
+ * Why the file at `real` could not be read as a licence within `rootReal`.
+ */
+async function refusalOf(
+  real: string,
+  rootReal: string,
+): Promise<LicenseRefusal> {
+  if (!isPathInside(rootReal, real)) return "outside-repository";
+  try {
+    const info = await stat(real);
+    if (!info.isFile()) return "not-a-regular-file";
+    if (info.size > MAX_FILE_SIZE) return "over-size-limit";
+  } catch {
+    // gone or unreadable
+  }
+  return "unreadable";
+}
+
+/**
+ * The safe read of the licence at `path`, carried under `file`: a regular
+ * file (a link is followed only to a licence file, `isLicenseTarget`) of at
+ * most MAX_FILE_SIZE whose real path is inside `rootReal`, read byte for
+ * byte. `from` is that real path, relative to `rootReal`. Anything else is a
+ * refusal, named.
  */
 async function readLicenseAt(
   path: string,
   file: string,
   rootReal: string,
-): Promise<SourceLicense | undefined> {
+): Promise<LicenseLookup> {
   let real: string;
   try {
     real = await realpath(path);
   } catch {
-    return undefined;
+    return { refused: { file, from: file, reason: "unreadable" } };
   }
-  if (real !== path && !isLicenseTarget(real)) return undefined;
+  const from = toPortableRelativePath(relative(rootReal, real));
+  if (real !== path && !isLicenseTarget(real))
+    return { refused: { file, from, reason: "not-a-licence-file" } };
   const bytes = await readBoundedFile(path, MAX_FILE_SIZE, rootReal);
-  if (bytes === null) return undefined;
-  return {
-    file,
-    from: toPortableRelativePath(relative(rootReal, real)),
-    bytes,
-  };
+  if (bytes === null)
+    return {
+      refused: { file, from, reason: await refusalOf(real, rootReal) },
+    };
+  return { license: { file, from, bytes } };
 }
 
 /**
- * The licence a skill folder's installed copy must be given (#1014), read
- * from its source repository, bounded by `rootDir` (both paths' symlinks
- * resolved):
+ * The licence a skill folder's installed copy must be given (#1014):
  *
  * - A skill folder with a licence-named entry (LICENSE / LICENSE.md /
  *   LICENSE.txt / COPYING, any case, `.md` / `.txt`) names its own licence.
@@ -1178,82 +1159,58 @@ async function readLicenseAt(
  *   file's bytes under the link's own name. A dangling link or one leaving
  *   the repository carries nothing: another licence never stands in for the
  *   one the skill names.
- * - Otherwise the file `asm eval` credits (#771): the nearest licence-named
- *   entry above the skill, up to and including `rootDir`, that is a regular
- *   file whose real path is inside `rootDir` — a folder, a dangling link or a
- *   link out of the repository is passed over, as eval passes over it. That
- *   file is carried if it is at most MAX_FILE_SIZE and, reached through a
- *   link, a licence file (`isLicenseTarget`); otherwise nothing is — a
- *   licence further up never stands in for the one eval credits.
+ * - Otherwise exactly the file `asm eval` credits on the source path as
+ *   named (`searchInheritedLicense`, #771 / #856), read through the safe
+ *   reader (`readLicenseAt`) within eval's bound. If the reader refuses it,
+ *   nothing is carried and the refusal is returned; no other file stands in.
  *
- * Undefined for a skill at `rootDir` (its own files are copied as they are)
- * or outside it.
+ * `within`, for a remote source, is the clone: a bound outside it carries
+ * nothing. Empty when there is nothing to carry.
  */
 export async function readSourceLicense(
   skillDir: string,
-  rootDir: string,
-): Promise<SourceLicense | undefined> {
+  within?: string,
+): Promise<LicenseLookup> {
   let start: string;
-  let root: string;
   let own: string[];
   try {
     start = await realpath(skillDir);
-    root = await realpath(rootDir);
     own = (await readdir(start)).filter(isLicenseFileName).sort(copyingLast);
   } catch {
-    return undefined;
+    return {};
   }
-  if (start === root || !isPathInside(root, start)) return undefined;
+  for (const name of own) {
+    const path = join(start, name);
+    try {
+      if (!(await lstat(path)).isSymbolicLink()) return {};
+      if (isPathInside(start, await realpath(path))) return {};
+    } catch {
+      // dangling link: the copy cannot hold it either
+    }
+  }
+
+  const { license: credited, boundReal } =
+    await searchInheritedLicense(skillDir);
+  if (boundReal === undefined) return {};
+  if (within !== undefined) {
+    try {
+      if (!isPathInside(await realpath(within), boundReal)) return {};
+    } catch {
+      return {};
+    }
+  }
 
   if (own.length > 0) {
     for (const name of own) {
-      const path = join(start, name);
-      try {
-        if (!(await lstat(path)).isSymbolicLink()) return undefined;
-        if (isPathInside(start, await realpath(path))) return undefined;
-      } catch {
-        // dangling link: the copy cannot hold it either
-      }
+      const lookup = await readLicenseAt(join(start, name), name, boundReal);
+      if (lookup.license) return lookup;
     }
-    for (const name of own) {
-      const license = await readLicenseAt(join(start, name), name, root);
-      if (license) return license;
-    }
-    return undefined;
+    return {};
   }
 
-  for (let dir = dirname(start); ; dir = dirname(dir)) {
-    let names: string[] = [];
-    try {
-      names = (await readdir(dir)).filter(isLicenseFileName).sort(copyingLast);
-    } catch {
-      // unlistable folder: nothing here
-    }
-    for (const name of names) {
-      const path = join(dir, name);
-      if (!(await isFileInside(path, root))) continue;
-      // The file `asm eval` credits: carry it, or nothing.
-      return readLicenseAt(path, name, root);
-    }
-    if (dir === root) return undefined;
-  }
-}
-
-/**
- * Whether `asm eval` would credit the licence entry at `path`: a regular
- * file (links followed) whose real path is inside `rootReal`. Eval passes
- * over any other entry — a folder, a dangling link, a link out of the
- * repository — and so does the carry.
- */
-async function isFileInside(path: string, rootReal: string): Promise<boolean> {
-  try {
-    return (
-      (await stat(path)).isFile() &&
-      isPathInside(rootReal, await realpath(path))
-    );
-  } catch {
-    return false;
-  }
+  if (!credited) return {};
+  const path = join(skillDir, credited.path);
+  return readLicenseAt(path, basename(path), boundReal);
 }
 
 /**
@@ -1266,7 +1223,7 @@ async function isFileInside(path: string, rootReal: string): Promise<boolean> {
  */
 export async function carryLicense(
   targetDir: string,
-  license: SourceLicense | null | undefined,
+  license: SourceLicense | undefined,
 ): Promise<CarriedLicense | undefined> {
   if (!license) return undefined;
   const dest = join(targetDir, license.file);
@@ -1347,15 +1304,13 @@ export async function executeInstall(
   // A skill without its own licence file gets its source repo's (#1014).
   // The preview's read, when one ran, so the bytes written are those it
   // scanned.
-  const licenseCarried = await carryLicense(
-    plan.targetDir,
-    plan.license !== undefined
-      ? plan.license
-      : await readSourceLicense(
-          plan.sourceDir,
-          await licenseRootFor(plan.source, plan.tempDir, plan.sourceDir),
-        ),
-  );
+  const lookup =
+    plan.license ??
+    (await readSourceLicense(
+      plan.sourceDir,
+      plan.source.isLocal ? undefined : plan.tempDir,
+    ));
+  const licenseCarried = await carryLicense(plan.targetDir, lookup.license);
 
   await installScriptDependencies(plan.targetDir);
   const fm = parseFrontmatter(content);
@@ -1368,6 +1323,7 @@ export async function executeInstall(
     provider: plan.providerLabel,
     source: sourceStr,
     ...(licenseCarried ? { licenseCarried } : {}),
+    ...(lookup.refused ? { licenseNotCarried: lookup.refused } : {}),
   };
 }
 

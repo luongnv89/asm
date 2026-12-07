@@ -506,6 +506,14 @@ export async function updateSkill(
     const installedPath = resolvePathFn(configuredPath);
     const targetDir = join(installedPath, name);
 
+    // A skill without its own licence file gets the one `asm eval` credits
+    // in its source repo (#1014), read from the new commit while the clone
+    // still has its .git (the search's bound), so a changed licence arrives.
+    const { license, refused: licenseNotCarried } = await readSourceLicense(
+      updateSourceDir,
+      tempDir,
+    );
+
     // Remove .git from cloned repo
     const gitDir = join(tempDir, ".git");
     try {
@@ -514,9 +522,6 @@ export async function updateSkill(
       // .git might not exist
     }
 
-    // A skill without its own licence file gets its source repo's (#1014),
-    // read from the new commit, so a changed licence arrives with it.
-    const license = await readSourceLicense(updateSourceDir, tempDir);
     let licenseCarried: CarriedLicense | undefined;
 
     let targetExists = true;
@@ -599,6 +604,7 @@ export async function updateSkill(
         securityVerdict,
         ...(securityReasons ? { securityReasons } : {}),
         ...(licenseCarried ? { licenseCarried } : {}),
+        ...(licenseNotCarried ? { licenseNotCarried } : {}),
       };
     }
 
@@ -685,6 +691,7 @@ export async function updateSkill(
       securityVerdict,
       ...(securityReasons ? { securityReasons } : {}),
       ...(licenseCarried ? { licenseCarried } : {}),
+      ...(licenseNotCarried ? { licenseNotCarried } : {}),
     };
   } finally {
     // Cleanup temp directory
@@ -1100,6 +1107,9 @@ export function formatUpdateJSON(summary: UpdateSummary): string {
         ...(r.securityVerdict ? { securityVerdict: r.securityVerdict } : {}),
         ...(r.securityReasons ? { securityReasons: r.securityReasons } : {}),
         ...(r.licenseCarried ? { licenseCarried: r.licenseCarried } : {}),
+        ...(r.licenseNotCarried
+          ? { licenseNotCarried: r.licenseNotCarried }
+          : {}),
       })),
       summary: {
         updated: summary.updatedCount,

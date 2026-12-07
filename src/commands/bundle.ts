@@ -30,6 +30,7 @@ import {
 import type {
   BundleSkillRef,
   CarriedLicense,
+  LicenseNotCarried,
   ProviderConfig,
 } from "../utils/types";
 import { errorMessage } from "../utils/errors";
@@ -343,6 +344,7 @@ export async function cmdBundle(args: ParsedArgs) {
         status: "installed" | "skipped" | "failed";
         reason?: string;
         licenseCarried?: CarriedLicense;
+        licenseNotCarried?: LicenseNotCarried;
       }> = [];
 
       for (const skill of skillsToInstall) {
@@ -418,13 +420,14 @@ export async function cmdBundle(args: ParsedArgs) {
               throw conflictErr;
             }
 
-            const { licenseCarried } = allProviders
+            const { licenseCarried, licenseNotCarried } = allProviders
               ? await executeInstallAllProviders(plan, allProviders)
               : await executeInstall(plan);
             results.push({
               name: skill.name,
               status: "installed",
               ...(licenseCarried ? { licenseCarried } : {}),
+              ...(licenseNotCarried ? { licenseNotCarried } : {}),
             });
             console.error(`    ${ansi.green("+++")} ${shownName} installed`);
             if (licenseCarried) {

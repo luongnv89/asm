@@ -639,11 +639,12 @@ export interface InstallPlan {
   providerLabel: string;
   scope: "global" | "project";
   /**
-   * The licence file the install preview read and scanned (#1014): the
-   * install writes these bytes. `null` when there is none to carry; unset
-   * when no preview ran, and the install reads it itself.
+   * The licence lookup the install preview made and scanned (#1014): the
+   * install writes its bytes, or reports its refusal. Empty when there is
+   * nothing to carry; unset when no preview ran, and the install looks it up
+   * itself.
    */
-  license?: SourceLicense | null;
+  license?: LicenseLookup;
 }
 
 /**
@@ -663,6 +664,32 @@ export interface SourceLicense extends CarriedLicense {
   bytes: Buffer;
 }
 
+/**
+ * Why the licence file `asm eval` credits was not carried (#1014): larger
+ * than 512 KiB, a licence-named link to a file that is not a licence, not a
+ * regular file, outside the source repository, or gone when read.
+ */
+export type LicenseRefusal =
+  | "over-size-limit"
+  | "not-a-licence-file"
+  | "not-a-regular-file"
+  | "outside-repository"
+  | "unreadable";
+
+/** The licence file `asm eval` credits, which the install refused to copy. */
+export interface LicenseNotCarried extends CarriedLicense {
+  reason: LicenseRefusal;
+}
+
+/**
+ * The outcome of looking up the licence an installed skill must be given:
+ * the bytes to carry, or the refusal; empty when there is nothing to carry.
+ */
+export interface LicenseLookup {
+  license?: SourceLicense;
+  refused?: LicenseNotCarried;
+}
+
 export interface InstallResult {
   success: boolean;
   path: string;
@@ -673,6 +700,8 @@ export interface InstallResult {
   error?: string;
   /** Set when the source repository's licence file was carried in (#1014). */
   licenseCarried?: CarriedLicense;
+  /** Set when the licence `asm eval` credits was refused (#1014). */
+  licenseNotCarried?: LicenseNotCarried;
 }
 
 export interface DiscoveredSkill {

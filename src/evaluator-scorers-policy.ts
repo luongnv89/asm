@@ -437,7 +437,7 @@ export function isLicenseFileName(name: string): boolean {
  * the parent of the nearest folder named exactly `skills` (#771, #856).
  * `ancestors` are the skill folder's ancestors, nearest first; returns the
  * bound's index in it, or -1 when no `skills` folder has a parent listed.
- * Shared by `asm eval` and the install's licence carry (#1014).
+ * The install's licence carry uses eval's search itself (#1014).
  */
 export function collectionBoundIndex(ancestors: readonly string[]): number {
   const index = ancestors.findIndex((dir) => basename(dir) === "skills") + 1;

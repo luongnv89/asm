@@ -618,6 +618,26 @@ describe("formatUpdateJSON", () => {
       from: "LICENSE",
     });
   });
+
+  test("names a licence asm eval credits that was not carried, and why (#1014)", () => {
+    const refused = {
+      file: "LICENSE",
+      from: "LICENSE",
+      reason: "over-size-limit" as const,
+    };
+    const parsed = JSON.parse(
+      formatUpdateJSON({
+        results: [
+          { name: "my-skill", status: "updated", licenseNotCarried: refused },
+        ],
+        updatedCount: 1,
+        skippedCount: 0,
+        failedCount: 0,
+      }),
+    );
+    expect(parsed.results[0].licenseNotCarried).toEqual(refused);
+    expect(parsed.results[0]).not.toHaveProperty("licenseCarried");
+  });
 });
 
 // ─── updateSkill carries the source repo LICENSE (#1014) ────────────────────

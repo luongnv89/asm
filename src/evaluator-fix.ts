@@ -514,6 +514,19 @@ export async function findInheritedLicenseFile(
   skillDir: string,
   startEntries?: string[],
 ): Promise<InheritedLicense | undefined> {
+  return (await searchInheritedLicense(skillDir, startEntries)).license;
+}
+
+/**
+ * `findInheritedLicenseFile`'s search, with the bound it used: `boundReal`
+ * is the real path of the folder the walk stopped at (the git root or the
+ * collection folder), undefined when the skill has none. The install carries
+ * exactly the file this credits (#1014), contained by `boundReal`.
+ */
+export async function searchInheritedLicense(
+  skillDir: string,
+  startEntries?: string[],
+): Promise<{ license?: InheritedLicense; boundReal?: string }> {
   const start = resolve(skillDir);
   const ancestors: { dir: string; entries: string[] }[] = [];
   let dir = start;
@@ -527,7 +540,7 @@ export async function findInheritedLicenseFile(
       entries =
         dir === start && startEntries ? startEntries : await readdir(dir);
     } catch {
-      if (dir === start) return undefined;
+      if (dir === start) return {};
       unlistedAncestor = true;
       break;
     }
@@ -554,7 +567,7 @@ export async function findInheritedLicenseFile(
     // if any, is at or above it, and the git rule would credit the same
     // nearest file.
     const boundIndex = collectionBoundIndex(ancestors.map((a) => a.dir));
-    if (boundIndex < 0) return undefined;
+    if (boundIndex < 0) return {};
     candidates = ancestors.slice(0, boundIndex + 1);
     bound = ancestors[boundIndex].dir;
     source = "collection";
@@ -567,7 +580,7 @@ export async function findInheritedLicenseFile(
   try {
     boundReal = await realpath(bound);
   } catch {
-    return undefined;
+    return {};
   }
   // A bound at the filesystem root already ends with the separator.
   const prefix = boundReal.endsWith(sep) ? boundReal : boundReal + sep;
@@ -582,12 +595,16 @@ export async function findInheritedLicenseFile(
         continue;
       }
       const path = relative(start, candidate);
-      return unlistedAncestor && source === "collection"
-        ? { path, source, gitSearchIncomplete: true }
-        : { path, source };
+      return {
+        boundReal,
+        license:
+          unlistedAncestor && source === "collection"
+            ? { path, source, gitSearchIncomplete: true }
+            : { path, source },
+      };
     }
   }
-  return undefined;
+  return { boundReal };
 }
 
 // ─── Auto-fix pipeline ─────────────────────────────────────────────────────

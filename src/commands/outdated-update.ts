@@ -216,6 +216,7 @@ export async function cmdUpdate(args: ParsedArgs) {
         security_verdict: r.securityVerdict || null,
         security_reasons: r.securityReasons ?? null,
         license_carried: r.licenseCarried ?? null,
+        license_not_carried: r.licenseNotCarried ?? null,
       }));
       console.log(formatMachineOutput("update", data, startTime));
       if (summary.failedCount > 0) process.exitCode = 1;
