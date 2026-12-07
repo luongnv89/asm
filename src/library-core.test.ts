@@ -6,10 +6,12 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import {
+  lstat,
   mkdir,
   mkdtemp,
   readFile,
   readdir,
+  readlink,
   realpath,
   rm,
   symlink,
@@ -43,6 +45,7 @@ import {
   replaceDirectoryAtomically,
   resolveContainedPath,
   stageLibraryDirectory,
+  stageLibraryCopy,
   validateSourceSkillFrontmatter,
 } from "./library-core";
 
@@ -664,6 +667,30 @@ describe("stageLibraryDirectory", () => {
 
     await expect(readdir(join(tempDir, "library"))).resolves.toEqual([]);
   });
+
+  it.skipIf(process.platform === "win32")(
+    "leaves out and names a link out of the skill, and keeps an internal one as written (#1019)",
+    async () => {
+      await symlink("/etc/passwd", join(sourceDir, "LICENSE"));
+      await symlink("../SKILL.md", join(sourceDir, "nested", "up.md"));
+      const { stagedDir, linksDropped } = await stageLibraryCopy(
+        sourceDir,
+        targetDir,
+      );
+      expect(linksDropped).toEqual([
+        { path: "LICENSE", target: "/etc/passwd" },
+      ]);
+      await expect(lstat(join(stagedDir, "LICENSE"))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      await expect(readlink(join(stagedDir, "nested", "up.md"))).resolves.toBe(
+        "../SKILL.md",
+      );
+      await expect(readlink(join(sourceDir, "LICENSE"))).resolves.toBe(
+        "/etc/passwd",
+      );
+    },
+  );
 });
 
 describe("replaceDirectoryAtomically", () => {

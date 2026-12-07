@@ -9,8 +9,8 @@ import { resolveProviderPath } from "./config";
 import { copySkillTree } from "./utils/fs";
 import {
   carryLicense,
+  blockingTargetOverlap,
   describeTargetSourceOverlap,
-  findTargetSourceOverlap,
   readSourceLicense,
 } from "./installer-core";
 import { writeLockEntry } from "./utils/lock";
@@ -514,7 +514,7 @@ export async function updateSkill(
 
     // The target is never the source: checked before anything is renamed,
     // removed or copied (#1019).
-    const overlap = await findTargetSourceOverlap(updateSourceDir, [targetDir]);
+    const overlap = await blockingTargetOverlap(updateSourceDir, targetDir);
     if (overlap)
       return {
         name,

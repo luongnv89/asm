@@ -44,7 +44,8 @@ export {
   TargetIsSourceError,
   describeTargetSourceOverlap,
   findTargetSourceOverlap,
-  installTargets,
+  blockingTargetOverlap,
+  findInstallBlocker,
   // ── Licence carry (#1014) ──
   readSourceLicense,
   carryLicense,

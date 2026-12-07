@@ -16,7 +16,12 @@
 
 import { loadConfig, getLibrarySkillsDir } from "../config";
 import { scanAllSkills, skillMdOutsideWarning } from "../scanner";
-import { ansi, formatLicenseCarried, formatLinksDropped } from "../formatter";
+import {
+  ansi,
+  formatLicenseCarried,
+  formatLinksDropped,
+  formatProviderSkipped,
+} from "../formatter";
 import {
   parseSource,
   isLocalPath,
@@ -41,8 +46,7 @@ import {
   linkExistingSkill,
   SkillMdOutsideFolderError,
   describeTargetSourceOverlap,
-  findTargetSourceOverlap,
-  installTargets,
+  findInstallBlocker,
 } from "../installer";
 import type { InstallResult, ProviderConfig } from "../utils/types";
 import { checkboxPicker } from "../utils/checkbox-picker";
@@ -747,10 +751,7 @@ export async function cmdInstall(args: ParsedArgs) {
     if (!args.flags.library) {
       const overlaps: string[] = [];
       for (const inspection of inspections) {
-        const overlap = await findTargetSourceOverlap(
-          inspection.plan.sourceDir,
-          installTargets(inspection.plan, allProviders),
-        );
+        const overlap = await findInstallBlocker(inspection.plan, allProviders);
         if (overlap)
           overlaps.push(
             `${stripControlBytes(inspection.metadata.name)}: ${describeTargetSourceOverlap(overlap)}`,
@@ -954,6 +955,11 @@ export async function cmdInstall(args: ParsedArgs) {
             `${progress}  ${ansi.dim(`Links dropped: ${formatLinksDropped(result.linksDropped)}`)}`,
           );
         }
+        for (const skipped of result.providersSkipped ?? []) {
+          console.info(
+            `${progress}  ${ansi.dim(formatProviderSkipped(skipped))}`,
+          );
+        }
 
         // Write lock entry for tracking
         if (!args.flags.library) {
@@ -1032,6 +1038,7 @@ export async function cmdInstall(args: ParsedArgs) {
         license_carried: r.licenseCarried ?? null,
         license_not_carried: r.licenseNotCarried ?? null,
         links_dropped: r.linksDropped ?? null,
+        providers_skipped: r.providersSkipped ?? null,
       }));
       console.log(
         formatMachineOutput(

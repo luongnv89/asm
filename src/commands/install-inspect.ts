@@ -445,5 +445,8 @@ export async function installSelectedLibrarySkill(input: {
     version: installed.version,
     provider: "Library",
     source: sourceStr,
+    ...(installed.linksDropped.length > 0
+      ? { linksDropped: installed.linksDropped }
+      : {}),
   };
 }

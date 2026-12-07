@@ -4015,50 +4015,118 @@ describe.skipIf(process.platform === "win32")(
       expect(await snapshotTree(repo)).toEqual(before);
     });
 
-    test("W4: a target that is a link to the source is refused", async () => {
+    test("a target that is a link to the source is unlinked and replaced by a copy; the source is untouched (review NIT 2)", async () => {
+      // As `asm link` leaves it: main unlinked the link and copied.
       const repo = await w4Repo();
       const skill = join(repo, "skills", "w4");
       await mkdir(join(base, "installed"));
       await symlink(skill, join(base, "installed", "w4"));
-      const before = await snapshotTree(base);
-      await expect(
-        executeInstall(planFor(skill, join(base, "installed", "w4"), true)),
-      ).rejects.toThrow(/already installed here/);
-      expect(await snapshotTree(base)).toEqual(before);
+      const before = await snapshotTree(repo);
+      const result = await executeInstall(
+        planFor(skill, join(base, "installed", "w4"), true),
+      );
+      expect((await lstat(result.path)).isDirectory()).toBe(true);
+      expect(await readFile(join(result.path, "notes.md"), "utf-8")).toBe(
+        "uncommitted\n",
+      );
+      expect(await snapshotTree(repo)).toEqual(before);
     });
 
-    test("W4 with -p all: another provider folder that links to the source stops the install before anything is copied", async () => {
+    test("a link target inside the source is refused, and the user is told to remove the link first", async () => {
+      const repo = await w4Repo();
+      const skill = join(repo, "skills", "w4");
+      await mkdir(join(skill, ".claude", "skills"), { recursive: true });
+      await symlink(
+        join(base, "elsewhere"),
+        join(skill, ".claude", "skills", "w4"),
+      );
+      const before = await snapshotTree(repo);
+      await expect(
+        executeInstall(
+          planFor(skill, join(skill, ".claude", "skills", "w4"), true),
+        ),
+      ).rejects.toThrow(/is inside the source.*asm uninstall w4/s);
+      expect(await snapshotTree(repo)).toEqual(before);
+    });
+
+    /** `agents` as primary, plus `claude` at `claudeDir`. */
+    const allProviders = (
+      primary: string,
+      claudeDir: string,
+    ): ProviderConfig[] => [
+      {
+        name: "agents",
+        label: "Agents",
+        global: primary,
+        project: ".agents/skills",
+        enabled: true,
+      },
+      {
+        name: "claude",
+        label: "Claude Code",
+        global: claudeDir,
+        project: ".claude/skills",
+        enabled: true,
+      },
+    ];
+    const allPlan = (skill: string, primary: string) => ({
+      ...planFor(skill, join(primary, "w4"), true),
+      providerName: "agents",
+      providerLabel: "Agents",
+      scope: "global" as const,
+    });
+
+    test("W4 with -p all: a provider folder that links to the source is skipped and named; the primary installs; the source is untouched (review SHOULD-FIX 1)", async () => {
       const repo = await w4Repo();
       const skill = join(repo, "skills", "w4");
       const primary = join(base, "agents", "skills");
-      const providers: ProviderConfig[] = [
+      const before = await snapshotTree(repo);
+      const result = await executeInstallAllProviders(
+        allPlan(skill, primary),
+        allProviders(primary, join(repo, ".claude", "skills")),
+      );
+      expect(await snapshotTree(repo)).toEqual(before);
+      expect((await lstat(join(primary, "w4"))).isDirectory()).toBe(true);
+      expect(result.providersSkipped).toEqual([
         {
-          name: "agents",
-          label: "Agents",
-          global: primary,
-          project: ".agents/skills",
-          enabled: true,
-        },
-        {
-          name: "claude",
+          provider: "claude",
           label: "Claude Code",
-          global: join(repo, ".claude", "skills"),
-          project: ".claude/skills",
-          enabled: true,
+          path: join(repo, ".claude", "skills", "w4"),
+          relation: "same",
         },
-      ];
+      ]);
+    });
+
+    test("W4 with -p all: a linked source folder whose entry is the other provider's target is skipped, never unlinked", async () => {
+      // skills/w4 -> ../real-w4, and `.claude/skills -> ../skills`: main
+      // unlinked the user's skills/w4 link to put its own there.
+      const repo = await w4Repo();
+      await rename(join(repo, "skills", "w4"), join(repo, "real-w4"));
+      await symlink("../real-w4", join(repo, "skills", "w4"));
+      const skill = join(repo, "skills", "w4");
+      const primary = join(base, "agents", "skills");
+      const before = await snapshotTree(repo);
+      const result = await executeInstallAllProviders(
+        allPlan(skill, primary),
+        allProviders(primary, join(repo, ".claude", "skills")),
+      );
+      expect(await snapshotTree(repo)).toEqual(before);
+      expect(result.providersSkipped?.map((s) => s.provider)).toEqual([
+        "claude",
+      ]);
+    });
+
+    test("W4 with -p all: a provider folder inside the source stops the install before anything is copied", async () => {
+      const repo = await w4Repo();
+      const skill = join(repo, "skills", "w4");
+      const primary = join(base, "agents", "skills");
       const before = await snapshotTree(repo);
       await expect(
         executeInstallAllProviders(
-          {
-            ...planFor(skill, join(primary, "w4"), true),
-            providerName: "agents",
-            providerLabel: "Agents",
-            scope: "global",
-          },
-          providers,
+          allPlan(skill, primary),
+          allProviders(primary, join(skill, ".claude", "skills")),
         ),
-      ).rejects.toThrow(/already installed here/);
+      ).rejects.toThrow(/is inside the source/);
       expect(await snapshotTree(repo)).toEqual(before);
       expect(existsSync(join(primary, "w4"))).toBe(false);
     });

@@ -963,6 +963,26 @@ describe.skipIf(process.platform === "win32")(
       ).toBe("v1\n");
     });
 
+    test("an update whose target is the incoming copy itself is refused before anything moves (review NIT 1)", async () => {
+      // The provider folder is made, while the audit runs, a link to the
+      // clone's skills folder: the target then is the update's own source.
+      const provider = join(base, "provider");
+      let cloneSkill = "";
+      const result = await updateSkill("demo", entryAt(first), true, {
+        ...overrides(provider),
+        auditFn: async (skillPath: string) => {
+          cloneSkill = skillPath;
+          await symlink(join(skillPath, ".."), provider);
+          return { verdict: "safe" as const };
+        },
+      });
+      expect(result.status).toBe("failed");
+      expect(result.reason).toMatch(
+        /is the source .* itself.*Nothing was removed or copied/s,
+      );
+      expect(cloneSkill).not.toBe("");
+    });
+
     test("A37: an update drops a link out of the skill and names it", async () => {
       await symlink("/etc/passwd", join(work, "skills", "demo", "passwd"));
       await writeFile(join(work, "skills", "demo", "SKILL.md"), "v3\n");

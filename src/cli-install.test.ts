@@ -594,6 +594,71 @@ describe.skipIf(process.platform === "win32")(
       });
       expect(await readlink(join(skill, "LICENSE"))).toBe("/etc/passwd");
     });
+
+    test("W4 -p all: the primary installs, the provider folder that links to the source is skipped and named, the source is byte-identical (review SHOULD-FIX 1)", async () => {
+      // A project install adds each tool's folder to the repo; the source is
+      // skills/ (with the provider link into it).
+      const source = join(repo, "skills");
+      const before = await snapshotTree(source);
+      const text = await asm(
+        "install",
+        "./skills/w4",
+        "-p",
+        "all",
+        "--all-enabled",
+        "-s",
+        "project",
+        "-y",
+        "-f",
+      );
+      expect(text.exitCode).toBe(0);
+      expect(text.stdout + text.stderr).toMatch(
+        /Skipped Claude Code: .*\.claude\/skills\/w4 is the source itself \(its folder links to the source\); nothing was linked there\./,
+      );
+      expect(await snapshotTree(source)).toEqual(before);
+      expect(await readlink(join(repo, ".claude", "skills"))).toBe("../skills");
+      expect(
+        (await lstat(join(repo, ".agents", "skills", "w4"))).isDirectory(),
+      ).toBe(true);
+
+      const json = await asm(
+        "install",
+        "./skills/w4",
+        "-p",
+        "all",
+        "--all-enabled",
+        "-s",
+        "project",
+        "-y",
+        "-f",
+        "--json",
+      );
+      expect(json.exitCode).toBe(0);
+      expect(JSON.parse(json.stdout).providersSkipped).toContainEqual({
+        provider: "claude",
+        label: "Claude Code",
+        path: join(repo, ".claude", "skills", "w4"),
+        relation: "same",
+      });
+      expect(await snapshotTree(source)).toEqual(before);
+      expect(await readlink(join(repo, ".claude", "skills"))).toBe("../skills");
+    });
+
+    test("A37 --library: the library copy holds no link out of the skill, and --json names it (review SHOULD-FIX 2)", async () => {
+      const skill = join(base, "a37lib");
+      await writeSkill(skill, "a37lib");
+      await symlink("/etc/passwd", join(skill, "LICENSE"));
+      const res = await asm("install", skill, "--library", "-y", "--json");
+      expect(res.exitCode).toBe(0);
+      const out = JSON.parse(res.stdout);
+      expect(out.linksDropped).toEqual([
+        { path: "LICENSE", target: "/etc/passwd" },
+      ]);
+      await expect(lstat(join(out.path, "LICENSE"))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      expect(await readlink(join(skill, "LICENSE"))).toBe("/etc/passwd");
+    });
   },
 );
 

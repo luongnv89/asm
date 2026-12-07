@@ -1,6 +1,6 @@
 import { loadConfig } from "../config";
 import { scanAllSkills } from "../scanner";
-import { ansi, formatLicenseCarried } from "../formatter";
+import { ansi, formatLicenseCarried, formatLinksDropped } from "../formatter";
 import {
   parseSource,
   sanitizeName,
@@ -30,6 +30,7 @@ import {
 import type {
   BundleSkillRef,
   CarriedLicense,
+  DroppedLink,
   LicenseNotCarried,
   ProviderConfig,
 } from "../utils/types";
@@ -345,6 +346,7 @@ export async function cmdBundle(args: ParsedArgs) {
         reason?: string;
         licenseCarried?: CarriedLicense;
         licenseNotCarried?: LicenseNotCarried;
+        linksDropped?: DroppedLink[];
       }> = [];
 
       for (const skill of skillsToInstall) {
@@ -420,19 +422,26 @@ export async function cmdBundle(args: ParsedArgs) {
               throw conflictErr;
             }
 
-            const { licenseCarried, licenseNotCarried } = allProviders
-              ? await executeInstallAllProviders(plan, allProviders)
-              : await executeInstall(plan);
+            const { licenseCarried, licenseNotCarried, linksDropped } =
+              allProviders
+                ? await executeInstallAllProviders(plan, allProviders)
+                : await executeInstall(plan);
             results.push({
               name: skill.name,
               status: "installed",
               ...(licenseCarried ? { licenseCarried } : {}),
               ...(licenseNotCarried ? { licenseNotCarried } : {}),
+              ...(linksDropped ? { linksDropped } : {}),
             });
             console.error(`    ${ansi.green("+++")} ${shownName} installed`);
             if (licenseCarried) {
               console.error(
                 `        ${ansi.dim(formatLicenseCarried(licenseCarried))}`,
+              );
+            }
+            if (linksDropped) {
+              console.error(
+                `        ${ansi.dim(`Links dropped: ${formatLinksDropped(linksDropped)}`)}`,
               );
             }
           } finally {
