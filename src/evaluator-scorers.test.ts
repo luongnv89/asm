@@ -481,6 +481,23 @@ describe("graded body length (#1006, #1015)", () => {
       ),
       { numRuns: 1000 },
     );
+    // Exactly the #1015 rule, for every prefix, so nothing inflates the slope.
+    const issue1015LengthPoints = (w: number): number =>
+      w <= 1500
+        ? c1cd7d4LengthPoints(w)
+        : w <= 4500
+          ? (4 * (4500 - w)) / 3000
+          : 0;
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 0, max: 8000 }),
+        fc.constantFrom(...PREFIXES),
+        (words, prefix) =>
+          scoreContextEfficiency({}, bodyOf(words, prefix)).score ===
+          scoreWith(issue1015LengthPoints, words, prefix),
+      ),
+      { numRuns: 1000 },
+    );
     // And never below #1007's rule from 1,500 words up.
     fc.assert(
       fc.property(
