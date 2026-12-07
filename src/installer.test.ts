@@ -4198,6 +4198,67 @@ describe("executeInstall carries the source repo LICENSE (#1014)", () => {
     },
   );
 
+  test.skipIf(process.platform === "win32")(
+    "a licence-named link to a file that is not a licence carries nothing",
+    async () => {
+      // A vendored collection inside the user's checkout links LICENSE to
+      // the checkout's .env; the skill's own link names a config file.
+      const outer = join(tempDir, "outer");
+      const coll = join(outer, "vendor", "coll");
+      const skill = join(coll, "skills", "foo");
+      await mkdir(join(outer, ".git"), { recursive: true });
+      await mkdir(skill, { recursive: true });
+      await writeFile(
+        join(outer, ".env"),
+        "OUTSIDE_MARKER=outside-content-1014\n",
+      );
+      await writeFile(join(outer, "settings.json"), "{}\n");
+      await writeFile(
+        join(skill, "SKILL.md"),
+        "---\nname: foo\nversion: 1.0.0\n---\n# Foo\n",
+      );
+      await symlink("../../.env", join(coll, "LICENSE"));
+      expect(await readSourceLicense(skill, outer)).toBeUndefined();
+      const viaCollection = await install(skill, skill, parseSource(skill));
+      expect(viaCollection.licenseCarried).toBeUndefined();
+      expect(await licenseFiles(viaCollection.path)).toEqual([]);
+
+      await rm(join(tempDir, "target"), { recursive: true, force: true });
+      await symlink("../../../../settings.json", join(skill, "LICENSE"));
+      const viaOwnLink = await install(skill, skill, parseSource(skill));
+      expect(viaOwnLink.licenseCarried).toBeUndefined();
+    },
+  );
+
+  test.skipIf(process.platform === "win32")(
+    "a licence link to LICENSE-MIT.txt or LICENSES/<id>.txt is followed",
+    async () => {
+      const { root, skillDir } = await makeRepo({
+        "LICENSE-MIT.txt": "MIT text\n",
+      });
+      await symlink("LICENSE-MIT.txt", join(root, "LICENSE"));
+      const result = await install(root, skillDir);
+      expect(await readFile(join(result.path, "LICENSE"), "utf-8")).toBe(
+        "MIT text\n",
+      );
+      expect(result.licenseCarried).toEqual({
+        file: "LICENSE",
+        from: "LICENSE-MIT.txt",
+      });
+
+      await rm(join(tempDir, "target"), { recursive: true, force: true });
+      await rm(join(root, "LICENSE"));
+      await mkdir(join(root, "LICENSES"));
+      await writeFile(join(root, "LICENSES", "Apache-2.0.txt"), "Apache\n");
+      await symlink("../../LICENSES/Apache-2.0.txt", join(skillDir, "COPYING"));
+      const reuse = await install(root, skillDir);
+      expect(reuse.licenseCarried).toEqual({
+        file: "COPYING",
+        from: "LICENSES/Apache-2.0.txt",
+      });
+    },
+  );
+
   test("the install writes the bytes the preview read, not a later file", async () => {
     const { root, skillDir } = await makeRepo({ LICENSE: "changed later\n" });
     const plan = {

@@ -954,7 +954,11 @@ export async function scanForWarnings(
       });
     },
   });
-  if (options.carried) {
+  // A carried link the walk already read is scanned once (#1014).
+  if (
+    options.carried &&
+    !files.some((f) => f.relPath === options.carried!.file)
+  ) {
     const content = options.carried.bytes.toString("utf-8");
     files.push({
       relPath: options.carried.file,
@@ -1076,27 +1080,46 @@ const copyingLast = (a: string, b: string) =>
   (a < b ? -1 : a > b ? 1 : 0);
 
 /**
+ * True when a licence-named link's real target is itself a licence file: a
+ * licence name, `LICENSE-*` / `COPYING-*` (`LICENSE-MIT.txt`), or any file in
+ * a `LICENSES` / `licenses` folder (the REUSE layout). Never a dotfile. A link
+ * named LICENSE must not carry an arbitrary file, such as a `.env` beside a
+ * vendored collection in the user's checkout (#1014).
+ */
+function isLicenseTarget(real: string): boolean {
+  const name = basename(real);
+  if (name.startsWith(".")) return false;
+  return (
+    /^(?:licen[cs]e|copying)(?:[-._][^/\\]*)?$/i.test(name) ||
+    /^licen[cs]es$/i.test(basename(dirname(real)))
+  );
+}
+
+/**
  * The licence at `path`, carried under `file`: a regular file (a link is
- * followed) of at most MAX_FILE_SIZE whose real path is inside `rootReal`.
- * `from` is that real path, relative to `rootReal`.
+ * followed only to a licence file, `isLicenseTarget`) of at most
+ * MAX_FILE_SIZE whose real path is inside `rootReal`. `from` is that real
+ * path, relative to `rootReal`.
  */
 async function readLicenseAt(
   path: string,
   file: string,
   rootReal: string,
 ): Promise<SourceLicense | undefined> {
-  const bytes = await readBoundedFile(path, MAX_FILE_SIZE, rootReal);
-  if (bytes === null) return undefined;
+  let real: string;
   try {
-    const real = await realpath(path);
-    return {
-      file,
-      from: toPortableRelativePath(relative(rootReal, real)),
-      bytes,
-    };
+    real = await realpath(path);
   } catch {
     return undefined;
   }
+  if (real !== path && !isLicenseTarget(real)) return undefined;
+  const bytes = await readBoundedFile(path, MAX_FILE_SIZE, rootReal);
+  if (bytes === null) return undefined;
+  return {
+    file,
+    from: toPortableRelativePath(relative(rootReal, real)),
+    bytes,
+  };
 }
 
 /**
