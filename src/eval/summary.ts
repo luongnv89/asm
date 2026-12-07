@@ -1,5 +1,7 @@
+import { stat } from "fs/promises";
+import { join } from "path";
 import type { SkillEvalSummary } from "../utils/types";
-import type { EvalResult } from "./types";
+import type { ApplicableResult, EvalResult, SkillContext } from "./types";
 
 export interface ProviderEvalReport {
   id: string;
@@ -12,6 +14,22 @@ export interface ProviderEvalReport {
   raw?: unknown;
   /** Present (`true`) only for an advisory provider's report. */
   advisory?: true;
+}
+
+export async function skillMdApplicable(
+  ctx: SkillContext,
+): Promise<ApplicableResult> {
+  try {
+    const file = await stat(
+      ctx.skillDir ? join(ctx.skillDir, "SKILL.md") : ctx.skillMdPath,
+    );
+    if (!file.isFile()) {
+      return { ok: false, reason: `${ctx.skillMdPath} is not a file` };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, reason: `SKILL.md not found at ${ctx.skillMdPath}` };
+  }
 }
 
 export function scoreToGrade(score: number): SkillEvalSummary["grade"] {

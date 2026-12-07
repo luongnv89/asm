@@ -25,17 +25,16 @@
  * before comparing against checked-in fixtures.
  */
 
-import { stat } from "fs/promises";
-import { join, resolve } from "path";
+import { resolve } from "path";
 import { evaluateSkill, type EvaluationReport } from "../../../../evaluator";
 import type {
-  ApplicableResult,
   EvalOpts,
   EvalProvider,
   EvalResult,
   Finding,
   SkillContext,
 } from "../../../types";
+import { skillMdApplicable } from "../../../summary";
 
 /** Stable provider id used by registry.resolve("quality", "^1.0.0"). */
 const PROVIDER_ID = "quality";
@@ -102,25 +101,7 @@ export const qualityProviderV1: EvalProvider = {
   schemaVersion: SCHEMA_VERSION,
   description: "Static linter for SKILL.md structure, description, and safety.",
 
-  async applicable(ctx: SkillContext): Promise<ApplicableResult> {
-    try {
-      const s = await stat(
-        ctx.skillDir ? join(ctx.skillDir, "SKILL.md") : ctx.skillMdPath,
-      );
-      if (!s.isFile()) {
-        return {
-          ok: false,
-          reason: `${ctx.skillMdPath} is not a file`,
-        };
-      }
-      return { ok: true };
-    } catch {
-      return {
-        ok: false,
-        reason: `SKILL.md not found at ${ctx.skillMdPath}`,
-      };
-    }
-  },
+  applicable: skillMdApplicable,
 
   async run(ctx: SkillContext, _opts: EvalOpts): Promise<EvalResult> {
     // A direct SKILL.md target's skillPath is only a label (#925): read the

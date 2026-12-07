@@ -16,11 +16,9 @@
  * with no procedural heading gets no warnings at all.
  */
 
-import { stat } from "fs/promises";
 import { join } from "path";
 import { parse as parseYaml } from "yaml";
 import type {
-  ApplicableResult,
   EvalOpts,
   EvalProvider,
   EvalResult,
@@ -28,6 +26,7 @@ import type {
   FindingEvidence,
   SkillContext,
 } from "../../../types";
+import { skillMdApplicable } from "../../../summary";
 import { readSkillMd } from "../../../../evaluator-files";
 import { splitSkillMd } from "../../../../evaluator-scorers";
 
@@ -577,19 +576,7 @@ export const procedureProviderV1: EvalProvider = {
   description:
     "Advisory procedure lint: numbered steps, per-step checks, error-recovery table. Warnings only; not scored or indexed.",
 
-  async applicable(ctx: SkillContext): Promise<ApplicableResult> {
-    try {
-      const file = await stat(
-        ctx.skillDir ? join(ctx.skillDir, "SKILL.md") : ctx.skillMdPath,
-      );
-      if (!file.isFile()) {
-        return { ok: false, reason: `${ctx.skillMdPath} is not a file` };
-      }
-      return { ok: true };
-    } catch {
-      return { ok: false, reason: `SKILL.md not found at ${ctx.skillMdPath}` };
-    }
-  },
+  applicable: skillMdApplicable,
 
   async run(ctx: SkillContext, _opts: EvalOpts): Promise<EvalResult> {
     // Never reads a SKILL.md that links outside the skill folder (#825), nor

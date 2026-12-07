@@ -107,19 +107,19 @@ function withScanEntryLimit<T>(task: () => Promise<T>): Promise<T> {
 }
 
 interface ScanEntryBatch {
-  entries: string[];
+  entries: readonly unknown[];
   nextIndex: number;
   inFlight: number;
-  results: Array<[number, SkillInfo]>;
-  task: (entry: string, index: number) => Promise<SkillInfo | undefined>;
-  resolve: (skills: SkillInfo[]) => void;
+  results: Array<[number, unknown]>;
+  task: (entry: unknown, index: number) => Promise<unknown>;
+  resolve: (results: unknown[]) => void;
 }
 
 export interface ScanEntryScheduler {
-  run(
-    entries: string[],
-    task: (entry: string, index: number) => Promise<SkillInfo | undefined>,
-  ): Promise<SkillInfo[]>;
+  run<T, R>(
+    items: readonly T[],
+    worker: (item: T, index: number) => Promise<R | undefined>,
+  ): Promise<R[]>;
 }
 
 export function createScanEntryScheduler(): ScanEntryScheduler {
@@ -149,8 +149,8 @@ export function createScanEntryScheduler(): ScanEntryScheduler {
 
       void withScanEntryLimit(() => batch.task(entry, index))
         .then(
-          (skill) => {
-            if (skill) batch.results.push([index, skill]);
+          (result) => {
+            if (result !== undefined) batch.results.push([index, result]);
           },
           () => undefined,
         )
@@ -181,17 +181,20 @@ export function createScanEntryScheduler(): ScanEntryScheduler {
   };
 
   return {
-    run(entries, task) {
-      if (entries.length === 0) return Promise.resolve([]);
+    run<T, R>(
+      items: readonly T[],
+      worker: (item: T, index: number) => Promise<R | undefined>,
+    ): Promise<R[]> {
+      if (items.length === 0) return Promise.resolve([]);
 
-      return new Promise<SkillInfo[]>((resolveSkills) => {
+      return new Promise<R[]>((resolveResults) => {
         batches.push({
-          entries,
+          entries: items as readonly unknown[],
           nextIndex: 0,
           inFlight: 0,
           results: [],
-          task,
-          resolve: resolveSkills,
+          task: worker as (entry: unknown, index: number) => Promise<unknown>,
+          resolve: resolveResults as (results: unknown[]) => void,
         });
         drain();
       });
@@ -469,27 +472,53 @@ export async function scanDirectory(
 ): Promise<SkillInfo[]> {
   debug(`scanning: ${loc.dir} (${loc.location})`);
 
-  let entries: string[];
+  let entries: Dirent[];
   try {
-    entries = await readdir(loc.dir);
+    entries = await readdir(loc.dir, { withFileTypes: true });
   } catch {
     debug(`scanning: ${loc.dir} — not found, skipping`);
     return [];
   }
 
-  const skills = await scheduler.run(entries, async (entry) => {
+  const dirRealPath =
+    entries.length > 0
+      ? await realpath(loc.dir).catch(() => resolve(loc.dir))
+      : resolve(loc.dir);
+
+  const cachedParentSkills = new Set<SkillInfo>();
+  const skills = await scheduler.run(entries, async (dirent) => {
+    const entry = dirent.name;
     try {
       const entryPath = join(loc.dir, entry);
+      const resolvedPath = resolve(entryPath);
+      let isSymlink = false;
+      let symlinkTarget: string | null = null;
+      const fastPath = dirent.isDirectory();
 
-      try {
-        const entryStat = await stat(entryPath);
-        if (!entryStat.isDirectory()) {
-          debug(`  skip: "${entry}" — not a directory`);
+      if (fastPath) {
+        // A typed directory needs no probe before the read.
+      } else if (
+        dirent.isFile() ||
+        dirent.isFIFO() ||
+        dirent.isSocket() ||
+        dirent.isBlockDevice() ||
+        dirent.isCharacterDevice()
+      ) {
+        debug(`  skip: "${entry}" — not a directory`);
+        return;
+      } else {
+        // A symlink or a DT_UNKNOWN entry: list it only when it resolves to
+        // a directory.
+        try {
+          const entryStat = await stat(entryPath);
+          if (!entryStat.isDirectory()) {
+            debug(`  skip: "${entry}" — not a directory`);
+            return;
+          }
+        } catch {
+          debug(`  skip: "${entry}" — stat failed`);
           return;
         }
-      } catch {
-        debug(`  skip: "${entry}" — stat failed`);
-        return;
       }
 
       const read = await readSkillMdInFolder(entryPath);
@@ -502,24 +531,28 @@ export async function scanDirectory(
       }
       const content = "content" in read ? read.content : "";
 
-      let isSymlink = false;
-      let symlinkTarget: string | null = null;
+      // Link metadata is probed after the read, so a link created or
+      // retargeted since readdir (`asm link --force`) is reported with the
+      // folder that was read.
       try {
-        const lstats = await lstat(entryPath);
-        if (lstats.isSymbolicLink()) {
+        if ((await lstat(entryPath)).isSymbolicLink()) {
           isSymlink = true;
           symlinkTarget = await readlink(entryPath);
         }
       } catch {
-        // not a symlink
+        // not a symlink, or its link text is unreadable
       }
 
-      const resolvedPath = resolve(entryPath);
       let resolvedRealPath: string;
-      try {
-        resolvedRealPath = await realpath(entryPath);
-      } catch {
-        resolvedRealPath = resolvedPath;
+      const fromCachedParent = fastPath && !isSymlink;
+      if (fromCachedParent) {
+        resolvedRealPath = join(dirRealPath, entry);
+      } else {
+        try {
+          resolvedRealPath = await realpath(entryPath);
+        } catch {
+          resolvedRealPath = resolvedPath;
+        }
       }
 
       const skill: SkillInfo = {
@@ -535,6 +568,7 @@ export async function scanDirectory(
         symlinkTarget,
         realPath: resolvedRealPath,
       };
+      if (fromCachedParent) cachedParentSkills.add(skill);
       if ("outside" in read) {
         // Listed with its folder name and the reason, never with content.
         skill.warnings = [skillMdOutsideWarning(read.outside)];
@@ -548,6 +582,21 @@ export async function scanDirectory(
       return;
     }
   });
+
+  // loc.dir may itself be a link retargeted while the entries were read; the
+  // cached parent real path is then stale, so resolve those entries one by one.
+  if (cachedParentSkills.size > 0) {
+    const nowRealPath = await realpath(loc.dir).catch(() => resolve(loc.dir));
+    if (nowRealPath !== dirRealPath) {
+      await Promise.all(
+        [...cachedParentSkills].map(async (skill) => {
+          skill.realPath = await realpath(skill.originalPath).catch(
+            () => skill.path,
+          );
+        }),
+      );
+    }
+  }
 
   debug(`found ${skills.length} skill(s) in ${loc.dir}`);
   return skills;
@@ -1043,23 +1092,95 @@ export function searchSkills(skills: SkillInfo[], query: string): SkillInfo[] {
   );
 }
 
+const NUMERIC_CORE_RE = /^\d+(?:\.\d+)*/;
+
+function compareNumericSegment(a: string, b: string): number {
+  const digitsA = a.replace(/^0+/, "") || "0";
+  const digitsB = b.replace(/^0+/, "") || "0";
+  if (digitsA.length !== digitsB.length) {
+    return digitsA.length < digitsB.length ? -1 : 1;
+  }
+  return digitsA < digitsB ? -1 : digitsA > digitsB ? 1 : 0;
+}
+
+/** Splits a suffix at its first "+" into [precedence part, build metadata]. */
+function splitBuild(rest: string): [string, string] {
+  const plus = rest.indexOf("+");
+  return plus < 0 ? [rest, ""] : [rest.slice(0, plus), rest.slice(plus)];
+}
+
+/** -1 for a "-" prerelease suffix, 0 for none, 1 for any other suffix. */
+function suffixClass(rest: string): number {
+  if (rest === "") return 0;
+  return rest.startsWith("-") ? -1 : 1;
+}
+
+const NUMERIC_IDENTIFIER_RE = /^\d+$/;
+
+/**
+ * SemVer prerelease precedence: dot-separated identifiers compared in turn,
+ * numeric ones numerically and below alphanumeric ones (compared as text);
+ * when one list is a prefix of the other, the shorter ranks lower.
+ */
+function comparePrerelease(a: string, b: string): number {
+  const idsA = a.split(".");
+  const idsB = b.split(".");
+  const len = Math.min(idsA.length, idsB.length);
+  for (let i = 0; i < len; i++) {
+    const x = idsA[i];
+    const y = idsB[i];
+    const xNum = NUMERIC_IDENTIFIER_RE.test(x);
+    const yNum = NUMERIC_IDENTIFIER_RE.test(y);
+    let diff: number;
+    if (xNum && yNum) diff = compareNumericSegment(x, y);
+    else if (xNum !== yNum) diff = xNum ? -1 : 1;
+    else diff = x < y ? -1 : x > y ? 1 : 0;
+    if (diff !== 0) return diff;
+  }
+  return Math.sign(idsA.length - idsB.length);
+}
+
+/**
+ * Orders versions by a lexicographic key, so it is a strict weak ordering:
+ * versions with a leading numeric core before those without, then the core
+ * compared numerically ("1.0" == "1.0.0"), then the suffix ("-beta" ranks
+ * below the release, any other suffix above it), then the suffix: prerelease
+ * identifiers by SemVer precedence, any other suffix as text, and last
+ * the "+build" metadata as a deterministic tiebreak.
+ */
 export function compareSemver(a: string, b: string): number {
-  const partsA = a.split(".");
-  const partsB = b.split(".");
+  const coreA = NUMERIC_CORE_RE.exec(a)?.[0];
+  const coreB = NUMERIC_CORE_RE.exec(b)?.[0];
+  if (coreA === undefined || coreB === undefined) {
+    if (coreA !== undefined) return -1;
+    if (coreB !== undefined) return 1;
+    return a < b ? -1 : a > b ? 1 : 0;
+  }
+
+  const partsA = coreA.split(".");
+  const partsB = coreB.split(".");
   const len = Math.max(partsA.length, partsB.length);
 
   for (let i = 0; i < len; i++) {
-    const numA = parseInt(partsA[i] ?? "0", 10);
-    const numB = parseInt(partsB[i] ?? "0", 10);
-
-    if (isNaN(numA) || isNaN(numB)) {
-      return a.localeCompare(b);
-    }
-
-    if (numA !== numB) return numA - numB;
+    const diff = compareNumericSegment(partsA[i] ?? "0", partsB[i] ?? "0");
+    if (diff !== 0) return diff;
   }
 
-  return 0;
+  // "+build" metadata has no precedence; it only breaks ties at the end.
+  const [restA, buildA] = splitBuild(a.slice(coreA.length));
+  const [restB, buildB] = splitBuild(b.slice(coreB.length));
+  const classDiff = suffixClass(restA) - suffixClass(restB);
+  if (classDiff !== 0) return classDiff;
+  const restDiff =
+    suffixClass(restA) < 0
+      ? comparePrerelease(restA.slice(1), restB.slice(1))
+      : restA < restB
+        ? -1
+        : restA > restB
+          ? 1
+          : 0;
+  if (restDiff !== 0) return restDiff;
+  return buildA < buildB ? -1 : buildA > buildB ? 1 : 0;
 }
 
 export function sortSkills(skills: SkillInfo[], by: SortBy): SkillInfo[] {

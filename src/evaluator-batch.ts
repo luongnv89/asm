@@ -459,7 +459,11 @@ export async function runWithConcurrency<T, R>(
   let next = 0;
   let failure = false;
   let firstError: unknown;
-  const boundedLimit = Math.max(1, Math.floor(limit));
+  const boundedLimit = Number.isFinite(limit)
+    ? Math.max(1, Math.floor(limit))
+    : limit === Infinity
+      ? Math.max(1, inputs.length)
+      : 1;
   const workers: Promise<void>[] = [];
   const size = Math.min(boundedLimit, inputs.length);
   for (let w = 0; w < size; w++) {

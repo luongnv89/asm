@@ -18,8 +18,16 @@ import {
 // ─── Path shortening ───────────────────────────────────────────────────────
 
 export function shortenPath(fullPath: string): string {
-  const home = process.env.HOME || process.env.USERPROFILE || "";
-  if (home && fullPath.startsWith(home)) {
+  let home = process.env.HOME || process.env.USERPROFILE || "";
+  while (home.length > 1 && (home.endsWith("/") || home.endsWith("\\"))) {
+    home = home.slice(0, -1);
+  }
+  if (
+    home &&
+    (fullPath === home ||
+      (fullPath.startsWith(home) &&
+        (fullPath[home.length] === "/" || fullPath[home.length] === "\\")))
+  ) {
     return "~" + fullPath.slice(home.length);
   }
   return fullPath;
