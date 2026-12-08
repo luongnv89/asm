@@ -5,7 +5,16 @@ import {
   createLink,
   discoverLinkableSkills,
 } from "./linker";
-import { mkdtemp, writeFile, mkdir, rm, lstat, readlink } from "fs/promises";
+import {
+  mkdtemp,
+  writeFile,
+  mkdir,
+  rm,
+  lstat,
+  readlink,
+  realpath,
+  symlink,
+} from "fs/promises";
 import { join } from "path";
 import { tmpdir } from "os";
 
@@ -161,6 +170,72 @@ describe("createLink", () => {
     expect(stats.isSymbolicLink()).toBe(true);
   });
 });
+
+describe.skipIf(process.platform === "win32")(
+  "createLink never removes the source (#1021)",
+  () => {
+    let base: string;
+    beforeEach(async () => {
+      base = await realpath(await mkdtemp(join(tmpdir(), "linker-1021-")));
+      await mkdir(join(base, "R", "skills", "w4"), { recursive: true });
+      await writeFile(join(base, "R", "skills", "w4", "notes.md"), "notes\n");
+    });
+    afterEach(async () => {
+      await rm(base, { recursive: true, force: true });
+    });
+
+    it("refuses a target whose provider folder links to the source, with or without force", async () => {
+      const source = join(base, "R", "skills", "w4");
+      await symlink(join(base, "R", "skills"), join(base, "provider"));
+      for (const force of [true, false]) {
+        await expect(
+          createLink(source, join(base, "provider"), "w4", force),
+        ).rejects.toThrow(
+          /is the source .* itself.*Nothing was removed or linked/s,
+        );
+      }
+      expect((await lstat(source)).isDirectory()).toBe(true);
+      expect(await readlink(join(base, "provider"))).toBe(
+        join(base, "R", "skills"),
+      );
+    });
+
+    it("refuses a target that holds the source", async () => {
+      const source = join(base, "R", "skills", "w4");
+      await symlink(base, join(base, "provider"));
+      await expect(
+        createLink(source, join(base, "provider"), "R", true),
+      ).rejects.toThrow(/holds the source/);
+      expect((await lstat(source)).isDirectory()).toBe(true);
+    });
+
+    it("refuses to replace a link the source is reached through", async () => {
+      const real = join(base, "R", "skills", "w4");
+      await mkdir(join(base, "provider"));
+      await symlink(real, join(base, "provider", "w4"));
+      await expect(
+        createLink(
+          join(base, "provider", "w4"),
+          join(base, "provider"),
+          "w4",
+          true,
+        ),
+      ).rejects.toThrow(/reached through/);
+      expect(await readlink(join(base, "provider", "w4"))).toBe(real);
+    });
+
+    it("replaces an existing link to the source when force is set", async () => {
+      const real = join(base, "R", "skills", "w4");
+      await mkdir(join(base, "provider"));
+      await symlink(join(base, "old"), join(base, "provider", "w4"));
+      // A dangling link is an existing entry too: it is unlinked, not skipped.
+      await createLink(real, join(base, "provider"), "w4", true);
+      expect(await readlink(join(base, "provider", "w4"))).toBe(real);
+      await createLink(real, join(base, "provider"), "w4", true);
+      expect(await readlink(join(base, "provider", "w4"))).toBe(real);
+    });
+  },
+);
 
 describe("discoverLinkableSkills", () => {
   beforeEach(async () => {

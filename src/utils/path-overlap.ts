@@ -5,8 +5,10 @@
  * be sure that path is not, and does not hold, the folder it was given as a
  * source.
  */
-import { lstat, realpath, stat } from "fs/promises";
-import { basename, dirname, join, resolve } from "path";
+import { lstat, readlink, realpath, stat } from "fs/promises";
+import { homedir } from "os";
+import { basename, dirname, isAbsolute, join, parse, resolve } from "path";
+import { stripControlBytes } from "./control-chars";
 import { isPathInside } from "./fs";
 
 /**
@@ -42,9 +44,17 @@ export async function realEntryPath(path: string): Promise<string> {
   return join(parentReal, basename(abs));
 }
 
+/**
+ * `dev:ino` of `path`, or null. Read as bigints, since NTFS file IDs exceed
+ * 2^53 and nearby ones round to one Number; a `dev` or `ino` of 0 identifies
+ * nothing (as in Node's `fs.cp`), so it is null too (#1021 item 3).
+ */
 async function idOf(path: string, follow: boolean): Promise<string | null> {
   try {
-    const info = follow ? await stat(path) : await lstat(path);
+    const info = follow
+      ? await stat(path, { bigint: true })
+      : await lstat(path, { bigint: true });
+    if (info.dev === 0n || info.ino === 0n) return null;
     return `${info.dev}:${info.ino}`;
   } catch {
     return null;
@@ -111,4 +121,104 @@ export async function findPathOverlap(
     }
   }
   return null;
+}
+
+/** Path segments of `path` below its root. */
+function segments(path: string): string[] {
+  return path
+    .slice(parse(path).root.length)
+    .split(/[\\/]+/)
+    .filter((part) => part !== "" && part !== ".");
+}
+
+/**
+ * Whether resolving `path` follows the link `link` on the way, matched by the
+ * link's own device and inode (#1021). Removing that link would cut `path`
+ * off: `asm install ./skills/w5 -f` with `skills/w5 -> ../.claude/skills/w5`
+ * must not unlink `.claude/skills/w5`. False when `link` is not a link.
+ */
+export async function resolvesThrough(
+  path: string,
+  link: string,
+): Promise<boolean> {
+  const target = await lstat(link, { bigint: true }).catch(() => null);
+  if (!target?.isSymbolicLink() || target.ino === 0n) return false;
+  const abs = resolve(path);
+  let current = parse(abs).root;
+  let rest = segments(abs);
+  // Each folder in `current` is real: `..` steps up from it as the OS does.
+  for (let hops = 0; rest.length > 0;) {
+    const part = rest.shift()!;
+    if (part === "..") {
+      current = dirname(current);
+      continue;
+    }
+    const next = join(current, part);
+    const info = await lstat(next, { bigint: true }).catch(() => null);
+    if (!info?.isSymbolicLink()) {
+      if (!info) return false;
+      current = next;
+      continue;
+    }
+    if (info.dev === target.dev && info.ino === target.ino) return true;
+    if (++hops > 64) return false;
+    const to = await readlink(next).catch(() => null);
+    if (to === null) return false;
+    if (isAbsolute(to)) current = parse(to).root;
+    rest = [...segments(to), ...rest];
+  }
+  return false;
+}
+
+/**
+ * The nearest folder above `path` that is a link, or null (#1021). Every
+ * ancestor up to the root is checked, except one that holds HOME: a linked
+ * home (`/home -> /data/home`) does not count. A real folder below such a
+ * link is not where its path says: deleting it deletes whatever the link
+ * leads to, such as the user's own collection.
+ *
+ * For a `project` entry a link that holds the current folder does not count
+ * either: project paths are built from it, and on Windows it keeps the
+ * junction the user `cd`'d through. A `global` entry gets no such skip:
+ * after `cd ~\.claude\skills` (a junction to the collection) the current
+ * folder is the link itself, and skipping it would delete the source.
+ */
+export async function linkedAncestorOf(
+  path: string,
+  scope: "global" | "project" = "global",
+): Promise<string | null> {
+  const abs = resolve(path);
+  const kept = [resolve(homedir())];
+  if (scope === "project") kept.push(resolve(process.cwd()));
+  for (let dir = dirname(abs); ; dir = dirname(dir)) {
+    if (!kept.some((k) => isPathInside(dir, k))) {
+      const info = await lstat(dir).catch(() => null);
+      if (info?.isSymbolicLink()) return dir;
+    }
+    if (dirname(dir) === dir) return null;
+  }
+}
+
+/**
+ * Why asm will not delete the entry at `path`, decided from the disk alone
+ * (#1021), or null. A link is never refused: only the link is removed. A real
+ * folder reached through a linked ancestor is refused, whatever the lock says.
+ * `scope` is the entry's install scope (see `linkedAncestorOf`).
+ */
+export async function linkedRemovalRefusal(
+  path: string,
+  scope: "global" | "project" = "global",
+): Promise<string | null> {
+  const info = await lstat(path).catch(() => null);
+  if (!info || info.isSymbolicLink()) return null;
+  const link = await linkedAncestorOf(path, scope);
+  if (!link) return null;
+  const to = await readlink(link).catch(() => "?");
+  const real = await realEntryPath(path);
+  return (
+    `${stripControlBytes(path)} is reached through the linked folder ` +
+    `${stripControlBytes(link)} -> ${stripControlBytes(to)}: it really lives at ` +
+    `${stripControlBytes(real)}. asm does not delete folders reached through ` +
+    `a link. Delete it yourself if you want it gone.`
+  );
 }

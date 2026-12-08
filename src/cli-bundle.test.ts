@@ -13,11 +13,18 @@ import {
   readFile,
   lstat,
   symlink,
+  realpath,
 } from "fs/promises";
 import { tmpdir, homedir } from "os";
 import { spawnCollect } from "./utils/test-spawn";
 import { loadConfig, resolveProviderPath } from "./config";
-import { runCLI, assertSkillUninstalled, CLI_BIN } from "./cli-test-harness";
+import {
+  runCLI,
+  runCliInProcess,
+  assertSkillUninstalled,
+  CLI_BIN,
+} from "./cli-test-harness";
+import { snapshotTree } from "./utils/test-tree-snapshot";
 
 // `asm bundle` CLI tests — split from cli.test.ts (issue #678).
 // ─── CLI integration: bundle ──────────────────────────────────────────────
@@ -1513,3 +1520,86 @@ version: 1.0.0
     }
   });
 });
+
+// ─── bundle install -p all names a skipped tool (#1021 item 4) ──────────────
+
+describe.skipIf(process.platform === "win32")(
+  "CLI integration: bundle install -p all names a skipped tool (#1021 item 4)",
+  () => {
+    test("in --json and in text, as asm install does; the source is untouched", async () => {
+      const base = await realpath(
+        await mkdtemp(join(tmpdir(), "cli-bundle-1021-")),
+      );
+      try {
+        const repo = join(base, "R");
+        const home = join(base, "home");
+        await mkdir(home);
+        await mkdir(join(repo, "skills", "w4"), { recursive: true });
+        await writeFile(
+          join(repo, "skills", "w4", "SKILL.md"),
+          `---\nname: w4\ndescription: "Use when testing. Does a thing."\nlicense: MIT\nmetadata:\n  version: 1.0.0\n---\n\n# w4\n`,
+        );
+        await mkdir(join(repo, ".claude"));
+        await symlink("../skills", join(repo, ".claude", "skills"));
+        const bundlePath = join(base, "w4-bundle.json");
+        await writeFile(
+          bundlePath,
+          JSON.stringify({
+            version: 1,
+            name: "w4-bundle",
+            description: "d",
+            author: "tester",
+            createdAt: new Date().toISOString(),
+            skills: [
+              {
+                name: "w4",
+                installUrl: join(repo, "skills", "w4"),
+                description: "d",
+                version: "1.0.0",
+              },
+            ],
+          }),
+        );
+        const source = join(repo, "skills");
+        const before = await snapshotTree(source);
+        const run = (...extra: string[]) =>
+          runCliInProcess(
+            [
+              "bundle",
+              "install",
+              bundlePath,
+              "--tool",
+              "all",
+              "--all-enabled",
+              "--scope",
+              "project",
+              "--yes",
+              "--force",
+              ...extra,
+            ],
+            { cwd: repo, env: { HOME: home } },
+          );
+        const json = await run("--json");
+        expect(json.exitCode).toBe(0);
+        const result = JSON.parse(json.stdout).results[0];
+        expect(result.status).toBe("installed");
+        expect(result.providersSkipped).toContainEqual({
+          provider: "claude",
+          label: "Claude Code",
+          path: join(repo, ".claude", "skills", "w4"),
+          relation: "same",
+        });
+        expect(await snapshotTree(source)).toEqual(before);
+
+        const text = await run();
+        expect(text.exitCode).toBe(0);
+        expect(text.stderr).toMatch(
+          /Skipped Claude Code: .*\.claude\/skills\/w4 is the source itself/,
+        );
+        expect(await snapshotTree(source)).toEqual(before);
+      } finally {
+        await rm(base, { recursive: true, force: true });
+      }
+    });
+  },
+);

@@ -1,6 +1,11 @@
 import { loadConfig } from "../config";
 import { scanAllSkills } from "../scanner";
-import { ansi, formatLicenseCarried, formatLinksDropped } from "../formatter";
+import {
+  ansi,
+  formatLicenseCarried,
+  formatLinksDropped,
+  formatProviderSkipped,
+} from "../formatter";
 import {
   parseSource,
   sanitizeName,
@@ -33,6 +38,7 @@ import type {
   DroppedLink,
   LicenseNotCarried,
   ProviderConfig,
+  SkippedProvider,
 } from "../utils/types";
 import { errorMessage } from "../utils/errors";
 import { absolutePathEnv } from "../utils/spawn";
@@ -347,6 +353,7 @@ export async function cmdBundle(args: ParsedArgs) {
         licenseCarried?: CarriedLicense;
         licenseNotCarried?: LicenseNotCarried;
         linksDropped?: DroppedLink[];
+        providersSkipped?: SkippedProvider[];
       }> = [];
 
       for (const skill of skillsToInstall) {
@@ -422,16 +429,21 @@ export async function cmdBundle(args: ParsedArgs) {
               throw conflictErr;
             }
 
-            const { licenseCarried, licenseNotCarried, linksDropped } =
-              allProviders
-                ? await executeInstallAllProviders(plan, allProviders)
-                : await executeInstall(plan);
+            const {
+              licenseCarried,
+              licenseNotCarried,
+              linksDropped,
+              providersSkipped,
+            } = allProviders
+              ? await executeInstallAllProviders(plan, allProviders)
+              : await executeInstall(plan);
             results.push({
               name: skill.name,
               status: "installed",
               ...(licenseCarried ? { licenseCarried } : {}),
               ...(licenseNotCarried ? { licenseNotCarried } : {}),
               ...(linksDropped ? { linksDropped } : {}),
+              ...(providersSkipped ? { providersSkipped } : {}),
             });
             console.error(`    ${ansi.green("+++")} ${shownName} installed`);
             if (licenseCarried) {
@@ -442,6 +454,11 @@ export async function cmdBundle(args: ParsedArgs) {
             if (linksDropped) {
               console.error(
                 `        ${ansi.dim(`Links dropped: ${formatLinksDropped(linksDropped)}`)}`,
+              );
+            }
+            for (const skipped of providersSkipped ?? []) {
+              console.error(
+                `        ${ansi.dim(formatProviderSkipped(skipped))}`,
               );
             }
           } finally {

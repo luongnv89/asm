@@ -512,7 +512,15 @@ export interface InstalledOverlapReport {
 }
 
 export interface RemovalPlan {
-  directories: Array<{ path: string; isSymlink: boolean }>;
+  /**
+   * `scope` is the install scope of the skill the folder belongs to; absent
+   * is judged as global, the stricter case (#1021).
+   */
+  directories: Array<{
+    path: string;
+    isSymlink: boolean;
+    scope?: "global" | "project";
+  }>;
   ruleFiles: string[];
   agentsBlocks: Array<{ file: string; skillName: string }>;
 }
@@ -706,8 +714,9 @@ export interface DroppedLink {
 }
 
 /**
- * A `-p all` provider whose link path is the source folder, or holds it: the
- * skill is already there, so nothing was removed or linked (#1019).
+ * A `-p all` provider whose link path is the source folder, or holds it, or
+ * already links to it: the skill is already there, so nothing was removed or
+ * linked (#1019, #1021).
  */
 export interface SkippedProvider {
   /** Provider name (`claude`). */
@@ -717,6 +726,11 @@ export interface SkippedProvider {
   /** The link path that was left alone. */
   path: string;
   relation: "same" | "target-inside-source" | "source-inside-target";
+  /**
+   * Set when only where the link path leads meets the source: an existing
+   * link there already leads to it (#1021 item 1). Absent otherwise.
+   */
+  via?: "followed";
 }
 
 export interface InstallResult {

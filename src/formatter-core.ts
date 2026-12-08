@@ -61,16 +61,22 @@ export function formatLinksDropped(
 
 /**
  * One line naming a `-p all` provider left alone because its folder is the
- * source, or holds it (#1019).
+ * source, or holds it (#1019), or a link there already leads to it (#1021).
  */
 export function formatProviderSkipped(skipped: SkippedProvider): string {
   const path = stripControlBytes(skipped.path);
   const what =
-    skipped.relation === "same"
-      ? `${path} is the source itself (its folder links to the source)`
-      : skipped.relation === "source-inside-target"
-        ? `${path} holds the source (its folder links to it)`
-        : `${path} is inside the source`;
+    skipped.via === "followed"
+      ? skipped.relation === "same"
+        ? `${path} already links to the source`
+        : skipped.relation === "source-inside-target"
+          ? `${path} links to a folder that holds the source`
+          : `${path} links into the source`
+      : skipped.relation === "same"
+        ? `${path} is the source itself (its folder links to the source)`
+        : skipped.relation === "source-inside-target"
+          ? `${path} holds the source (its folder links to it)`
+          : `${path} is inside the source`;
   return `Skipped ${stripControlBytes(skipped.label)}: ${what}; nothing was linked there.`;
 }
 

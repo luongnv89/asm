@@ -6,6 +6,7 @@ import {
   validateLinkSource,
   createLink,
   discoverLinkableSkills,
+  findLinkRefusal,
 } from "../linker";
 
 import { stripControlBytes } from "../utils/control-chars";
@@ -100,6 +101,9 @@ async function linkSingleSkill(
   const { join: joinPath } = await import("path");
   const targetPath = joinPath(providerDir, linkName);
 
+  // Refuse before asking to overwrite: the link path may be the source (#1021).
+  const refusal = await findLinkRefusal(absSourcePath, targetPath);
+  if (refusal) throw new Error(refusal);
   const shouldForce = await confirmOverwriteIfNeeded(targetPath, force);
   await createLink(absSourcePath, providerDir, linkName, shouldForce);
 

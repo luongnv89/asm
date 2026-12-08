@@ -4131,6 +4131,120 @@ describe.skipIf(process.platform === "win32")(
       expect(existsSync(join(primary, "w4"))).toBe(false);
     });
 
+    test("#1021 item 1: -p all with the source named by its real path skips another tool's link that already leads to it; the committed link is kept", async () => {
+      // skills/w4 -> ../real-w4 (committed) and `.claude/skills -> ../skills`;
+      // `asm install ./real-w4 --name w4 -p all -f`. Main replaced the link
+      // with one that dangles.
+      const repo = await w4Repo();
+      await rename(join(repo, "skills", "w4"), join(repo, "real-w4"));
+      await symlink("../real-w4", join(repo, "skills", "w4"));
+      const skill = join(repo, "real-w4");
+      const primary = join(base, "agents", "skills");
+      const before = await snapshotTree(repo);
+      const result = await executeInstallAllProviders(
+        allPlan(skill, primary),
+        allProviders(primary, join(repo, ".claude", "skills")),
+      );
+      expect(await snapshotTree(repo)).toEqual(before);
+      expect(await readlink(join(repo, "skills", "w4"))).toBe("../real-w4");
+      expect((await lstat(join(primary, "w4"))).isDirectory()).toBe(true);
+      expect(result.providersSkipped).toEqual([
+        {
+          provider: "claude",
+          label: "Claude Code",
+          path: join(repo, ".claude", "skills", "w4"),
+          relation: "same",
+          via: "followed",
+        },
+      ]);
+    });
+
+    test("#1021 item 2: a link target the source is reached through is refused, and the link is kept (n15)", async () => {
+      // .claude/skills/w5 -> ../../real-w5 and skills/w5 -> ../.claude/skills/w5;
+      // `asm install ./skills/w5 -p claude -f`. Main unlinked the target, then
+      // copied the dangling source link into a self-loop and exited 0.
+      const r = join(base, "R2");
+      await writeSkill(join(r, "real-w5"));
+      await mkdir(join(r, ".claude", "skills"), { recursive: true });
+      await symlink("../../real-w5", join(r, ".claude", "skills", "w5"));
+      await mkdir(join(r, "skills"));
+      await symlink("../.claude/skills/w5", join(r, "skills", "w5"));
+      const before = await snapshotTree(r);
+      await expect(
+        executeInstall(
+          planFor(
+            join(r, "skills", "w5"),
+            join(r, ".claude", "skills", "w5"),
+            true,
+          ),
+        ),
+      ).rejects.toThrow(/reached through.*Nothing was removed or copied/s);
+      expect(await snapshotTree(r)).toEqual(before);
+    });
+
+    test("#1021 item 2: a source inside the folder a target link leads to, named through that link, is refused (n10)", async () => {
+      const r = join(base, "R2");
+      await writeSkill(join(r, "real-pk", "inner"));
+      await mkdir(join(r, ".claude", "skills"), { recursive: true });
+      await symlink("../../real-pk", join(r, ".claude", "skills", "pk"));
+      const before = await snapshotTree(r);
+      const sourceBefore = await snapshotTree(join(r, "real-pk"));
+      await expect(
+        executeInstall(
+          planFor(
+            join(r, ".claude", "skills", "pk", "inner"),
+            join(r, ".claude", "skills", "pk"),
+            true,
+          ),
+        ),
+      ).rejects.toThrow(/reached through/);
+      expect(await snapshotTree(r)).toEqual(before);
+      // Named by its real path, the same source still converts the link.
+      const result = await executeInstall(
+        planFor(
+          join(r, "real-pk", "inner"),
+          join(r, ".claude", "skills", "pk"),
+          true,
+        ),
+      );
+      expect((await lstat(result.path)).isDirectory()).toBe(true);
+      expect(await snapshotTree(join(r, "real-pk"))).toEqual(sourceBefore);
+    });
+
+    test("#1021 item 5: another tool's folder inside the source says a link would be written into the source tree", async () => {
+      const repo = await w4Repo();
+      const skill = join(repo, "skills", "w4");
+      const primary = join(base, "agents", "skills");
+      const err = await executeInstallAllProviders(
+        allPlan(skill, primary),
+        allProviders(primary, join(skill, ".claude", "skills")),
+      ).catch((e: unknown) => e);
+      expect(String(err)).toMatch(
+        /is inside the source .*: a link to the installed copy would be written into the source tree/,
+      );
+      expect(String(err)).not.toContain("copy the source into itself");
+    });
+
+    test("#1021 item 6: -p all writes a link that resolves when the other tool's folder is linked (.claude/skills -> ../skills)", async () => {
+      const repo = await w4Repo();
+      const skill = join(base, "elsewhere", "w9");
+      await writeSkill(skill);
+      const primary = join(base, "agents", "skills");
+      await executeInstallAllProviders(
+        {
+          ...planFor(skill, join(primary, "w9"), true),
+          providerName: "agents",
+          providerLabel: "Agents",
+          scope: "global",
+        },
+        allProviders(primary, join(repo, ".claude", "skills")),
+      );
+      const link = join(repo, "skills", "w9");
+      expect((await lstat(link)).isSymbolicLink()).toBe(true);
+      expect(isAbsolute(await readlink(link))).toBe(false);
+      expect(await realpath(link)).toBe(join(primary, "w9"));
+    });
+
     test("W3: a skill folder that links to a git checkout keeps the checkout's .git", async () => {
       const checkout = join(base, "checkout");
       await writeSkill(checkout);
