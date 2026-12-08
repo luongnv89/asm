@@ -22,6 +22,7 @@ import { formatSkippedProviders } from "./installer";
 import { runInlineTs } from "./utils/test-spawn";
 import { runCLI, runCliInProcess, CLI_BIN } from "./cli-test-harness";
 import * as checkboxPickerMod from "./utils/checkbox-picker";
+import { snapshotTree } from "./utils/test-tree-snapshot";
 
 // `asm install` CLI tests — split from cli.test.ts (issue #678).
 // ─── CLI integration: install ──────────────────────────────────────────────
@@ -56,6 +57,610 @@ describe("CLI integration: install", () => {
     expect(stdout).toContain("install");
   });
 });
+
+// ─── CLI integration: install carries the repo LICENSE (#1014) ──────────────
+
+describe("CLI integration: install carries the source repo LICENSE (#1014)", () => {
+  const ROOT_LICENSE = "MIT License\n\nCopyright (c) 2026 Example\n";
+
+  async function makeCheckout(name: string, withLicense: boolean) {
+    const repo = await mkdtemp(join(tmpdir(), "asm-1014-cli-"));
+    const skillDir = join(repo, "skills", name);
+    await mkdir(join(repo, ".git"), { recursive: true });
+    await mkdir(skillDir, { recursive: true });
+    await writeFile(
+      join(skillDir, "SKILL.md"),
+      `---\nname: ${name}\nversion: 1.0.0\nlicense: MIT\n---\n# Demo\n`,
+    );
+    if (withLicense) await writeFile(join(repo, "LICENSE"), ROOT_LICENSE);
+    return { repo, skillDir };
+  }
+
+  test("--json names the carried LICENSE and the file lands in the skill", async () => {
+    const name = "carry-1014-json";
+    const { repo, skillDir } = await makeCheckout(name, true);
+    try {
+      const { stdout, exitCode } = await runCLI(
+        "install",
+        skillDir,
+        "-p",
+        "claude",
+        "-s",
+        "global",
+        "--yes",
+        "--json",
+      );
+      expect(exitCode).toBe(0);
+      const out = JSON.parse(stdout);
+      expect(out.licenseCarried).toEqual({ file: "LICENSE", from: "LICENSE" });
+      expect(
+        await readFile(
+          join(homedir(), ".claude", "skills", name, "LICENSE"),
+          "utf-8",
+        ),
+      ).toBe(ROOT_LICENSE);
+    } finally {
+      await runCLI("uninstall", name, "--yes");
+      await rm(repo, { recursive: true, force: true });
+    }
+  });
+
+  test("the text summary says the LICENSE was carried", async () => {
+    const name = "carry-1014-text";
+    const { repo, skillDir } = await makeCheckout(name, true);
+    try {
+      const { stdout, stderr, exitCode } = await runCLI(
+        "install",
+        skillDir,
+        "-p",
+        "claude",
+        "-s",
+        "global",
+        "--yes",
+      );
+      expect(exitCode).toBe(0);
+      expect(stdout + stderr).toContain(
+        "LICENSE carried from the source repository (LICENSE)",
+      );
+    } finally {
+      await runCLI("uninstall", name, "--yes");
+      await rm(repo, { recursive: true, force: true });
+    }
+  });
+
+  test("--all carries the root LICENSE into each skill without its own, and eval scores it as the source", async () => {
+    const repo = await mkdtemp(join(tmpdir(), "asm-1014-all-"));
+    const names = ["carry-1014-all-a", "carry-1014-all-b"];
+    try {
+      await mkdir(join(repo, ".git"), { recursive: true });
+      await writeFile(join(repo, "LICENSE"), ROOT_LICENSE);
+      for (const name of names) {
+        await mkdir(join(repo, "skills", name), { recursive: true });
+        await writeFile(
+          join(repo, "skills", name, "SKILL.md"),
+          `---\nname: ${name}\nversion: 1.0.0\nlicense: MIT\n---\n# Demo\n`,
+        );
+      }
+      await writeFile(join(repo, "skills", names[1], "LICENSE.md"), "own\n");
+      const { stdout, exitCode } = await runCLI(
+        "install",
+        repo,
+        "--all",
+        "-p",
+        "claude",
+        "-s",
+        "global",
+        "--yes",
+        "--json",
+      );
+      expect(exitCode).toBe(0);
+      const out = JSON.parse(stdout) as Array<Record<string, unknown>>;
+      const byName = Object.fromEntries(out.map((r) => [r.name, r]));
+      expect(byName[names[0]].licenseCarried).toEqual({
+        file: "LICENSE",
+        from: "LICENSE",
+      });
+      expect(byName[names[1]]).not.toHaveProperty("licenseCarried");
+      const installedA = join(homedir(), ".claude", "skills", names[0]);
+      expect(await readFile(join(installedA, "LICENSE"), "utf-8")).toBe(
+        ROOT_LICENSE,
+      );
+      expect(
+        await readdir(join(homedir(), ".claude", "skills", names[1])),
+      ).not.toContain("LICENSE");
+
+      // The installed copy scores the licence as the source checkout does.
+      const licenseScore = async (dir: string) => {
+        const res = await runCLI("eval", dir, "--json");
+        const parsed = JSON.parse(res.stdout);
+        return parsed.categories.find((c: { id: string }) => c.id === "license")
+          .score;
+      };
+      const sourceScore = await licenseScore(join(repo, "skills", names[0]));
+      expect(sourceScore).toBe(10);
+      expect(await licenseScore(installedA)).toBe(sourceScore);
+    } finally {
+      for (const name of names) await runCLI("uninstall", name, "--yes");
+      await rm(repo, { recursive: true, force: true });
+    }
+  });
+
+  test("one skill from an export without .git carries the root LICENSE, and eval scores it as the source (#856)", async () => {
+    // A ZIP or `git archive` export: no .git, the skill under skills/.
+    const name = "carry-1014-export";
+    const repo = await mkdtemp(join(tmpdir(), "asm-1014-export-"));
+    const skillDir = join(repo, "skills", name);
+    try {
+      await mkdir(skillDir, { recursive: true });
+      await writeFile(
+        join(skillDir, "SKILL.md"),
+        `---\nname: ${name}\nversion: 1.0.0\nlicense: MIT\n---\n# Demo\n`,
+      );
+      await writeFile(join(repo, "LICENSE"), ROOT_LICENSE);
+      const { stdout, exitCode } = await runCLI(
+        "install",
+        skillDir,
+        "-p",
+        "claude",
+        "-s",
+        "global",
+        "--yes",
+        "--json",
+      );
+      expect(exitCode).toBe(0);
+      expect(JSON.parse(stdout).licenseCarried).toEqual({
+        file: "LICENSE",
+        from: "LICENSE",
+      });
+      const installed = join(homedir(), ".claude", "skills", name);
+      expect(await readFile(join(installed, "LICENSE"), "utf-8")).toBe(
+        ROOT_LICENSE,
+      );
+
+      const licenseScore = async (dir: string) => {
+        const res = await runCLI("eval", dir, "--json");
+        return JSON.parse(res.stdout).categories.find(
+          (c: { id: string }) => c.id === "license",
+        ).score;
+      };
+      const sourceScore = await licenseScore(skillDir);
+      expect(sourceScore).toBe(10);
+      expect(await licenseScore(installed)).toBe(sourceScore);
+    } finally {
+      await runCLI("uninstall", name, "--yes");
+      await rm(repo, { recursive: true, force: true });
+    }
+  });
+
+  const licenseScore = async (dir: string) => {
+    const res = await runCLI("eval", dir, "--json");
+    return JSON.parse(res.stdout).categories.find(
+      (c: { id: string }) => c.id === "license",
+    ).score;
+  };
+
+  test("--all through a skills link to an outside collection carries the named repo's LICENSE, and eval scores it as the source", async () => {
+    const OUTSIDE_MARKER = "outside-content-1014-cli";
+    const name = "carry-1014-linked";
+    const base = await mkdtemp(join(tmpdir(), "asm-1014-linked-"));
+    const coll = join(base, "elsewhere", ".claude", "skills");
+    const repo = join(base, "repo");
+    try {
+      await mkdir(join(coll, name), { recursive: true });
+      await writeFile(
+        join(coll, name, "SKILL.md"),
+        `---\nname: ${name}\nversion: 1.0.0\nlicense: MIT\n---\n# Demo\n`,
+      );
+      await writeFile(
+        join(base, "elsewhere", ".claude", "LICENSE"),
+        OUTSIDE_MARKER,
+      );
+      await mkdir(join(repo, ".git"), { recursive: true });
+      await writeFile(join(repo, "LICENSE"), ROOT_LICENSE);
+      await symlink(coll, join(repo, "skills"));
+      const { stdout, exitCode } = await runCLI(
+        "install",
+        repo,
+        "--all",
+        "-p",
+        "claude",
+        "-s",
+        "global",
+        "--yes",
+        "--json",
+      );
+      expect(exitCode).toBe(0);
+      const out = JSON.parse(stdout);
+      const result = Array.isArray(out) ? out[0] : out;
+      expect(result.licenseCarried).toEqual({
+        file: "LICENSE",
+        from: "LICENSE",
+      });
+      const installed = join(homedir(), ".claude", "skills", name);
+      expect(await readFile(join(installed, "LICENSE"), "utf-8")).toBe(
+        ROOT_LICENSE,
+      );
+      const sourceScore = await licenseScore(join(repo, "skills", name));
+      expect(sourceScore).toBe(10);
+      expect(await licenseScore(installed)).toBe(sourceScore);
+    } finally {
+      await runCLI("uninstall", name, "--yes");
+      await rm(base, { recursive: true, force: true });
+    }
+  });
+
+  test("--all from a plain folder (no .git, no skills folder) carries nothing, as its direct path does, and eval scores it as the source", async () => {
+    const name = "carry-1014-plain";
+    const root = await mkdtemp(join(tmpdir(), "asm-1014-plain-"));
+    try {
+      await mkdir(join(root, name), { recursive: true });
+      await writeFile(
+        join(root, name, "SKILL.md"),
+        `---\nname: ${name}\nversion: 1.0.0\nlicense: MIT\n---\n# Demo\n`,
+      );
+      await writeFile(join(root, "LICENSE"), ROOT_LICENSE);
+      for (const given of [root, join(root, name)]) {
+        const args = given === root ? ["--all"] : [];
+        const { stdout, exitCode } = await runCLI(
+          "install",
+          given,
+          ...args,
+          "-p",
+          "claude",
+          "-s",
+          "global",
+          "--yes",
+          "--json",
+        );
+        expect(exitCode).toBe(0);
+        const out = JSON.parse(stdout);
+        const result = Array.isArray(out) ? out[0] : out;
+        expect(result).not.toHaveProperty("licenseCarried");
+        const installed = join(homedir(), ".claude", "skills", name);
+        expect(existsSync(join(installed, "LICENSE"))).toBe(false);
+        expect(await licenseScore(installed)).toBe(
+          await licenseScore(join(root, name)),
+        );
+        await runCLI("uninstall", name, "--yes");
+      }
+    } finally {
+      await runCLI("uninstall", name, "--yes");
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test("--json and --machine name a licence asm eval credits that was not carried, and why", async () => {
+    const name = "carry-1014-refused";
+    const { repo, skillDir } = await makeCheckout(name, false);
+    try {
+      await writeFile(join(repo, "LICENSE"), Buffer.alloc(600 * 1024, "a"));
+      const refused = {
+        file: "LICENSE",
+        from: "LICENSE",
+        reason: "over-size-limit",
+      };
+      const json = await runCLI(
+        "install",
+        skillDir,
+        "-p",
+        "claude",
+        "-s",
+        "global",
+        "--yes",
+        "--json",
+      );
+      expect(json.exitCode).toBe(0);
+      const out = JSON.parse(json.stdout);
+      expect(out).not.toHaveProperty("licenseCarried");
+      expect(out.licenseNotCarried).toEqual(refused);
+      expect(
+        existsSync(join(homedir(), ".claude", "skills", name, "LICENSE")),
+      ).toBe(false);
+
+      await runCLI("uninstall", name, "--yes");
+      const machine = await runCLI(
+        "install",
+        skillDir,
+        "-p",
+        "claude",
+        "-s",
+        "global",
+        "--yes",
+        "--machine",
+      );
+      expect(machine.exitCode).toBe(0);
+      const data = JSON.parse(machine.stdout).data;
+      expect(data.license_carried).toBeNull();
+      expect(data.license_not_carried).toEqual(refused);
+    } finally {
+      await runCLI("uninstall", name, "--yes");
+      await rm(repo, { recursive: true, force: true });
+    }
+  });
+
+  test("a skill folder named by a link: the preview promises nothing, --json and --machine name the refusal, the source is untouched", async () => {
+    const name = "carry-1014-linked-folder";
+    const base = await mkdtemp(join(tmpdir(), "asm-1014-linked-folder-"));
+    const real = join(base, "elsewhere", name);
+    const repo = join(base, "repo");
+    const link = join(repo, "skills", name);
+    try {
+      await mkdir(real, { recursive: true });
+      await writeFile(
+        join(real, "SKILL.md"),
+        `---\nname: ${name}\nversion: 1.0.0\nlicense: MIT\n---\n# Demo\n`,
+      );
+      await mkdir(join(repo, ".git"), { recursive: true });
+      await mkdir(join(repo, "skills"), { recursive: true });
+      await writeFile(join(repo, "LICENSE"), ROOT_LICENSE);
+      await symlink(real, link);
+      const refused = {
+        file: "LICENSE",
+        from: "LICENSE",
+        reason: "linked-skill-folder",
+      };
+      const flags = ["-p", "claude", "-s", "global", "--yes"];
+
+      const text = await runCLI("install", link, ...flags);
+      expect(text.exitCode).toBe(0);
+      expect(text.stdout + text.stderr).not.toContain("will be carried");
+      expect(text.stdout + text.stderr).not.toContain("carried from");
+      await runCLI("uninstall", name, "--yes");
+
+      const json = await runCLI("install", link, ...flags, "--json");
+      expect(json.exitCode).toBe(0);
+      const out = JSON.parse(json.stdout);
+      expect(out).not.toHaveProperty("licenseCarried");
+      expect(out.licenseNotCarried).toEqual(refused);
+      await runCLI("uninstall", name, "--yes");
+
+      const machine = await runCLI("install", link, ...flags, "--machine");
+      expect(machine.exitCode).toBe(0);
+      const data = JSON.parse(machine.stdout).data;
+      expect(data.license_carried).toBeNull();
+      expect(data.license_not_carried).toEqual(refused);
+
+      expect(await readdir(real)).toEqual(["SKILL.md"]);
+    } finally {
+      await runCLI("uninstall", name, "--yes");
+      await rm(base, { recursive: true, force: true });
+    }
+  });
+
+  test("--json has no licenseCarried when the repo has no LICENSE", async () => {
+    const name = "carry-1014-none";
+    const { repo, skillDir } = await makeCheckout(name, false);
+    try {
+      const { stdout, exitCode } = await runCLI(
+        "install",
+        skillDir,
+        "-p",
+        "claude",
+        "-s",
+        "global",
+        "--yes",
+        "--json",
+      );
+      expect(exitCode).toBe(0);
+      expect(JSON.parse(stdout)).not.toHaveProperty("licenseCarried");
+      expect(
+        existsSync(join(homedir(), ".claude", "skills", name, "LICENSE")),
+      ).toBe(false);
+    } finally {
+      await runCLI("uninstall", name, "--yes");
+      await rm(repo, { recursive: true, force: true });
+    }
+  });
+});
+
+// ─── CLI integration: never delete the source through a link (#1019) ───────
+
+describe.skipIf(process.platform === "win32")(
+  "CLI integration: install never deletes or writes into the source through a link (#1019)",
+  () => {
+    let base: string;
+    let home: string;
+    let repo: string;
+
+    const writeSkill = async (dir: string, name: string) => {
+      await mkdir(dir, { recursive: true });
+      await writeFile(
+        join(dir, "SKILL.md"),
+        `---\nname: ${name}\ndescription: "Use when testing. Does a thing."\nlicense: MIT\nmetadata:\n  version: 1.0.0\n---\n\n# ${name}\n\nBody.\n`,
+      );
+    };
+
+    beforeEach(async () => {
+      base = await realpath(await mkdtemp(join(tmpdir(), "asm-1019-cli-")));
+      home = join(base, "home");
+      repo = join(base, "R");
+      await mkdir(home);
+      await mkdir(join(repo, ".git", "objects"), { recursive: true });
+      await writeFile(join(repo, ".git", "HEAD"), "ref: refs/heads/main\n");
+      await writeSkill(join(repo, "skills", "w4"), "w4");
+      await writeFile(join(repo, "skills", "w4", "notes.md"), "notes\n");
+      await writeSkill(join(repo, "skills", "w5"), "w5");
+      await mkdir(join(repo, ".claude"));
+      await symlink("../skills", join(repo, ".claude", "skills"));
+    });
+
+    afterEach(async () => {
+      await rm(base, { recursive: true, force: true });
+    });
+
+    const asm = (...args: string[]) =>
+      runCliInProcess(args, { cwd: repo, env: { HOME: home } });
+    const project = ["-p", "claude", "-s", "project", "-y"];
+
+    for (const flags of [[], ["-f"]]) {
+      test(`W4 ${flags.join(" ") || "(no -f)"}: a provider folder linked to the source exits 1, names why, and leaves the source byte-identical`, async () => {
+        const before = await snapshotTree(repo);
+        const res = await asm("install", "./skills/w4", ...project, ...flags);
+        expect(res.exitCode).toBe(1);
+        expect(res.stderr).toContain("w4");
+        expect(res.stderr).toContain("already installed here");
+        expect(res.stderr).toContain("Nothing was removed or copied");
+        expect(res.stdout + res.stderr).not.toContain("installed to");
+        expect(await snapshotTree(repo)).toEqual(before);
+      });
+    }
+
+    test("W4 --all: every skill is named and nothing is removed", async () => {
+      const before = await snapshotTree(repo);
+      const res = await asm("install", "./skills", "--all", ...project, "-f");
+      expect(res.exitCode).toBe(1);
+      expect(res.stderr).toContain("w4");
+      expect(res.stderr).toContain("w5");
+      expect(res.stderr).toContain("already installed here");
+      expect(await snapshotTree(repo)).toEqual(before);
+    });
+
+    test("W4 --json: one JSON error document, exit 1", async () => {
+      const before = await snapshotTree(repo);
+      const res = await asm("install", "./skills/w4", ...project, "--json");
+      expect(res.exitCode).toBe(1);
+      const out = JSON.parse(res.stdout);
+      expect(out.success).toBe(false);
+      expect(out.error).toContain("already installed here");
+      expect(await snapshotTree(repo)).toEqual(before);
+    });
+
+    test("W4 bundle install --force: the skill fails, exit 1, the source is untouched", async () => {
+      const bundlePath = join(base, "w4-bundle.json");
+      await writeFile(
+        bundlePath,
+        JSON.stringify({
+          version: 1,
+          name: "w4-bundle",
+          description: "d",
+          author: "tester",
+          createdAt: new Date().toISOString(),
+          skills: [
+            {
+              name: "w4",
+              installUrl: join(repo, "skills", "w4"),
+              description: "d",
+              version: "1.0.0",
+            },
+          ],
+        }),
+      );
+      const before = await snapshotTree(repo);
+      const res = await asm(
+        "bundle",
+        "install",
+        bundlePath,
+        "--json",
+        "--force",
+        "--tool",
+        "claude",
+        "--scope",
+        "project",
+        "--yes",
+      );
+      expect(res.exitCode).toBe(1);
+      const out = JSON.parse(res.stdout);
+      expect(out.results[0].status).toBe("failed");
+      expect(out.results[0].reason).toContain("already installed here");
+      expect(await snapshotTree(repo)).toEqual(before);
+    });
+
+    test("A37: the preview, --json and --machine name a link out of the skill, and the install holds no such link", async () => {
+      const skill = join(base, "a37");
+      await writeSkill(skill, "a37");
+      await symlink("/etc/passwd", join(skill, "LICENSE"));
+      const flags = ["-p", "claude", "-s", "global", "-y"];
+      const dropped = [{ path: "LICENSE", target: "/etc/passwd" }];
+      const installed = join(home, ".claude", "skills", "a37");
+
+      const text = await asm("install", skill, ...flags);
+      expect(text.exitCode).toBe(0);
+      expect(text.stdout).toMatch(/Links dropped:.*LICENSE -> \/etc\/passwd/);
+      await expect(lstat(join(installed, "LICENSE"))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      await asm("uninstall", "a37", "--yes");
+
+      const json = await asm("install", skill, ...flags, "--json");
+      expect(json.exitCode).toBe(0);
+      expect(JSON.parse(json.stdout).linksDropped).toEqual(dropped);
+      await asm("uninstall", "a37", "--yes");
+
+      const machine = await asm("install", skill, ...flags, "--machine");
+      expect(machine.exitCode).toBe(0);
+      expect(JSON.parse(machine.stdout).data.links_dropped).toEqual(dropped);
+      await expect(lstat(join(installed, "LICENSE"))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      expect(await readlink(join(skill, "LICENSE"))).toBe("/etc/passwd");
+    });
+
+    test("W4 -p all: the primary installs, the provider folder that links to the source is skipped and named, the source is byte-identical (review SHOULD-FIX 1)", async () => {
+      // A project install adds each tool's folder to the repo; the source is
+      // skills/ (with the provider link into it).
+      const source = join(repo, "skills");
+      const before = await snapshotTree(source);
+      const text = await asm(
+        "install",
+        "./skills/w4",
+        "-p",
+        "all",
+        "--all-enabled",
+        "-s",
+        "project",
+        "-y",
+        "-f",
+      );
+      expect(text.exitCode).toBe(0);
+      expect(text.stdout + text.stderr).toMatch(
+        /Skipped Claude Code: .*\.claude\/skills\/w4 is the source itself \(its folder links to the source\); nothing was linked there\./,
+      );
+      expect(await snapshotTree(source)).toEqual(before);
+      expect(await readlink(join(repo, ".claude", "skills"))).toBe("../skills");
+      expect(
+        (await lstat(join(repo, ".agents", "skills", "w4"))).isDirectory(),
+      ).toBe(true);
+
+      const json = await asm(
+        "install",
+        "./skills/w4",
+        "-p",
+        "all",
+        "--all-enabled",
+        "-s",
+        "project",
+        "-y",
+        "-f",
+        "--json",
+      );
+      expect(json.exitCode).toBe(0);
+      expect(JSON.parse(json.stdout).providersSkipped).toContainEqual({
+        provider: "claude",
+        label: "Claude Code",
+        path: join(repo, ".claude", "skills", "w4"),
+        relation: "same",
+      });
+      expect(await snapshotTree(source)).toEqual(before);
+      expect(await readlink(join(repo, ".claude", "skills"))).toBe("../skills");
+    });
+
+    test("A37 --library: the library copy holds no link out of the skill, and --json names it (review SHOULD-FIX 2)", async () => {
+      const skill = join(base, "a37lib");
+      await writeSkill(skill, "a37lib");
+      await symlink("/etc/passwd", join(skill, "LICENSE"));
+      const res = await asm("install", skill, "--library", "-y", "--json");
+      expect(res.exitCode).toBe(0);
+      const out = JSON.parse(res.stdout);
+      expect(out.linksDropped).toEqual([
+        { path: "LICENSE", target: "/etc/passwd" },
+      ]);
+      await expect(lstat(join(out.path, "LICENSE"))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      expect(await readlink(join(skill, "LICENSE"))).toBe("/etc/passwd");
+    });
+  },
+);
 
 // ─── CLI integration: install -p all (#908) ─────────────────────────────────
 

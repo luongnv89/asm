@@ -70,7 +70,7 @@ All scoring rules below mirror the asm-eval scorers in the ASM repo: `src/evalua
 
 **What it rewards (10 pts):**
 
-- Body length: 4 pts from 120 to 1500 words, then falling linearly to 0 at 3000 (`4 × (3000 − words) / 1500`, unrounded; the category total is rounded once); 60–119 words earn 2, under 60 or over 3000 earn 0. The finding reports the margin, e.g. `Body is 1,526 words (26 over the 1,500 ideal; length score 3.9/4, 0 at 3,000).`
+- Body length: 4 pts from 120 to 1500 words, then falling linearly to 0 at 4500 (`4 × (4500 − words) / 3000`, unrounded; the category total is rounded once); 60–119 words earn 2, under 60 or over 4500 earn 0. The finding reports the margin, e.g. `Body is 3,200 words (1,700 over the 1,500 ideal; length score 1.7/4, 0 at 4,500).`
 - References external files: "reference", "references", "see", "template", "templates", "script", "scripts", "helper", "helpers", "link" — at least 2 mentions (3 pts for >=2, 1 pt for 1)
 - No code blocks longer than 60 lines (2 pts)
 - Mentions "token", "budget", or "context window" (1 pt)
@@ -80,7 +80,7 @@ All scoring rules below mirror the asm-eval scorers in the ASM repo: `src/evalua
 - Body too long: move large sections (>80 lines) into `references/<topic>.md`, replace with `See references/<topic>.md for...`
 - No reference links: add phrases like `See references/examples.md` or `Run scripts/foo.sh`
 - Code block >60 lines: save to `scripts/<name>.sh` or `templates/<name>.md`, link from SKILL.md
-- Miss the token-bonus: if the skill makes a real context-cost choice (what to load, what to delegate), state it in one sentence that names the context budget rather than adding a keyword-only sentence (see the anti-pattern note under Testability). With every other point earned, a body over about 2060 words needs this point to reach 8, and over about 2440 words it cannot reach 8 even with it; moving detail into `references/` is the alternative
+- Miss the token-bonus: if the skill makes a real context-cost choice (what to load, what to delegate), state it in one sentence that names the context budget rather than adding a keyword-only sentence (see the anti-pattern note under Testability). With every other point earned, a body over 2625 words needs this point to reach 8, and over 3375 words it cannot reach 8 even with it; moving detail into `references/` is the alternative
 
 ## 5. Safety & guardrails (`safety`)
 

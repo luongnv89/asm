@@ -9,6 +9,7 @@ import {
   MAX_SPDX_NESTING,
   MAX_QUOTED_VALUE,
   quoteValue,
+  collectionBoundIndex,
 } from "./evaluator-scorers-policy";
 import { SAFE_BODY, TESTABLE_BODY } from "./evaluator-test-fixtures";
 describe("scoreSafety", () => {
@@ -548,5 +549,22 @@ describe("scoreLicense with SPDX expressions (#783)", () => {
     const r = scoreLicense(lic(v), "", NO_OWN_FILE);
     expect(r.score).toBe(8);
     expect(r.licenseStatus).toBe("private");
+  });
+});
+
+describe("collectionBoundIndex (#856, #1014)", () => {
+  it("is the parent of the nearest folder named exactly skills", () => {
+    expect(collectionBoundIndex(["/r/skills", "/r", "/"])).toBe(1);
+    expect(
+      collectionBoundIndex(["/r/a/skills", "/r/a", "/r/skills", "/r", "/"]),
+    ).toBe(1);
+    expect(collectionBoundIndex(["/r/x", "/r/skills", "/r", "/"])).toBe(2);
+  });
+
+  it("is -1 with no skills folder, a near miss, or no parent listed", () => {
+    expect(collectionBoundIndex(["/r/a", "/r", "/"])).toBe(-1);
+    expect(collectionBoundIndex(["/r/Skills", "/r/my-skills", "/"])).toBe(-1);
+    expect(collectionBoundIndex(["/r/skills"])).toBe(-1);
+    expect(collectionBoundIndex([])).toBe(-1);
   });
 });

@@ -1,6 +1,11 @@
 import { loadConfig } from "../config";
 import { scanAllSkills } from "../scanner";
-import { ansi } from "../formatter";
+import {
+  ansi,
+  formatLicenseCarried,
+  formatLinksDropped,
+  formatProviderSkipped,
+} from "../formatter";
 import {
   parseSource,
   sanitizeName,
@@ -27,7 +32,14 @@ import {
   listPredefinedBundles,
   removeBundle,
 } from "../bundler";
-import type { BundleSkillRef, ProviderConfig } from "../utils/types";
+import type {
+  BundleSkillRef,
+  CarriedLicense,
+  DroppedLink,
+  LicenseNotCarried,
+  ProviderConfig,
+  SkippedProvider,
+} from "../utils/types";
 import { errorMessage } from "../utils/errors";
 import { absolutePathEnv } from "../utils/spawn";
 import { join as joinPath } from "path";
@@ -338,6 +350,10 @@ export async function cmdBundle(args: ParsedArgs) {
         name: string;
         status: "installed" | "skipped" | "failed";
         reason?: string;
+        licenseCarried?: CarriedLicense;
+        licenseNotCarried?: LicenseNotCarried;
+        linksDropped?: DroppedLink[];
+        providersSkipped?: SkippedProvider[];
       }> = [];
 
       for (const skill of skillsToInstall) {
@@ -413,13 +429,38 @@ export async function cmdBundle(args: ParsedArgs) {
               throw conflictErr;
             }
 
-            if (allProviders) {
-              await executeInstallAllProviders(plan, allProviders);
-            } else {
-              await executeInstall(plan);
-            }
-            results.push({ name: skill.name, status: "installed" });
+            const {
+              licenseCarried,
+              licenseNotCarried,
+              linksDropped,
+              providersSkipped,
+            } = allProviders
+              ? await executeInstallAllProviders(plan, allProviders)
+              : await executeInstall(plan);
+            results.push({
+              name: skill.name,
+              status: "installed",
+              ...(licenseCarried ? { licenseCarried } : {}),
+              ...(licenseNotCarried ? { licenseNotCarried } : {}),
+              ...(linksDropped ? { linksDropped } : {}),
+              ...(providersSkipped ? { providersSkipped } : {}),
+            });
             console.error(`    ${ansi.green("+++")} ${shownName} installed`);
+            if (licenseCarried) {
+              console.error(
+                `        ${ansi.dim(formatLicenseCarried(licenseCarried))}`,
+              );
+            }
+            if (linksDropped) {
+              console.error(
+                `        ${ansi.dim(`Links dropped: ${formatLinksDropped(linksDropped)}`)}`,
+              );
+            }
+            for (const skipped of providersSkipped ?? []) {
+              console.error(
+                `        ${ansi.dim(formatProviderSkipped(skipped))}`,
+              );
+            }
           } finally {
             if (tempDir) {
               await cleanupTemp(tempDir);

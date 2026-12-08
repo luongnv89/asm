@@ -26,6 +26,7 @@ import {
   formatIgnoredFlag,
   formatDependencyAcquisition,
   formatGetProvenance,
+  formatLinksDropped,
 } from "./formatter";
 import type { AvailableSkillResult } from "./formatter";
 import type { SkillInfo } from "./utils/types";
@@ -1983,5 +1984,37 @@ describe("refusals for flags a command would ignore (#989)", () => {
     expect(formatIgnoredFlag("-p/--tool", "update")).toBe(
       '-p/--tool does not apply to "asm update", so nothing was changed. Run it again without -p/--tool.',
     );
+  });
+});
+
+describe("formatLinksDropped (#1019)", () => {
+  const link = (n: number) => ({ path: `l${n}`, target: `/t${n}` });
+
+  test("names one link, and what the preview promises", () => {
+    expect(formatLinksDropped([link(1)])).toBe(
+      "l1 -> /t1 (it leads out of the skill; not installed)",
+    );
+    expect(formatLinksDropped([link(1)], { pending: true })).toBe(
+      "l1 -> /t1 (it leads out of the skill; will not be installed)",
+    );
+  });
+
+  test("names three, counts the rest, and strips control bytes", () => {
+    const links = [
+      { path: "a\x1b[31m", target: "/etc/\x07passwd" },
+      link(2),
+      link(3),
+      link(4),
+      link(5),
+    ];
+    const line = formatLinksDropped(links);
+    expect(line).toBe(
+      "a?[31m -> /etc/?passwd, l2 -> /t2, l3 -> /t3 and 2 more (they lead out of the skill; not installed)",
+    );
+    const control = [...line].filter((c) => {
+      const code = c.charCodeAt(0);
+      return code < 0x20 || code === 0x7f;
+    });
+    expect(control).toEqual([]);
   });
 });

@@ -4,11 +4,27 @@ import { cmdBundle } from "./commands/bundle";
 import * as shared from "./commands/shared";
 import * as checkboxPickerMod from "./utils/checkbox-picker";
 import { join } from "path";
-import { mkdtemp, rm, writeFile, mkdir, readdir, readFile } from "fs/promises";
+import {
+  mkdtemp,
+  rm,
+  writeFile,
+  mkdir,
+  readdir,
+  readFile,
+  lstat,
+  symlink,
+  realpath,
+} from "fs/promises";
 import { tmpdir, homedir } from "os";
 import { spawnCollect } from "./utils/test-spawn";
 import { loadConfig, resolveProviderPath } from "./config";
-import { runCLI, assertSkillUninstalled, CLI_BIN } from "./cli-test-harness";
+import {
+  runCLI,
+  runCliInProcess,
+  assertSkillUninstalled,
+  CLI_BIN,
+} from "./cli-test-harness";
+import { snapshotTree } from "./utils/test-tree-snapshot";
 
 // `asm bundle` CLI tests — split from cli.test.ts (issue #678).
 // ─── CLI integration: bundle ──────────────────────────────────────────────
@@ -233,6 +249,179 @@ describe("CLI integration: bundle", () => {
       // Clean up: uninstall the skill
       await runCLI("uninstall", "installable-skill", "--yes");
     } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test("bundle install carries the source repo LICENSE and names it (#1014)", async () => {
+    const tmpDir = await mkdtemp(join(tmpdir(), "cli-bundle-1014-"));
+    try {
+      const repo = join(tmpDir, "repo");
+      const skillDir = join(repo, "skills", "carry-1014-bundle");
+      await mkdir(join(repo, ".git"), { recursive: true });
+      await mkdir(skillDir, { recursive: true });
+      await writeFile(join(repo, "LICENSE"), "MIT License\n");
+      await writeFile(
+        join(skillDir, "SKILL.md"),
+        `---\nname: carry-1014-bundle\nversion: 1.0.0\n---\n# Carry\n`,
+      );
+      const bundlePath = join(tmpDir, "carry-bundle.json");
+      await writeFile(
+        bundlePath,
+        JSON.stringify({
+          version: 1,
+          name: "carry-bundle",
+          description: "d",
+          author: "tester",
+          createdAt: new Date().toISOString(),
+          skills: [
+            {
+              name: "carry-1014-bundle",
+              installUrl: skillDir,
+              description: "d",
+              version: "1.0.0",
+            },
+          ],
+        }),
+      );
+
+      const { stdout, exitCode } = await runCLI(
+        "bundle",
+        "install",
+        bundlePath,
+        "--json",
+        "--force",
+        "--tool",
+        "claude",
+      );
+      expect(exitCode).toBe(0);
+      const parsed = JSON.parse(stdout);
+      expect(parsed.results[0]).toMatchObject({
+        status: "installed",
+        licenseCarried: { file: "LICENSE", from: "LICENSE" },
+      });
+      expect(
+        await readFile(
+          join(homedir(), ".claude", "skills", "carry-1014-bundle", "LICENSE"),
+          "utf-8",
+        ),
+      ).toBe("MIT License\n");
+    } finally {
+      await runCLI("uninstall", "carry-1014-bundle", "--yes");
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test("bundle install --json names a licence it would not carry, and why (#1014)", async () => {
+    const tmpDir = await mkdtemp(join(tmpdir(), "cli-bundle-1014-refused-"));
+    const name = "carry-1014-bundle-refused";
+    try {
+      const repo = join(tmpDir, "repo");
+      const skillDir = join(repo, "skills", name);
+      await mkdir(join(repo, ".git"), { recursive: true });
+      await mkdir(skillDir, { recursive: true });
+      await writeFile(join(repo, "LICENSE"), Buffer.alloc(600 * 1024, "a"));
+      await writeFile(
+        join(skillDir, "SKILL.md"),
+        `---\nname: ${name}\nversion: 1.0.0\n---\n# Carry\n`,
+      );
+      const bundlePath = join(tmpDir, "refused-bundle.json");
+      await writeFile(
+        bundlePath,
+        JSON.stringify({
+          version: 1,
+          name: "refused-bundle",
+          description: "d",
+          author: "tester",
+          createdAt: new Date().toISOString(),
+          skills: [
+            {
+              name,
+              installUrl: skillDir,
+              description: "d",
+              version: "1.0.0",
+            },
+          ],
+        }),
+      );
+      const { stdout, exitCode } = await runCLI(
+        "bundle",
+        "install",
+        bundlePath,
+        "--json",
+        "--force",
+        "--tool",
+        "claude",
+      );
+      expect(exitCode).toBe(0);
+      const result = JSON.parse(stdout).results[0];
+      expect(result).not.toHaveProperty("licenseCarried");
+      expect(result.licenseNotCarried).toEqual({
+        file: "LICENSE",
+        from: "LICENSE",
+        reason: "over-size-limit",
+      });
+    } finally {
+      await runCLI("uninstall", name, "--yes");
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test("bundle install names the links it left out, in --json and in text (#1019 review SHOULD-FIX 3)", async () => {
+    if (process.platform === "win32") return;
+    const tmpDir = await mkdtemp(join(tmpdir(), "cli-bundle-1019-"));
+    const name = "a37-1019-bundle";
+    try {
+      const skillDir = join(tmpDir, name);
+      await mkdir(skillDir, { recursive: true });
+      await writeFile(
+        join(skillDir, "SKILL.md"),
+        `---\nname: ${name}\nversion: 1.0.0\n---\n# A37\n`,
+      );
+      await symlink("/etc/passwd", join(skillDir, "LICENSE"));
+      const bundlePath = join(tmpDir, "a37-bundle.json");
+      await writeFile(
+        bundlePath,
+        JSON.stringify({
+          version: 1,
+          name: "a37-bundle",
+          description: "d",
+          author: "tester",
+          createdAt: new Date().toISOString(),
+          skills: [
+            { name, installUrl: skillDir, description: "d", version: "1.0.0" },
+          ],
+        }),
+      );
+      const dropped = [{ path: "LICENSE", target: "/etc/passwd" }];
+      const json = await runCLI(
+        "bundle",
+        "install",
+        bundlePath,
+        "--json",
+        "--force",
+        "--tool",
+        "claude",
+      );
+      expect(json.exitCode).toBe(0);
+      expect(JSON.parse(json.stdout).results[0].linksDropped).toEqual(dropped);
+      const installed = join(homedir(), ".claude", "skills", name);
+      await expect(lstat(join(installed, "LICENSE"))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+
+      const text = await runCLI(
+        "bundle",
+        "install",
+        bundlePath,
+        "--force",
+        "--tool",
+        "claude",
+      );
+      expect(text.exitCode).toBe(0);
+      expect(text.stderr).toMatch(/Links dropped: LICENSE -> \/etc\/passwd/);
+    } finally {
+      await runCLI("uninstall", name, "--yes");
       await rm(tmpDir, { recursive: true, force: true });
     }
   });
@@ -1331,3 +1520,86 @@ version: 1.0.0
     }
   });
 });
+
+// ─── bundle install -p all names a skipped tool (#1021 item 4) ──────────────
+
+describe.skipIf(process.platform === "win32")(
+  "CLI integration: bundle install -p all names a skipped tool (#1021 item 4)",
+  () => {
+    test("in --json and in text, as asm install does; the source is untouched", async () => {
+      const base = await realpath(
+        await mkdtemp(join(tmpdir(), "cli-bundle-1021-")),
+      );
+      try {
+        const repo = join(base, "R");
+        const home = join(base, "home");
+        await mkdir(home);
+        await mkdir(join(repo, "skills", "w4"), { recursive: true });
+        await writeFile(
+          join(repo, "skills", "w4", "SKILL.md"),
+          `---\nname: w4\ndescription: "Use when testing. Does a thing."\nlicense: MIT\nmetadata:\n  version: 1.0.0\n---\n\n# w4\n`,
+        );
+        await mkdir(join(repo, ".claude"));
+        await symlink("../skills", join(repo, ".claude", "skills"));
+        const bundlePath = join(base, "w4-bundle.json");
+        await writeFile(
+          bundlePath,
+          JSON.stringify({
+            version: 1,
+            name: "w4-bundle",
+            description: "d",
+            author: "tester",
+            createdAt: new Date().toISOString(),
+            skills: [
+              {
+                name: "w4",
+                installUrl: join(repo, "skills", "w4"),
+                description: "d",
+                version: "1.0.0",
+              },
+            ],
+          }),
+        );
+        const source = join(repo, "skills");
+        const before = await snapshotTree(source);
+        const run = (...extra: string[]) =>
+          runCliInProcess(
+            [
+              "bundle",
+              "install",
+              bundlePath,
+              "--tool",
+              "all",
+              "--all-enabled",
+              "--scope",
+              "project",
+              "--yes",
+              "--force",
+              ...extra,
+            ],
+            { cwd: repo, env: { HOME: home } },
+          );
+        const json = await run("--json");
+        expect(json.exitCode).toBe(0);
+        const result = JSON.parse(json.stdout).results[0];
+        expect(result.status).toBe("installed");
+        expect(result.providersSkipped).toContainEqual({
+          provider: "claude",
+          label: "Claude Code",
+          path: join(repo, ".claude", "skills", "w4"),
+          relation: "same",
+        });
+        expect(await snapshotTree(source)).toEqual(before);
+
+        const text = await run();
+        expect(text.exitCode).toBe(0);
+        expect(text.stderr).toMatch(
+          /Skipped Claude Code: .*\.claude\/skills\/w4 is the source itself/,
+        );
+        expect(await snapshotTree(source)).toEqual(before);
+      } finally {
+        await rm(base, { recursive: true, force: true });
+      }
+    });
+  },
+);

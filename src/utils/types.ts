@@ -512,7 +512,15 @@ export interface InstalledOverlapReport {
 }
 
 export interface RemovalPlan {
-  directories: Array<{ path: string; isSymlink: boolean }>;
+  /**
+   * `scope` is the install scope of the skill the folder belongs to; absent
+   * is judged as global, the stricter case (#1021).
+   */
+  directories: Array<{
+    path: string;
+    isSymlink: boolean;
+    scope?: "global" | "project";
+  }>;
   ruleFiles: string[];
   agentsBlocks: Array<{ file: string; skillName: string }>;
 }
@@ -638,6 +646,91 @@ export interface InstallPlan {
   providerName: string;
   providerLabel: string;
   scope: "global" | "project";
+  /**
+   * The licence lookup the install preview made and scanned (#1014): the
+   * install writes its bytes, or reports its refusal. Empty when there is
+   * nothing to carry; unset when no preview ran, and the install looks it up
+   * itself.
+   */
+  license?: LicenseLookup;
+}
+
+/**
+ * A licence file copied into an installed skill from its source repository,
+ * because the skill folder had none of its own (#1014).
+ */
+export interface CarriedLicense {
+  /** File name written into the installed skill folder (kept from the source). */
+  file: string;
+  /** Where it came from, relative to the source repository root (POSIX). */
+  from: string;
+}
+
+/** A licence file above a skill folder in its source repository (#1014). */
+export interface SourceLicense extends CarriedLicense {
+  /** The file's bytes, read bounded and confined to the source root. */
+  bytes: Buffer;
+}
+
+/**
+ * Why the licence file `asm eval` credits (or the skill's own licence link
+ * names) was not carried (#1014): larger than 512 KiB, a licence-named link
+ * to a file that is not a licence, not a regular file, outside the source
+ * repository, gone when read, or a skill folder that is itself a link (it is
+ * installed as that link, so the install is the source folder).
+ */
+export type LicenseRefusal =
+  | "linked-skill-folder"
+  | "over-size-limit"
+  | "not-a-licence-file"
+  | "not-a-regular-file"
+  | "outside-repository"
+  | "unreadable";
+
+/** The licence file `asm eval` credits, which the install refused to copy. */
+export interface LicenseNotCarried extends CarriedLicense {
+  reason: LicenseRefusal;
+}
+
+/**
+ * The outcome of looking up the licence an installed skill must be given:
+ * the bytes to carry, or the refusal; empty when there is nothing to carry.
+ */
+export interface LicenseLookup {
+  license?: SourceLicense;
+  refused?: LicenseNotCarried;
+}
+
+/**
+ * A link the install left out of the copy because it points out of the
+ * installed skill (#1019): absolute, leaving the folder, walking through
+ * another link, dangling or looping.
+ */
+export interface DroppedLink {
+  /** The link's path inside the skill folder (POSIX). */
+  path: string;
+  /** The link's text in the source, as written there. */
+  target: string;
+}
+
+/**
+ * A `-p all` provider whose link path is the source folder, or holds it, or
+ * already links to it: the skill is already there, so nothing was removed or
+ * linked (#1019, #1021).
+ */
+export interface SkippedProvider {
+  /** Provider name (`claude`). */
+  provider: string;
+  /** Provider label (`Claude Code`). */
+  label: string;
+  /** The link path that was left alone. */
+  path: string;
+  relation: "same" | "target-inside-source" | "source-inside-target";
+  /**
+   * Set when only where the link path leads meets the source: an existing
+   * link there already leads to it (#1021 item 1). Absent otherwise.
+   */
+  via?: "followed";
 }
 
 export interface InstallResult {
@@ -648,6 +741,14 @@ export interface InstallResult {
   provider: string;
   source: string;
   error?: string;
+  /** Set when the source repository's licence file was carried in (#1014). */
+  licenseCarried?: CarriedLicense;
+  /** Set when the licence `asm eval` credits was refused (#1014). */
+  licenseNotCarried?: LicenseNotCarried;
+  /** Set when links out of the skill were left out of the copy (#1019). */
+  linksDropped?: DroppedLink[];
+  /** `-p all` providers left alone: their folder is the source (#1019). */
+  providersSkipped?: SkippedProvider[];
 }
 
 export interface DiscoveredSkill {

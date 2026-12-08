@@ -23,7 +23,13 @@ import {
 import { absolutePathEnv, untrustedRepoGitEnv } from "./utils/spawn";
 import { fetchRegistryIndex } from "./registry";
 import type { RegistryIndex } from "./registry";
-import type { LockEntry } from "./utils/types";
+import type {
+  CarriedLicense,
+  DroppedLink,
+  LicenseNotCarried,
+  LockEntry,
+} from "./utils/types";
+import { isLicenseFileName } from "./evaluator-scorers-policy";
 
 import type { SecurityVerdict } from "./utils/types";
 
@@ -132,6 +138,12 @@ export interface UpdateResult {
    * more") or the verdict reason (#791).
    */
   securityReasons?: string[];
+  /** Set when the source repository's licence file was carried in (#1014). */
+  licenseCarried?: CarriedLicense;
+  /** Set when the licence `asm eval` credits was refused (#1014). */
+  licenseNotCarried?: LicenseNotCarried;
+  /** Set when links out of the skill were left out of the copy (#1019). */
+  linksDropped?: DroppedLink[];
 }
 
 export interface UpdateSummary {
@@ -362,6 +374,20 @@ export function normalizeSkillPath(skillPath: string | undefined): string {
 function isUnderSkillPath(file: string, skillPath: string): boolean {
   return (
     skillPath === "" || file === skillPath || file.startsWith(`${skillPath}/`)
+  );
+}
+
+/**
+ * True when `file` is a licence file in a folder above `skillPath`: the file
+ * an install carries into a skill without its own (#1014), so a change to it
+ * alone makes the installed copy outdated.
+ */
+function isAncestorLicense(file: string, skillPath: string): boolean {
+  const slash = file.lastIndexOf("/");
+  const dir = slash === -1 ? "" : file.slice(0, slash);
+  return (
+    isLicenseFileName(file.slice(slash + 1)) &&
+    (dir === "" || skillPath.startsWith(`${dir}/`))
   );
 }
 
@@ -612,7 +638,11 @@ export async function inspectSkillFolders(
         error = `no SKILL.md at "${skillPath}" in installed commit ${shortHash(installed)}`;
       } else {
         const files = changedByCommit.get(installed);
-        if (files) changed = files.some((f) => isUnderSkillPath(f, skillPath));
+        if (files)
+          changed = files.some(
+            (f) =>
+              isUnderSkillPath(f, skillPath) || isAncestorLicense(f, skillPath),
+          );
         else
           error = `could not compare commits: ${diffErrors.get(installed) ?? "unknown error"}`;
       }

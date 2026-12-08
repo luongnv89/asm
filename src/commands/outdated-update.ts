@@ -1,4 +1,4 @@
-import { ansi } from "../formatter";
+import { ansi, formatLicenseCarried, formatLinksDropped } from "../formatter";
 import {
   checkOutdated,
   updateSkills,
@@ -215,6 +215,9 @@ export async function cmdUpdate(args: ParsedArgs) {
         new_commit: r.newCommit || null,
         security_verdict: r.securityVerdict || null,
         security_reasons: r.securityReasons ?? null,
+        license_carried: r.licenseCarried ?? null,
+        license_not_carried: r.licenseNotCarried ?? null,
+        links_dropped: r.linksDropped ?? null,
       }));
       console.log(formatMachineOutput("update", data, startTime));
       if (summary.failedCount > 0) process.exitCode = 1;
@@ -260,6 +263,16 @@ export async function cmdUpdate(args: ParsedArgs) {
           console.log(
             `${ansi.green("✓")} ${result.name} ${ansi.dim(result.oldCommit || "")} → ${result.newCommit || ""}${rollback ? " (rolled back)" : ""}`,
           );
+          if (result.licenseCarried) {
+            console.log(
+              `  ${ansi.dim(formatLicenseCarried(result.licenseCarried))}`,
+            );
+          }
+          if (result.linksDropped) {
+            console.log(
+              `  ${ansi.dim(`Links dropped: ${formatLinksDropped(result.linksDropped)}`)}`,
+            );
+          }
           if (result.securityVerdict === "warning") {
             const why = result.securityReasons?.length
               ? ` (${result.securityReasons.join(", ")})`

@@ -51,6 +51,10 @@ export {
   formatAllowedTools,
   // ── Text helpers ──
   wordWrap,
+  // ── Licence carry (#1014) ──
+  formatLicenseCarried,
+  formatLinksDropped,
+  formatProviderSkipped,
   // ── JSON ──
   formatJSON,
 } from "./formatter-core";

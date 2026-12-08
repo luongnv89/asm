@@ -30,6 +30,7 @@ import {
   findRelocationTarget,
   buildRelocationInfo,
   cleanEmptyParentDirs,
+  findRemovalRefusals,
 } from "./uninstaller";
 import type {
   SkillInfo,
@@ -49,6 +50,7 @@ import {
   realpath,
   rm,
   readdir,
+  symlink,
 } from "fs/promises";
 
 const HOME = homedir();
@@ -1498,3 +1500,154 @@ describe("buildFullRemovalPlan AGENTS.md filtering", () => {
     expect(fullPlan.agentsBlocks).toHaveLength(0);
   });
 });
+
+// ─── executeRemoval never removes through a linked folder (#1021) ──────────
+//
+// The TUI and `asm audit -y` call executeRemoval without `asm uninstall`'s
+// pre-check, so the guard inside it must hold on its own.
+
+describe.skipIf(process.platform === "win32")(
+  "executeRemoval never removes a real folder reached through a link (#1021)",
+  () => {
+    async function linkedLayout() {
+      const base = await realpath(
+        await mkdtemp(join(tmpdir(), "asm-1021-ex-")),
+      );
+      const real = join(base, "coll", "w4");
+      await mkdir(real, { recursive: true });
+      await writeFile(join(real, "SKILL.md"), "---\nname: w4\n---\n");
+      await symlink(join(base, "coll"), join(base, "provider"));
+      const plan: RemovalPlan = {
+        directories: [{ path: join(base, "provider", "w4"), isSymlink: false }],
+        ruleFiles: [],
+        agentsBlocks: [],
+      };
+      return { base, real, plan };
+    }
+
+    it("returns the refusal and removes nothing, the folder link included", async () => {
+      const { base, real, plan } = await linkedLayout();
+      try {
+        const log = await executeRemoval(plan);
+        expect(log.join("\n")).toMatch(
+          /Refused to remove: .*is reached through the linked folder .*provider -> .*coll: it really lives at .*coll\/w4/,
+        );
+        expect(await readFile(join(real, "SKILL.md"), "utf-8")).toContain("w4");
+        expect(await readlink(join(base, "provider"))).toBe(join(base, "coll"));
+        expect(await findRemovalRefusals(plan)).toHaveLength(1);
+      } finally {
+        await rm(base, { recursive: true, force: true });
+      }
+    });
+
+    it("unlinks a link inside a linked folder, and keeps the folder", async () => {
+      const { base, real, plan } = await linkedLayout();
+      try {
+        await mkdir(join(base, "elsewhere"));
+        await symlink(join(base, "elsewhere"), join(base, "coll", "l5"));
+        const linkPlan: RemovalPlan = {
+          ...plan,
+          directories: [
+            { path: join(base, "provider", "l5"), isSymlink: true },
+          ],
+        };
+        expect(await findRemovalRefusals(linkPlan)).toEqual([]);
+        await executeRemoval(linkPlan);
+        await expect(lstat(join(base, "coll", "l5"))).rejects.toMatchObject({
+          code: "ENOENT",
+        });
+        expect((await lstat(join(base, "elsewhere"))).isDirectory()).toBe(true);
+        expect((await lstat(real)).isDirectory()).toBe(true);
+      } finally {
+        await rm(base, { recursive: true, force: true });
+      }
+    });
+
+    it("cleanEmptyParentDirs never removes an emptied folder reached through a link", async () => {
+      const base = await realpath(
+        await mkdtemp(join(tmpdir(), "asm-1021-ex-")),
+      );
+      try {
+        await mkdir(join(base, "coll", "skills"), { recursive: true });
+        await symlink(join(base, "coll"), join(base, "provider"));
+        expect(
+          await cleanEmptyParentDirs([join(base, "provider", "skills", "w4")]),
+        ).toEqual([]);
+        expect((await lstat(join(base, "coll", "skills"))).isDirectory()).toBe(
+          true,
+        );
+      } finally {
+        await rm(base, { recursive: true, force: true });
+      }
+    });
+
+    // On Windows the current folder keeps the junction it was entered
+    // through; POSIX getcwd is the real path, so the logical one is faked.
+    it("a link holding the current folder still counts for a global entry, and only a project one skips it", async () => {
+      const { base, real, plan } = await linkedLayout();
+      const cwd = vi
+        .spyOn(process, "cwd")
+        .mockReturnValue(join(base, "provider"));
+      try {
+        expect(await findRemovalRefusals(plan)).toHaveLength(1);
+        const global: RemovalPlan = {
+          ...plan,
+          directories: [{ ...plan.directories[0], scope: "global" }],
+        };
+        expect(await findRemovalRefusals(global)).toHaveLength(1);
+        const log = await executeRemoval(global);
+        expect(log.join("\n")).toContain("Refused to remove");
+        expect((await lstat(real)).isDirectory()).toBe(true);
+        const project: RemovalPlan = {
+          ...plan,
+          directories: [{ ...plan.directories[0], scope: "project" }],
+        };
+        expect(await findRemovalRefusals(project)).toEqual([]);
+      } finally {
+        cwd.mockRestore();
+        await rm(base, { recursive: true, force: true });
+      }
+    });
+
+    it("cleanEmptyParentDirs keeps an emptied linked folder holding the current folder for a global entry", async () => {
+      const base = await realpath(
+        await mkdtemp(join(tmpdir(), "asm-1021-ex-")),
+      );
+      const cwd = vi
+        .spyOn(process, "cwd")
+        .mockReturnValue(join(base, "provider", "skills"));
+      try {
+        await mkdir(join(base, "coll", "skills"), { recursive: true });
+        await symlink(join(base, "coll"), join(base, "provider"));
+        const w4 = join(base, "provider", "skills", "w4");
+        expect(await cleanEmptyParentDirs([w4])).toEqual([]);
+        expect(
+          await cleanEmptyParentDirs([{ path: w4, scope: "global" }]),
+        ).toEqual([]);
+        expect((await lstat(join(base, "coll", "skills"))).isDirectory()).toBe(
+          true,
+        );
+        // A project entry: the link is how the project was entered.
+        expect(
+          await cleanEmptyParentDirs([{ path: w4, scope: "project" }]),
+        ).toEqual([join(base, "provider", "skills")]);
+      } finally {
+        cwd.mockRestore();
+        await rm(base, { recursive: true, force: true });
+      }
+    });
+
+    it("a removal plan records each folder's install scope", () => {
+      const config = makeConfig();
+      for (const scope of ["global", "project"] as const) {
+        const skill = makeSkill({ dirName: "w4", scope });
+        expect(buildRemovalPlan(skill, config).directories[0].scope).toBe(
+          scope,
+        );
+        expect(
+          buildFullRemovalPlan("w4", [skill], config).directories[0].scope,
+        ).toBe(scope);
+      }
+    });
+  },
+);
