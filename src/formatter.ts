@@ -25,6 +25,7 @@ export {
   formatGroupByTable,
   applyListLimit,
   formatGroupedTable,
+  formatLegacyPathNotes,
   // ── Search results ──
   formatSearchResults,
   type AvailableSkillResult,

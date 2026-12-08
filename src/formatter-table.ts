@@ -1,4 +1,6 @@
+import { dirname } from "path";
 import type { SkillInfo } from "./utils/types";
+import { LEGACY_PROVIDER_PATH_CATEGORY } from "./scanner";
 import { formatTokenCount } from "./utils/token-count";
 import { formatInvocability } from "./utils/frontmatter";
 import {
@@ -30,6 +32,32 @@ export function shortenPath(fullPath: string): string {
     return "~" + fullPath.slice(home.length);
   }
   return fullPath;
+}
+
+// ─── Legacy provider folders (#770) ─────────────────────────────────────────
+
+/**
+ * One line per legacy provider folder that holds listed skills: the agent
+ * does not read it, and `asm doctor` shows how to move them.
+ */
+export function formatLegacyPathNotes(skills: SkillInfo[]): string[] {
+  const groups = new Map<string, { label: string; dir: string; n: number }>();
+  for (const s of skills) {
+    if (!s.warnings?.some((w) => w.category === LEGACY_PROVIDER_PATH_CATEGORY))
+      continue;
+    const dir = dirname(s.originalPath);
+    const key = `${s.provider}\0${dir}`;
+    const group = groups.get(key) ?? { label: s.providerLabel, dir, n: 0 };
+    group.n++;
+    groups.set(key, group);
+  }
+  return [...groups.values()].map(({ label, dir, n }) =>
+    stripControlBytesLine(
+      `${n} ${label} skill${n === 1 ? " is" : "s are"} in ${shortenPath(dir)}, ` +
+        `which ${label} does not read. Run asm doctor to see how to move ` +
+        `${n === 1 ? "it" : "them"}.`,
+    ),
+  );
 }
 
 // ─── Table formatter ────────────────────────────────────────────────────────

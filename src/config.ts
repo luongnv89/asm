@@ -36,9 +36,10 @@ const DEFAULT_PROVIDERS: ProviderConfig[] = [
     enabled: true,
   },
   {
+    // pi-coding-agent reads <agentDir>/skills, agentDir = ~/.pi/agent (#770).
     name: "pi",
     label: "Pi",
-    global: "~/.pi/skills",
+    global: "~/.pi/agent/skills",
     project: ".pi/skills",
     enabled: true,
   },
@@ -172,6 +173,35 @@ const DEFAULT_PROVIDERS: ProviderConfig[] = [
   },
 ];
 
+/**
+ * Global folders asm used by default for a built-in provider before it was
+ * corrected, keyed by provider name. The agent never read them (#770: Pi
+ * reads `~/.pi/agent/skills`), yet asm installed there, so asm still lists
+ * and uninstalls skills found there, with a note, and `asm doctor` shows how
+ * to move them. Nothing is moved automatically.
+ */
+const LEGACY_GLOBAL_PATHS: Readonly<Record<string, string>> = {
+  pi: "~/.pi/skills",
+};
+
+/** The legacy global path template for `provider`, or null. */
+export function legacyGlobalTemplate(provider: ProviderConfig): string | null {
+  return Object.hasOwn(LEGACY_GLOBAL_PATHS, provider.name)
+    ? LEGACY_GLOBAL_PATHS[provider.name]
+    : null;
+}
+
+/**
+ * The legacy global folder asm still scans for `provider`, resolved; null
+ * when there is none or it is the provider's configured global folder.
+ */
+export function legacyGlobalDir(provider: ProviderConfig): string | null {
+  const template = legacyGlobalTemplate(provider);
+  if (!template) return null;
+  const dir = resolve(resolveProviderPath(template));
+  return dir === resolve(resolveProviderPath(provider.global)) ? null : dir;
+}
+
 export function getDefaultConfig(): AppConfig {
   return {
     version: 1,
@@ -290,7 +320,15 @@ export async function partitionByAgentHome(
 
 function mergeWithDefaults(config: Partial<AppConfig>): AppConfig {
   const defaults = getDefaultConfig();
-  const providers = config.providers || [];
+  // The first run saves every default, so a saved global equal to a retired
+  // default is that default, not a choice: read it as the current one (#770).
+  // Any other value is the user's and is kept. The file is not rewritten.
+  const providers = (config.providers || []).map((p) => {
+    const current = defaults.providers.find((d) => d.name === p.name);
+    return current && p.global === legacyGlobalTemplate(p)
+      ? { ...p, global: current.global }
+      : p;
+  });
 
   // Insert any new default providers in their canonical priority position,
   // anchored to the nearest preceding default that the user already has.

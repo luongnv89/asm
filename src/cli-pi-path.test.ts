@@ -1,0 +1,247 @@
+import { describe, test, expect } from "vitest";
+import { access, mkdir, mkdtemp, rm, writeFile } from "fs/promises";
+import { homedir } from "os";
+import { join } from "path";
+import { runCliInProcess } from "./cli-test-harness";
+
+// The built-in `pi` provider's global folder is the one pi-coding-agent reads,
+// `~/.pi/agent/skills`, not `~/.pi/skills` (#770). Every test runs in a fresh
+// home inside the src/test-setup.ts sandbox, never the real home.
+
+async function exists(path: string): Promise<boolean> {
+  try {
+    await access(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function writeSkill(dir: string, name: string): Promise<void> {
+  await mkdir(join(dir, name), { recursive: true });
+  await writeFile(
+    join(dir, name, "SKILL.md"),
+    `---\nname: ${name}\ndescription: test skill\nversion: 1.0.0\n---\n# ${name}\n`,
+  );
+}
+
+async function writeSavedConfig(home: string, piGlobal: string) {
+  const dir = join(home, ".config", "agent-skill-manager");
+  await mkdir(dir, { recursive: true });
+  await writeFile(
+    join(dir, "config.json"),
+    JSON.stringify({
+      version: 1,
+      providers: [
+        {
+          name: "pi",
+          label: "Pi",
+          global: piGlobal,
+          project: ".pi/skills",
+          enabled: true,
+        },
+      ],
+      customPaths: [],
+      preferences: { defaultScope: "both", defaultSort: "name" },
+    }),
+  );
+}
+
+async function withHome(
+  fn: (ctx: {
+    home: string;
+    run: (...args: string[]) => ReturnType<typeof runCliInProcess>;
+    runIn: (
+      cwd: string,
+      ...args: string[]
+    ) => ReturnType<typeof runCliInProcess>;
+  }) => Promise<void>,
+) {
+  const home = await mkdtemp(join(homedir(), "home-770-"));
+  const project = join(home, "project");
+  await mkdir(project, { recursive: true });
+  try {
+    await fn({
+      home,
+      run: (...args) =>
+        runCliInProcess(args, { env: { HOME: home }, cwd: project }),
+      runIn: (cwd, ...args) =>
+        runCliInProcess(args, { env: { HOME: home }, cwd }),
+    });
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+}
+
+type ListRow = {
+  name: string;
+  scope: string;
+  provider: string;
+  path: string;
+  warnings?: { category: string; message: string }[];
+};
+
+describe("Pi global skills path (#770)", () => {
+  test("asm list -p pi finds a skill in ~/.pi/agent/skills", async () => {
+    await withHome(async ({ home, run }) => {
+      await writeSkill(join(home, ".pi", "agent", "skills"), "pi-new");
+
+      const { stdout, exitCode } = await run("list", "-p", "pi", "--json");
+      expect(exitCode).toBe(0);
+      const rows = JSON.parse(stdout) as ListRow[];
+      expect(rows.map((r) => [r.name, r.scope, r.provider])).toEqual([
+        ["pi-new", "global", "pi"],
+      ]);
+      expect(rows[0].path).toBe(join(home, ".pi", "agent", "skills", "pi-new"));
+      expect(rows[0].warnings ?? []).toEqual([]);
+    });
+  });
+
+  test("asm install -p pi writes to ~/.pi/agent/skills", async () => {
+    await withHome(async ({ home, run }) => {
+      const repo = join(home, "src-repo");
+      await mkdir(join(repo, ".git"), { recursive: true });
+      await writeSkill(repo, "pi-install");
+
+      const res = await run(
+        "install",
+        join(repo, "pi-install"),
+        "-p",
+        "pi",
+        "-s",
+        "global",
+        "--yes",
+      );
+      expect(res.exitCode).toBe(0);
+      expect(
+        await exists(
+          join(home, ".pi", "agent", "skills", "pi-install", "SKILL.md"),
+        ),
+      ).toBe(true);
+      expect(await exists(join(home, ".pi", "skills", "pi-install"))).toBe(
+        false,
+      );
+    });
+  });
+
+  test("a skill in the legacy ~/.pi/skills is listed with a note and can be uninstalled", async () => {
+    await withHome(async ({ home, run }) => {
+      const legacy = join(home, ".pi", "skills");
+      await writeSkill(legacy, "pi-old");
+
+      const json = await run("list", "-p", "pi", "--json");
+      expect(json.exitCode).toBe(0);
+      const rows = JSON.parse(json.stdout) as ListRow[];
+      expect(rows.map((r) => [r.name, r.scope, r.provider])).toEqual([
+        ["pi-old", "global", "pi"],
+      ]);
+      expect(rows[0].warnings?.map((w) => w.category)).toEqual([
+        "legacy-provider-path",
+      ]);
+      expect(rows[0].warnings?.[0].message).toContain("Pi does not read");
+
+      const table = await run("list", "-p", "pi");
+      expect(table.exitCode).toBe(0);
+      expect(table.stdout).toContain("pi-old");
+      expect(table.stdout).toContain(
+        "1 Pi skill is in ~/.pi/skills, which Pi does not read",
+      );
+      expect(table.stdout).toContain("asm doctor");
+
+      const un = await run("uninstall", "pi-old", "-p", "pi", "--yes");
+      expect(un.exitCode).toBe(0);
+      expect(un.stderr).toContain("Pi does not read");
+      expect(await exists(join(legacy, "pi-old"))).toBe(false);
+    });
+  });
+
+  test("a saved config holding the old default ~/.pi/skills reads Pi's folder", async () => {
+    await withHome(async ({ home, run }) => {
+      await writeSavedConfig(home, "~/.pi/skills");
+      await writeSkill(join(home, ".pi", "agent", "skills"), "pi-new");
+      await writeSkill(join(home, ".pi", "skills"), "pi-old");
+
+      const { stdout, exitCode } = await run("list", "-p", "pi", "--json");
+      expect(exitCode).toBe(0);
+      const rows = JSON.parse(stdout) as ListRow[];
+      const byName = new Map(rows.map((r) => [r.name, r]));
+      expect([...byName.keys()].sort()).toEqual(["pi-new", "pi-old"]);
+      expect(byName.get("pi-new")!.warnings ?? []).toEqual([]);
+      expect(byName.get("pi-old")!.warnings?.[0].category).toBe(
+        "legacy-provider-path",
+      );
+
+      const show = await run("config", "show");
+      const pi = JSON.parse(show.stdout).providers.find(
+        (p: { name: string }) => p.name === "pi",
+      );
+      expect(pi.global).toBe("~/.pi/agent/skills");
+    });
+  });
+
+  test("a user override of the pi path is kept", async () => {
+    await withHome(async ({ home, run }) => {
+      const custom = join(home, "my-pi-skills");
+      await writeSavedConfig(home, custom);
+      const repo = join(home, "src-repo");
+      await mkdir(join(repo, ".git"), { recursive: true });
+      await writeSkill(repo, "pi-custom");
+
+      const res = await run(
+        "install",
+        join(repo, "pi-custom"),
+        "-p",
+        "pi",
+        "-s",
+        "global",
+        "--yes",
+      );
+      expect(res.exitCode).toBe(0);
+      expect(await exists(join(custom, "pi-custom", "SKILL.md"))).toBe(true);
+      expect(await exists(join(home, ".pi", "agent", "skills"))).toBe(false);
+
+      const list = await run("list", "-p", "pi", "--json");
+      const rows = JSON.parse(list.stdout) as ListRow[];
+      expect(rows.map((r) => r.path)).toEqual([join(custom, "pi-custom")]);
+
+      const show = await run("config", "show");
+      const pi = JSON.parse(show.stdout).providers.find(
+        (p: { name: string }) => p.name === "pi",
+      );
+      expect(pi.global).toBe(custom);
+    });
+  });
+
+  test("from HOME, the legacy folder is listed once, as global", async () => {
+    await withHome(async ({ home, runIn }) => {
+      await writeSkill(join(home, ".pi", "skills"), "pi-old");
+
+      const { stdout, exitCode } = await runIn(
+        home,
+        "list",
+        "-p",
+        "pi",
+        "--json",
+      );
+      expect(exitCode).toBe(0);
+      const rows = JSON.parse(stdout) as ListRow[];
+      expect(rows.map((r) => [r.name, r.scope])).toEqual([
+        ["pi-old", "global"],
+      ]);
+    });
+  });
+
+  test("asm config show prints Pi's real global folder", async () => {
+    await withHome(async ({ run }) => {
+      const { stdout, exitCode } = await run("config", "show");
+      expect(exitCode).toBe(0);
+      const pi = JSON.parse(stdout).providers.find(
+        (p: { name: string }) => p.name === "pi",
+      );
+      expect(pi).toMatchObject({
+        global: "~/.pi/agent/skills",
+        project: ".pi/skills",
+      });
+    });
+  });
+});

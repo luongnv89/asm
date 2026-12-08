@@ -856,7 +856,7 @@ metadata:
                 g="~/.claude/skills/"
                 p=".claude/skills/"
               />
-              <ToolRow tool="Pi" g="~/.pi/skills/" p=".pi/skills/" />
+              <ToolRow tool="Pi" g="~/.pi/agent/skills/" p=".pi/skills/" />
               <ToolRow
                 tool="OpenCode"
                 g="~/.config/opencode/skills/"
