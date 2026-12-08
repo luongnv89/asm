@@ -758,7 +758,7 @@ Multiple `asm` binaries on `PATH` can shadow a fresh upgrade.
 | `asm deps discover\|acquire\|release\|cleanup` | Manage caller-owned temporary dependency leases |
 | `asm install <source>` | Install from GitHub or registry |
 | `asm publish [path]` | Publish to ASM Registry |
-| `asm uninstall <skill-name>` | Remove a skill |
+| `asm uninstall <skill-name>` | Remove a skill. A skill entry that is a link is unlinked. A real folder reached through a linked folder (`.claude/skills -> ../skills`, a dotfiles `~/.claude -> ~/dot/claude`) is never deleted, even one asm installed there: asm names where it really lives, removes nothing and exits 1, and you delete it yourself. `asm audit -y` and `asm link -f` follow the same rule |
 | `asm init <name>` | Scaffold a new skill |
 | `asm link <path> [<path2> ...]` | Symlink skills for live dev |
 | `asm audit` | Detect duplicate skills |
