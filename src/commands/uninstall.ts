@@ -236,8 +236,10 @@ export async function cmdUninstall(args: ParsedArgs) {
     ),
   );
   for (const target of existing) {
-    const note = legacyNotes.get(target.replace(/ \((directory|symlink)\)$/, ""));
-    const shown = note ? ` ${ansi.dim(`(${stripControlBytes(note)})`)}` : "";
+    const note = legacyNotes.get(
+      target.replace(/ \((directory|symlink)\)$/, ""),
+    );
+    const shown = note ? ` ${ansi.dim(`— ${stripControlBytes(note)}`)}` : "";
     console.error(`  ${ansi.red("•")} ${shortenPath(target)}${shown}`);
   }
 

@@ -749,9 +749,9 @@ describe("checkLegacySkillFolders (#770)", () => {
     // Run the two move commands in a real shell.
     const run = promisify(execFile);
     for (const cmd of details.slice(2)) await run("sh", ["-c", cmd]);
-    expect(await readFile(join(current(), "plain", "SKILL.md"), "utf-8")).toContain(
-      "name: plain",
-    );
+    expect(
+      await readFile(join(current(), "plain", "SKILL.md"), "utf-8"),
+    ).toContain("name: plain");
     expect(
       await readFile(join(current(), "linked", "SKILL.md"), "utf-8"),
     ).toContain("name: linked");
@@ -759,7 +759,11 @@ describe("checkLegacySkillFolders (#770)", () => {
       join(homedir(), ".agents", "skills", "linked"),
     );
     // The linked skill's source is untouched; the old entries are gone.
-    expect((await lstat(join(homedir(), ".agents", "skills", "linked"))).isDirectory()).toBe(true);
+    expect(
+      (
+        await lstat(join(homedir(), ".agents", "skills", "linked"))
+      ).isDirectory(),
+    ).toBe(true);
     await expect(lstat(join(legacy(), "plain"))).rejects.toThrow();
     await expect(lstat(join(legacy(), "linked"))).rejects.toThrow();
     // The duplicate was not touched.

@@ -627,7 +627,13 @@ describe("pi global folder (#770)", () => {
       JSON.stringify({
         version: 1,
         providers: [
-          { name: "pi", label: "Pi", global, project: ".pi/skills", enabled: true },
+          {
+            name: "pi",
+            label: "Pi",
+            global,
+            project: ".pi/skills",
+            enabled: true,
+          },
         ],
       }),
       "utf-8",
@@ -660,11 +666,10 @@ describe("pi global folder (#770)", () => {
 
   it("scans ~/.pi/skills as legacy unless it is the configured folder", () => {
     const config = getDefaultConfig();
-    expect(legacyGlobalDir(pi(config) as never)).toBe(
-      join(HOME, ".pi", "skills"),
-    );
+    const piProvider = config.providers.find((p) => p.name === "pi")!;
+    expect(legacyGlobalDir(piProvider)).toBe(join(HOME, ".pi", "skills"));
     expect(
-      legacyGlobalDir({ ...(pi(config) as never), global: "~/.pi/skills/" }),
+      legacyGlobalDir({ ...piProvider, global: "~/.pi/skills/" }),
     ).toBeNull();
     const claude = config.providers.find((p) => p.name === "claude")!;
     expect(legacyGlobalDir(claude)).toBeNull();

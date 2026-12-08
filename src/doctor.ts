@@ -484,7 +484,10 @@ export async function checkInstalledSkillsIntact(
 
     // A skill still in the provider's legacy folder (#770) is installed;
     // the "Legacy skill folders" check reports where it is.
-    const dirs = [resolveProviderPath(provider.global), legacyGlobalDir(provider)];
+    const dirs = [
+      resolveProviderPath(provider.global),
+      legacyGlobalDir(provider),
+    ];
     let found = false;
     for (const dir of dirs) {
       if (!dir) continue;
@@ -698,7 +701,12 @@ async function readLegacyEntries(
       continue;
     }
     if (!info.isDirectory() && !info.isSymbolicLink()) continue;
-    if (await lstat(join(current, name)).then(() => true, () => false)) {
+    if (
+      await lstat(join(current, name)).then(
+        () => true,
+        () => false,
+      )
+    ) {
       entries.push({ name, kind: "duplicate" });
     } else if (!info.isSymbolicLink()) {
       entries.push({ name, kind: "folder" });
@@ -755,7 +763,9 @@ function legacyMoveCommands(
       case "broken-link":
         lines.push(
           `${e.name}: a broken link, safe to delete: ${
-            win ? `(Get-Item -LiteralPath ${q(from)}).Delete()` : `rm ${q(from)}`
+            win
+              ? `(Get-Item -LiteralPath ${q(from)}).Delete()`
+              : `rm ${q(from)}`
           }`,
         );
         break;

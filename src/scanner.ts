@@ -622,7 +622,8 @@ export async function scanDirectory(
         skill.tokenCount = estimateTokenCount(content);
         cacheSkillMdContent(skill, content);
       }
-      if (loc.warning) skill.warnings = [...(skill.warnings ?? []), loc.warning];
+      if (loc.warning)
+        skill.warnings = [...(skill.warnings ?? []), loc.warning];
       return skill;
     } catch {
       debug(`  skip: "${entry}" — scan failed`);

@@ -705,7 +705,7 @@ asm install github:anthropics/skills --all
 | ------------------------------------------ | --------------------------------- | ----------------------- |
 | Agents (most harnesses except Claude Code) | `~/.agents/skills/`               | `.agents/skills/`       |
 | Claude Code                                | `~/.claude/skills/`               | `.claude/skills/`       |
-| Pi                                         | `~/.pi/skills/`                   | `.pi/skills/`           |
+| Pi                                         | `~/.pi/agent/skills/`             | `.pi/skills/`           |
 | OpenCode                                   | `~/.config/opencode/skills/`      | `.opencode/skills/`     |
 | Codex                                      | `~/.codex/skills/`                | `.codex/skills/`        |
 | Oh My Pi                                   | `~/.omp/agent/skills/`            | `.omp/skills/`          |
@@ -726,6 +726,8 @@ asm install github:anthropics/skills --all
 | Amp                                        | `~/.amp/skills/`                  | `.amp/skills/`          |
 
 Add custom providers in config.
+
+Pi reads `~/.pi/agent/skills/` (and `~/.agents/skills/`). asm versions before this fix installed Pi skills to `~/.pi/skills/`, which Pi never read; `asm list` still shows them there with a note, `asm uninstall` still removes them, and `asm doctor` prints the commands that move them (nothing is moved for you). A saved `~/.pi/skills` in your config is read as the new default; any other path you set is kept. If you start Pi with `PI_CODING_AGENT_DIR`, set the `pi` provider's global path to `$PI_CODING_AGENT_DIR/skills` with `asm config edit`; `asm doctor` warns when they differ.
 
 </details>
 
@@ -1179,7 +1181,7 @@ On first run, config is created at `~/.config/agent-skill-manager/config.json`:
     {
       "name": "pi",
       "label": "Pi",
-      "global": "~/.pi/skills",
+      "global": "~/.pi/agent/skills",
       "project": ".pi/skills",
       "enabled": true
     },
