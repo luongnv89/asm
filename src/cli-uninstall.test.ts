@@ -336,6 +336,58 @@ describe.skipIf(process.platform === "win32")(
       expect(await snapshotTree(repo)).toEqual(before);
     });
 
+    test("a copy asm installed before the provider folder was linked to the collection is not taken for the source's owner", async () => {
+      // The lock still names ~/.claude/skills/w4, but that path now leads
+      // into the collection: removing it would delete the source. The copy
+      // came from elsewhere (as from GitHub), so no recorded source matches.
+      await writeSkill(join(base, "upstream", "w4"), "w4");
+      const inst = await asm(
+        "install",
+        join(base, "upstream", "w4"),
+        "-p",
+        "claude",
+        "-y",
+      );
+      expect(inst.exitCode).toBe(0);
+      await rm(join(home, ".claude", "skills"), { recursive: true });
+      await symlink(join(repo, "skills"), join(home, ".claude", "skills"));
+      const before = await snapshotTree(repo);
+      expectRefused(await asm("uninstall", "w4", "-p", "claude", "-y"));
+      expect(await snapshotTree(repo)).toEqual(before);
+    });
+
+    test("a folder inside a recorded local source (a repo-root skill) is still removed", async () => {
+      // R is itself a skill installed globally from "."; a project skill
+      // installed into R/.claude/skills sits inside that source.
+      await writeSkill(repo, "rootskill");
+      await writeSkill(join(base, "other", "x"), "x");
+      const g = await asm("install", ".", "-p", "claude", "-s", "global", "-y");
+      expect(g.exitCode).toBe(0);
+      const p = await asm(
+        "install",
+        join(base, "other", "x"),
+        "-p",
+        "claude",
+        "-s",
+        "project",
+        "-y",
+      );
+      expect(p.exitCode).toBe(0);
+      const copy = join(repo, ".claude", "skills", "x");
+      expect((await lstat(copy)).isDirectory()).toBe(true);
+      const res = await asm(
+        "uninstall",
+        "x",
+        "-p",
+        "claude",
+        "-s",
+        "project",
+        "-y",
+      );
+      expect(res.exitCode).toBe(0);
+      await expect(lstat(copy)).rejects.toMatchObject({ code: "ENOENT" });
+    });
+
     test("a linked provider folder: a skill asm did not install there is refused", async () => {
       const dotfiles = join(base, "dotfiles", "skills");
       await writeSkill(join(dotfiles, "w4"), "w4");

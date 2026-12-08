@@ -330,19 +330,26 @@ async function linkedFolderOf(path: string): Promise<string | null> {
 }
 
 /**
- * Whether the lock says asm put `path` there: the copy `asm install` made
- * (its recorded `targetDir`), or a `-p all` link that leads to such a copy.
+ * Whether the lock says asm put `path` there: the copy `asm install` made,
+ * at the real location recorded when it was installed (`targetRealPath`),
+ * or a `-p all` link that leads to such a copy. A recorded `targetDir` alone
+ * proves nothing: a provider folder linked to a collection after the
+ * install makes that path name the collection's own folder.
  */
 async function installedByAsm(
   path: string,
   isLink: boolean,
-  targetDirs: string[],
+  installs: Array<{ targetDir: string; targetRealPath: string }>,
 ): Promise<boolean> {
   const entry = await realEntryPath(path);
   const leadsTo = isLink ? await realpath(path).catch(() => null) : null;
-  for (const targetDir of targetDirs) {
-    if ((await realEntryPath(targetDir)) === entry) return true;
-    if (leadsTo && (await realpath(targetDir).catch(() => null)) === leadsTo)
+  for (const { targetDir, targetRealPath } of installs) {
+    if (targetRealPath === entry) return true;
+    if (
+      leadsTo &&
+      (await realEntryPath(targetDir)) === targetRealPath &&
+      (await realpath(targetDir).catch(() => null)) === leadsTo
+    )
       return true;
   }
   return false;
@@ -354,7 +361,7 @@ async function installedByAsm(
  * - one reached through a linked provider folder, unless the lock shows asm
  *   installed it there. That folder is the collection's own skill, the source;
  *   main deleted it, and the provider folder link with it;
- * - one that is, holds or sits in a local source asm installed from
+ * - one that is or holds a local source asm installed from
  *   (`findPathOverlap`). A link that only leads there is fine: it is unlinked.
  *
  * Empty when the plan may run.
@@ -366,7 +373,11 @@ export async function findRemovalRefusals(
   if (plan.directories.length === 0) return refusals;
   const lock = await readLockReadOnly().catch(() => null);
   const entries = Object.values(lock?.skills ?? {});
-  const targetDirs = entries.flatMap((e) => (e.targetDir ? [e.targetDir] : []));
+  const installs = entries.flatMap((e) =>
+    e.targetDir && e.targetRealPath
+      ? [{ targetDir: e.targetDir, targetRealPath: e.targetRealPath }]
+      : [],
+  );
   const sources = entries.flatMap((e) =>
     e.source.startsWith("local:")
       ? [join(e.source.slice("local:".length), e.skillPath ?? "")]
@@ -378,7 +389,7 @@ export async function findRemovalRefusals(
     const isLink = info.isSymbolicLink();
     const shown = stripControlBytes(dir.path);
     const linked = await linkedFolderOf(dir.path);
-    if (linked && !(await installedByAsm(dir.path, isLink, targetDirs))) {
+    if (linked && !(await installedByAsm(dir.path, isLink, installs))) {
       const to = await readlink(linked).catch(() => "?");
       const real = await realEntryPath(dir.path);
       refusals.push({
@@ -387,18 +398,14 @@ export async function findRemovalRefusals(
       });
       continue;
     }
+    // A folder inside a source is not refused: a project's own
+    // `.claude/skills/x` sits inside a repo-root skill installed from ".".
     for (const source of sources) {
       const o = await findPathOverlap(dir.path, source);
-      if (!o || o.via === "followed") continue;
-      const what =
-        o.relation === "same"
-          ? "is"
-          : o.relation === "a-inside-b"
-            ? "is inside"
-            : "holds";
+      if (!o || o.via === "followed" || o.relation === "a-inside-b") continue;
       refusals.push({
         path: dir.path,
-        reason: `${shown} ${what} the source ${stripControlBytes(source)} the skill was installed from`,
+        reason: `${shown} ${o.relation === "same" ? "is" : "holds"} the source ${stripControlBytes(source)} the skill was installed from`,
       });
       break;
     }
