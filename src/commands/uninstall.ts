@@ -1,6 +1,6 @@
 import { lstat } from "fs/promises";
 import { getLockPath, loadConfig, resolveProviderPath } from "../config";
-import { scanAllSkills } from "../scanner";
+import { LEGACY_PROVIDER_PATH_CATEGORY, scanAllSkills } from "../scanner";
 import {
   buildFullRemovalPlan,
   executeRemoval,
@@ -227,8 +227,18 @@ export async function cmdUninstall(args: ParsedArgs) {
     }
   }
   console.error("");
+  // A copy in a legacy provider folder says so (#770).
+  const legacyNotes = new Map(
+    matchingSkills.flatMap((s) =>
+      (s.warnings ?? [])
+        .filter((w) => w.category === LEGACY_PROVIDER_PATH_CATEGORY)
+        .map((w) => [s.originalPath, w.message] as const),
+    ),
+  );
   for (const target of existing) {
-    console.error(`  ${ansi.red("•")} ${shortenPath(target)}`);
+    const note = legacyNotes.get(target.replace(/ \((directory|symlink)\)$/, ""));
+    const shown = note ? ` ${ansi.dim(`(${stripControlBytes(note)})`)}` : "";
+    console.error(`  ${ansi.red("•")} ${shortenPath(target)}${shown}`);
   }
 
   if (!args.flags.yes) {

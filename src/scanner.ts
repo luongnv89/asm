@@ -24,7 +24,11 @@ import {
 import { estimateTokenCount } from "./utils/token-count";
 import { isPathInside } from "./utils/fs";
 import { skillMdOutside, unreadLinkFinding } from "./evaluator-files";
-import { resolveProviderPath } from "./config";
+import {
+  legacyGlobalDir,
+  legacyGlobalTemplate,
+  resolveProviderPath,
+} from "./config";
 import { debug } from "./logger";
 import { isSkillDocsFolder } from "./skill-docs-folder";
 import type {
@@ -35,6 +39,7 @@ import type {
   AppConfig,
   CodexPluginManifest,
   ExternalSymlink,
+  ProviderConfig,
 } from "./utils/types";
 
 const PLUGIN_MARKETPLACES_DIR = join(
@@ -59,6 +64,21 @@ export interface ScanLocation {
   scope: "global" | "project";
   providerName: string;
   providerLabel: string;
+  /** Added to every skill found here (a legacy provider folder, #770). */
+  warning?: SkillWarning;
+}
+
+/** Warning category for a skill in a folder its agent does not read (#770). */
+export const LEGACY_PROVIDER_PATH_CATEGORY = "legacy-provider-path";
+
+/** The note on a skill in `provider`'s legacy global folder (#770). */
+export function legacyPathWarning(provider: ProviderConfig): SkillWarning {
+  return {
+    category: LEGACY_PROVIDER_PATH_CATEGORY,
+    message:
+      `In ${legacyGlobalTemplate(provider)}, which ${provider.label} does not read ` +
+      `(it reads ${provider.global}). Run asm doctor to see how to move it.`,
+  };
 }
 
 const SCAN_ENTRY_CONCURRENCY = 16;
@@ -220,6 +240,18 @@ function buildScanLocations(config: AppConfig, scope: Scope): ScanLocation[] {
         providerName: provider.name,
         providerLabel: provider.label,
       });
+      const legacy = legacyGlobalDir(provider);
+      if (legacy) {
+        debug(`scan: adding legacy location ${legacy} (${provider.label})`);
+        locations.push({
+          dir: legacy,
+          location: `global-${provider.name}-legacy`,
+          scope: "global",
+          providerName: provider.name,
+          providerLabel: provider.label,
+          warning: legacyPathWarning(provider),
+        });
+      }
     }
 
     if (scope === "project" || scope === "both") {
@@ -285,16 +317,24 @@ export async function isProjectAliasOfGlobal(
  * Drop project locations that alias their own provider's global location
  * (custom project paths: a global custom path), so that directory is scanned
  * once, as global. Checked for every scope, so `-s project` agrees with
- * `-s both`.
+ * `-s both`. A legacy global location (#770) that is the provider's global
+ * folder under another name is dropped too; a project location that is the
+ * legacy folder (`.pi/skills` from `$HOME`) is scanned once, as legacy.
  */
 async function dropProjectAliasesOfGlobal(
   config: AppConfig,
   locations: ScanLocation[],
 ): Promise<ScanLocation[]> {
-  if (!locations.some((loc) => loc.scope === "project")) return locations;
+  if (!locations.some((loc) => loc.scope === "project" || loc.warning))
+    return locations;
 
   const providerGlobal = new Map(
-    config.providers.map((p) => [p.name, resolveProviderPath(p.global)]),
+    config.providers.map((p) => [
+      p.name,
+      [resolveProviderPath(p.global), legacyGlobalDir(p)].filter(
+        (d): d is string => d !== null,
+      ),
+    ]),
   );
   const customGlobal = config.customPaths
     .filter((custom) => custom.scope === "global")
@@ -302,10 +342,17 @@ async function dropProjectAliasesOfGlobal(
 
   const keep = await Promise.all(
     locations.map(async (loc) => {
+      if (loc.warning) {
+        const current = providerGlobal.get(loc.providerName)?.[0];
+        if (!current || !(await isProjectAliasOfGlobal(loc.dir, [current])))
+          return true;
+        debug(`scan: skipping ${loc.dir} (${loc.location}) — same as global`);
+        return false;
+      }
       if (loc.scope !== "project") return true;
       const own = providerGlobal.get(loc.providerName);
       const globalDirs =
-        loc.location === "project-custom" ? customGlobal : own ? [own] : [];
+        loc.location === "project-custom" ? customGlobal : (own ?? []);
       if (!(await isProjectAliasOfGlobal(loc.dir, globalDirs))) return true;
       debug(`scan: skipping ${loc.dir} (${loc.location}) — same as global`);
       return false;
@@ -575,6 +622,7 @@ export async function scanDirectory(
         skill.tokenCount = estimateTokenCount(content);
         cacheSkillMdContent(skill, content);
       }
+      if (loc.warning) skill.warnings = [...(skill.warnings ?? []), loc.warning];
       return skill;
     } catch {
       debug(`  skip: "${entry}" — scan failed`);

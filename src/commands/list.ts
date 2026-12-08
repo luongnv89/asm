@@ -17,6 +17,7 @@ import {
   formatGroupByTable,
   applyListLimit,
   LARGE_LIST_THRESHOLD,
+  formatLegacyPathNotes,
   ansi,
 } from "../formatter";
 import { formatMachineOutput } from "../utils/machine";
@@ -143,7 +144,10 @@ export async function cmdList(args: ParsedArgs) {
 
   if (args.flags.json) {
     console.log(formatJSON(sorted));
-  } else if (args.flags.flat) {
+    return;
+  }
+
+  if (args.flags.flat) {
     let output = formatSkillTable(sorted);
     const withWarnings = sorted.filter(
       (s) => s.warnings && s.warnings.length > 0,
@@ -177,5 +181,9 @@ export async function cmdList(args: ParsedArgs) {
     lines.push(formatGroupedTable(limited));
     if (hint) lines.push(hint);
     console.log(lines.join("\n"));
+  }
+  // Legacy provider folders (#770), counted over every listed skill.
+  for (const note of formatLegacyPathNotes(sorted)) {
+    console.log(ansi.yellow(note));
   }
 }

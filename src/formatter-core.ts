@@ -256,6 +256,7 @@ export {
   formatGroupByTable,
   LARGE_LIST_THRESHOLD,
   formatListSummary,
+  formatLegacyPathNotes,
 } from "./formatter-table";
 export type { GroupByAxis } from "./formatter-table";
 export {
