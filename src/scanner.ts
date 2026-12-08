@@ -22,6 +22,7 @@ import {
   resolveTags,
 } from "./utils/frontmatter";
 import { estimateTokenCount } from "./utils/token-count";
+import { stripNegativeTriggerClause } from "./utils/description";
 import { isPathInside } from "./utils/fs";
 import { skillMdOutside, unreadLinkFinding } from "./evaluator-files";
 import { resolveProviderPath } from "./config";
@@ -1083,7 +1084,7 @@ export function searchSkills(skills: SkillInfo[], query: string): SkillInfo[] {
   return skills.filter(
     (s) =>
       s.name.toLowerCase().includes(q) ||
-      s.description.toLowerCase().includes(q) ||
+      stripNegativeTriggerClause(s.description).toLowerCase().includes(q) ||
       s.creator.toLowerCase().includes(q) ||
       (s.effort && s.effort.toLowerCase().includes(q)) ||
       s.location.toLowerCase().includes(q) ||

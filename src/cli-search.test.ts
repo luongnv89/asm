@@ -1,5 +1,5 @@
 import { describe, test, expect, beforeEach, afterEach } from "vitest";
-import { mkdtemp, mkdir, writeFile, rm } from "fs/promises";
+import { mkdtemp, mkdir, writeFile, rm, symlink } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
 import { runCLI, runCliInProcess } from "./cli-test-harness";
@@ -609,5 +609,370 @@ describe("CLI integration: search --fuzzy / --root (issue #735)", () => {
     const { stderr, exitCode } = await search("x", "--fuzzy", "--available");
     expect(exitCode).toBe(2);
     expect(stderr).toContain("--available");
+  });
+});
+
+// ─── CLI integration: realPath grouping & negative-trigger clauses (#998) ──
+
+describe("CLI integration: search deduplication and negative-trigger clauses (issue #998)", () => {
+  let base: string;
+  let home: string;
+  let cwd: string;
+  let configDir: string;
+
+  const run = (...args: string[]) =>
+    runCliInProcess(args, {
+      cwd,
+      env: { HOME: home, ASM_CONFIG_DIR: configDir },
+    });
+
+  beforeEach(async () => {
+    base = await mkdtemp(join(tmpdir(), "asm-search-998-"));
+    home = join(base, "home");
+    cwd = join(base, "cwd");
+    configDir = join(base, "config");
+    await mkdir(cwd, { recursive: true });
+    await mkdir(configDir, { recursive: true });
+
+    // One physical skill linked into 3 agent folders (agents + claude + hermes).
+    const canonicalDir = join(home, ".agents", "skills", "drawio-generator");
+    await mkdir(canonicalDir, { recursive: true });
+    await writeFile(
+      join(canonicalDir, "SKILL.md"),
+      [
+        "---",
+        "name: drawio-generator",
+        "version: 1.0.0",
+        'description: "Generate architecture diagrams in draw.io. Don\'t use for presentation slide decks or photo editing."',
+        "---",
+        "",
+        "# drawio-generator",
+        "",
+      ].join("\n"),
+    );
+
+    const claudeSkills = join(home, ".claude", "skills");
+    const hermesSkills = join(home, ".hermes", "skills");
+    await mkdir(claudeSkills, { recursive: true });
+    await mkdir(hermesSkills, { recursive: true });
+    await symlink(canonicalDir, join(claudeSkills, "drawio-generator"));
+    await symlink(canonicalDir, join(hermesSkills, "drawio-generator"));
+    _resetMemo();
+  });
+
+  afterEach(async () => {
+    await rm(base, { recursive: true, force: true });
+    _resetMemo();
+  });
+
+  test("groups one skill symlinked into 3 agent folders into 1 row naming all 3 providers", async () => {
+    const jsonRes = await run(
+      "search",
+      "drawio-generator",
+      "--installed",
+      "--json",
+    );
+    expect(jsonRes.exitCode).toBe(0);
+    const jsonRows = JSON.parse(jsonRes.stdout) as Array<
+      Record<string, unknown>
+    >;
+    expect(jsonRows).toHaveLength(1);
+    expect(jsonRows[0]).toMatchObject({
+      name: "drawio-generator",
+      status: "installed",
+      provider: "agents",
+      providers: ["agents", "claude", "hermes"],
+    });
+
+    const humanRes = await run("search", "drawio-generator", "--installed");
+    expect(humanRes.exitCode).toBe(0);
+    const matchingLines = humanRes.stdout
+      .split("\n")
+      .filter((line) => line.startsWith("drawio-generator"));
+    expect(matchingLines).toHaveLength(1);
+    expect(matchingLines[0]).toContain("[Agents]");
+    expect(matchingLines[0]).toContain("[Claude Code]");
+    expect(matchingLines[0]).toContain("[Hermes]");
+
+    const machineRes = await run(
+      "search",
+      "drawio-generator",
+      "--installed",
+      "--machine",
+    );
+    expect(machineRes.exitCode).toBe(0);
+    const envelope = JSON.parse(machineRes.stdout) as {
+      data: Array<Record<string, unknown>>;
+    };
+    expect(envelope.data).toHaveLength(1);
+    expect(envelope.data[0]).toMatchObject({
+      name: "drawio-generator",
+      source: "installed",
+      provider: "agents",
+      providers: ["agents", "claude", "hermes"],
+    });
+
+    const flatRes = await run(
+      "search",
+      "drawio-generator",
+      "--installed",
+      "--flat",
+      "--json",
+    );
+    expect(flatRes.exitCode).toBe(0);
+    const flatRows = JSON.parse(flatRes.stdout) as Array<
+      Record<string, unknown>
+    >;
+    expect(flatRows).toHaveLength(3);
+  });
+
+  test("query matching only a skill's Don't use for clause does not match installed skill and returns committed deck skills first", async () => {
+    const res = await run("search", "slide deck", "--json", "--limit", "6");
+    expect(res.exitCode).toBe(0);
+    const rows = JSON.parse(res.stdout) as Array<Record<string, unknown>>;
+    expect(rows.map((r) => r.name)).not.toContain("drawio-generator");
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows[0].status).toBe("available");
+    expect(rows.slice(0, 3).map((r) => r.name)).toEqual(
+      expect.arrayContaining(["baoyu-slide-deck", "presentation-deck"]),
+    );
+  });
+
+  test("asm index search shares the negative-clause rule", async () => {
+    const indexDir = join(configDir, "skill-index");
+    await mkdir(indexDir, { recursive: true });
+    await writeFile(
+      join(indexDir, "issue-998_neg-fixture.json"),
+      JSON.stringify({
+        repoUrl: "https://github.com/issue-998/neg-fixture",
+        owner: "issue-998",
+        repo: "neg-fixture",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        skillCount: 2,
+        skills: [
+          {
+            name: "refuses-qqv998",
+            description:
+              "Handles vector art. Don't use for qqv998widget workflows.",
+            version: "1.0.0",
+            license: "MIT",
+            creator: "",
+            compatibility: "",
+            allowedTools: [],
+            installUrl: "github:issue-998/neg-fixture:refuses-qqv998",
+            relPath: "refuses-qqv998",
+          },
+          {
+            name: "handles-qqv998",
+            description:
+              "Builds qqv998widget workflows end to end. Not for spreadsheets.",
+            version: "1.0.0",
+            license: "MIT",
+            creator: "",
+            compatibility: "",
+            allowedTools: [],
+            installUrl: "github:issue-998/neg-fixture:handles-qqv998",
+            relPath: "handles-qqv998",
+          },
+        ],
+      }),
+    );
+    _resetMemo();
+
+    const res = await run("index", "search", "qqv998widget", "--json");
+    expect(res.exitCode).toBe(0);
+    const rows = JSON.parse(res.stdout) as Array<Record<string, unknown>>;
+    expect(rows.map((r) => r.name)).toEqual(["handles-qqv998"]);
+  });
+
+  test("preserves positive sentences after a leading negative clause in search", async () => {
+    const leadingNegDir = join(home, ".agents", "skills", "lead-neg-diagram");
+    await mkdir(leadingNegDir, { recursive: true });
+    await writeFile(
+      join(leadingNegDir, "SKILL.md"),
+      [
+        "---",
+        "name: lead-neg-diagram",
+        "version: 1.0.0",
+        'description: "Don\'t use for slide decks. Creates zqx998vector diagrams."',
+        "---",
+        "",
+        "# lead-neg-diagram",
+        "",
+      ].join("\n"),
+    );
+
+    const posRes = await run("search", "zqx998vector", "--installed", "--json");
+    expect(posRes.exitCode).toBe(0);
+    const posRows = JSON.parse(posRes.stdout) as Array<Record<string, unknown>>;
+    expect(posRows.map((r) => r.name)).toEqual(["lead-neg-diagram"]);
+
+    const negRes = await run("search", "slide deck", "--installed", "--json");
+    expect(negRes.exitCode).toBe(0);
+    const negRows = JSON.parse(negRes.stdout) as Array<Record<string, unknown>>;
+    expect(negRows.map((r) => r.name)).not.toContain("lead-neg-diagram");
+  });
+
+  test("preserves --sort version order after choosing non-symlink representative", async () => {
+    const oldAlphaTarget = join(base, "old-alpha-target");
+    await mkdir(oldAlphaTarget, { recursive: true });
+    await writeFile(
+      join(oldAlphaTarget, "SKILL.md"),
+      "---\nname: alpha-sort\nversion: 1.0.0\ndescription: zqx998sort helper\n---\n\n# alpha\n",
+    );
+    await symlink(
+      oldAlphaTarget,
+      join(home, ".claude", "skills", "alpha-sort"),
+    );
+
+    const betaDir = join(home, ".claude", "skills", "beta-sort");
+    await mkdir(betaDir, { recursive: true });
+    await writeFile(
+      join(betaDir, "SKILL.md"),
+      "---\nname: beta-sort\nversion: 2.0.0\ndescription: zqx998sort helper\n---\n\n# beta\n",
+    );
+
+    const codexAlphaDir = join(home, ".codex", "skills", "alpha-sort");
+    await mkdir(codexAlphaDir, { recursive: true });
+    await writeFile(
+      join(codexAlphaDir, "SKILL.md"),
+      "---\nname: alpha-sort\nversion: 3.0.0\ndescription: zqx998sort helper\n---\n\n# alpha\n",
+    );
+
+    const jsonRes = await run(
+      "search",
+      "zqx998sort",
+      "--installed",
+      "--sort",
+      "version",
+      "--json",
+    );
+    expect(jsonRes.exitCode).toBe(0);
+    const jsonRows = JSON.parse(jsonRes.stdout) as Array<
+      Record<string, unknown>
+    >;
+    expect(jsonRows.map((r) => [r.name, r.version])).toEqual([
+      ["beta-sort", "2.0.0"],
+      ["alpha-sort", "3.0.0"],
+    ]);
+    expect(jsonRows[1]).toMatchObject({
+      provider: "codex",
+      providers: ["codex", "claude"],
+    });
+
+    const humanRes = await run(
+      "search",
+      "zqx998sort",
+      "--installed",
+      "--sort",
+      "version",
+    );
+    expect(humanRes.exitCode).toBe(0);
+    expect(humanRes.stdout.indexOf("beta-sort")).toBeLessThan(
+      humanRes.stdout.indexOf("alpha-sort"),
+    );
+  });
+
+  test("searching by provider label includes all eligible same-realPath siblings while respecting explicit filters", async () => {
+    const jsonRes = await run("search", "Claude Code", "--installed", "--json");
+    expect(jsonRes.exitCode).toBe(0);
+    const jsonRows = JSON.parse(jsonRes.stdout) as Array<
+      Record<string, unknown>
+    >;
+    expect(jsonRows).toHaveLength(1);
+    expect(jsonRows[0]).toMatchObject({
+      name: "drawio-generator",
+      provider: "agents",
+      providers: ["agents", "claude", "hermes"],
+    });
+
+    const machineRes = await run(
+      "search",
+      "Claude Code",
+      "--installed",
+      "--machine",
+    );
+    expect(machineRes.exitCode).toBe(0);
+    const envelope = JSON.parse(machineRes.stdout) as {
+      data: Array<Record<string, unknown>>;
+    };
+    expect(envelope.data).toHaveLength(1);
+    expect(envelope.data[0]).toMatchObject({
+      name: "drawio-generator",
+      provider: "agents",
+      providers: ["agents", "claude", "hermes"],
+    });
+
+    const humanRes = await run("search", "Claude Code", "--installed");
+    expect(humanRes.exitCode).toBe(0);
+    expect(humanRes.stdout).toContain("[Agents]");
+    expect(humanRes.stdout).toContain("[Claude Code]");
+    expect(humanRes.stdout).toContain("[Hermes]");
+
+    // Explicit -p filter must narrow eligible providers.
+    const providerFiltered = await run(
+      "search",
+      "Claude Code",
+      "--installed",
+      "-p",
+      "claude",
+      "--json",
+    );
+    expect(providerFiltered.exitCode).toBe(0);
+    const filteredRows = JSON.parse(providerFiltered.stdout) as Array<
+      Record<string, unknown>
+    >;
+    expect(filteredRows).toHaveLength(1);
+    expect(filteredRows[0]).toMatchObject({
+      name: "drawio-generator",
+      provider: "claude",
+      providers: ["claude"],
+    });
+
+    // Explicit --flat stays ungrouped and returns only direct matches.
+    const flatRes = await run(
+      "search",
+      "Claude Code",
+      "--installed",
+      "--flat",
+      "--json",
+    );
+    expect(flatRes.exitCode).toBe(0);
+    const flatRows = JSON.parse(flatRes.stdout) as Array<
+      Record<string, unknown>
+    >;
+    expect(flatRows).toHaveLength(1);
+    expect(flatRows[0]).toMatchObject({
+      name: "drawio-generator",
+      provider: "claude",
+      providers: ["claude"],
+    });
+
+    // Explicit --scope project must not pull in global siblings sharing realPath.
+    const projectClaudeDir = join(cwd, ".claude", "skills");
+    await mkdir(projectClaudeDir, { recursive: true });
+    await symlink(
+      join(home, ".agents", "skills", "drawio-generator"),
+      join(projectClaudeDir, "drawio-generator"),
+    );
+    const scopeRes = await run(
+      "search",
+      "Claude Code",
+      "--installed",
+      "--scope",
+      "project",
+      "--json",
+    );
+    expect(scopeRes.exitCode).toBe(0);
+    const scopeRows = JSON.parse(scopeRes.stdout) as Array<
+      Record<string, unknown>
+    >;
+    expect(scopeRows).toHaveLength(1);
+    expect(scopeRows[0]).toMatchObject({
+      name: "drawio-generator",
+      scope: "project",
+      provider: "claude",
+      providers: ["claude"],
+    });
   });
 });

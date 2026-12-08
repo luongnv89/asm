@@ -308,6 +308,55 @@ describe("searchSkills", () => {
     expect(result).toHaveLength(1);
     expect(result[0].name).toBe("easy-task");
   });
+
+  it("ignores words inside negative-trigger clauses in descriptions (#998)", () => {
+    const deckSkills = [
+      makeSkill({
+        name: "drawio-generator",
+        description:
+          "Generate architecture diagrams. Don't use for presentation slide decks.",
+      }),
+      makeSkill({
+        name: "presentation-deck",
+        description:
+          "Build presentation slide decks from an outline. Not for CAD drawings.",
+      }),
+    ];
+    expect(searchSkills(deckSkills, "slide deck").map((s) => s.name)).toEqual([
+      "presentation-deck",
+    ]);
+    expect(searchSkills(deckSkills, "cad")).toEqual([]);
+  });
+
+  it("keeps positive sentences after acronyms and etc. while stripping mid-clause abbreviations (#998)", () => {
+    const edgeSkills = [
+      makeSkill({
+        name: "browser-helper",
+        description: "Not for IE. Supports Firefox.",
+      }),
+      makeSkill({
+        name: "diagram-helper",
+        description:
+          "Not for slide decks, etc. draw.io diagrams are supported.",
+      }),
+      makeSkill({
+        name: "jvm-helper",
+        description: "Not for Java vs. Kotlin. Creates flowcharts.",
+      }),
+    ];
+    expect(searchSkills(edgeSkills, "firefox").map((s) => s.name)).toEqual([
+      "browser-helper",
+    ]);
+    expect(searchSkills(edgeSkills, "ie")).toEqual([]);
+    expect(searchSkills(edgeSkills, "diagrams").map((s) => s.name)).toEqual([
+      "diagram-helper",
+    ]);
+    expect(searchSkills(edgeSkills, "slide decks")).toEqual([]);
+    expect(searchSkills(edgeSkills, "flowcharts").map((s) => s.name)).toEqual([
+      "jvm-helper",
+    ]);
+    expect(searchSkills(edgeSkills, "kotlin")).toEqual([]);
+  });
 });
 
 describe("sortSkills", () => {
