@@ -552,6 +552,45 @@ describe.skipIf(process.platform === "win32")(
       expect(await snapshotTree(repo)).toEqual(before);
     });
 
+    test("a refused copy deleted by hand: uninstall forgets its lock entry, exit 0, nothing on disk changes", async () => {
+      // ~/.claude -> ~/dot/claude: asm's copy there is refused, the user
+      // deletes it as told, and the lock entry must not linger forever.
+      const dot = join(base, "dot", "claude");
+      await mkdir(join(dot, "skills"), { recursive: true });
+      await symlink(dot, join(home, ".claude"));
+      expect(
+        (await asm("install", "./skills/w4", "-p", "claude", "-y")).exitCode,
+      ).toBe(0);
+      expectRefused(await asm("uninstall", "w4", "-p", "claude", "-y"));
+      await rm(join(dot, "skills", "w4"), { recursive: true });
+      const lockFile = join(
+        dirname((await asm("config", "path")).stdout.trim()),
+        ".skill-lock.json",
+      );
+      const lockSkills = async () =>
+        JSON.parse(await readFile(lockFile, "utf-8")).skills;
+      expect(await lockSkills()).toHaveProperty("w4");
+      const before = await snapshotTree(base);
+      // A filter the entry does not match leaves it alone.
+      const other = await asm("uninstall", "w4", "-p", "codex", "-y");
+      expect(other.exitCode).toBe(1);
+      expect(other.stderr).toContain("not found or nothing to remove");
+      expect(await lockSkills()).toHaveProperty("w4");
+      const res = await asm("uninstall", "w4", "-p", "claude", "-y");
+      expect(res.exitCode).toBe(0);
+      expect(res.stderr).toContain(
+        'Skill "w4" is no longer on disk (~/.claude/skills/w4). Removed its lock entry; nothing on disk was changed.',
+      );
+      expect(await lockSkills()).not.toHaveProperty("w4");
+      const noLock = (tree: Record<string, string>) =>
+        Object.entries(tree).filter(([k]) => !k.endsWith(".skill-lock.json"));
+      expect(noLock(await snapshotTree(base))).toEqual(noLock(before));
+      // Run again: nothing left to forget.
+      const again = await asm("uninstall", "w4", "-y");
+      expect(again.exitCode).toBe(1);
+      expect(again.stderr).toContain("not found or nothing to remove");
+    });
+
     test("HOME itself under a link: a normal copy is still removed (folders holding HOME are not counted)", async () => {
       const realHome = join(base, "realhome");
       await mkdir(realHome);

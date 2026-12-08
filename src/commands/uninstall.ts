@@ -1,4 +1,5 @@
-import { loadConfig } from "../config";
+import { lstat } from "fs/promises";
+import { loadConfig, resolveProviderPath } from "../config";
 import { scanAllSkills } from "../scanner";
 import {
   buildFullRemovalPlan,
@@ -9,9 +10,13 @@ import {
 } from "../uninstaller";
 import { ansi, shortenPath } from "../formatter";
 import { stripControlBytes } from "../utils/control-chars";
-import type { RelocationInfo } from "../utils/types";
-import { removeLockEntry, setLockEntryProvider } from "../utils/lock";
-import { resolve } from "path";
+import type { AppConfig, RelocationInfo } from "../utils/types";
+import {
+  readLockReadOnly,
+  removeLockEntry,
+  setLockEntryProvider,
+} from "../utils/lock";
+import { join, resolve } from "path";
 import type { Scope } from "../utils/types";
 
 import { error, readLine } from "./shared";
@@ -36,6 +41,33 @@ ${ansi.bold("Examples:")}
   asm uninstall code-review -y           ${ansi.dim("Remove without confirmation")}
   asm uninstall code-review -s project   ${ansi.dim("Remove project copy only")}
   asm uninstall code-review -p claude    ${ansi.dim("Remove from Claude only")}`);
+}
+
+/**
+ * The folder the lock entry for `name` records, when nothing is there any
+ * more and the entry matches the `-p`/`-s` filters; else null (#1021). An
+ * entry without `targetDir` (older locks) uses its provider's folder.
+ */
+async function staleLockTarget(
+  name: string,
+  config: AppConfig,
+  options: { providerFilter?: string; scopeFilter?: Scope },
+): Promise<string | null> {
+  const skills = (await readLockReadOnly()).skills;
+  if (!Object.hasOwn(skills, name)) return null;
+  const entry = skills[name];
+  const scope = entry.scope ?? "global";
+  if (options.providerFilter && options.providerFilter !== entry.provider)
+    return null;
+  if (options.scopeFilter && options.scopeFilter !== scope) return null;
+  let target = entry.targetDir;
+  if (!target) {
+    const provider = config.providers.find((p) => p.name === entry.provider);
+    if (!provider) return null;
+    const dir = scope === "project" ? provider.project : provider.global;
+    target = join(resolveProviderPath(dir), name);
+  }
+  return (await lstat(target).catch(() => null)) ? null : target;
 }
 
 export async function cmdUninstall(args: ParsedArgs) {
@@ -67,6 +99,21 @@ export async function cmdUninstall(args: ParsedArgs) {
 
   const existing = await getExistingTargets(plan);
   if (existing.length === 0) {
+    // The folder the lock records is gone (deleted by hand after a refusal,
+    // #1021): forget the entry. Only the lock changes, never the disk.
+    const gone = await staleLockTarget(skillName, config, options);
+    if (gone !== null) {
+      await removeLockEntry(skillName);
+      console.error(
+        ansi.yellow(
+          stripControlBytes(
+            `Skill "${skillName}" is no longer on disk (${shortenPath(gone)}). ` +
+              `Removed its lock entry; nothing on disk was changed.`,
+          ),
+        ),
+      );
+      return;
+    }
     error(`Skill "${skillName}" not found or nothing to remove.`);
     process.exit(1);
   }
