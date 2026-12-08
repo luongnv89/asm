@@ -50,6 +50,8 @@ describe("CLI integration: install", () => {
     expect(stdout).toContain("--transport");
     expect(stdout).toContain("--method");
     expect(stdout).toContain("Vercel");
+    expect(stdout).toContain("Exit status:");
+    expect(stdout).toContain("1  an error, or any skill failed to install");
   });
 
   test("install with missing source exits 2", async () => {
@@ -1038,6 +1040,230 @@ describe.skipIf(process.platform === "win32")(
       expect(out.results[0].status).toBe("failed");
       expect(out.results[0].reason).toContain(`really lives at ${realW4()}.`);
       await expectMineIntact(before);
+    });
+  },
+);
+
+// ─── CLI integration: an execute-time failure exits non-zero (#1027) ───────
+//
+// A skill that failed while being copied was listed as failed, but the
+// command exited 0 outside --library, so scripts and CI read it as a success;
+// --json printed `[]` and --machine `status: "ok"`. w-bad's installed copy
+// holds a read-only folder, so its reinstall cannot replace locked/x.md
+// (EACCES) on every run; root ignores the mode, hence the skip.
+
+describe.skipIf(
+  process.platform === "win32" ||
+    (typeof process.getuid === "function" && process.getuid() === 0),
+)(
+  "CLI integration: install exits non-zero when a skill fails at execute time (#1027)",
+  () => {
+    let base: string;
+    let home: string;
+    let batch: string;
+    let skills: string;
+
+    const writeSkill = async (dir: string, name: string) => {
+      await mkdir(dir, { recursive: true });
+      await writeFile(
+        join(dir, "SKILL.md"),
+        `---\nname: ${name}\ndescription: "Use when testing. Does a thing."\nlicense: MIT\nmetadata:\n  version: 1.0.0\n---\n\n# ${name}\n`,
+      );
+    };
+
+    beforeEach(async () => {
+      base = await realpath(await mkdtemp(join(tmpdir(), "asm-1027-cli-")));
+      home = join(base, "h");
+      batch = join(base, "batch");
+      skills = join(home, ".claude", "skills");
+      await writeSkill(join(batch, "w-ok"), "w-ok");
+      await writeSkill(join(batch, "w-bad"), "w-bad");
+      await mkdir(join(batch, "w-bad", "locked"));
+      await writeFile(join(batch, "w-bad", "locked", "x.md"), "new\n");
+      await writeSkill(join(skills, "w-bad"), "w-bad");
+      await mkdir(join(skills, "w-bad", "locked"));
+      await writeFile(join(skills, "w-bad", "locked", "x.md"), "old\n");
+      await chmod(join(skills, "w-bad", "locked"), 0o555);
+    });
+
+    afterEach(async () => {
+      await chmod(join(skills, "w-bad", "locked"), 0o755).catch(() => {});
+      await rm(base, { recursive: true, force: true });
+    });
+
+    const asm = (...args: string[]) =>
+      runCliInProcess(args, { cwd: base, env: { HOME: home } });
+    const global = ["-p", "claude", "-s", "global", "-y"];
+    const okInstalled = () =>
+      readFile(join(skills, "w-ok", "SKILL.md"), "utf-8");
+    const writeBundle = async () => {
+      const path = join(base, "mixed-bundle.json");
+      const entry = (name: string) => ({
+        name,
+        installUrl: join(batch, name),
+        description: "d",
+        version: "1.0.0",
+      });
+      await writeFile(
+        path,
+        JSON.stringify({
+          version: 1,
+          name: "mixed",
+          description: "d",
+          author: "tester",
+          createdAt: new Date().toISOString(),
+          skills: [entry("w-bad"), entry("w-ok")],
+        }),
+      );
+      return path;
+    };
+
+    test("one skill: exit 1, the summary names it, no Done!", async () => {
+      const res = await asm("install", join(batch, "w-bad"), ...global);
+      expect(res.exitCode).toBe(1);
+      expect(res.stderr).toContain("1 skill(s) failed to install:");
+      expect(res.stderr).toMatch(/✗ w-bad: Failed to install: .*EACCES/);
+      expect(res.stderr).not.toContain("Done!");
+    });
+
+    test("--all, one skill failing: the other installs, exit 1, the failed one named", async () => {
+      const res = await asm("install", batch, "--all", ...global);
+      expect(res.exitCode).toBe(1);
+      expect(await okInstalled()).toContain("# w-ok");
+      expect(res.stdout).toMatch(/✓ w-ok installed to /);
+      expect(res.stderr).toContain("1 skill(s) failed to install:");
+      expect(res.stderr).toContain("✗ w-bad: ");
+      expect(res.stderr).not.toContain("Done!");
+    });
+
+    test("--json, --all with one failing: one JSON document with installed and failed, exit 1", async () => {
+      const res = await asm("install", batch, "--all", ...global, "--json");
+      expect(res.exitCode).toBe(1);
+      const out = JSON.parse(res.stdout);
+      expect(out.success).toBe(false);
+      expect(out.error).toBe("1 skill(s) failed to install: w-bad");
+      expect(out.installed.map((r: { name: string }) => r.name)).toEqual([
+        "w-ok",
+      ]);
+      expect(out.installed[0].path).toBe(join(skills, "w-ok"));
+      expect(out.failed).toHaveLength(1);
+      expect(out.failed[0].name).toBe("w-bad");
+      expect(out.failed[0].error).toContain("EACCES");
+      expect(await okInstalled()).toContain("# w-ok");
+    });
+
+    test("--json, one skill: success false, nothing installed, exit 1", async () => {
+      const res = await asm(
+        "install",
+        join(batch, "w-bad"),
+        ...global,
+        "--json",
+      );
+      expect(res.exitCode).toBe(1);
+      const out = JSON.parse(res.stdout);
+      expect(out.success).toBe(false);
+      expect(out.installed).toEqual([]);
+      expect(out.failed.map((f: { name: string }) => f.name)).toEqual([
+        "w-bad",
+      ]);
+    });
+
+    test("--machine, --all with one failing: an INSTALL_FAILED envelope with installed and failed in details, exit 1", async () => {
+      const res = await asm("install", batch, "--all", ...global, "--machine");
+      expect(res.exitCode).toBe(1);
+      const env = JSON.parse(res.stdout);
+      expect(env.status).toBe("error");
+      expect(env.error.code).toBe("INSTALL_FAILED");
+      expect(env.error.message).toBe("1 skill(s) failed to install: w-bad");
+      expect(env.error.details.installed).toHaveLength(1);
+      expect(env.error.details.installed[0]).toMatchObject({
+        name: "w-ok",
+        path: join(skills, "w-ok"),
+      });
+      expect(env.error.details.failed[0].name).toBe("w-bad");
+      expect(env.error.details.failed[0].error).toContain("EACCES");
+      expect(await okInstalled()).toContain("# w-ok");
+    });
+
+    test("--library, --all with one failing: the other is saved, exit 1, the failed one named", async () => {
+      const first = await asm(
+        "install",
+        join(batch, "w-bad"),
+        "--library",
+        "-y",
+      );
+      expect(first.exitCode).toBe(0);
+      const res = await asm("install", batch, "--library", "--all", "-y");
+      expect(res.exitCode).toBe(1);
+      expect(res.stderr).toContain("1 skill(s) failed to install:");
+      expect(res.stderr).toMatch(/✗ w-bad: Library skill already exists/);
+      expect(res.stdout).toMatch(/✓ w-ok installed to /);
+    });
+
+    test("bundle install with one failing: the other installs, exit 1, human and --json", async () => {
+      const bundle = await writeBundle();
+      const human = await asm(
+        "bundle",
+        "install",
+        bundle,
+        "--force",
+        ...global,
+      );
+      expect(human.exitCode).toBe(1);
+      expect(human.stderr).toMatch(/!!! w-bad: .*EACCES/);
+      expect(human.stderr).toContain("1 installed");
+      expect(human.stderr).toContain("1 failed");
+      expect(await okInstalled()).toContain("# w-ok");
+
+      const json = await asm(
+        "bundle",
+        "install",
+        bundle,
+        "--force",
+        ...global,
+        "--json",
+      );
+      expect(json.exitCode).toBe(1);
+      const out = JSON.parse(json.stdout);
+      expect(out.failed).toBe(1);
+      expect(out.installed).toBe(1);
+    });
+
+    // The issue's steps: the target is a link to a path that does not exist.
+    for (const flags of [[], ["-f"], ["--json"], ["--machine"]]) {
+      test(`a dangling link at the target (${flags.join(" ") || "plain"}): unlinked, never followed, installed, exit 0`, async () => {
+        const target = join(skills, "w-ok");
+        await symlink(join(base, "nowhere"), target);
+        const res = await asm(
+          "install",
+          join(batch, "w-ok"),
+          ...global,
+          ...flags,
+        );
+        expect(res.exitCode).toBe(0);
+        expect((await lstat(target)).isDirectory()).toBe(true);
+        expect(await okInstalled()).toContain("# w-ok");
+        expect(existsSync(join(base, "nowhere"))).toBe(false);
+        expect(res.stdout + res.stderr).not.toContain("EISDIR");
+      });
+    }
+
+    test("a dangling link at a bundle skill's target: unlinked, never followed, installed, exit 0", async () => {
+      await chmod(join(skills, "w-bad", "locked"), 0o755);
+      await rm(join(skills, "w-bad"), { recursive: true });
+      await symlink(join(base, "nowhere"), join(skills, "w-ok"));
+      await symlink(join(base, "nowhere-2"), join(skills, "w-bad"));
+      const res = await asm(
+        "bundle",
+        "install",
+        await writeBundle(),
+        ...global,
+      );
+      expect(res.exitCode).toBe(0);
+      expect(await okInstalled()).toContain("# w-ok");
+      expect((await lstat(join(skills, "w-bad"))).isDirectory()).toBe(true);
+      expect(existsSync(join(base, "nowhere"))).toBe(false);
+      expect(existsSync(join(base, "nowhere-2"))).toBe(false);
     });
   },
 );

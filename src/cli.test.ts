@@ -1241,6 +1241,9 @@ describe("CLI integration: per-command --help (new commands)", () => {
     expect(stdout).toContain("--diff");
     expect(stdout).toContain("cannot be combined with --force");
     expect(stdout).toContain("--json");
+    expect(stdout).toContain(
+      "Any failed skill makes the command exit 1, with or\nwithout --json",
+    );
   });
 
   test("init --help shows init usage", async () => {
