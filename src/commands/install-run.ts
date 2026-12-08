@@ -47,6 +47,7 @@ import {
   SkillMdOutsideFolderError,
   describeTargetSourceOverlap,
   findInstallBlocker,
+  linkedTargetRefusal,
 } from "../installer";
 import type { InstallResult, ProviderConfig } from "../utils/types";
 import { checkboxPicker } from "../utils/checkbox-picker";
@@ -746,15 +747,22 @@ export async function cmdInstall(args: ParsedArgs) {
 
     // No install target may be its source, hold it or sit in it (#1019),
     // as when `.claude/skills` links to `../skills`: replacing the target
-    // would delete the source. Every skill is checked before anything is
+    // would delete the source. Nor may it be a real folder reached through
+    // a linked folder (#1024). Every skill is checked before anything is
     // removed or copied; a library install writes only the library.
     if (!args.flags.library) {
       const overlaps: string[] = [];
       for (const inspection of inspections) {
         const overlap = await findInstallBlocker(inspection.plan, allProviders);
-        if (overlap)
+        const reason = overlap
+          ? describeTargetSourceOverlap(overlap)
+          : await linkedTargetRefusal(
+              inspection.plan.targetDir,
+              inspection.plan.scope,
+            );
+        if (reason)
           overlaps.push(
-            `${stripControlBytes(inspection.metadata.name)}: ${describeTargetSourceOverlap(overlap)}`,
+            `${stripControlBytes(inspection.metadata.name)}: ${reason}`,
           );
       }
       if (overlaps.length === 1) throw new InstallStop(overlaps[0], 1);

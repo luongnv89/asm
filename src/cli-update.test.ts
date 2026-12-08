@@ -15,6 +15,7 @@ import {
   readFile,
   readdir,
   readlink,
+  realpath,
   rename,
   rm,
   symlink,
@@ -23,6 +24,7 @@ import {
 import { tmpdir } from "os";
 import { join } from "path";
 import { runCliInProcess, CLI_BIN } from "./cli-test-harness";
+import { snapshotTree } from "./utils/test-tree-snapshot";
 
 const SKILL_MD = (name: string, version: string) =>
   `---\nname: ${name}\ndescription: ${name} test skill\nmetadata:\n  version: ${version}\n---\n# ${name}\n`;
@@ -589,3 +591,130 @@ describe("asm update refuses a skill whose SKILL.md is gone upstream (#814)", ()
     expect(await snapshot(join(skillsDir(), "c9"))).toEqual(c9Before);
   });
 });
+
+// ─── asm update never replaces a real folder through a link (#1024) ────────
+//
+// `~/.claude/skills -> ~/R/skills`, the user's own collection in git, holds
+// w4; the lock records a w4 from another repo. Updating it replaced the
+// user's w4 with the other repo's.
+
+describe.skipIf(process.platform === "win32")(
+  "asm update never replaces a real folder reached through a linked provider folder (#1024)",
+  () => {
+    let base: string;
+    let home: string;
+    let mine: string;
+    let work: string;
+    let bare: string;
+
+    const gitIn = (cwd: string, ...args: string[]) => {
+      const r = spawnSync(
+        "git",
+        ["-c", "user.name=t", "-c", "user.email=t@t", ...args],
+        { cwd, encoding: "utf8" },
+      );
+      if (r.status !== 0) throw new Error(r.stderr);
+      return r.stdout.trim();
+    };
+    const publish = (message: string) => {
+      gitIn(work, "add", "-A");
+      gitIn(work, "commit", "-qm", message);
+      gitIn(work, "push", "-q", bare, "HEAD:refs/heads/main");
+      return gitIn(work, "rev-parse", "HEAD");
+    };
+    const asm = (...args: string[]) =>
+      runCliInProcess(args, { cwd: base, env: { HOME: home } });
+
+    beforeEach(async () => {
+      base = await realpath(await mkdtemp(join(tmpdir(), "asm-1024-upd-")));
+      home = join(base, "h");
+      mine = join(base, "R");
+      work = join(base, "work");
+      bare = join(base, "skills.git");
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => new Response(null, { status: 404 })),
+      );
+
+      await mkdir(join(mine, "skills", "w4"), { recursive: true });
+      await writeFile(
+        join(mine, "skills", "w4", "SKILL.md"),
+        SKILL_MD("w4", "1.0.0") + "MINE\n",
+      );
+      await writeFile(join(mine, "skills", "w4", "notes.md"), "MINE\n");
+      gitIn(base, "init", "-q", "-b", "main", mine);
+      gitIn(mine, "add", "-A");
+      gitIn(mine, "commit", "-qm", "mine");
+
+      await mkdir(join(work, "skills", "w4"), { recursive: true });
+      await writeFile(
+        join(work, "skills", "w4", "SKILL.md"),
+        SKILL_MD("w4", "1.0.0") + "OTHER\n",
+      );
+      gitIn(base, "init", "-q", "-b", "main", work);
+      gitIn(base, "init", "-q", "--bare", "-b", "main", bare);
+      const installed = publish("v1");
+      await writeFile(
+        join(work, "skills", "w4", "SKILL.md"),
+        SKILL_MD("w4", "1.1.0") + "OTHER\n",
+      );
+      publish("v2");
+
+      await mkdir(join(home, ".claude"), { recursive: true });
+      await symlink(join(mine, "skills"), join(home, ".claude", "skills"));
+      await writeFile(
+        join(home, ".gitconfig"),
+        `[url "file://${bare}"]\n\tinsteadOf = https://github.com/acme/skills.git\n`,
+      );
+      await mkdir(join(home, ".config", "agent-skill-manager"), {
+        recursive: true,
+      });
+      await writeFile(
+        join(home, ".config", "agent-skill-manager", ".skill-lock.json"),
+        JSON.stringify({
+          version: 1,
+          skills: {
+            w4: {
+              source: "github:acme/skills",
+              commitHash: installed,
+              ref: "main",
+              installedAt: "2026-11-01T00:00:00.000Z",
+              provider: "claude",
+              scope: "global",
+              skillPath: "skills/w4",
+              sourceType: "github",
+            },
+          },
+        }),
+      );
+    });
+
+    afterEach(async () => {
+      vi.unstubAllGlobals();
+      await rm(base, { recursive: true, force: true });
+    });
+
+    for (const args of [
+      ["update", "w4", "--yes"],
+      ["update", "--all", "--yes"],
+    ]) {
+      test(`asm ${args.join(" ")}: refused, exit 1, the real path named, the user's skill byte-identical`, async () => {
+        const before = await snapshotTree(mine);
+        const res = await asm(...args);
+        expect(res.exitCode).toBe(1);
+        expect(res.stdout).toMatch(
+          /✗ w4 .*is reached through the linked folder/,
+        );
+        expect(res.stdout).toContain(
+          `really lives at ${join(mine, "skills", "w4")}.`,
+        );
+        expect(res.stdout).toContain(
+          "asm does not replace folders reached through a link",
+        );
+        expect(res.stdout).toContain("1 failed");
+        expect(await snapshotTree(mine)).toEqual(before);
+        expect(gitIn(mine, "status", "--porcelain")).toBe("");
+      });
+    }
+  },
+);

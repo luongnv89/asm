@@ -46,6 +46,7 @@ export {
   findTargetSourceOverlap,
   blockingTargetOverlap,
   findInstallBlocker,
+  linkedTargetRefusal,
   // ── Licence carry (#1014) ──
   readSourceLicense,
   carryLicense,

@@ -203,11 +203,14 @@ export async function linkedAncestorOf(
  * Why asm will not delete the entry at `path`, decided from the disk alone
  * (#1021), or null. A link is never refused: only the link is removed. A real
  * folder reached through a linked ancestor is refused, whatever the lock says.
- * `scope` is the entry's install scope (see `linkedAncestorOf`).
+ * `scope` is the entry's install scope (see `linkedAncestorOf`). `replace`
+ * words it for an install, reinstall or update over the entry (#1024): the
+ * same rule, since replacing a folder deletes it first.
  */
 export async function linkedRemovalRefusal(
   path: string,
   scope: "global" | "project" = "global",
+  action: "delete" | "replace" = "delete",
 ): Promise<string | null> {
   const info = await lstat(path).catch(() => null);
   if (!info || info.isSymbolicLink()) return null;
@@ -215,10 +218,15 @@ export async function linkedRemovalRefusal(
   if (!link) return null;
   const to = await readlink(link).catch(() => "?");
   const real = await realEntryPath(path);
+  const rule =
+    action === "replace"
+      ? `asm does not replace folders reached through a link. Delete it ` +
+        `yourself first if you want it replaced.`
+      : `asm does not delete folders reached through a link. Delete it ` +
+        `yourself if you want it gone.`;
   return (
     `${stripControlBytes(path)} is reached through the linked folder ` +
     `${stripControlBytes(link)} -> ${stripControlBytes(to)}: it really lives at ` +
-    `${stripControlBytes(real)}. asm does not delete folders reached through ` +
-    `a link. Delete it yourself if you want it gone.`
+    `${stripControlBytes(real)}. ${rule}`
   );
 }

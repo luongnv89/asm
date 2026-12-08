@@ -11,6 +11,7 @@ import {
   carryLicense,
   blockingTargetOverlap,
   describeTargetSourceOverlap,
+  linkedTargetRefusal,
   readSourceLicense,
 } from "./installer-core";
 import { writeLockEntry } from "./utils/lock";
@@ -521,6 +522,9 @@ export async function updateSkill(
         status: "failed",
         reason: describeTargetSourceOverlap(overlap),
       };
+    // Nor a real folder reached through a linked folder (#1024).
+    const linked = await linkedTargetRefusal(targetDir, scope);
+    if (linked) return { name, status: "failed", reason: linked };
 
     // A skill without its own licence file gets the one `asm eval` credits
     // in its source repo (#1014), read from the new commit while the clone
