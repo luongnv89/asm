@@ -91,6 +91,7 @@ import type {
 } from "./utils/types";
 import {
   findPathOverlap,
+  linkedRemovalRefusal,
   realEntryPath,
   resolvesThrough,
   type PathOverlap,
@@ -1398,6 +1399,23 @@ export async function blockingTargetOverlap(
   return o;
 }
 
+/**
+ * Why an install, reinstall or update must not replace `target`, decided
+ * from the disk alone (#1024), or null: a real folder there reached through
+ * a linked folder (`~/.claude/skills -> ~/R/skills`) is the user's own, and
+ * `-f` does not change that. A link there is only unlinked, and nothing
+ * there installs fresh, as before. The same rule as uninstall (#1021).
+ * `outcome` ends the reason: what was (not) done when it fires.
+ */
+export async function linkedTargetRefusal(
+  target: string,
+  scope: "global" | "project",
+  outcome = "Nothing was removed or copied.",
+): Promise<string | null> {
+  const reason = await linkedRemovalRefusal(target, scope, "replace");
+  return reason && `${reason} ${outcome}`;
+}
+
 /** Each other provider's link path for a `-p all` install of `plan`. */
 function otherProviderTargets(
   plan: InstallPlan,
@@ -1449,6 +1467,9 @@ export async function executeInstall(
   // And a target that is the source, holds it or sits in it (#1019).
   const blocker = await blockingTargetOverlap(plan.sourceDir, plan.targetDir);
   if (blocker) throw new TargetIsSourceError(blocker);
+  // And a real folder reached through a linked folder, -f or not (#1024).
+  const linked = await linkedTargetRefusal(plan.targetDir, plan.scope);
+  if (linked) throw new Error(linked);
 
   const sourceStr = plan.source.isLocal
     ? `local:${plan.source.localPath}`

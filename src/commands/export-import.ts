@@ -62,7 +62,9 @@ Skills that already exist with identical content are skipped. When an
 existing skill differs from the imported version, the conflict is reported
 with which side is newer; in a terminal you can resolve each conflict
 (keep local, use imported, or skip), optionally viewing a diff. --force
-overwrites all conflicts without asking. Skills whose source files cannot
+overwrites all conflicts without asking. Neither ever replaces a real folder
+reached through a linked folder: that skill is reported as failed (see
+"asm uninstall"). Skills whose source files cannot
 be found locally are reported as failed — install them first with
 "asm install".
 

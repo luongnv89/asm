@@ -916,8 +916,9 @@ describe.skipIf(process.platform === "win32")(
       );
     });
 
-    test("W4: update and rollback through a provider folder linked into a checkout touch only the skill's own folder", async () => {
-      // provider -> repo/skills, as `.claude/skills -> ../skills`.
+    test("W4: update and rollback through a provider folder linked into a checkout refuse the real folder there and touch nothing (#1024)", async () => {
+      // provider -> repo/skills, as `.claude/skills -> ../skills`: the
+      // demo folder there is the user's own, whatever the lock says.
       const repo = join(base, "repo");
       await mkdir(join(repo, ".git", "objects"), { recursive: true });
       await writeFile(join(repo, ".git", "HEAD"), "ref: refs/heads/main\n");
@@ -927,17 +928,11 @@ describe.skipIf(process.platform === "win32")(
       await writeFile(join(repo, "skills", "demo", "SKILL.md"), "v1\n");
       const provider = join(base, "provider");
       await symlink(join(repo, "skills"), provider);
-      const outsideDemo = async () => {
-        const all = await snapshotTree(repo);
-        return Object.fromEntries(
-          Object.entries(all).filter(
-            ([k]) =>
-              k !== join("skills", "demo") &&
-              !k.startsWith(join("skills", "demo", "")),
-          ),
-        );
-      };
-      const before = await outsideDemo();
+      const before = await snapshotTree(repo);
+      const refused = new RegExp(
+        `is reached through the linked folder ${provider} -> .*really lives at ${join(repo, "skills", "demo")}\\..*asm does not replace folders reached through a link.*Nothing was removed or copied`,
+        "s",
+      );
 
       const updated = await updateSkill(
         "demo",
@@ -945,22 +940,103 @@ describe.skipIf(process.platform === "win32")(
         true,
         overrides(provider),
       );
-      expect(updated.status).toBe("updated");
-      expect(await outsideDemo()).toEqual(before);
-      expect(
-        await readFile(join(repo, "skills", "demo", "SKILL.md"), "utf-8"),
-      ).toBe("v2\n");
+      expect(updated.status).toBe("failed");
+      expect(updated.reason).toMatch(refused);
+      expect(await snapshotTree(repo)).toEqual(before);
 
       const rolled = await rollbackSkill(
         "demo",
         true,
         overrides(provider, entryAt(second, first)),
       );
-      expect(rolled.status).toBe("updated");
-      expect(await outsideDemo()).toEqual(before);
+      expect(rolled.status).toBe("failed");
+      expect(rolled.reason).toMatch(refused);
+      expect(await snapshotTree(repo)).toEqual(before);
+    });
+
+    test("W4: an update through a linked provider folder with nothing at the target installs fresh, as before (#1024)", async () => {
+      const repo = join(base, "repo");
+      await mkdir(join(repo, "skills", "other"), { recursive: true });
+      await writeFile(join(repo, "skills", "other", "SKILL.md"), "other\n");
+      const provider = join(base, "provider");
+      await symlink(join(repo, "skills"), provider);
+      const updated = await updateSkill(
+        "demo",
+        entryAt(first),
+        true,
+        overrides(provider),
+      );
+      expect(updated.status).toBe("updated");
       expect(
         await readFile(join(repo, "skills", "demo", "SKILL.md"), "utf-8"),
-      ).toBe("v1\n");
+      ).toBe("v2\n");
+      expect(
+        await readFile(join(repo, "skills", "other", "SKILL.md"), "utf-8"),
+      ).toBe("other\n");
+    });
+
+    // The entry's scope decides whether a link holding the current folder
+    // counts (`linkedAncestorOf`): a project entry skips it, a global one
+    // never does. getcwd() resolves links on POSIX, so the logical current
+    // folder a Windows junction keeps is stubbed.
+    test("W4 scope: a project entry under a current folder reached through a link updates, as before (#1024)", async () => {
+      const realProj = join(base, "realproj");
+      await mkdir(join(realProj, "skills", "demo"), { recursive: true });
+      await writeFile(join(realProj, "skills", "demo", "SKILL.md"), "v1\n");
+      const viaLink = join(base, "L");
+      await symlink(realProj, viaLink);
+      const cwd = vi.spyOn(process, "cwd").mockReturnValue(viaLink);
+      try {
+        const updated = await updateSkill(
+          "demo",
+          { ...entryAt(first), scope: "project" },
+          true,
+          {
+            ...overrides(join(base, "unused")),
+            loadConfigFn: async () =>
+              ({
+                providers: [
+                  {
+                    name: "claude",
+                    global: join(base, "unused"),
+                    project: join(viaLink, "skills"),
+                  },
+                ],
+              }) as any,
+          },
+        );
+        expect(updated.status).toBe("updated");
+      } finally {
+        cwd.mockRestore();
+      }
+      expect(
+        await readFile(join(realProj, "skills", "demo", "SKILL.md"), "utf-8"),
+      ).toBe("v2\n");
+    });
+
+    test("W4 scope: a global entry is refused even when the current folder is the linked provider folder (#1024)", async () => {
+      const repo = join(base, "repo");
+      await mkdir(join(repo, "skills", "demo"), { recursive: true });
+      await writeFile(join(repo, "skills", "demo", "SKILL.md"), "v1\n");
+      const provider = join(base, "provider");
+      await symlink(join(repo, "skills"), provider);
+      const before = await snapshotTree(repo);
+      const cwd = vi.spyOn(process, "cwd").mockReturnValue(provider);
+      try {
+        const updated = await updateSkill(
+          "demo",
+          entryAt(first),
+          true,
+          overrides(provider),
+        );
+        expect(updated.status).toBe("failed");
+        expect(updated.reason).toContain(
+          "asm does not replace folders reached through a link",
+        );
+      } finally {
+        cwd.mockRestore();
+      }
+      expect(await snapshotTree(repo)).toEqual(before);
     });
 
     test("an update whose target is the incoming copy itself is refused before anything moves (review NIT 1)", async () => {

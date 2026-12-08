@@ -86,7 +86,8 @@ ${ansi.bold("Options:")}
   -t, --transport <mode> Transport: https, ssh, or auto (default: auto)
                          auto tries HTTPS first, falls back to SSH on auth error
   --no-cache             Force fresh registry fetch (bypass 1-hour TTL cache)
-  -f, --force            Overwrite if skill already exists
+  -f, --force            Overwrite if skill already exists (never a real folder
+                         reached through a linked folder; see asm uninstall)
   -y, --yes              Skip confirmation prompt
   --json                 Output result as JSON
   --machine              Machine-readable output (includes resolution source)

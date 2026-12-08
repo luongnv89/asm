@@ -193,6 +193,15 @@ describe.skipIf(process.platform === "win32")("findPathOverlap (#1019)", () => {
         expect(await linkedRemovalRefusal(join(base, "L", "skills"))).toMatch(
           /is reached through the linked folder/,
         );
+        expect(
+          await linkedRemovalRefusal(
+            join(base, "L", "skills"),
+            "global",
+            "replace",
+          ),
+        ).toMatch(
+          /is reached through the linked folder .*asm does not replace folders reached through a link\. Delete it yourself first if you want it replaced\.$/,
+        );
         expect(await linkedAncestorOf(path, "project")).toBeNull();
         expect(
           await linkedRemovalRefusal(join(base, "L", "skills"), "project"),

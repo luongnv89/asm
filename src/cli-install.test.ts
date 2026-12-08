@@ -20,7 +20,13 @@ import { existsSync } from "fs";
 import { getAgentHome, getDefaultConfig } from "./config";
 import { formatSkippedProviders } from "./installer";
 import { runInlineTs } from "./utils/test-spawn";
-import { runCLI, runCliInProcess, CLI_BIN } from "./cli-test-harness";
+import { spawnSync } from "child_process";
+import {
+  runCLI,
+  runCliInProcess,
+  CLI_BIN,
+  type CliRunResult,
+} from "./cli-test-harness";
 import * as checkboxPickerMod from "./utils/checkbox-picker";
 import { snapshotTree } from "./utils/test-tree-snapshot";
 
@@ -658,6 +664,380 @@ describe.skipIf(process.platform === "win32")(
         code: "ENOENT",
       });
       expect(await readlink(join(skill, "LICENSE"))).toBe("/etc/passwd");
+    });
+  },
+);
+
+// ─── CLI integration: never replace a real folder through a link (#1024) ───
+//
+// `~/.claude/skills -> ~/R/skills`, the user's own collection in git, holds
+// w4. Installing another skill named w4 replaced the user's w4 and printed
+// `[REINSTALL]` and `Done!`: the source is a different folder, so #1019's
+// overlap check passed.
+
+describe.skipIf(process.platform === "win32")(
+  "CLI integration: install never replaces a real folder reached through a linked provider folder (#1024)",
+  () => {
+    let base: string;
+    let home: string;
+    let mine: string;
+    let other: string;
+
+    const writeSkill = async (dir: string, name: string, tag: string) => {
+      await mkdir(dir, { recursive: true });
+      await writeFile(
+        join(dir, "SKILL.md"),
+        `---\nname: ${name}\ndescription: "Use when testing. Does a thing."\nlicense: MIT\nmetadata:\n  version: 1.0.0\n---\n\n# ${name} ${tag}\n\nBody.\n`,
+      );
+      await writeFile(join(dir, "notes.md"), `${tag}\n`);
+    };
+    const git = (...args: string[]) => {
+      const r = spawnSync(
+        "git",
+        ["-c", "user.name=t", "-c", "user.email=t@t", ...args],
+        { cwd: mine, encoding: "utf8" },
+      );
+      if (r.status !== 0) throw new Error(r.stderr);
+      return r.stdout;
+    };
+
+    beforeEach(async () => {
+      base = await realpath(await mkdtemp(join(tmpdir(), "asm-1024-cli-")));
+      home = join(base, "h");
+      mine = join(base, "R");
+      other = join(base, "O");
+      await mkdir(join(home, ".claude"), { recursive: true });
+      await writeSkill(join(mine, "skills", "w4"), "w4", "MINE");
+      git("init", "-q", "-b", "main");
+      git("add", "-A");
+      git("commit", "-qm", "mine");
+      await writeSkill(join(other, "skills", "w4"), "w4", "OTHER");
+      await writeSkill(join(other, "skills", "w6"), "w6", "OTHER");
+    });
+
+    afterEach(async () => {
+      await rm(base, { recursive: true, force: true });
+    });
+
+    const linkProvider = () =>
+      symlink(join(mine, "skills"), join(home, ".claude", "skills"));
+    const asm = (...args: string[]) =>
+      runCliInProcess(args, { cwd: base, env: { HOME: home } });
+    const global = ["-p", "claude", "-s", "global", "-y"];
+    const realW4 = () => join(mine, "skills", "w4");
+
+    const expectRefused = (res: CliRunResult, real = realW4()) => {
+      expect(res.exitCode).toBe(1);
+      const out = res.stdout + res.stderr;
+      expect(out).toMatch(/is reached through the linked folder .* -> /);
+      expect(out).toContain(`really lives at ${real}.`);
+      expect(out).toContain(
+        "asm does not replace folders reached through a link",
+      );
+      expect(out).toContain("Nothing was removed or copied");
+      expect(out).not.toContain("installed to");
+      expect(out).not.toContain("Done!");
+    };
+    const expectMineIntact = async (before: Record<string, string>) => {
+      expect(await snapshotTree(mine)).toEqual(before);
+      expect(git("status", "--porcelain")).toBe("");
+    };
+
+    for (const flags of [["-f"], []]) {
+      test(`${flags.join(" ") || "plain"} reinstall over the user's same-name skill: refused, exit 1, the real path named, the user's skill byte-identical`, async () => {
+        await linkProvider();
+        const before = await snapshotTree(mine);
+        const res = await asm(
+          "install",
+          join(other, "skills", "w4"),
+          ...global,
+          ...flags,
+        );
+        expectRefused(res);
+        await expectMineIntact(before);
+      });
+    }
+
+    test("project scope (.claude/skills -> ../skills) with -f: refused the same way", async () => {
+      await mkdir(join(mine, ".claude"));
+      await symlink("../skills", join(mine, ".claude", "skills"));
+      git("add", "-A");
+      git("commit", "-qm", "link");
+      const before = await snapshotTree(mine);
+      const res = await runCliInProcess(
+        [
+          "install",
+          join(other, "skills", "w4"),
+          "-p",
+          "claude",
+          "-s",
+          "project",
+          "-y",
+          "-f",
+        ],
+        { cwd: mine, env: { HOME: home } },
+      );
+      expectRefused(res);
+      await expectMineIntact(before);
+    });
+
+    test("--all: one refused skill stops the batch before anything is copied, a fresh name included", async () => {
+      await linkProvider();
+      const before = await snapshotTree(mine);
+      const res = await asm(
+        "install",
+        join(other, "skills"),
+        "--all",
+        ...global,
+        "-f",
+      );
+      expectRefused(res);
+      await expect(lstat(join(mine, "skills", "w6"))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      await expectMineIntact(before);
+    });
+
+    test("--json: one JSON error document naming the real path, exit 1", async () => {
+      await linkProvider();
+      const before = await snapshotTree(mine);
+      const res = await asm(
+        "install",
+        join(other, "skills", "w4"),
+        ...global,
+        "-f",
+        "--json",
+      );
+      expect(res.exitCode).toBe(1);
+      const out = JSON.parse(res.stdout);
+      expect(out.success).toBe(false);
+      expect(out.error).toContain(`really lives at ${realW4()}.`);
+      await expectMineIntact(before);
+    });
+
+    test("bundle install --force: the skill fails with the real path, exit 1, the user's skill byte-identical", async () => {
+      await linkProvider();
+      const bundlePath = join(base, "w4-bundle.json");
+      await writeFile(
+        bundlePath,
+        JSON.stringify({
+          version: 1,
+          name: "w4-bundle",
+          description: "d",
+          author: "tester",
+          createdAt: new Date().toISOString(),
+          skills: [
+            {
+              name: "w4",
+              installUrl: join(other, "skills", "w4"),
+              description: "d",
+              version: "1.0.0",
+            },
+          ],
+        }),
+      );
+      const before = await snapshotTree(mine);
+      const res = await asm(
+        "bundle",
+        "install",
+        bundlePath,
+        "--json",
+        "--force",
+        "--tool",
+        "claude",
+        "--scope",
+        "global",
+        "--yes",
+      );
+      expect(res.exitCode).toBe(1);
+      const out = JSON.parse(res.stdout);
+      expect(out.results[0].status).toBe("failed");
+      expect(out.results[0].reason).toContain(`really lives at ${realW4()}.`);
+      expect(out.results[0].reason).toContain(
+        "asm does not replace folders reached through a link",
+      );
+      await expectMineIntact(before);
+    });
+
+    test("a fresh name through the linked folder installs as on main", async () => {
+      await linkProvider();
+      const res = await asm("install", join(other, "skills", "w6"), ...global);
+      expect(res.exitCode).toBe(0);
+      expect(
+        await readFile(join(mine, "skills", "w6", "notes.md"), "utf-8"),
+      ).toBe("OTHER\n");
+      expect(
+        await readFile(join(mine, "skills", "w4", "notes.md"), "utf-8"),
+      ).toBe("MINE\n");
+    });
+
+    test("a target that is itself a link is unlinked and replaced by a copy, as on main; what it led to is untouched", async () => {
+      await mkdir(join(home, ".claude", "skills"));
+      await symlink(realW4(), join(home, ".claude", "skills", "w4"));
+      const before = await snapshotTree(mine);
+      for (const flags of [["-f"], []]) {
+        const res = await asm(
+          "install",
+          join(other, "skills", "w4"),
+          ...global,
+          ...flags,
+        );
+        expect(res.exitCode).toBe(0);
+        const target = join(home, ".claude", "skills", "w4");
+        expect((await lstat(target)).isDirectory()).toBe(true);
+        expect(await readFile(join(target, "notes.md"), "utf-8")).toBe(
+          "OTHER\n",
+        );
+        await expectMineIntact(before);
+        await rm(target, { recursive: true });
+        await symlink(realW4(), target);
+      }
+    });
+
+    test("a real folder in a real provider folder is reinstalled as on main, with and without -f", async () => {
+      const target = join(home, ".claude", "skills", "w4");
+      await writeSkill(target, "w4", "OLD");
+      for (const flags of [["-f"], []]) {
+        const res = await asm(
+          "install",
+          join(other, "skills", "w4"),
+          ...global,
+          ...flags,
+        );
+        expect(res.exitCode).toBe(0);
+        expect(await readFile(join(target, "notes.md"), "utf-8")).toBe(
+          "OTHER\n",
+        );
+        await writeFile(join(target, "notes.md"), "OLD\n");
+      }
+    });
+
+    // The scope decides whether a link holding the current folder counts
+    // (`linkedAncestorOf`): a project install skips it, a global one never
+    // does. getcwd() resolves links on POSIX, so the logical current folder
+    // a Windows junction keeps is stubbed over the real one.
+    const asmAt = async (real: string, logical: string, ...args: string[]) => {
+      const saved = process.cwd();
+      process.chdir(real);
+      const spy = vi.spyOn(process, "cwd").mockReturnValue(logical);
+      try {
+        return await runCliInProcess(args, { env: { HOME: home } });
+      } finally {
+        spy.mockRestore();
+        process.chdir(saved);
+      }
+    };
+
+    test("scope: a project reinstall -f under a current folder reached through a link replaces the project's copy, as before", async () => {
+      const realProj = join(base, "P");
+      const target = join(realProj, ".claude", "skills", "w4");
+      await writeSkill(target, "w4", "OLD");
+      const viaLink = join(base, "L");
+      await symlink(realProj, viaLink);
+      const res = await asmAt(
+        realProj,
+        viaLink,
+        "install",
+        join(other, "skills", "w4"),
+        "-p",
+        "claude",
+        "-s",
+        "project",
+        "-y",
+        "-f",
+      );
+      expect(res.exitCode).toBe(0);
+      expect(await readFile(join(target, "notes.md"), "utf-8")).toBe("OTHER\n");
+    });
+
+    test("scope: a global reinstall -f is refused even when the current folder is the linked provider folder", async () => {
+      await linkProvider();
+      const before = await snapshotTree(mine);
+      const res = await asmAt(
+        join(mine, "skills"),
+        join(home, ".claude", "skills"),
+        "install",
+        join(other, "skills", "w4"),
+        ...global,
+        "-f",
+      );
+      expectRefused(res);
+      await expectMineIntact(before);
+    });
+
+    test("--method vercel: the refusal says `npx skills add` ran first, not that nothing was copied", async () => {
+      await linkProvider();
+      // A stand-in npx: `npx skills add` "succeeds" without writing anything.
+      const bin = join(base, "bin");
+      await mkdir(bin);
+      await writeFile(join(bin, "npx"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+      const before = await snapshotTree(mine);
+      const res = await runCliInProcess(
+        [
+          "install",
+          join(other, "skills", "w4"),
+          "--method",
+          "vercel",
+          ...global,
+          "-f",
+        ],
+        {
+          cwd: base,
+          env: { HOME: home, PATH: `${bin}:${process.env.PATH}` },
+        },
+      );
+      expect(res.exitCode).toBe(1);
+      const out = res.stdout + res.stderr;
+      expect(out).toContain("Vercel skills CLI install completed");
+      expect(out).toContain(`really lives at ${realW4()}.`);
+      expect(out).toContain(
+        "asm removed and copied nothing, but `npx skills add` ran first and may already have written into the current folder.",
+      );
+      expect(out).not.toContain("Nothing was removed or copied");
+      await expectMineIntact(before);
+    });
+
+    test("scope: a global bundle install --force is refused even when the current folder is the linked provider folder", async () => {
+      await linkProvider();
+      const bundlePath = join(base, "w4-bundle.json");
+      await writeFile(
+        bundlePath,
+        JSON.stringify({
+          version: 1,
+          name: "w4-bundle",
+          description: "d",
+          author: "tester",
+          createdAt: new Date().toISOString(),
+          skills: [
+            {
+              name: "w4",
+              installUrl: join(other, "skills", "w4"),
+              description: "d",
+              version: "1.0.0",
+            },
+          ],
+        }),
+      );
+      const before = await snapshotTree(mine);
+      const res = await asmAt(
+        join(mine, "skills"),
+        join(home, ".claude", "skills"),
+        "bundle",
+        "install",
+        bundlePath,
+        "--json",
+        "--force",
+        "--tool",
+        "claude",
+        "--scope",
+        "global",
+        "--yes",
+      );
+      expect(res.exitCode).toBe(1);
+      const out = JSON.parse(res.stdout);
+      expect(out.results[0].status).toBe("failed");
+      expect(out.results[0].reason).toContain(`really lives at ${realW4()}.`);
+      await expectMineIntact(before);
     });
   },
 );

@@ -28,6 +28,7 @@ import {
   type WalkedFile,
 } from "./utils/fs";
 import { debug } from "./logger";
+import { linkedTargetRefusal } from "./installer-core";
 import { errorMessage } from "./utils/errors";
 import {
   applyImportCopy,
@@ -837,6 +838,19 @@ export async function importSkills(
           results.push(refusedCopy(skill, plan, conflict));
           continue;
         }
+        // Never a real folder reached through a linked folder (#1024).
+        const linked = await linkedTargetRefusal(targetDir, skill.scope);
+        if (linked) {
+          results.push({
+            skillName: skill.name,
+            provider: skill.provider,
+            scope: skill.scope,
+            status: "failed",
+            reason: linked,
+            conflict,
+          });
+          continue;
+        }
         try {
           const warning = await replaceTarget(targetDir, () =>
             applyImportCopy(plan, targetDir),
@@ -970,6 +984,21 @@ export async function importSkills(
       plan = await planImportCopy(source.realPath);
       if (plan.notCopied.length > 0) {
         results.push(refusedCopy(skill, plan));
+        continue;
+      }
+    }
+    // --force never replaces a real folder reached through a linked folder
+    // (#1024): it is the user's own, whatever the manifest says.
+    if (exists) {
+      const refusal = await linkedTargetRefusal(targetDir, skill.scope);
+      if (refusal) {
+        results.push({
+          skillName: skill.name,
+          provider: skill.provider,
+          scope: skill.scope,
+          status: "failed",
+          reason: refusal,
+        });
         continue;
       }
     }
