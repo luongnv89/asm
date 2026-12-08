@@ -13,6 +13,7 @@ import {
   lstat,
   mkdir,
   realpath,
+  writeFile,
 } from "fs/promises";
 
 import { join, resolve, relative, basename, dirname, sep } from "path";
@@ -38,8 +39,15 @@ import { isSkillDocsFolder } from "./skill-docs-folder";
 import {
   copySkillTree,
   createDirSymlink,
+  isPathInside,
+  MAX_FILE_SIZE,
+  readBoundedFile,
   readFilesRecursive,
+  toPortableRelativePath,
+  type FileContent,
 } from "./utils/fs";
+import { isLicenseFileName } from "./evaluator-scorers-policy";
+import { searchInheritedLicense } from "./evaluator-fix";
 import {
   AGENT_CONFIG_CATEGORY,
   AGENT_CONFIG_RISK_CATEGORY,
@@ -67,14 +75,27 @@ import {
 import { skillMdOutsideWarning } from "./scanner";
 
 import type {
+  CarriedLicense,
+  SourceLicense,
+  LicenseLookup,
+  LicenseRefusal,
   ExternalSymlink,
   ParsedSource,
   InstallPlan,
   InstallResult,
   ProviderConfig,
   DiscoveredSkill,
+  DroppedLink,
+  SkippedProvider,
   TransportMode,
 } from "./utils/types";
+import {
+  findPathOverlap,
+  linkedRemovalRefusal,
+  realEntryPath,
+  resolvesThrough,
+  type PathOverlap,
+} from "./utils/path-overlap";
 
 const execFileAsync = promisify(execFile);
 
@@ -921,15 +942,18 @@ export const DEPTH_LIMIT_CATEGORY = "Incomplete scan (depth limit)";
  * a fence delimiter and nothing else (```` ```bash ````, `~~~`), which is
  * skipped; a fence run before more text is blanked, so the command after it
  * is read and quoted.
+ *
+ * `carried` is a licence file the install will copy in from above the skill
+ * folder (#1014): it is scanned as the file it becomes, at the skill root.
  */
 export async function scanForWarnings(
   dir: string,
-  options: { root?: string } = {},
+  options: { root?: string; carried?: SourceLicense } = {},
 ): Promise<SecurityWarning[]> {
   const warnings: SecurityWarning[] = [];
   const links: ExternalSymlink[] = [];
   const unread: string[] = [];
-  const files = await readFilesRecursive(dir, {
+  const files: FileContent[] = await readFilesRecursive(dir, {
     root: options.root,
     onUnreadFile: (relPath) => unread.push(relPath),
     onDepthLimit: (relPath) => {
@@ -954,6 +978,22 @@ export async function scanForWarnings(
       });
     },
   });
+  // A carried link the walk already read is scanned once (#1014).
+  if (options.carried) {
+    const content = options.carried.bytes.toString("utf-8");
+    // A carried link the walk already read, with the same bytes, is scanned
+    // once; changed bytes are scanned as well, since they are what is written.
+    if (
+      !files.some(
+        (f) => f.relPath === options.carried!.file && f.content === content,
+      )
+    )
+      files.push({
+        relPath: options.carried.file,
+        content,
+        lineCount: content.split("\n").length,
+      });
+  }
 
   // MCP servers and hooks (#886), as `asm audit security` finds them. Kept
   // as the original strings; the preview strips and clips them to print.
@@ -1031,6 +1071,405 @@ export function classifyWarningRisk(
   return "safe";
 }
 
+// ─── Carry the source repo's licence (#1014) ───────────────────────────────
+
+/** Licence names in the order a folder's are tried: LICENSE before COPYING. */
+const copyingLast = (a: string, b: string) =>
+  Number(/^copying/i.test(a)) - Number(/^copying/i.test(b)) ||
+  (a < b ? -1 : a > b ? 1 : 0);
+
+/** A licence text's own extensions, stripped before the name is judged. */
+const LICENSE_DOC_EXT = /\.(?:md|markdown|txt|rst)$/i;
+/** The licence word of a part: LICENSE, LICENCE, COPYING (COPYING3), UNLICENSE. */
+const LICENSE_WORD = /^(?:licen[cs]e|copying|unlicense)\d*$/i;
+/** A part: a word, then `.<digit…>` or `.<Capitalised…>` suffixes. */
+const LICENSE_PART =
+  /^[A-Za-z0-9+]+(?:\.(?:\d[A-Za-z0-9+]*|[A-Z][A-Za-z0-9+]*))*$/;
+/** Tokens that name a key, secret or config file, never a licence. */
+const NOT_LICENSE_TOKEN =
+  /^(?:keys?|apikey|secrets?|tokens?|credentials?|passwords?|certs?|pem|env|config|private|privkey|rsa|dsa|ecdsa|ed25519)$/i;
+/** Extensions of key, licence-key and config files. */
+const NOT_LICENSE_EXT =
+  /\.(?:key|lic|dat|pem|json|ya?ml|env|p12|pfx|crt|cer|der|jks|toml|ini|cfg|conf|xml|properties)$/i;
+
+/**
+ * True when a licence-named link's real target is itself a licence file, so
+ * a link named LICENSE never carries an arbitrary file — a `.env`, a
+ * `license.key` or a config beside a vendored collection in the user's
+ * checkout (#1014). The name, less a `.md` / `.markdown` / `.txt` / `.rst`
+ * extension, is `-` / `_`-separated parts, each a word with optional
+ * `.<digit…>` or `.<Capitalised…>` suffixes (`COPYING.LESSER`,
+ * `LICENSE.Apache-2.0`): one part's word is LICENSE / LICENCE / COPYING /
+ * UNLICENSE, optionally numbered (`LICENSE_MIT`, `MIT-LICENSE`, `COPYING3`),
+ * or the file sits in a `LICENSES` folder (the REUSE layout,
+ * `Apache-2.0.txt`). Never a dotfile, a name with a key / secret / config
+ * token (split on `-`, `_` and `.`), or a key or config extension, before or
+ * after the licence extension. Linear: the name is split, then each part is
+ * matched on its own; names over 255 characters are refused first.
+ */
+export function isLicenseTarget(real: string): boolean {
+  const name = basename(real);
+  if (name.startsWith(".") || name.length > 255) return false;
+  const stem = name.replace(LICENSE_DOC_EXT, "");
+  if (NOT_LICENSE_EXT.test(name) || NOT_LICENSE_EXT.test(stem)) return false;
+  const parts = stem.split(/[-_]/);
+  if (!parts.every((p) => LICENSE_PART.test(p))) return false;
+  if (parts.some((p) => p.split(".").some((t) => NOT_LICENSE_TOKEN.test(t))))
+    return false;
+  return (
+    parts.some((p) => LICENSE_WORD.test(p.split(".")[0])) ||
+    /^licen[cs]es$/i.test(basename(dirname(real)))
+  );
+}
+
+/**
+ * Why the file at `real` could not be read as a licence within `rootReal`.
+ */
+async function refusalOf(
+  real: string,
+  rootReal: string,
+): Promise<LicenseRefusal> {
+  if (!isPathInside(rootReal, real)) return "outside-repository";
+  try {
+    const info = await stat(real);
+    if (!info.isFile()) return "not-a-regular-file";
+    if (info.size > MAX_FILE_SIZE) return "over-size-limit";
+  } catch {
+    // gone or unreadable
+  }
+  return "unreadable";
+}
+
+/**
+ * The safe read of the licence at `path`, carried under `file`: a regular
+ * file (a link is followed only to a licence file, `isLicenseTarget`) of at
+ * most MAX_FILE_SIZE whose real path is inside `rootReal`, read byte for
+ * byte. `from` is that real path, relative to `rootReal`. Anything else is a
+ * refusal, named.
+ */
+async function readLicenseAt(
+  path: string,
+  file: string,
+  rootReal: string,
+): Promise<LicenseLookup> {
+  let real: string;
+  try {
+    real = await realpath(path);
+  } catch {
+    return { refused: { file, from: file, reason: "unreadable" } };
+  }
+  const from = toPortableRelativePath(relative(rootReal, real));
+  if (!isPathInside(rootReal, real))
+    return { refused: { file, from: file, reason: "outside-repository" } };
+  if (real !== path && !isLicenseTarget(real))
+    return { refused: { file, from, reason: "not-a-licence-file" } };
+  const bytes = await readBoundedFile(path, MAX_FILE_SIZE, rootReal);
+  if (bytes === null)
+    return {
+      refused: { file, from, reason: await refusalOf(real, rootReal) },
+    };
+  return { license: { file, from, bytes } };
+}
+
+/**
+ * The licence a skill folder's installed copy must be given (#1014):
+ *
+ * - A skill folder with a licence-named entry (LICENSE / LICENSE.md /
+ *   LICENSE.txt / COPYING, any case, `.md` / `.txt`) names its own licence.
+ *   Its copy holds it — a regular file, a folder, or a link inside the
+ *   folder — so nothing is carried; unless every such entry is a link out of
+ *   the folder, which the copy cannot follow: then the first one that reaches
+ *   a readable licence file inside the repository is carried, with that
+ *   file's bytes under the link's own name. A dangling link or one leaving
+ *   the repository carries nothing: another licence never stands in for the
+ *   one the skill names.
+ * - Otherwise exactly the file `asm eval` credits on the source path as
+ *   named (`searchInheritedLicense`, #771 / #856), read through the safe
+ *   reader (`readLicenseAt`) within eval's bound. If the reader refuses it,
+ *   nothing is carried and the refusal is returned; no other file stands in.
+ *
+ * `within`, for a remote source, is the clone: a bound outside it carries
+ * nothing. Empty when there is nothing to carry. Every licence found and
+ * not carried is a named refusal — including a skill folder that is itself
+ * a link (`linked-skill-folder`): `fs.cp` copies it as that link, so the
+ * install is the source folder and nothing may be written into it.
+ */
+export async function readSourceLicense(
+  skillDir: string,
+  within?: string,
+): Promise<LicenseLookup> {
+  const lookup = await lookUpSourceLicense(skillDir, within);
+  if (!lookup.license) return lookup;
+  // Judged on the path exactly as the copy is given it: `fs.cp` keeps a
+  // linked root. Only a direct caller's `link/` is followed and copied; the
+  // CLI resolves a trailing slash away (`parseLocalSource`), so
+  // `asm install link/` installs as the link and names `linked-skill-folder`.
+  const linked = await lstat(skillDir).then(
+    (info) => info.isSymbolicLink(),
+    () => false,
+  );
+  if (!linked) return lookup;
+  const { file, from } = lookup.license;
+  return { refused: { file, from, reason: "linked-skill-folder" } };
+}
+
+async function lookUpSourceLicense(
+  skillDir: string,
+  within?: string,
+): Promise<LicenseLookup> {
+  let start: string;
+  let own: string[];
+  try {
+    start = await realpath(skillDir);
+    own = (await readdir(start)).filter(isLicenseFileName).sort(copyingLast);
+  } catch {
+    return {};
+  }
+  for (const name of own) {
+    const path = join(start, name);
+    try {
+      if (!(await lstat(path)).isSymbolicLink()) return {};
+      if (isPathInside(start, await realpath(path))) return {};
+    } catch {
+      // dangling link: the copy cannot hold it either
+    }
+  }
+
+  const { license: credited, boundReal } =
+    await searchInheritedLicense(skillDir);
+  if (boundReal === undefined) return {};
+  if (within !== undefined) {
+    try {
+      if (!isPathInside(await realpath(within), boundReal)) return {};
+    } catch {
+      return {};
+    }
+  }
+
+  if (own.length > 0) {
+    // The skill's own licence links out of its folder: the first readable
+    // one is carried; if none is, the last refusal is named.
+    let last: LicenseLookup = {};
+    for (const name of own) {
+      last = await readLicenseAt(join(start, name), name, boundReal);
+      if (last.license) return last;
+    }
+    return last;
+  }
+
+  if (!credited) return {};
+  const path = join(skillDir, credited.path);
+  return readLicenseAt(path, basename(path), boundReal);
+}
+
+/**
+ * Write `license` into the installed `targetDir`. The copy may hold only
+ * licence-named links (the skill's links out of its folder, which would
+ * dangle or reach the source tree); the one named `license.file` is replaced
+ * by the bytes. Any other licence-named entry means the copy has its own, and
+ * nothing is written. A `targetDir` that is itself a link (a skill folder
+ * named by a link is copied as that link) is the source folder, never
+ * written to. Never fatal: a failed write leaves the install as it is and
+ * reports nothing carried.
+ */
+export async function carryLicense(
+  targetDir: string,
+  license: SourceLicense | undefined,
+): Promise<CarriedLicense | undefined> {
+  if (!license) return undefined;
+  const dest = join(targetDir, license.file);
+  try {
+    if ((await lstat(targetDir)).isSymbolicLink()) {
+      debug(`install: ${targetDir} links to its source; nothing carried`);
+      return undefined;
+    }
+    const names = (await readdir(targetDir)).filter(isLicenseFileName);
+    for (const name of names) {
+      if (!(await lstat(join(targetDir, name))).isSymbolicLink())
+        return undefined;
+    }
+    if (names.includes(license.file)) await rm(dest);
+    await writeFile(dest, license.bytes, { flag: "wx" });
+  } catch (err) {
+    debug(`install: could not carry ${license.from}: ${err}`);
+    return undefined;
+  }
+  return { file: license.file, from: license.from };
+}
+
+// ─── The install target is never the source (#1019) ─────────────────────────
+
+/** An install target that is its source folder, holds it, or sits in it. */
+export interface TargetSourceOverlap {
+  /** The install target, as the install names it. */
+  target: string;
+  /** The source skill folder, as the install names it. */
+  source: string;
+  relation: "same" | "target-inside-source" | "source-inside-target";
+  /**
+   * Which form of the target matched (`findPathOverlap`): the entry it names,
+   * or where it leads when it is a link.
+   */
+  via: PathOverlap["via"];
+  /** The target entry is itself a link. */
+  targetIsLink: boolean;
+  /**
+   * The target is a link the source path resolves through: unlinking it
+   * would cut the source off (#1021 item 2).
+   */
+  sourceThroughTarget?: boolean;
+  /**
+   * The target is another tool's `-p all` link path, not where the copy
+   * goes: what lands inside the source is a link (#1021 item 5).
+   */
+  linkPath?: boolean;
+}
+
+/** The refusal an overlap gets: what it is, and that nothing was touched. */
+export function describeTargetSourceOverlap(o: TargetSourceOverlap): string {
+  const target = stripControlBytes(o.target);
+  const source = stripControlBytes(o.source);
+  const what = o.sourceThroughTarget
+    ? `is a link the source ${source} is reached through: replacing it would cut the source off`
+    : o.relation === "same"
+      ? `is the source ${source} itself: this skill is already installed here (a link leads from one to the other)`
+      : o.relation === "target-inside-source"
+        ? o.linkPath
+          ? `is inside the source ${source}: a link to the installed copy would be written into the source tree`
+          : `is inside the source ${source}: installing would copy the source into itself`
+        : `contains the source ${source}: replacing it would delete the source`;
+  // A link target is only ever unlinked; outside the source's own entry,
+  // removing it first lets the install copy (review of #1020, NIT 2).
+  const hint = o.sourceThroughTarget
+    ? " Name the source by its real path to replace the link with a copy."
+    : o.targetIsLink && o.relation !== "same"
+      ? ` To replace the link with a copy, run "asm uninstall ${stripControlBytes(basename(o.target))}" first.`
+      : "";
+  return `The install target ${target} ${what}. Nothing was removed or copied.${hint}`;
+}
+
+/**
+ * Thrown before anything is removed or copied when an install target and
+ * its source are one folder or nest (#1019), as when `.claude/skills` links
+ * to `../skills` and `asm install ./skills/x` names it: replacing the target
+ * would delete the source.
+ */
+export class TargetIsSourceError extends Error {
+  readonly overlap: TargetSourceOverlap;
+  constructor(overlap: TargetSourceOverlap) {
+    super(describeTargetSourceOverlap(overlap));
+    this.name = "TargetIsSourceError";
+    this.overlap = overlap;
+  }
+}
+
+/**
+ * How `target` overlaps `sourceDir` (`findPathOverlap`: real paths, device
+ * and inode), or null when they are apart.
+ */
+export async function findTargetSourceOverlap(
+  sourceDir: string,
+  target: string,
+): Promise<TargetSourceOverlap | null> {
+  const o = await findPathOverlap(target, sourceDir);
+  if (!o) return null;
+  const targetIsLink = await lstat(target).then(
+    (info) => info.isSymbolicLink(),
+    () => false,
+  );
+  return {
+    target,
+    source: sourceDir,
+    relation:
+      o.relation === "a-inside-b"
+        ? "target-inside-source"
+        : o.relation === "b-inside-a"
+          ? "source-inside-target"
+          : "same",
+    via: o.via,
+    targetIsLink,
+  };
+}
+
+/**
+ * The overlap that must stop a removal or copy at `target`, or null. A
+ * target that is a link and meets the source only where it leads is not one:
+ * it is unlinked, never followed, and the copy lands at its own entry, apart
+ * from the source (as main did after `asm link`; review of #1020, NIT 2).
+ * Unless the source path itself runs through that link: unlinking it would
+ * cut the source off before the copy (#1021 item 2).
+ */
+export async function blockingTargetOverlap(
+  sourceDir: string,
+  target: string,
+): Promise<TargetSourceOverlap | null> {
+  const o = await findTargetSourceOverlap(sourceDir, target);
+  if (!o) return null;
+  if (o.via === "followed" && o.targetIsLink) {
+    if (!(await resolvesThrough(sourceDir, target))) return null;
+    return { ...o, sourceThroughTarget: true };
+  }
+  return o;
+}
+
+/**
+ * Why an install, reinstall or update must not replace `target`, decided
+ * from the disk alone (#1024), or null: a real folder there reached through
+ * a linked folder (`~/.claude/skills -> ~/R/skills`) is the user's own, and
+ * `-f` does not change that. A link there is only unlinked, and nothing
+ * there installs fresh, as before. The same rule as uninstall (#1021).
+ * `outcome` ends the reason: what was (not) done when it fires.
+ */
+export async function linkedTargetRefusal(
+  target: string,
+  scope: "global" | "project",
+  outcome = "Nothing was removed or copied.",
+): Promise<string | null> {
+  const reason = await linkedRemovalRefusal(target, scope, "replace");
+  return reason && `${reason} ${outcome}`;
+}
+
+/** Each other provider's link path for a `-p all` install of `plan`. */
+function otherProviderTargets(
+  plan: InstallPlan,
+  allProviders: ProviderConfig[] | null | undefined,
+): Array<{ provider: ProviderConfig; providerDir: string; path: string }> {
+  const out = [];
+  for (const provider of allProviders ?? []) {
+    if (provider.name === plan.providerName) continue;
+    const base = plan.scope === "project" ? provider.project : provider.global;
+    const providerDir = resolveProviderPath(base);
+    out.push({
+      provider,
+      providerDir,
+      path: join(providerDir, plan.skillName),
+    });
+  }
+  return out;
+}
+
+/**
+ * The overlap that stops an install of `plan` before anything is removed or
+ * copied (#1019), or null. The primary target may not meet the source at
+ * all (`blockingTargetOverlap`). With `-p all`, another provider's link path
+ * stops it only when it sits inside the source, where a link would be
+ * written into the source tree; a provider folder that is the source, or
+ * holds it, is skipped by `executeInstallAllProviders` instead (review of
+ * #1020, SHOULD-FIX 1).
+ */
+export async function findInstallBlocker(
+  plan: InstallPlan,
+  allProviders?: ProviderConfig[] | null,
+): Promise<TargetSourceOverlap | null> {
+  const primary = await blockingTargetOverlap(plan.sourceDir, plan.targetDir);
+  if (primary) return primary;
+  for (const other of otherProviderTargets(plan, allProviders)) {
+    const o = await blockingTargetOverlap(plan.sourceDir, other.path);
+    if (o?.relation === "target-inside-source") return { ...o, linkPath: true };
+  }
+  return null;
+}
+
 export async function executeInstall(
   plan: InstallPlan,
 ): Promise<InstallResult> {
@@ -1038,6 +1477,12 @@ export async function executeInstall(
   // is removed or copied (#869).
   const outside = await skillMdOutside(join(plan.sourceDir, SKILL_MD));
   if (outside) throw new SkillMdOutsideFolderError(outside);
+  // And a target that is the source, holds it or sits in it (#1019).
+  const blocker = await blockingTargetOverlap(plan.sourceDir, plan.targetDir);
+  if (blocker) throw new TargetIsSourceError(blocker);
+  // And a real folder reached through a linked folder, -f or not (#1024).
+  const linked = await linkedTargetRefusal(plan.targetDir, plan.scope);
+  if (linked) throw new Error(linked);
 
   const sourceStr = plan.source.isLocal
     ? `local:${plan.source.localPath}`
@@ -1056,20 +1501,29 @@ export async function executeInstall(
   // Use sourceDir (may be a subdirectory of tempDir for multi-skill repos)
   const installSource = plan.sourceDir;
 
-  // Copy source to target (always copy since sourceDir may be a subdirectory)
+  // Copy source to target (always copy since sourceDir may be a subdirectory).
+  // Links out of the skill are left out and named (#1019).
+  let linksDropped: DroppedLink[];
   try {
-    await copySkillTree(installSource, plan.targetDir);
+    linksDropped = await copySkillTree(installSource, plan.targetDir);
   } catch (cpErr: unknown) {
     const msg = cpErr instanceof Error ? cpErr.message : String(cpErr);
     throw new Error(`Failed to install: ${msg}`, { cause: cpErr });
   }
 
-  // Remove .git directory from installed skill (in case it was the root)
-  const gitDir = join(plan.targetDir, ".git");
-  try {
-    await rm(gitDir, { recursive: true, force: true });
-  } catch {
-    // .git might not exist, that's fine
+  // Remove .git from the installed copy (a repo-root skill). A target that is
+  // a link (a linked skill folder is copied as that link) is the source
+  // folder: nothing is removed through it (#1019).
+  const targetIsLink = await lstat(plan.targetDir).then(
+    (info) => info.isSymbolicLink(),
+    () => true,
+  );
+  if (!targetIsLink) {
+    try {
+      await rm(join(plan.targetDir, ".git"), { recursive: true, force: true });
+    } catch {
+      // .git might not exist, that's fine
+    }
   }
 
   debug(`install: copied files to ${plan.targetDir}`);
@@ -1090,6 +1544,17 @@ export async function executeInstall(
     );
   }
 
+  // A skill without its own licence file gets its source repo's (#1014).
+  // The preview's read, when one ran, so the bytes written are those it
+  // scanned.
+  const lookup =
+    plan.license ??
+    (await readSourceLicense(
+      plan.sourceDir,
+      plan.source.isLocal ? undefined : plan.tempDir,
+    ));
+  const licenseCarried = await carryLicense(plan.targetDir, lookup.license);
+
   await installScriptDependencies(plan.targetDir);
   const fm = parseFrontmatter(content);
 
@@ -1100,6 +1565,9 @@ export async function executeInstall(
     version: resolveVersion(fm),
     provider: plan.providerLabel,
     source: sourceStr,
+    ...(licenseCarried ? { licenseCarried } : {}),
+    ...(lookup.refused ? { licenseNotCarried: lookup.refused } : {}),
+    ...(linksDropped.length > 0 ? { linksDropped } : {}),
   };
 }
 
@@ -1107,17 +1575,37 @@ export async function executeInstallAllProviders(
   plan: InstallPlan,
   allProviders: ProviderConfig[],
 ): Promise<InstallResult> {
+  // Checked before the primary install removes or copies anything (#1019).
+  const blocker = await findInstallBlocker(plan, allProviders);
+  if (blocker) throw new TargetIsSourceError(blocker);
+
   // Step 1: Install to the "agents" provider as primary (the canonical location)
   const primaryResult = await executeInstall(plan);
 
   // Step 2: Create symlinks in all other enabled providers
-  for (const provider of allProviders) {
-    if (provider.name === plan.providerName) continue; // skip primary
-
-    const providerBasePath =
-      plan.scope === "project" ? provider.project : provider.global;
-    const providerDir = resolveProviderPath(providerBasePath);
-    const targetPath = join(providerDir, plan.skillName);
+  const providersSkipped: SkippedProvider[] = [];
+  for (const {
+    provider,
+    providerDir,
+    path: targetPath,
+  } of otherProviderTargets(plan, allProviders)) {
+    // A provider folder that is the source, or holds it, already has the
+    // skill: nothing is removed or linked there (#1019). Nor is a link that
+    // already leads to the source: it may be the user's own (#1021 item 1).
+    const overlap = await findTargetSourceOverlap(plan.sourceDir, targetPath);
+    if (overlap) {
+      providersSkipped.push({
+        provider: provider.name,
+        label: provider.label,
+        path: targetPath,
+        relation: overlap.relation,
+        ...(overlap.via === "followed" ? { via: overlap.via } : {}),
+      });
+      debug(
+        `install: skipping ${targetPath} — ${describeTargetSourceOverlap(overlap)}`,
+      );
+      continue;
+    }
 
     // Ensure parent directory exists
     await mkdir(providerDir, { recursive: true });
@@ -1137,11 +1625,19 @@ export async function executeInstallAllProviders(
       // doesn't exist — fine
     }
 
-    // Create relative symlink pointing to the primary install location
-    const relTarget = relative(providerDir, plan.targetDir);
-    await createDirSymlink(relTarget, targetPath);
+    // Create relative symlink pointing to the primary install location,
+    // from where the link really lands: a linked provider folder
+    // (`.claude/skills -> ../skills`) is elsewhere than its path (#1021 item 6).
+    const linkAt = await realEntryPath(targetPath);
+    const relTarget = relative(
+      dirname(linkAt),
+      await realEntryPath(plan.targetDir),
+    );
+    await createDirSymlink(relTarget, linkAt);
     debug(`install: symlinked ${targetPath} -> ${relTarget}`);
   }
+  if (providersSkipped.length > 0)
+    primaryResult.providersSkipped = providersSkipped;
 
   // Update result to indicate all-providers install
   primaryResult.provider = `All (${allProviders.map((p) => p.label).join(", ")})`;

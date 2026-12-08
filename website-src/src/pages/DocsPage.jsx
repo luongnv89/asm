@@ -585,7 +585,10 @@ asm install https://github.com/user/skills/tree/main/skills/code-review`}</CodeB
                 "--no-cache",
                 "Force fresh registry fetch (bypass 1-hour TTL cache)",
               ],
-              ["-f, --force", "Overwrite if skill already exists"],
+              [
+                "-f, --force",
+                "Overwrite if skill already exists (never a real folder reached through a linked folder)",
+              ],
               ["-y, --yes", "Skip confirmation prompt"],
               ["--json", "Output result as JSON"],
               [
@@ -1198,8 +1201,9 @@ asm export > skills.json          # Save to a file`}</CodeBlock>
             Import skills from a previously exported JSON manifest. Recreates
             skill installations based on the manifest. Identical existing skills
             are skipped. Differing skills prompt for keep/import/skip unless{" "}
-            <code>--force</code> overwrites them. Skills whose source files
-            cannot be found locally are reported as failed.
+            <code>--force</code> overwrites them (never a real folder reached
+            through a linked folder). Skills whose source files cannot be found
+            locally are reported as failed.
           </p>
           <FlagTable
             rows={[
@@ -1212,7 +1216,7 @@ asm export > skills.json          # Save to a file`}</CodeBlock>
               ],
               [
                 "-f, --force",
-                "Overwrite existing skills without conflict prompts",
+                "Overwrite existing skills without conflict prompts (never a real folder reached through a linked folder)",
               ],
               [
                 "--diff",

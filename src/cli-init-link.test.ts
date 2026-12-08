@@ -1,4 +1,4 @@
-import { describe, test, expect, beforeEach, afterEach } from "vitest";
+import { describe, test, expect, beforeEach, afterEach, vi } from "vitest";
 import { createDirSymlink } from "./utils/fs";
 import { join } from "path";
 import {
@@ -9,9 +9,12 @@ import {
   readFile,
   lstat,
   readlink,
+  realpath,
+  symlink,
 } from "fs/promises";
 import { tmpdir, homedir } from "os";
 import { runCLI, runCliInProcess } from "./cli-test-harness";
+import { snapshotTree } from "./utils/test-tree-snapshot";
 
 // `asm init`/`asm link` CLI tests — split from cli.test.ts (issue #678).
 // ─── CLI integration: init ──────────────────────────────────────────────────
@@ -529,3 +532,207 @@ describe("CLI integration: init/link -p all with no agent home (#937)", () => {
     expect(await readlink(link)).toBe(skillDir);
   });
 });
+
+// ─── CLI integration: link -f never replaces the source (#1021) ─────────────
+//
+// With the provider folder linked to the collection, the link path IS the
+// source: main removed it and left `skills/w4 -> skills/w4`, a link to itself.
+
+describe.skipIf(process.platform === "win32")(
+  "CLI integration: link -f never replaces the source with a link to itself (#1021)",
+  () => {
+    let base: string;
+    let home: string;
+    let repo: string;
+
+    beforeEach(async () => {
+      base = await realpath(await mkdtemp(join(tmpdir(), "asm-1021-link-")));
+      home = join(base, "home");
+      repo = join(base, "R");
+      await mkdir(home);
+      await mkdir(join(repo, "skills", "w4"), { recursive: true });
+      await writeFile(
+        join(repo, "skills", "w4", "SKILL.md"),
+        `---\nname: w4\ndescription: "Use when testing. Does a thing."\nlicense: MIT\nmetadata:\n  version: 1.0.0\n---\n\n# w4\n\nBody.\n`,
+      );
+      await writeFile(join(repo, "skills", "w4", "notes.md"), "notes\n");
+    });
+
+    afterEach(async () => {
+      await rm(base, { recursive: true, force: true });
+    });
+
+    const link = (homeDir: string, ...args: string[]) =>
+      runCliInProcess(["link", ...args], {
+        cwd: repo,
+        env: { HOME: homeDir, ASM_CONFIG_DIR: join(base, "cfg") },
+      });
+
+    const expectRefused = (res: {
+      exitCode: number;
+      stdout: string;
+      stderr: string;
+    }) => {
+      expect(res.exitCode).not.toBe(0);
+      expect(res.stderr).toContain("is the source");
+      expect(res.stderr).toContain("Nothing was removed or linked");
+      expect(res.stdout + res.stderr).not.toContain("Done!");
+    };
+
+    for (const force of [["-f"], []]) {
+      test(`global layout (~/.claude/skills -> collection) ${force.join(" ") || "(no -f)"}: refused, the source is byte-identical`, async () => {
+        await mkdir(join(home, ".claude"));
+        await symlink(join(repo, "skills"), join(home, ".claude", "skills"));
+        const before = await snapshotTree(repo);
+        expectRefused(
+          await link(home, "./skills/w4", "-p", "claude", ...force),
+        );
+        expect(await snapshotTree(repo)).toEqual(before);
+        expect(await readlink(join(home, ".claude", "skills"))).toBe(
+          join(repo, "skills"),
+        );
+      });
+    }
+
+    test("relative layout (~/.claude/skills -> ../skills, HOME is the checkout): refused, the source is byte-identical", async () => {
+      await mkdir(join(repo, ".claude"));
+      await symlink("../skills", join(repo, ".claude", "skills"));
+      const before = await snapshotTree(repo);
+      expectRefused(await link(repo, "./skills/w4", "-p", "claude", "-f"));
+      expect(await snapshotTree(repo)).toEqual(before);
+    });
+
+    test("normal layout: link, then link -f again, still work and point at the source", async () => {
+      const before = await snapshotTree(repo);
+      const path = join(home, ".claude", "skills", "w4");
+      expect((await link(home, "./skills/w4", "-p", "claude")).exitCode).toBe(
+        0,
+      );
+      const again = await link(home, "./skills/w4", "-p", "claude", "-f");
+      expect(again.exitCode).toBe(0);
+      expect(await readlink(path)).toBe(join(repo, "skills", "w4"));
+      expect(await snapshotTree(repo)).toEqual(before);
+    });
+
+    test("a source named through the link it would replace is refused, and the link is kept", async () => {
+      // `asm link ~/.claude/skills/w4 -f`: main unlinked it and linked it to
+      // itself.
+      const path = join(home, ".claude", "skills", "w4");
+      expect((await link(home, "./skills/w4", "-p", "claude")).exitCode).toBe(
+        0,
+      );
+      const before = await snapshotTree(repo);
+      const res = await link(home, path, "-p", "claude", "-f");
+      expect(res.exitCode).not.toBe(0);
+      expect(res.stderr).toContain("reached through");
+      expect(res.stderr).toContain("Nothing was removed or linked");
+      expect(await readlink(path)).toBe(join(repo, "skills", "w4"));
+      expect(await snapshotTree(repo)).toEqual(before);
+    });
+
+    test("a link chain (~/.claude/skills -> ../mid -> collection) -f: refused, every link kept", async () => {
+      await mkdir(join(home, ".claude"));
+      await symlink(join(repo, "skills"), join(home, "mid"));
+      await symlink("../mid", join(home, ".claude", "skills"));
+      const before = await snapshotTree(repo);
+      expectRefused(await link(home, "./skills/w4", "-p", "claude", "-f"));
+      expect(await snapshotTree(repo)).toEqual(before);
+      expect(await readlink(join(home, ".claude", "skills"))).toBe("../mid");
+    });
+
+    test("a provider linked to the source's parent (~/.claude -> R/dot) -f: refused, the link kept", async () => {
+      await mkdir(join(repo, "dot", "skills", "w4"), { recursive: true });
+      await writeFile(
+        join(repo, "dot", "skills", "w4", "SKILL.md"),
+        `---\nname: w4\ndescription: d\n---\n# w4\n`,
+      );
+      await symlink(join(repo, "dot"), join(home, ".claude"));
+      const before = await snapshotTree(repo);
+      expectRefused(await link(home, "./dot/skills/w4", "-p", "claude", "-f"));
+      expect(await snapshotTree(repo)).toEqual(before);
+      expect(await readlink(join(home, ".claude"))).toBe(join(repo, "dot"));
+    });
+
+    test("X1: a provider path outside HOME and the project, below a linked folder, -f: refused", async () => {
+      // claude's global path is <base>/ext/skills with <base>/ext -> <base>/coll,
+      // where coll/skills/w4 is the user's own folder (not the source).
+      await mkdir(join(base, "coll", "skills", "w4"), { recursive: true });
+      await writeFile(join(base, "coll", "skills", "w4", "mine.md"), "mine\n");
+      await symlink(join(base, "coll"), join(base, "ext"));
+      const cfgPath = join(base, "cfg", "config.json");
+      await runCliInProcess(["list", "--json"], {
+        cwd: repo,
+        env: { HOME: home, ASM_CONFIG_DIR: join(base, "cfg") },
+      });
+      const cfg = JSON.parse(await readFile(cfgPath, "utf-8"));
+      for (const provider of cfg.providers)
+        if (provider.name === "claude")
+          provider.global = join(base, "ext", "skills");
+      await writeFile(cfgPath, JSON.stringify(cfg, null, 2));
+      const before = await snapshotTree(join(base, "coll"));
+      const res = await link(home, "./skills/w4", "-p", "claude", "-f");
+      expect(res.exitCode).not.toBe(0);
+      expect(res.stderr).toMatch(
+        /is reached through the linked folder .* -> .*: it really lives at .*asm does not delete folders reached through a link.*Nothing was removed or linked/s,
+      );
+      expect(await snapshotTree(join(base, "coll"))).toEqual(before);
+    });
+
+    test("a real folder (not the source) at the link path, reached through a linked folder, -f: refused and kept", async () => {
+      // ~/.claude -> ~/dot/claude holding the user's own w4: main deleted it.
+      const dot = join(base, "dot", "claude");
+      await mkdir(join(dot, "skills", "w4"), { recursive: true });
+      await writeFile(join(dot, "skills", "w4", "mine.md"), "mine\n");
+      await symlink(dot, join(home, ".claude"));
+      const before = await snapshotTree(join(base, "dot"));
+      const res = await link(home, "./skills/w4", "-p", "claude", "-f");
+      expect(res.exitCode).not.toBe(0);
+      expect(res.stderr).toContain(
+        `really lives at ${join(dot, "skills", "w4")}`,
+      );
+      expect(res.stderr).toContain("Nothing was removed or linked");
+      expect(await snapshotTree(join(base, "dot"))).toEqual(before);
+    });
+
+    test("the same, run from inside the linked folder (cwd keeps the link, as on Windows): still refused", async () => {
+      // POSIX getcwd is the real path; Windows keeps the junction path.
+      const dot = join(base, "dot", "claude");
+      await mkdir(join(dot, "skills", "w4"), { recursive: true });
+      await writeFile(join(dot, "skills", "w4", "mine.md"), "mine\n");
+      await symlink(dot, join(home, ".claude"));
+      const before = await snapshotTree(join(base, "dot"));
+      const cwd = vi
+        .spyOn(process, "cwd")
+        .mockReturnValue(join(home, ".claude", "skills"));
+      let res;
+      try {
+        res = await runCliInProcess(
+          ["link", join(repo, "skills", "w4"), "-p", "claude", "-f"],
+          { env: { HOME: home, ASM_CONFIG_DIR: join(base, "cfg") } },
+        );
+      } finally {
+        cwd.mockRestore();
+      }
+      expect(res.exitCode).not.toBe(0);
+      expect(res.stderr).toContain(
+        `really lives at ${join(dot, "skills", "w4")}`,
+      );
+      expect(res.stderr).toContain("Nothing was removed or linked");
+      expect(await snapshotTree(join(base, "dot"))).toEqual(before);
+    });
+
+    test("an existing link at the link path inside a linked folder is replaced with -f", async () => {
+      const dot = join(base, "dot", "claude");
+      await mkdir(join(dot, "skills"), { recursive: true });
+      await mkdir(join(base, "old"));
+      await symlink(join(base, "old"), join(dot, "skills", "w4"));
+      await symlink(dot, join(home, ".claude"));
+      const res = await link(home, "./skills/w4", "-p", "claude", "-f");
+      expect(res.exitCode).toBe(0);
+      expect(await readlink(join(dot, "skills", "w4"))).toBe(
+        join(repo, "skills", "w4"),
+      );
+      expect((await lstat(join(base, "old"))).isDirectory()).toBe(true);
+    });
+  },
+);

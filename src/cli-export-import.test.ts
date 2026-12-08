@@ -1,11 +1,21 @@
 import { describe, test, expect, beforeEach, afterEach } from "vitest";
 import { printImportConflictDiffs, promptForImportConflict } from "./cli";
 import { join } from "path";
-import { mkdtemp, rm, writeFile, mkdir, readFile } from "fs/promises";
+import {
+  mkdtemp,
+  rm,
+  writeFile,
+  mkdir,
+  readFile,
+  realpath,
+  symlink,
+} from "fs/promises";
+import { spawnSync } from "child_process";
 import { tmpdir } from "os";
 import { runCLI, runCliInProcess, CLI_BIN } from "./cli-test-harness";
 import type { ImportConflict, ImportResult } from "./utils/types";
 import { importResultLines } from "./commands/export-import";
+import { snapshotTree } from "./utils/test-tree-snapshot";
 
 // `asm export`/`asm import` CLI tests — split from cli.test.ts (issue #678).
 // ─── CLI integration: export ────────────────────────────────────────────────
@@ -534,3 +544,114 @@ describe("CLI integration: import", () => {
     }
   });
 });
+
+// ─── asm import never replaces a real folder through a link (#1024) ────────
+//
+// The project links `.claude/skills -> ../skills` and commits its own w4;
+// the user also has a global claude w4. A manifest listing w4 for claude,
+// project scope, imported with --force replaced the project's w4 with the
+// global one and exited 0.
+
+describe.skipIf(process.platform === "win32")(
+  "CLI integration: import --force never replaces a real folder reached through a linked provider folder (#1024)",
+  () => {
+    let base: string;
+    let home: string;
+    let proj: string;
+
+    const writeSkill = async (dir: string, tag: string) => {
+      await mkdir(dir, { recursive: true });
+      await writeFile(
+        join(dir, "SKILL.md"),
+        `---\nname: ${tag.toLowerCase()}\ndescription: d\n---\n# ${tag}\n`,
+      );
+      await writeFile(join(dir, "notes.md"), `${tag}\n`);
+    };
+    const git = (...args: string[]) => {
+      const r = spawnSync(
+        "git",
+        ["-c", "user.name=t", "-c", "user.email=t@t", ...args],
+        { cwd: proj, encoding: "utf8" },
+      );
+      if (r.status !== 0) throw new Error(r.stderr);
+      return r.stdout;
+    };
+    const entry = (dirName: string, provider: string, scope: string) => ({
+      name: dirName,
+      version: "1.0.0",
+      dirName,
+      provider,
+      scope,
+      path: `/elsewhere/${provider}/${scope}/${dirName}`,
+      isSymlink: false,
+      symlinkTarget: null,
+    });
+
+    beforeEach(async () => {
+      base = await realpath(await mkdtemp(join(tmpdir(), "asm-1024-imp-")));
+      home = join(base, "home");
+      proj = join(base, "proj");
+      await writeSkill(join(home, ".claude", "skills", "w4"), "OTHER");
+      await writeSkill(join(home, ".claude", "skills", "w5"), "OTHER");
+      await writeSkill(join(proj, "skills", "w4"), "MINE");
+      await mkdir(join(proj, ".claude"));
+      await symlink("../skills", join(proj, ".claude", "skills"));
+      git("init", "-q", "-b", "main");
+      git("add", "-A");
+      git("commit", "-qm", "mine");
+    });
+
+    afterEach(async () => {
+      await rm(base, { recursive: true, force: true });
+    });
+
+    const importManifest = async (...extra: string[]) => {
+      const manifestPath = join(base, "m.json");
+      await writeFile(
+        manifestPath,
+        JSON.stringify({
+          version: 1,
+          exportedAt: "2026-12-08T00:00:00.000Z",
+          skills: [
+            entry("w4", "claude", "project"),
+            entry("w5", "codex", "global"),
+          ],
+        }),
+      );
+      return runCliInProcess(["import", manifestPath, "--force", ...extra], {
+        cwd: proj,
+        env: { HOME: home, NO_COLOR: "1" },
+      });
+    };
+
+    test("the project's own w4 fails with its real path, exit 1, byte-identical and git-clean; the other skill still imports", async () => {
+      const before = await snapshotTree(proj);
+      const res = await importManifest();
+      expect(res.exitCode).toBe(1);
+      expect(res.stderr).toContain(
+        `${join(proj, ".claude", "skills", "w4")} is reached through the linked folder ${join(proj, ".claude", "skills")} -> ../skills: it really lives at ${join(proj, "skills", "w4")}.`,
+      );
+      expect(res.stderr).toContain(
+        "asm does not replace folders reached through a link",
+      );
+      expect(res.stderr).toContain("+++ w5 (codex/global)");
+      expect(res.stderr).toContain("1 installed");
+      expect(res.stderr).toContain("1 failed");
+      expect(await snapshotTree(proj)).toEqual(before);
+      expect(git("status", "--porcelain")).toBe("");
+    });
+
+    test("--json reports the refusal as a failed result", async () => {
+      const before = await snapshotTree(proj);
+      const res = await importManifest("--json");
+      const out = JSON.parse(res.stdout);
+      expect(out.failed).toBe(1);
+      expect(out.results[0].status).toBe("failed");
+      expect(out.results[0].reason).toContain(
+        `really lives at ${join(proj, "skills", "w4")}.`,
+      );
+      expect(await snapshotTree(proj)).toEqual(before);
+      expect(git("status", "--porcelain")).toBe("");
+    });
+  },
+);

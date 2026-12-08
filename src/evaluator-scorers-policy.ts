@@ -1,3 +1,4 @@
+import { basename } from "path";
 import type { CategoryResult } from "./evaluator-types";
 import {
   SAFETY_KEYWORDS,
@@ -429,6 +430,18 @@ const LICENSE_FILE_NAMES = new Set([
 /** Whether `name` is a recognised licence file name (case-insensitive). */
 export function isLicenseFileName(name: string): boolean {
   return LICENSE_FILE_NAMES.has(name.toLowerCase());
+}
+
+/**
+ * Outside a git repository, the folder a skill's licence search stops at:
+ * the parent of the nearest folder named exactly `skills` (#771, #856).
+ * `ancestors` are the skill folder's ancestors, nearest first; returns the
+ * bound's index in it, or -1 when no `skills` folder has a parent listed.
+ * The install's licence carry uses eval's search itself (#1014).
+ */
+export function collectionBoundIndex(ancestors: readonly string[]): number {
+  const index = ancestors.findIndex((dir) => basename(dir) === "skills") + 1;
+  return index === 0 || index >= ancestors.length ? -1 : index;
 }
 
 /** Return the first licence file name among `entries`, if any. */

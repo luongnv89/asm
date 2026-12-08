@@ -7,9 +7,18 @@ import { promisify } from "util";
 import { getConfigDir, loadConfig } from "./config";
 import { resolveProviderPath } from "./config";
 import { copySkillTree } from "./utils/fs";
+import {
+  carryLicense,
+  blockingTargetOverlap,
+  describeTargetSourceOverlap,
+  linkedTargetRefusal,
+  readSourceLicense,
+} from "./installer-core";
 import { writeLockEntry } from "./utils/lock";
 import { untrustedRepoGitEnv } from "./utils/spawn";
 import type {
+  CarriedLicense,
+  DroppedLink,
   LockEntry,
   SecurityAuditReport,
   SecurityVerdict,
@@ -504,6 +513,27 @@ export async function updateSkill(
     const installedPath = resolvePathFn(configuredPath);
     const targetDir = join(installedPath, name);
 
+    // The target is never the source: checked before anything is renamed,
+    // removed or copied (#1019).
+    const overlap = await blockingTargetOverlap(updateSourceDir, targetDir);
+    if (overlap)
+      return {
+        name,
+        status: "failed",
+        reason: describeTargetSourceOverlap(overlap),
+      };
+    // Nor a real folder reached through a linked folder (#1024).
+    const linked = await linkedTargetRefusal(targetDir, scope);
+    if (linked) return { name, status: "failed", reason: linked };
+
+    // A skill without its own licence file gets the one `asm eval` credits
+    // in its source repo (#1014), read from the new commit while the clone
+    // still has its .git (the search's bound), so a changed licence arrives.
+    const { license, refused: licenseNotCarried } = await readSourceLicense(
+      updateSourceDir,
+      tempDir,
+    );
+
     // Remove .git from cloned repo
     const gitDir = join(tempDir, ".git");
     try {
@@ -511,6 +541,10 @@ export async function updateSkill(
     } catch {
       // .git might not exist
     }
+
+    let licenseCarried: CarriedLicense | undefined;
+    // Links out of the skill, left out of the copy (#1019).
+    let linksDropped: DroppedLink[] = [];
 
     let targetExists = true;
     try {
@@ -544,7 +578,8 @@ export async function updateSkill(
     if (!targetExists) {
       try {
         await mkdir(installedPath, { recursive: true });
-        await copySkillTree(updateSourceDir, targetDir);
+        linksDropped = await copySkillTree(updateSourceDir, targetDir);
+        licenseCarried = await carryLicense(targetDir, license);
       } catch (copyErr: unknown) {
         await rm(targetDir, { recursive: true, force: true });
         const msg =
@@ -590,6 +625,9 @@ export async function updateSkill(
         newCommit: shortHash(newCommit),
         securityVerdict,
         ...(securityReasons ? { securityReasons } : {}),
+        ...(licenseCarried ? { licenseCarried } : {}),
+        ...(licenseNotCarried ? { licenseNotCarried } : {}),
+        ...(linksDropped.length > 0 ? { linksDropped } : {}),
       };
     }
 
@@ -599,7 +637,8 @@ export async function updateSkill(
     try {
       await rename(targetDir, backupDir);
       backupCreated = true;
-      await copySkillTree(updateSourceDir, targetDir);
+      linksDropped = await copySkillTree(updateSourceDir, targetDir);
+      licenseCarried = await carryLicense(targetDir, license);
     } catch (swapErr: unknown) {
       if (backupCreated) {
         try {
@@ -674,6 +713,9 @@ export async function updateSkill(
       newCommit: shortHash(newCommit),
       securityVerdict,
       ...(securityReasons ? { securityReasons } : {}),
+      ...(licenseCarried ? { licenseCarried } : {}),
+      ...(licenseNotCarried ? { licenseNotCarried } : {}),
+      ...(linksDropped.length > 0 ? { linksDropped } : {}),
     };
   } finally {
     // Cleanup temp directory
@@ -1088,6 +1130,11 @@ export function formatUpdateJSON(summary: UpdateSummary): string {
         ...(r.newCommit ? { newCommit: r.newCommit } : {}),
         ...(r.securityVerdict ? { securityVerdict: r.securityVerdict } : {}),
         ...(r.securityReasons ? { securityReasons: r.securityReasons } : {}),
+        ...(r.licenseCarried ? { licenseCarried: r.licenseCarried } : {}),
+        ...(r.licenseNotCarried
+          ? { licenseNotCarried: r.licenseNotCarried }
+          : {}),
+        ...(r.linksDropped ? { linksDropped: r.linksDropped } : {}),
       })),
       summary: {
         updated: summary.updatedCount,

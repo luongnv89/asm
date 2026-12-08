@@ -1,7 +1,13 @@
-import { access, lstat, mkdir, readdir, readFile, rm, stat } from "fs/promises";
+import { lstat, mkdir, readdir, readFile, rm, stat, unlink } from "fs/promises";
 import { join } from "path";
+import { stripControlBytes } from "./utils/control-chars";
 import { parseFrontmatter, resolveVersion } from "./utils/frontmatter";
 import { createDirSymlink } from "./utils/fs";
+import {
+  findPathOverlap,
+  linkedRemovalRefusal,
+  resolvesThrough,
+} from "./utils/path-overlap";
 
 export interface LinkableSkill {
   /** Absolute path to the skill directory */
@@ -55,6 +61,42 @@ export async function validateLinkSource(
   };
 }
 
+/**
+ * Why a link at `targetPath` to `sourcePath` must not be made, or null
+ * (#1021). With the provider folder linked to the collection
+ * (`~/.claude/skills -> ~/R/skills`) the link path is the source itself:
+ * replacing it deleted the source and left a link to itself. Checked with the
+ * install's real-path and device/inode test (`findPathOverlap`). An existing
+ * link is replaced (a relink), unless the source path resolves through it;
+ * an existing real folder reached through a linked ancestor is refused.
+ */
+export async function findLinkRefusal(
+  sourcePath: string,
+  targetPath: string,
+): Promise<string | null> {
+  const target = stripControlBytes(targetPath);
+  const source = stripControlBytes(sourcePath);
+  const refuse = (what: string) =>
+    `The link path ${target} ${what}. Nothing was removed or linked.`;
+  if (await resolvesThrough(sourcePath, targetPath))
+    return refuse(
+      `is a link the source ${source} is reached through: replacing it would cut the source off`,
+    );
+  const o = await findPathOverlap(targetPath, sourcePath);
+  if (o && o.via === "entry")
+    return refuse(
+      o.relation === "same"
+        ? `is the source ${source} itself (its folder links to the source)`
+        : o.relation === "a-inside-b"
+          ? `is inside the source ${source}: the link would be written into the source tree`
+          : `holds the source ${source}: replacing it would delete the source`,
+    );
+  // Any other real folder there is only replaced when no link leads to it:
+  // the same rule as `asm uninstall`, from the disk alone.
+  const linked = await linkedRemovalRefusal(targetPath);
+  return linked ? `${linked} Nothing was removed or linked.` : null;
+}
+
 export async function createLink(
   sourcePath: string,
   targetDir: string,
@@ -63,23 +105,20 @@ export async function createLink(
 ): Promise<void> {
   const targetPath = join(targetDir, name);
 
-  // Check if target already exists
-  let exists = false;
-  try {
-    await access(targetPath);
-    exists = true;
-  } catch {
-    // doesn't exist — good
-  }
+  const refusal = await findLinkRefusal(sourcePath, targetPath);
+  if (refusal) throw new Error(refusal);
 
-  if (exists) {
+  // An entry there, a dangling link included: lstat, never follow it.
+  const existing = await lstat(targetPath).catch(() => null);
+  if (existing) {
     if (!force) {
       throw new Error(
         `Target already exists: ${targetPath}. Use --force to overwrite.`,
       );
     }
-    // Remove existing
-    await rm(targetPath, { recursive: true, force: true });
+    // Unlink a link; only a real folder is removed with its contents.
+    if (existing.isSymbolicLink()) await unlink(targetPath);
+    else await rm(targetPath, { recursive: true, force: true });
   }
 
   // Ensure the parent directory exists before creating the symlink

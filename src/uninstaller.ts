@@ -13,6 +13,7 @@ import { join, resolve, dirname, relative } from "path";
 import { homedir } from "os";
 import { resolveProviderPath } from "./config";
 import { createDirSymlink } from "./utils/fs";
+import { linkedAncestorOf, linkedRemovalRefusal } from "./utils/path-overlap";
 import type {
   SkillInfo,
   RemovalPlan,
@@ -42,6 +43,7 @@ export function buildRemovalPlan(
   plan.directories.push({
     path: skill.originalPath,
     isSymlink: skill.isSymlink,
+    scope: skill.scope,
   });
 
   const name = skill.dirName;
@@ -296,16 +298,57 @@ export function buildRelocationInfo(
   };
 }
 
-export async function cleanEmptyParentDirs(paths: string[]): Promise<string[]> {
+// ─── Never remove a folder reached through a link (#1021) ──────────────────
+
+/** A skill folder `asm uninstall` will not remove, and why. */
+export interface RemovalRefusal {
+  path: string;
+  reason: string;
+}
+
+/**
+ * Each folder in `plan` that must not be removed (#1021), decided from the
+ * disk alone; the lock is not trusted. An entry that is a link is never
+ * refused: only the link is removed. A real folder reached through a linked
+ * ancestor (`.claude/skills -> ../skills`, `~/.claude -> ~/dot/claude`) is
+ * refused, even one asm installed there: deleting it deletes what the link
+ * leads to, such as the user's collection (`linkedRemovalRefusal`).
+ *
+ * Empty when the plan may run.
+ */
+export async function findRemovalRefusals(
+  plan: RemovalPlan,
+): Promise<RemovalRefusal[]> {
+  const refusals: RemovalRefusal[] = [];
+  for (const dir of plan.directories) {
+    const reason = await linkedRemovalRefusal(dir.path, dir.scope);
+    if (reason) refusals.push({ path: dir.path, reason });
+  }
+  return refusals;
+}
+
+/**
+ * Remove the emptied parent folder of each removed path. A bare string is
+ * judged as a global entry; pass `{ path, scope }` for a project one (#1021).
+ */
+export async function cleanEmptyParentDirs(
+  paths: Array<string | { path: string; scope?: "global" | "project" }>,
+): Promise<string[]> {
   const cleaned: string[] = [];
   const seen = new Set<string>();
 
-  for (const p of paths) {
+  for (const item of paths) {
+    const p = typeof item === "string" ? item : item.path;
+    const scope = typeof item === "string" ? undefined : item.scope;
     const parent = dirname(p);
     if (seen.has(parent)) continue;
     seen.add(parent);
 
     try {
+      // A provider folder that is a link, or sits behind one, is the user's:
+      // never removed (#1021).
+      if ((await lstat(parent)).isSymbolicLink()) continue;
+      if (await linkedAncestorOf(p, scope)) continue;
       const entries = await readdir(parent);
       // .DS_Store is OS noise (macOS Finder); a checked-in .gitkeep is a
       // deliberate placeholder and must keep the directory alive.
@@ -328,6 +371,14 @@ export async function executeRemoval(
   relocation?: RelocationInfo,
 ): Promise<string[]> {
   const log: string[] = [];
+
+  // Nothing runs when any folder is reached through a link (#1021): `asm
+  // uninstall` and `asm audit -y` check first; the TUI gets the log.
+  const refusals = await findRemovalRefusals(plan);
+  if (refusals.length > 0) {
+    for (const r of refusals) log.push(`Refused to remove: ${r.reason}`);
+    return log;
+  }
 
   // When a relocation is requested, physically move the real folder to
   // the kept provider's slot BEFORE removing the source directory. This
@@ -467,8 +518,10 @@ export async function executeRemoval(
         continue;
       }
 
-      if (dir.isSymlink) {
-        await rm(dir.path);
+      // lstat now, not the scan's view: unlink a link, never recurse through it.
+      const now = await lstat(dir.path).catch(() => null);
+      if (now ? now.isSymbolicLink() : dir.isSymlink) {
+        await unlink(dir.path);
         log.push(`Removed symlink: ${dir.path}`);
       } else {
         await rm(dir.path, { recursive: true, force: true });
@@ -494,8 +547,7 @@ export async function executeRemoval(
   }
 
   // Clean up empty parent directories
-  const removedDirs = plan.directories.map((d) => d.path);
-  const emptyDirs = await cleanEmptyParentDirs(removedDirs);
+  const emptyDirs = await cleanEmptyParentDirs(plan.directories);
   for (const dir of emptyDirs) {
     log.push(`Removed empty parent directory: ${dir}`);
   }

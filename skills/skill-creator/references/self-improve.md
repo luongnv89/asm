@@ -53,7 +53,7 @@ While tailoring, do not:
 | Path B — the section is present (tailored, or the opt-out line `Off — the user opted out.`)   | Keep it as it is. Never restore the template over an opt-out.                                                                                                       |
 | Path B — present, not the opt-out line, but a line outside the bullets is missing or weakened | Restore that line from the template. Keep the tailored bullets.                                                                                                     |
 
-**Body budget.** The section costs about 340 words. It counts toward the 3000-word cap and toward `asm eval`'s `context-efficiency` score, which loses length points linearly from 1500 words to 3000 — with every other point earned, a body over about 2440 words falls below Gate 2's per-category floor of 8. Before adding the section to such a body, link other material out (`cross-gate-tradeoffs.md`). Never drop the section to make room.
+**Body budget.** The section costs about 340 words. It counts toward the 3000-word cap and toward `asm eval`'s `context-efficiency` score, which loses length points linearly from 1500 words to 4500 — with every other point earned, a body over 3375 words falls below Gate 2's per-category floor of 8. Before adding the section to such a body, link other material out (`cross-gate-tradeoffs.md`). Never drop the section to make room.
 
 **Installed copies.** A package manager's update (`asm update` among them) replaces the whole skill directory, so an approved edit or an opt-out made in an installed copy is lost on the next update. Step 6 tells the user; the durable home for the change is the skill's source repository.
 

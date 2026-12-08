@@ -6,6 +6,7 @@
 import { describe, expect, it } from "vitest";
 import fc from "fast-check";
 import {
+  lstat,
   mkdir,
   mkdtemp,
   readlink,
@@ -14,7 +15,7 @@ import {
   symlink,
   writeFile,
 } from "fs/promises";
-import { isAbsolute, join, relative, resolve } from "path";
+import { join, relative } from "path";
 import { tmpdir } from "os";
 import { copySkillTree } from "../utils/fs";
 
@@ -96,7 +97,7 @@ describe("copySkillTree keeps internal relative links (32bfee6, #819)", () => {
               escaping.push({ rel, text, kind: l.kind });
             }
 
-            await copySkillTree(src, dest);
+            const dropped = await copySkillTree(src, dest);
 
             const destReal = await realpath(dest);
             for (const l of made) {
@@ -105,12 +106,16 @@ describe("copySkillTree keeps internal relative links (32bfee6, #819)", () => {
                 join(destReal, l.target),
               );
             }
-            // Every other link keeps what fs.cp wrote: an absolute path.
-            for (const l of escaping) {
-              const written = await readlink(join(dest, l.rel));
-              expect(isAbsolute(written)).toBe(true);
-              if (l.kind === "absolute") expect(written).toBe(l.text);
-            }
+            // Every other link is dropped from the copy and named (#1019).
+            for (const l of escaping)
+              await expect(lstat(join(dest, l.rel))).rejects.toMatchObject({
+                code: "ENOENT",
+              });
+            expect(dropped).toEqual(
+              escaping
+                .map((l) => ({ path: l.rel, target: l.text }))
+                .sort((x, y) => (x.path < y.path ? -1 : 1)),
+            );
           } finally {
             await rm(base, { recursive: true, force: true });
           }
@@ -127,15 +132,14 @@ describe("copySkillTree keeps internal relative links (32bfee6, #819)", () => {
       await symlink("../file.md", join(src, "a", "b", "up.md"));
       await symlink("a/b", join(src, "dir-link"));
       await symlink("../outside.md", join(src, "escape"));
-      await copySkillTree(src, dest);
+      expect(await copySkillTree(src, dest)).toEqual([
+        { path: "escape", target: "../outside.md" },
+      ]);
       expect(await readlink(join(dest, "a", "b", "up.md"))).toBe("../file.md");
       expect(await readlink(join(dest, "dir-link"))).toBe("a/b");
       expect(await realpath(join(dest, "a", "b", "up.md"))).toBe(
         await realpath(join(dest, "a", "file.md")),
       );
-      const escape = await readlink(join(dest, "escape"));
-      expect(isAbsolute(escape)).toBe(true);
-      expect(resolve(escape)).toBe(resolve(base, "outside.md"));
     } finally {
       await rm(base, { recursive: true, force: true });
     }

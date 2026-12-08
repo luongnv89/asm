@@ -2,6 +2,7 @@ import { describe, test, expect, beforeEach, afterEach, vi } from "vitest";
 import {
   chmod,
   link,
+  lstat,
   mkdtemp,
   mkdir,
   readlink,
@@ -10,7 +11,7 @@ import {
   symlink,
   writeFile,
 } from "fs/promises";
-import { isAbsolute, join, resolve, sep } from "path";
+import { join, sep } from "path";
 import { tmpdir } from "os";
 import { execFileSync, spawnSync } from "child_process";
 import { createHash } from "crypto";
@@ -19,6 +20,7 @@ import {
   DEFAULT_MAX_DEPTH,
   hashBoundedFile,
   isPathInside,
+  linksLeavingFolder,
   readBoundedFile,
   readBoundedTextFile,
   readdirInPlace,
@@ -460,15 +462,12 @@ describe.skipIf(process.platform === "win32")("copySkillTree (#819)", () => {
     await rm(base, { recursive: true, force: true });
   });
 
-  /**
-   * The link at `rel` kept fs.cp's absolute rewrite of `text`, not the
-   * relative text. fs.cp's exact bytes differ by platform (a trailing `/` on
-   * Linux), so compare the normalized path.
-   */
-  const expectCpRewrite = async (rel: string, text: string) => {
-    const written = await readlink(join(dest, rel));
-    expect(isAbsolute(written)).toBe(true);
-    expect(resolve(written)).toBe(resolve(src, text));
+  /** Each link at `rels` is gone from the copy: not a link, not anything (#1019). */
+  const expectDropped = async (...rels: string[]) => {
+    for (const rel of rels)
+      await expect(lstat(join(dest, rel))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
   };
 
   test("keeps relative links whose target stays inside the folder", async () => {
@@ -484,21 +483,49 @@ describe.skipIf(process.platform === "win32")("copySkillTree (#819)", () => {
     );
   });
 
-  test("leaves links out of the folder, absolute, dangling or looping as fs.cp writes them", async () => {
+  test("drops links out of the folder, absolute, dangling or looping, and names each (#1019)", async () => {
     await symlink("../outside", join(src, "escape"));
     await symlink("a/../../outside", join(src, "dips-out"));
     await symlink("/etc/hosts", join(src, "absolute"));
     await symlink("missing.md", join(src, "dangling"));
     await symlink("loop", join(src, "loop"));
-    await copySkillTree(src, dest);
-    await expectCpRewrite("escape", "../outside");
-    await expectCpRewrite("dips-out", "a/../../outside");
-    expect(await readlink(join(dest, "absolute"))).toBe("/etc/hosts");
-    await expectCpRewrite("dangling", "missing.md");
-    expect(isAbsolute(await readlink(join(dest, "loop")))).toBe(true);
+    await symlink("../file.md", join(src, "a", "b", "up.md"));
+    expect(await copySkillTree(src, dest)).toEqual([
+      { path: "absolute", target: "/etc/hosts" },
+      { path: "dangling", target: "missing.md" },
+      { path: "dips-out", target: "a/../../outside" },
+      { path: "escape", target: "../outside" },
+      { path: "loop", target: "loop" },
+    ]);
+    await expectDropped("escape", "dips-out", "absolute", "dangling", "loop");
+    expect(await readlink(join(dest, "a", "b", "up.md"))).toBe("../file.md");
   });
 
-  test("keeps the fs.cp rewrite when a `..` follows a linked component", async () => {
+  test("names the same links before the copy as the copy drops (#1019)", async () => {
+    await symlink("../outside", join(src, "escape"));
+    await symlink("/etc/hosts", join(src, "a", "absolute"));
+    await symlink(".", join(src, "a", "here"));
+    await symlink("a/here/../..", join(src, "sneaky"));
+    await symlink("../file.md", join(src, "a", "b", "up.md"));
+    const predicted = await linksLeavingFolder(src);
+    expect(predicted).toEqual(await copySkillTree(src, dest));
+    expect(predicted.map((l) => l.path)).toEqual([
+      "a/absolute",
+      "escape",
+      "sneaky",
+    ]);
+  });
+
+  test("a folder named by a link is copied as that link, and nothing in it is dropped", async () => {
+    await symlink("/etc/hosts", join(src, "absolute"));
+    await symlink(src, join(base, "linked"));
+    expect(await linksLeavingFolder(join(base, "linked"))).toEqual([]);
+    expect(await copySkillTree(join(base, "linked"), dest)).toEqual([]);
+    expect((await lstat(dest)).isSymbolicLink()).toBe(true);
+    expect(await readlink(join(src, "absolute"))).toBe("/etc/hosts");
+  });
+
+  test("drops a link where a `..` follows a linked component", async () => {
     // `a/here -> .` is `a`, so `a/here/../..` reads as the root but is its parent.
     await symlink(".", join(src, "a", "here"));
     await symlink("a/here/../..", join(src, "sneaky"));
@@ -509,11 +536,10 @@ describe.skipIf(process.platform === "win32")("copySkillTree (#819)", () => {
     await copySkillTree(src, dest);
     expect(await readlink(join(dest, "a", "here"))).toBe(".");
     expect(await readlink(join(dest, "r"))).toBe(".");
-    await expectCpRewrite("sneaky", "a/here/../..");
-    await expectCpRewrite("leak", "r/../src/a/file.md");
+    await expectDropped("sneaky", "leak");
   });
 
-  test("keeps the fs.cp rewrite for a link that walks through another link", async () => {
+  test("drops a link that walks through another link", async () => {
     await mkdir(join(base, "elsewhere"));
     await writeFile(join(base, "elsewhere", "secret.md"), "secret\n");
     await symlink("../elsewhere", join(src, "out-dir"));
@@ -523,14 +549,8 @@ describe.skipIf(process.platform === "win32")("copySkillTree (#819)", () => {
     await symlink("a-link", join(src, "to-link"));
     await copySkillTree(src, dest);
     expect(await readlink(join(dest, "a-link"))).toBe("a");
-    for (const [name, text] of [
-      ["out-dir", "../elsewhere"],
-      ["via-out", "out-dir/secret.md"],
-      ["via-in", "a-link/file.md"],
-      ["to-link", "a-link"],
-    ]) {
-      await expectCpRewrite(name, text);
-    }
+    // fs.cp rewrote each to an absolute path into `src`: out of the copy.
+    await expectDropped("out-dir", "via-out", "via-in", "to-link");
   });
 
   test("treats a backslash as a filename character, not a separator", async () => {
@@ -551,10 +571,7 @@ describe.skipIf(process.platform === "win32")("copySkillTree (#819)", () => {
     );
     await copySkillTree(src, dest);
     expect(await readlink(join(dest, "s"))).toBe("d1/d2");
-    await expectCpRewrite("L", "a\\b/etc/hosts");
-    expect(await realpath(join(dest, "L"))).not.toBe(
-      await realpath(join(base, "etc", "hosts")),
-    );
+    await expectDropped("L");
   });
 });
 

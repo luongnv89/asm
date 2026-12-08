@@ -6,7 +6,6 @@
 import {
   access,
   copyFile,
-  cp,
   mkdtemp,
   lstat,
   mkdir,
@@ -24,7 +23,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "path";
 import { getLibraryLockPath, getLibrarySkillsDir } from "./config";
 import { debug } from "./logger";
 import { parseFrontmatter, resolveVersion } from "./utils/frontmatter";
-import { createDirSymlink } from "./utils/fs";
+import { copySkillTree, createDirSymlink } from "./utils/fs";
 import { untrustedRepoGitEnv } from "./utils/spawn";
 import {
   AtomicWritePostRenameError,
@@ -33,7 +32,11 @@ import {
 } from "./utils/atomic-file";
 import { sourceToCloneUrl } from "./updater";
 import { sanitizeName } from "./installer-core";
-import type { LibraryLockFile, LibrarySkillEntry } from "./utils/types";
+import type {
+  DroppedLink,
+  LibraryLockFile,
+  LibrarySkillEntry,
+} from "./utils/types";
 
 const execFileAsync = promisify(execFile);
 
@@ -466,12 +469,24 @@ export async function stageLibraryDirectory(
   sourceDir: string,
   targetDir: string,
 ): Promise<string> {
+  return (await stageLibraryCopy(sourceDir, targetDir)).stagedDir;
+}
+
+/**
+ * Stage a copy of `sourceDir` beside `targetDir`, as an install copies it
+ * (`copySkillTree`): internal relative links kept, every link out of the
+ * skill left out and returned (#1019).
+ */
+export async function stageLibraryCopy(
+  sourceDir: string,
+  targetDir: string,
+): Promise<{ stagedDir: string; linksDropped: DroppedLink[] }> {
   const stagedDir = await mkdtemp(join(dirname(targetDir), ".library-update-"));
 
   try {
-    await cp(sourceDir, stagedDir, { recursive: true });
+    const linksDropped = await copySkillTree(sourceDir, stagedDir);
     await rm(join(stagedDir, ".git"), { recursive: true, force: true });
-    return stagedDir;
+    return { stagedDir, linksDropped };
   } catch (err) {
     await rm(stagedDir, { recursive: true, force: true });
     throw err;
@@ -699,14 +714,22 @@ async function pathExists(path: string): Promise<boolean> {
 export async function installLibrarySkill(
   plan: InstallLibrarySkillPlan,
   paths: LibraryPaths = {},
-): Promise<{ name: string; version: string; libraryPath: string }> {
+): Promise<{
+  name: string;
+  version: string;
+  libraryPath: string;
+  linksDropped: DroppedLink[];
+}> {
   const skillsDir = paths.skillsDir ?? getLibrarySkillsDir();
   const lockPath = paths.lockPath ?? getLibraryLockPath();
   const libraryName = sanitizeName(plan.libraryName);
   const libraryPath = join(skillsDir, libraryName);
 
   await mkdir(skillsDir, { recursive: true });
-  const stagedDir = await stageLibraryDirectory(plan.sourceDir, libraryPath);
+  const { stagedDir, linksDropped } = await stageLibraryCopy(
+    plan.sourceDir,
+    libraryPath,
+  );
 
   try {
     const skillMarkdown = await readFile(join(stagedDir, "SKILL.md"), "utf-8");
@@ -752,7 +775,7 @@ export async function installLibrarySkill(
       }
     });
 
-    return { name, version, libraryPath };
+    return { name, version, libraryPath, linksDropped };
   } finally {
     await rm(stagedDir, { recursive: true, force: true });
   }

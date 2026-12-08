@@ -5,12 +5,18 @@
  */
 
 import { loadConfig } from "../config";
-import { ansi, colorEffort } from "../formatter";
+import {
+  ansi,
+  colorEffort,
+  formatLicenseCarried,
+  formatLinksDropped,
+} from "../formatter";
 import {
   parseSource,
   sanitizeName,
   validateSkill,
   scanForWarnings,
+  readSourceLicense,
   classifyWarningRisk,
   HIGH_RISK_WARNING_CATEGORIES,
   executeInstall,
@@ -19,11 +25,16 @@ import {
   checkCrossToolLink,
   type CrossToolLinkInfo,
 } from "../installer";
-import type { InstallResult, ProviderConfig, SkillInfo } from "../utils/types";
+import type {
+  DroppedLink,
+  InstallResult,
+  ProviderConfig,
+  SkillInfo,
+} from "../utils/types";
 import type { ResolutionSource } from "../registry";
 import { installLibrarySkill } from "../library";
 import { relative as relativePath } from "path";
-import { toPortableRelativePath } from "../utils/fs";
+import { linksLeavingFolder, toPortableRelativePath } from "../utils/fs";
 import {
   clipText,
   stripControlBytes,
@@ -75,7 +86,8 @@ ${ansi.bold("Options:")}
   -t, --transport <mode> Transport: https, ssh, or auto (default: auto)
                          auto tries HTTPS first, falls back to SSH on auth error
   --no-cache             Force fresh registry fetch (bypass 1-hour TTL cache)
-  -f, --force            Overwrite if skill already exists
+  -f, --force            Overwrite if skill already exists (never a real folder
+                         reached through a linked folder; see asm uninstall)
   -y, --yes              Skip confirmation prompt
   --json                 Output result as JSON
   --machine              Machine-readable output (includes resolution source)
@@ -134,6 +146,8 @@ export interface SkillInspection {
   riskLevel: "high" | "medium" | "safe";
   riskLabel: string;
   plan: ReturnType<typeof buildInstallPlan>;
+  /** Links out of the skill the copy will leave out (#1019). */
+  linksDropped?: DroppedLink[];
   /** When set, the skill exists in another tool — user can Link instead of reinstall. */
   crossToolLink?: CrossToolLinkInfo | null;
 }
@@ -150,7 +164,17 @@ export async function inspectSkillForInstall(
   scope: "global" | "project" = "global",
 ): Promise<SkillInspection> {
   const metadata = await validateSkill(skillDir);
-  const warnings = await scanForWarnings(skillDir, { root: tempDir });
+  // The licence file the install will carry in is scanned as part of the
+  // skill (#1014).
+  const lookup = await readSourceLicense(
+    skillDir,
+    source.isLocal ? undefined : tempDir,
+  );
+  const warnings = await scanForWarnings(skillDir, {
+    root: tempDir,
+    carried: lookup.license,
+  });
+  const linksDropped = await linksLeavingFolder(skillDir);
 
   const dirName = skillDir === tempDir ? null : skillDir.split(/[/\\]/).pop();
   const rawName = skillNameOverride || dirName || source.repo;
@@ -193,6 +217,7 @@ export async function inspectSkillForInstall(
     args.flags.force || alreadyExists,
     scope,
   );
+  plan.license = lookup;
 
   const riskLevel = classifyWarningRisk(warnings);
   const riskLabel =
@@ -210,6 +235,7 @@ export async function inspectSkillForInstall(
     riskLevel,
     riskLabel,
     plan,
+    linksDropped,
     crossToolLink: crossToolLink ?? null,
   };
 }
@@ -314,6 +340,16 @@ export function displaySkillInspection(
     console.info(
       `    ${ansi.bold("Target:")}      ${stripControlBytes(plan.targetDir)}`,
     );
+    if (plan.license?.license) {
+      console.info(
+        `    ${ansi.bold("License:")}     ${formatLicenseCarried(plan.license.license, { pending: true })}`,
+      );
+    }
+    if (inspection.linksDropped?.length) {
+      console.info(
+        `    ${ansi.bold("Links dropped:")} ${formatLinksDropped(inspection.linksDropped, { pending: true })}`,
+      );
+    }
     console.info(`    ${ansi.bold("Status:")}      ${statusColor}`);
     console.info(`    ${ansi.bold("Risk:")}        ${riskLabel}`);
 
@@ -410,5 +446,8 @@ export async function installSelectedLibrarySkill(input: {
     version: installed.version,
     provider: "Library",
     source: sourceStr,
+    ...(installed.linksDropped.length > 0
+      ? { linksDropped: installed.linksDropped }
+      : {}),
   };
 }

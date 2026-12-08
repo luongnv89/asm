@@ -55,6 +55,32 @@ export async function removeLockEntry(name: string): Promise<void> {
 }
 
 /**
+ * Remove `name`'s entry only when `shouldRemove` still agrees, asked with
+ * the entry as just re-read from the lock file — so an entry an `asm install`
+ * rewrote since the caller looked is kept. The mutation lock orders writers
+ * in this process only: an install in another process that writes between
+ * this re-read and the write below still loses its entry. Returns whether
+ * the entry was removed.
+ */
+export async function removeLockEntryIf(
+  name: string,
+  shouldRemove: (entry: LockEntry) => boolean | Promise<boolean>,
+): Promise<boolean> {
+  const removed = await mutateLock(async (lock) => {
+    if (!Object.hasOwn(lock.skills, name)) {
+      return { changed: false, result: false };
+    }
+    if (!(await shouldRemove(lock.skills[name]))) {
+      return { changed: false, result: false };
+    }
+    delete lock.skills[name];
+    return { changed: true, result: true };
+  });
+  debug(`lock: conditional removal of "${name}": ${removed ? "done" : "kept"}`);
+  return removed === true;
+}
+
+/**
  * Rewrite an existing entry's provider field while preserving every other
  * field (source, commitHash, ref, installedAt, sourceType, registryName).
  * No-op when the entry doesn't exist. Used by partial-uninstall (`-t`) when

@@ -599,6 +599,59 @@ describe("checkOutdated skill folder inspection (#807)", () => {
     await rm(tempDir, { recursive: true, force: true });
   });
 
+  it("a change to a licence file above the skill alone makes it outdated (#1014)", async () => {
+    const repo = await makeRepo("licence", true);
+    await write(repo.work, "LICENSE", "MIT 2025\n");
+    await write(repo.work, "skills/a/SKILL.md", skillMd("a", "1.0.0"));
+    await write(repo.work, "skills/nested/b/SKILL.md", skillMd("b", "1.0.0"));
+    await write(repo.work, "other/c/SKILL.md", skillMd("c", "1.0.0"));
+    const installed = await commitAll(repo.work, "v1");
+    // Root LICENSE: every skill's carried copy is stale.
+    await write(repo.work, "LICENSE", "MIT 2026\n");
+    // A licence in a sibling folder is no skill's ancestor but c's.
+    await write(repo.work, "other/COPYING.md", "c only\n");
+    // A licence-like name that is not a licence file changes nothing.
+    await write(repo.work, "skills/LICENSE-NOTES.md", "notes\n");
+    await commitAll(repo.work, "licence only");
+    await repo.publish();
+
+    const summary = await checkOutdated({
+      lock: {
+        version: 1,
+        skills: {
+          a: lockEntry(repo.url, installed, "skills/a"),
+          b: lockEntry(repo.url, installed, "skills/nested/b"),
+          c: lockEntry(repo.url, installed, "other/c"),
+        },
+      },
+      fetchRegistryIndexFn: async () => null,
+    });
+    const byName = Object.fromEntries(summary.entries.map((e) => [e.name, e]));
+    expect(byName.a.status).toBe("outdated");
+    expect(byName.b.status).toBe("outdated");
+    expect(byName.c.status).toBe("outdated");
+  });
+
+  it("a licence change beside or below the skill's parents is not an ancestor change (#1014)", async () => {
+    const repo = await makeRepo("licence-sibling", true);
+    await write(repo.work, "skills/a/SKILL.md", skillMd("a", "1.0.0"));
+    await write(repo.work, "skills/ab/SKILL.md", skillMd("ab", "1.0.0"));
+    const installed = await commitAll(repo.work, "v1");
+    await write(repo.work, "skills/ab/LICENSE", "ab only\n");
+    await write(repo.work, "vendor/LICENSE", "vendor\n");
+    await commitAll(repo.work, "sibling licences");
+    await repo.publish();
+
+    const summary = await checkOutdated({
+      lock: {
+        version: 1,
+        skills: { a: lockEntry(repo.url, installed, "skills/a") },
+      },
+      fetchRegistryIndexFn: async () => null,
+    });
+    expect(summary.entries[0].status).toBe("up-to-date");
+  });
+
   it("reads the deprecation signal from the latest SKILL.md (#907)", async () => {
     const repo = await makeRepo("deprecated", true);
     await write(repo.work, "skills/old/SKILL.md", skillMd("old", "1.0.0"));

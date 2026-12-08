@@ -7,6 +7,8 @@ import {
   scoreContextEfficiency,
   bodyLengthPoints,
   bodyLineCount,
+  BODY_WORDS_MAX,
+  BODY_WORDS_ZERO,
   ROOT_README_SUGGESTION,
 } from "./evaluator-scorers";
 import {
@@ -273,7 +275,7 @@ describe("scoreContextEfficiency", () => {
   });
 });
 
-describe("graded body length (#1006)", () => {
+describe("graded body length (#1006, #1015)", () => {
   // Earns refs 3 + no big code 2 + token 1 = 6 outside the length part.
   const LINKED =
     "See `references/a.md` and the reference template. Mind the token budget.";
@@ -285,8 +287,9 @@ describe("graded body length (#1006)", () => {
     const pad = Math.max(0, words - countWords(prefix));
     return `${prefix} ${Array(pad).fill("word").join(" ")}`;
   };
-  // Frozen copy of the pre-#1006 length rule (not imported from the scorer).
-  const oldLengthPoints = (w: number): number =>
+  // Frozen copies of earlier length rules (not imported from the scorer).
+  // c1cd7d4 (v2.27.0, before #1007): a flat 2 points from 1,501 to 3,000.
+  const c1cd7d4LengthPoints = (w: number): number =>
     w >= 120 && w <= 1500
       ? 4
       : w >= 60 && w < 120
@@ -294,6 +297,29 @@ describe("graded body length (#1006)", () => {
         : w > 1500 && w <= 3000
           ? 2
           : 0;
+  // 2887809 (#1007): linear from 4 at 1,500 words to 0 at 3,000.
+  const pr1007LengthPoints = (w: number): number =>
+    w < 60
+      ? 0
+      : w < 120
+        ? 2
+        : w <= 1500
+          ? 4
+          : w <= 3000
+            ? (4 * (3000 - w)) / 1500
+            : 0;
+  // A score built from the outside-length points and a given length rule.
+  const scoreWith = (
+    rule: (w: number) => number,
+    words: number,
+    prefix: string,
+  ): number => {
+    // 1,000 words earns 4 length points under every rule.
+    const outside = scoreContextEfficiency({}, bodyOf(1000, prefix)).score - 4;
+    // Bodies shorter than the prefix are the prefix alone.
+    const w = Math.max(words, countWords(prefix));
+    return Math.min(10, Math.round(outside + rule(w)));
+  };
 
   it.each([
     [1499, 10, "Body is 1,499 words."],
@@ -301,27 +327,42 @@ describe("graded body length (#1006)", () => {
     [
       1501,
       10,
-      "Body is 1,501 words (1 over the 1,500 ideal; length score 4.0/4, 0 at 3,000).",
+      "Body is 1,501 words (1 over the 1,500 ideal; length score 4.0/4, 0 at 4,500).",
     ],
     [
       2250,
-      8,
-      "Body is 2,250 words (750 over the 1,500 ideal; length score 2.0/4, 0 at 3,000).",
-    ],
-    [
-      2999,
-      6,
-      "Body is 2,999 words (1,499 over the 1,500 ideal; length score 0.0/4, 0 at 3,000).",
+      9,
+      "Body is 2,250 words (750 over the 1,500 ideal; length score 3.0/4, 0 at 4,500).",
     ],
     [
       3000,
-      6,
-      "Body is 3,000 words (1,500 over the 1,500 ideal; length score 0/4, 0 at 3,000).",
+      8,
+      "Body is 3,000 words (1,500 over the 1,500 ideal; length score 2.0/4, 0 at 4,500).",
     ],
     [
       3001,
+      8,
+      "Body is 3,001 words (1,501 over the 1,500 ideal; length score 2.0/4, 0 at 4,500).",
+    ],
+    [
+      3200,
+      8,
+      "Body is 3,200 words (1,700 over the 1,500 ideal; length score 1.7/4, 0 at 4,500).",
+    ],
+    [
+      4499,
       6,
-      "Body is 3,001 words (1,501 over the 1,500 ideal; length score 0/4, 0 at 3,000).",
+      "Body is 4,499 words (2,999 over the 1,500 ideal; length score 0.0/4, 0 at 4,500).",
+    ],
+    [
+      4500,
+      6,
+      "Body is 4,500 words (3,000 over the 1,500 ideal; length score 0.0/4, 0 at 4,500).",
+    ],
+    [
+      4501,
+      6,
+      "Body is 4,501 words (3,001 over the 1,500 ideal; length score 0.0/4, 0 at 4,500).",
     ],
   ])("scores a %i-word body %i/10", (words, expected, finding) => {
     const result = scoreContextEfficiency({}, bodyOf(words));
@@ -329,41 +370,55 @@ describe("graded body length (#1006)", () => {
     expect(result.findings[0]).toBe(finding);
   });
 
-  it("falls linearly from 4 length points at 1,500 words to 0 at 3,000", () => {
+  it("falls linearly from 4 length points at 1,500 words to 0 at 4,500", () => {
+    expect(BODY_WORDS_ZERO).toBe(4500);
+    expect(BODY_WORDS_MAX).toBe(3000);
     expect(bodyLengthPoints(1500)).toBe(4);
-    expect(bodyLengthPoints(1526)).toBeCloseTo((4 * 1474) / 1500, 12);
-    expect(bodyLengthPoints(2250)).toBe(2);
-    expect(bodyLengthPoints(3000)).toBe(0);
-    expect(bodyLengthPoints(3001)).toBe(0);
+    expect(bodyLengthPoints(1501)).toBeCloseTo((4 * 2999) / 3000, 12);
+    expect(bodyLengthPoints(2250)).toBe(3);
+    expect(bodyLengthPoints(3000)).toBe(2);
+    expect(bodyLengthPoints(3001)).toBeCloseTo((4 * 1499) / 3000, 12);
+    expect(bodyLengthPoints(4500)).toBe(0);
+    expect(bodyLengthPoints(4501)).toBe(0);
     expect(bodyLengthPoints(119)).toBe(2);
     expect(bodyLengthPoints(59)).toBe(0);
   });
 
   it("drops one category point at a time across the slope", () => {
-    // 6 + L rounds to 9 once L < 3.5 (words > 1687.5), to 8 below 2.5, …
-    expect(scoreContextEfficiency({}, bodyOf(1687)).score).toBe(10);
-    expect(scoreContextEfficiency({}, bodyOf(1688)).score).toBe(9);
-    expect(scoreContextEfficiency({}, bodyOf(2062)).score).toBe(9);
-    expect(scoreContextEfficiency({}, bodyOf(2063)).score).toBe(8);
-    expect(scoreContextEfficiency({}, bodyOf(2812)).score).toBe(7);
-    expect(scoreContextEfficiency({}, bodyOf(2813)).score).toBe(6);
+    // 6 + L rounds to 9 once L < 3.5 (words > 1,875), to 8 below 2.5, …
+    // L hits k + 0.5 exactly at 1,875 / 2,625 / 3,375 / 4,125 and rounds up.
+    const at = (w: number) => scoreContextEfficiency({}, bodyOf(w)).score;
+    expect([at(1875), at(1876)]).toEqual([10, 9]);
+    expect([at(2625), at(2626)]).toEqual([9, 8]);
+    expect([at(3375), at(3376)]).toEqual([8, 7]);
+    expect([at(4125), at(4126)]).toEqual([7, 6]);
   });
 
-  it("keeps the over-1,500 suggestion on the slope and the over-3,000 one above it", () => {
-    const slope = scoreContextEfficiency({}, bodyOf(2250));
-    expect(
-      slope.suggestions.some((s) => s.includes("Consider moving large")),
-    ).toBe(true);
-    const over = scoreContextEfficiency({}, bodyOf(3001));
-    expect(
-      over.suggestions.some((s) => s.startsWith("Body is over 3000 words")),
-    ).toBe(true);
+  it("keeps the over-1,500 suggestion on the slope and the over-4,500 one past it", () => {
+    const hasSlope = (w: number) =>
+      scoreContextEfficiency({}, bodyOf(w)).suggestions.some((s) =>
+        s.includes("Consider moving large"),
+      );
+    const hasOver = (w: number) =>
+      scoreContextEfficiency({}, bodyOf(w)).suggestions.some((s) =>
+        s.startsWith("Body is over 4,500 words"),
+      );
+    expect([2250, 3001, 4500].map(hasSlope)).toEqual([true, true, true]);
+    expect([2250, 3001, 4500].map(hasOver)).toEqual([false, false, false]);
+    expect([hasSlope(4501), hasOver(4501)]).toEqual([false, true]);
+    // No context-efficiency text still puts the zero point at 3,000 words.
+    for (const w of [1501, 3000, 3001, 4501]) {
+      const r = scoreContextEfficiency({}, bodyOf(w));
+      expect([...r.findings, ...r.suggestions].join("\n")).not.toMatch(
+        /0 at 3,?000|over 3,?000/,
+      );
+    }
   });
 
   it("property: from 120 words up, a one-word change moves the category score by at most 1", () => {
     fc.assert(
       fc.property(
-        fc.integer({ min: 120, max: 4000 }),
+        fc.integer({ min: 120, max: 8000 }),
         fc.constantFrom(...PREFIXES),
         (words, prefix) => {
           const a = scoreContextEfficiency({}, bodyOf(words, prefix)).score;
@@ -375,7 +430,7 @@ describe("graded body length (#1006)", () => {
     );
     // And every step across the slope, where the property can bite.
     let prev = scoreContextEfficiency({}, bodyOf(1499)).score;
-    for (let w = 1500; w <= 3002; w++) {
+    for (let w = 1500; w <= 4502; w++) {
       const cur = scoreContextEfficiency({}, bodyOf(w)).score;
       expect(Math.abs(cur - prev)).toBeLessThanOrEqual(1);
       prev = cur;
@@ -387,26 +442,70 @@ describe("graded body length (#1006)", () => {
     // that predate #1006, which leaves bodies under 120 words unchanged.
     const at = (w: number) => scoreContextEfficiency({}, bodyOf(w, "")).score;
     expect([at(59), at(60), at(119), at(120)]).toEqual([2, 4, 4, 6]);
-    expect([59, 60, 119, 120].map(oldLengthPoints)).toEqual([0, 2, 2, 4]);
+    expect([59, 60, 119, 120].map(c1cd7d4LengthPoints)).toEqual([0, 2, 2, 4]);
   });
 
-  it("property: scores at or under 1,500 and over 3,000 words match the old rule", () => {
+  it("never gives fewer length points than c1cd7d4, at every length from 0 to 6,000 words", () => {
+    for (let w = 0; w <= 6000; w++) {
+      const fresh = bodyLengthPoints(w);
+      const old = c1cd7d4LengthPoints(w);
+      expect(fresh).toBeGreaterThanOrEqual(old);
+      // Equal at or under 1,500, at 3,000 and from 4,500; higher between.
+      if (w <= 1500 || w === 3000 || w >= 4500) expect(fresh).toBe(old);
+      else expect(fresh).toBeGreaterThan(old);
+    }
+  });
+
+  it("never gives fewer length points than #1007's rule from 1,500 words up", () => {
+    for (let w = 1500; w <= 6000; w++) {
+      expect(bodyLengthPoints(w)).toBeGreaterThanOrEqual(pr1007LengthPoints(w));
+    }
+    expect(bodyLengthPoints(3000) - pr1007LengthPoints(3000)).toBe(2);
+  });
+
+  it("property: the category score is never below c1cd7d4's, and equal at or under 1,500 and at 3,000 words", () => {
     fc.assert(
       fc.property(
         fc.oneof(
+          fc.integer({ min: 0, max: 6000 }),
           fc.integer({ min: 0, max: 1500 }),
-          fc.integer({ min: 3001, max: 8000 }),
+          fc.constant(3000),
         ),
         fc.constantFrom(...PREFIXES),
         (words, prefix) => {
-          // 1,000 words earns 4 length points under both rules.
-          const outside =
-            scoreContextEfficiency({}, bodyOf(1000, prefix)).score - 4;
-          const fresh = scoreContextEfficiency({}, bodyOf(words, prefix));
-          // Bodies shorter than the prefix are the prefix alone.
-          const w = Math.max(words, countWords(prefix));
-          return fresh.score === Math.min(10, outside + oldLengthPoints(w));
+          const fresh = scoreContextEfficiency({}, bodyOf(words, prefix)).score;
+          const old = scoreWith(c1cd7d4LengthPoints, words, prefix);
+          if (fresh < old) return false;
+          return words <= 1500 || words === 3000 ? fresh === old : true;
         },
+      ),
+      { numRuns: 1000 },
+    );
+    // Exactly the #1015 rule, for every prefix, so nothing inflates the slope.
+    const issue1015LengthPoints = (w: number): number =>
+      w <= 1500
+        ? c1cd7d4LengthPoints(w)
+        : w <= 4500
+          ? (4 * (4500 - w)) / 3000
+          : 0;
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 0, max: 8000 }),
+        fc.constantFrom(...PREFIXES),
+        (words, prefix) =>
+          scoreContextEfficiency({}, bodyOf(words, prefix)).score ===
+          scoreWith(issue1015LengthPoints, words, prefix),
+      ),
+      { numRuns: 1000 },
+    );
+    // And never below #1007's rule from 1,500 words up.
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 1500, max: 6000 }),
+        fc.constantFrom(...PREFIXES),
+        (words, prefix) =>
+          scoreContextEfficiency({}, bodyOf(words, prefix)).score >=
+          scoreWith(pr1007LengthPoints, words, prefix),
       ),
       { numRuns: 500 },
     );

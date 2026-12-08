@@ -16,7 +16,12 @@
 
 import { loadConfig, getLibrarySkillsDir } from "../config";
 import { scanAllSkills, skillMdOutsideWarning } from "../scanner";
-import { ansi } from "../formatter";
+import {
+  ansi,
+  formatLicenseCarried,
+  formatLinksDropped,
+  formatProviderSkipped,
+} from "../formatter";
 import {
   parseSource,
   isLocalPath,
@@ -40,6 +45,9 @@ import {
   buildRepoUrl,
   linkExistingSkill,
   SkillMdOutsideFolderError,
+  describeTargetSourceOverlap,
+  findInstallBlocker,
+  linkedTargetRefusal,
 } from "../installer";
 import type { InstallResult, ProviderConfig } from "../utils/types";
 import { checkboxPicker } from "../utils/checkbox-picker";
@@ -737,6 +745,40 @@ export async function cmdInstall(args: ParsedArgs) {
       console.info(`    ${ansi.bold("Risk:")}        ${riskParts.join(", ")}`);
     }
 
+    // No install target may be its source, hold it or sit in it (#1019),
+    // as when `.claude/skills` links to `../skills`: replacing the target
+    // would delete the source. Nor may it be a real folder reached through
+    // a linked folder (#1024). Every skill is checked before anything is
+    // removed or copied; a library install writes only the library.
+    // With --method vercel, `npx skills add` has already run by now and
+    // may have written into the current folder: say only what asm did not do.
+    if (!args.flags.library) {
+      const vercel = args.flags.method === "vercel";
+      const overlaps: string[] = [];
+      for (const inspection of inspections) {
+        const overlap = await findInstallBlocker(inspection.plan, allProviders);
+        const reason = overlap
+          ? describeTargetSourceOverlap(overlap)
+          : await linkedTargetRefusal(
+              inspection.plan.targetDir,
+              inspection.plan.scope,
+              vercel
+                ? "asm removed and copied nothing, but `npx skills add` ran first and may already have written into the current folder."
+                : undefined,
+            );
+        if (reason)
+          overlaps.push(
+            `${stripControlBytes(inspection.metadata.name)}: ${reason}`,
+          );
+      }
+      if (overlaps.length === 1) throw new InstallStop(overlaps[0], 1);
+      if (overlaps.length > 1)
+        throw new InstallStop(
+          `${overlaps.length} skills cannot be installed; ${vercel ? "asm installed nothing" : "nothing was installed"}:\n  ${overlaps.join("\n  ")}`,
+          1,
+        );
+    }
+
     // Step 8: Confirm & Install
     console.info(stepHeader("Installing"));
 
@@ -917,6 +959,21 @@ export async function cmdInstall(args: ParsedArgs) {
         console.info(
           `${progress}${ansi.green("✓")} ${stripControlBytes(inspection.metadata.name)} installed to ${ansi.dim(stripControlBytes(result.path))}`,
         );
+        if (result.licenseCarried) {
+          console.info(
+            `${progress}  ${ansi.dim(formatLicenseCarried(result.licenseCarried))}`,
+          );
+        }
+        if (result.linksDropped) {
+          console.info(
+            `${progress}  ${ansi.dim(`Links dropped: ${formatLinksDropped(result.linksDropped)}`)}`,
+          );
+        }
+        for (const skipped of result.providersSkipped ?? []) {
+          console.info(
+            `${progress}  ${ansi.dim(formatProviderSkipped(skipped))}`,
+          );
+        }
 
         // Write lock entry for tracking
         if (!args.flags.library) {
@@ -992,6 +1049,10 @@ export async function cmdInstall(args: ParsedArgs) {
         provider: r.provider,
         source: r.source,
         resolution_source: resolutionSource,
+        license_carried: r.licenseCarried ?? null,
+        license_not_carried: r.licenseNotCarried ?? null,
+        links_dropped: r.linksDropped ?? null,
+        providers_skipped: r.providersSkipped ?? null,
       }));
       console.log(
         formatMachineOutput(
