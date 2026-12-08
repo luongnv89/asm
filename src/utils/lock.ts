@@ -55,10 +55,12 @@ export async function removeLockEntry(name: string): Promise<void> {
 }
 
 /**
- * Remove `name`'s entry only when `shouldRemove` still agrees, asked under
- * the lock-file mutation lock with the entry as it is now — so an entry a
- * concurrent `asm install` rewrote since the caller looked is kept. Returns
- * whether the entry was removed.
+ * Remove `name`'s entry only when `shouldRemove` still agrees, asked with
+ * the entry as just re-read from the lock file — so an entry an `asm install`
+ * rewrote since the caller looked is kept. The mutation lock orders writers
+ * in this process only: an install in another process that writes between
+ * this re-read and the write below still loses its entry. Returns whether
+ * the entry was removed.
  */
 export async function removeLockEntryIf(
   name: string,

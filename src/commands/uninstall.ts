@@ -96,9 +96,12 @@ async function staleLockEntry(
 }
 
 /**
- * Forget a "gone" entry, re-checking under the lock-file lock that it is the
- * same entry and its folder is still gone: an `asm install` that ran since
- * the first look keeps its entry.
+ * Forget a "gone" entry after re-reading the lock and re-checking that it is
+ * the same entry and its folder is still gone: an `asm install` that ran
+ * since the first look keeps its entry. The lock-file lock orders writers in
+ * this process only. An `asm install` in another process that lands between
+ * the re-check and the lock write can still lose its fresh lock entry (as
+ * with any two concurrent asm lock writers); the disk is never touched.
  */
 function forgetStaleEntry(
   name: string,
