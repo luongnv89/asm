@@ -38,6 +38,7 @@ export async function cmdDoctor(args: ParsedArgs) {
         status: c.status,
         message: c.message,
         ...(c.fix ? { fix: c.fix } : {}),
+        ...(c.details ? { details: c.details } : {}),
       })),
       passed: report.passed,
       warnings: report.warnings,

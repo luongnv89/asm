@@ -198,8 +198,8 @@ export function legacyGlobalTemplate(provider: ProviderConfig): string | null {
 export function legacyGlobalDir(provider: ProviderConfig): string | null {
   const template = legacyGlobalTemplate(provider);
   if (!template) return null;
-  const dir = resolveProviderPath(template);
-  return dir === resolveProviderPath(provider.global) ? null : dir;
+  const dir = resolve(resolveProviderPath(template));
+  return dir === resolve(resolveProviderPath(provider.global)) ? null : dir;
 }
 
 export function getDefaultConfig(): AppConfig {

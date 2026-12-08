@@ -6,6 +6,7 @@ import {
   getConfigPath,
   getIndexDir,
   getSkillTagsPath,
+  legacyGlobalDir,
   loadConfig,
   readConfigReadOnly,
   saveConfig,
@@ -593,5 +594,79 @@ describe("readConfigReadOnly (#919)", () => {
     expect((await readConfigReadOnly()).preferences.defaultSort).toBe(
       "version",
     );
+  });
+});
+
+// ─── Pi's global folder (#770) ──────────────────────────────────────────────
+
+describe("pi global folder (#770)", () => {
+  const configPath = getConfigPath();
+  let originalContent: string | null = null;
+
+  beforeEach(async () => {
+    try {
+      originalContent = await readFile(configPath, "utf-8");
+    } catch {
+      originalContent = null;
+    }
+  });
+
+  afterEach(async () => {
+    if (originalContent !== null) {
+      await mkdir(dirname(configPath), { recursive: true });
+      await writeFile(configPath, originalContent, "utf-8");
+    } else {
+      await rm(configPath, { force: true });
+    }
+  });
+
+  const savePi = async (global: string) => {
+    await mkdir(dirname(configPath), { recursive: true });
+    await writeFile(
+      configPath,
+      JSON.stringify({
+        version: 1,
+        providers: [
+          { name: "pi", label: "Pi", global, project: ".pi/skills", enabled: true },
+        ],
+      }),
+      "utf-8",
+    );
+  };
+  const pi = (c: { providers: { name: string; global: string }[] }) =>
+    c.providers.find((p) => p.name === "pi")!;
+
+  it("defaults to the folder pi-coding-agent reads", () => {
+    expect(pi(getDefaultConfig())).toMatchObject({
+      global: "~/.pi/agent/skills",
+      project: ".pi/skills",
+    });
+  });
+
+  it("reads a saved old default ~/.pi/skills as the new default, without rewriting the file", async () => {
+    await savePi("~/.pi/skills");
+    expect(pi(await loadConfig()).global).toBe("~/.pi/agent/skills");
+    expect(pi(await readConfigReadOnly()).global).toBe("~/.pi/agent/skills");
+    expect(await readFile(configPath, "utf-8")).toContain('"~/.pi/skills"');
+  });
+
+  it.each(["~/.pi/agent/skills", "/opt/pi/skills", "~/.pi/skills/", "~/my-pi"])(
+    "keeps the user's own path %s",
+    async (global) => {
+      await savePi(global);
+      expect(pi(await loadConfig()).global).toBe(global);
+    },
+  );
+
+  it("scans ~/.pi/skills as legacy unless it is the configured folder", () => {
+    const config = getDefaultConfig();
+    expect(legacyGlobalDir(pi(config) as never)).toBe(
+      join(HOME, ".pi", "skills"),
+    );
+    expect(
+      legacyGlobalDir({ ...(pi(config) as never), global: "~/.pi/skills/" }),
+    ).toBeNull();
+    const claude = config.providers.find((p) => p.name === "claude")!;
+    expect(legacyGlobalDir(claude)).toBeNull();
   });
 });

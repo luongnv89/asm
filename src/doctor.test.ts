@@ -1,7 +1,18 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { homedir } from "os";
 import { join } from "path";
-import { mkdir, rm } from "fs/promises";
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readlink,
+  rm,
+  symlink,
+  writeFile,
+} from "fs/promises";
+import { execFile } from "child_process";
+import { promisify } from "util";
 
 import {
   checkGitAvailable,
@@ -18,6 +29,8 @@ import {
   checkInstalledSkillsIntact,
   checkNoOrphanedSkills,
   checkNoPathShadowing,
+  checkLegacySkillFolders,
+  checkPiAgentDir,
   formatDoctorReport,
   formatDoctorJSON,
   formatDoctorMachine,
@@ -676,5 +689,177 @@ describe("checkGhAuthenticated — mocked paths", () => {
     expect(result.status).toBe("fail");
     expect(result.message).toBe("Not authenticated");
     expect(result.fix).toContain("gh auth login");
+  });
+});
+
+// ─── Legacy provider folders (#770) ─────────────────────────────────────────
+
+describe("checkLegacySkillFolders (#770)", () => {
+  const legacy = () => join(homedir(), ".pi", "skills");
+  const current = () => join(homedir(), ".pi", "agent", "skills");
+  const skill = async (dir: string, name: string) => {
+    await mkdir(join(dir, name), { recursive: true });
+    await writeFile(join(dir, name, "SKILL.md"), `---\nname: ${name}\n---\n`);
+  };
+  afterEach(async () => {
+    await rm(join(homedir(), ".pi"), { recursive: true, force: true });
+    await rm(join(homedir(), ".agents"), { recursive: true, force: true });
+  });
+
+  test("passes when the legacy folder is absent or empty", async () => {
+    const config = getDefaultConfig();
+    expect((await checkLegacySkillFolders(config)).status).toBe("pass");
+    await mkdir(legacy(), { recursive: true });
+    expect((await checkLegacySkillFolders(config)).status).toBe("pass");
+  });
+
+  test("passes when the pi global is overridden to the legacy folder", async () => {
+    const config = getDefaultConfig();
+    config.providers.find((p) => p.name === "pi")!.global = legacy();
+    await skill(legacy(), "kept");
+    expect((await checkLegacySkillFolders(config)).status).toBe("pass");
+  });
+
+  test("warns with one command per entry, and the commands move them safely", async () => {
+    // A real folder, a relative link as `-p all` makes, a broken link, and
+    // a name already in Pi's folder.
+    await skill(legacy(), "plain");
+    await skill(join(homedir(), ".agents", "skills"), "linked");
+    await symlink(
+      join("..", "..", ".agents", "skills", "linked"),
+      join(legacy(), "linked"),
+    );
+    await symlink(join(legacy(), "nowhere"), join(legacy(), "broken"));
+    await skill(legacy(), "both");
+    await skill(current(), "both");
+
+    const result = await checkLegacySkillFolders(getDefaultConfig(), "linux");
+    expect(result.status).toBe("warn");
+    expect(result.message).toBe(
+      "Pi does not read ~/.pi/skills: 4 skill folders there (both, broken, linked, plain)",
+    );
+    const details = result.details!;
+    expect(details).toEqual([
+      `both: already in ${current()}; compare the two, then delete ${join(legacy(), "both")}`,
+      `broken: a broken link, safe to delete: rm '${join(legacy(), "broken")}'`,
+      `ln -s '${join(homedir(), ".agents", "skills", "linked")}' '${join(current(), "linked")}' && rm '${join(legacy(), "linked")}'`,
+      `mv -n '${join(legacy(), "plain")}' '${current()}/'`,
+    ]);
+
+    // Run the two move commands in a real shell.
+    const run = promisify(execFile);
+    for (const cmd of details.slice(2)) await run("sh", ["-c", cmd]);
+    expect(await readFile(join(current(), "plain", "SKILL.md"), "utf-8")).toContain(
+      "name: plain",
+    );
+    expect(
+      await readFile(join(current(), "linked", "SKILL.md"), "utf-8"),
+    ).toContain("name: linked");
+    expect(await readlink(join(current(), "linked"))).toBe(
+      join(homedir(), ".agents", "skills", "linked"),
+    );
+    // The linked skill's source is untouched; the old entries are gone.
+    expect((await lstat(join(homedir(), ".agents", "skills", "linked"))).isDirectory()).toBe(true);
+    await expect(lstat(join(legacy(), "plain"))).rejects.toThrow();
+    await expect(lstat(join(legacy(), "linked"))).rejects.toThrow();
+    // The duplicate was not touched.
+    expect((await lstat(join(legacy(), "both"))).isDirectory()).toBe(true);
+  });
+
+  test("creates Pi's folder first when it does not exist", async () => {
+    await skill(legacy(), "plain");
+    const result = await checkLegacySkillFolders(getDefaultConfig(), "darwin");
+    expect(result.details).toEqual([
+      `mkdir -p '${current()}'`,
+      `mv -n '${join(legacy(), "plain")}' '${current()}/'`,
+    ]);
+  });
+
+  test("quotes a name with a quote so the command stays one word", async () => {
+    await mkdir(current(), { recursive: true });
+    const name = "it's; touch pwned";
+    await skill(legacy(), name);
+    const result = await checkLegacySkillFolders(getDefaultConfig(), "linux");
+    const [cmd] = result.details!;
+    const run = promisify(execFile);
+    const cwd = await mkdtemp(join(homedir(), "q-770-"));
+    try {
+      await run("sh", ["-c", cmd], { cwd });
+      await expect(lstat(join(cwd, "pwned"))).rejects.toThrow();
+      expect((await lstat(join(current(), name))).isDirectory()).toBe(true);
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
+  test("gives PowerShell commands on Windows", async () => {
+    await mkdir(current(), { recursive: true });
+    await skill(legacy(), "o'k");
+    const result = await checkLegacySkillFolders(getDefaultConfig(), "win32");
+    expect(result.details).toEqual([
+      `Move-Item -LiteralPath '${join(legacy(), "o''k")}' -Destination '${join(current(), "o''k")}'`,
+    ]);
+  });
+
+  test("renders the commands under the fix and in JSON", async () => {
+    await skill(legacy(), "plain");
+    const check = await checkLegacySkillFolders(getDefaultConfig(), "linux");
+    const report: DoctorReport = {
+      checks: [check],
+      passed: 0,
+      warnings: 1,
+      failures: 0,
+    };
+    const text = formatDoctorReport(report);
+    expect(text).toContain("Fix: Move them where the agent reads them");
+    expect(text).toContain(`        mv -n '${join(legacy(), "plain")}'`);
+    expect(JSON.parse(formatDoctorJSON(report)).checks[0].details).toEqual(
+      check.details,
+    );
+  });
+
+  test("a locked skill still in the legacy folder counts as installed", async () => {
+    await skill(legacy(), "old");
+    const lock: LockFile = {
+      version: 1,
+      skills: {
+        old: {
+          source: "github:o/r",
+          commitHash: "abc",
+          ref: null,
+          installedAt: "2026-01-01T00:00:00.000Z",
+          provider: "pi",
+        },
+      },
+    };
+    const result = await checkInstalledSkillsIntact(getDefaultConfig(), lock);
+    expect(result.status).toBe("pass");
+  });
+});
+
+describe("checkPiAgentDir (#770)", () => {
+  test("passes when PI_CODING_AGENT_DIR is not set", async () => {
+    const result = await checkPiAgentDir(getDefaultConfig(), {});
+    expect(result.status).toBe("pass");
+  });
+
+  test("passes when the pi global is the variable's skills folder", async () => {
+    const config = getDefaultConfig();
+    config.providers.find((p) => p.name === "pi")!.global = "/opt/pi/skills";
+    const result = await checkPiAgentDir(config, {
+      PI_CODING_AGENT_DIR: "/opt/pi",
+    });
+    expect(result.status).toBe("pass");
+  });
+
+  test("warns when Pi reads another folder than asm uses", async () => {
+    const result = await checkPiAgentDir(getDefaultConfig(), {
+      PI_CODING_AGENT_DIR: "~/work-pi",
+    });
+    expect(result.status).toBe("warn");
+    expect(result.message).toBe(
+      `PI_CODING_AGENT_DIR is set: Pi reads ${join(homedir(), "work-pi", "skills")}, asm uses ~/.pi/agent/skills`,
+    );
+    expect(result.fix).toContain("asm config edit");
   });
 });
