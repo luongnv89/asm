@@ -110,7 +110,7 @@ export async function promptForImportConflict(
   const mark = (side: "local" | "imported") =>
     conflict.newer === side
       ? ` ${ansi.green("(newer)")}`
-      : conflict.newer === "same"
+      : conflict.newer === "same" || conflict.newer === "unknown"
         ? ""
         : ` ${ansi.dim("(older)")}`;
   writeLine("");
@@ -120,6 +120,11 @@ export async function promptForImportConflict(
   );
   writeLine(`  local:    ${conflict.localModified}${mark("local")}`);
   writeLine(`  imported: ${conflict.importedModified}${mark("imported")}`);
+  if (conflict.newer === "unknown") {
+    writeLine(
+      `  ${ansi.yellow("Note: could not determine which version is newer (incomplete directory scan).")}`,
+    );
+  }
 
   let diffShown = false;
   if (showDiff) {

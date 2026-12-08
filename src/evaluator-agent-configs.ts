@@ -13,6 +13,7 @@ import {
   lowerBaseName,
   MCP_CONFIG_NAMES,
   scanAgentConfigs,
+  stripControlBytes,
 } from "./security-auditor-scan";
 import type { EvalWarning } from "./evaluator-types";
 import { readFilesRecursive, walkFiles } from "./utils/fs";
@@ -63,8 +64,9 @@ function mayHideServers(file: string, name: string): boolean {
 async function hasAgentConfig(
   dir: string,
   anchored: boolean | undefined,
-): Promise<boolean> {
+): Promise<{ found: boolean; depthLimited: string[] }> {
   let found = false;
+  const depthLimited: string[] = [];
   const see = (relPath: string) => {
     if (isAgentConfigFile(relPath)) found = true;
   };
@@ -72,8 +74,9 @@ async function hasAgentConfig(
     anchored,
     onExternalSymlink: (link) => see(link.path),
     onOtherEntry: see,
+    onDepthLimit: (relPath) => depthLimited.push(relPath),
   });
-  return found;
+  return { found, depthLimited };
 }
 
 /**
@@ -89,51 +92,64 @@ export async function shipsMcpConfigWarnings(
   options: { anchored?: boolean } = {},
 ): Promise<EvalWarning[]> {
   try {
-    if (!(await hasAgentConfig(dir, options.anchored))) return [];
-    const links: ExternalSymlink[] = [];
-    const unread: string[] = [];
-    const files = await readFilesRecursive(dir, {
-      anchored: options.anchored,
-      onExternalSymlink: (link) => links.push(link),
-      onUnreadFile: (relPath) => unread.push(relPath),
-    });
-    const findings = scanAgentConfigs({
-      files,
-      unread,
-      externalSymlinks: links,
-    });
-    // A fold note counts servers and hooks together, and a manifest folds
-    // the servers of the files it names under its own name: it is a warning
-    // when the skill ships any server, unless it folds a hooks file.
-    const shipsServers = findings.some((f) => f.kind === "mcp-server");
+    const scan = await hasAgentConfig(dir, options.anchored);
+    if (!scan.found && scan.depthLimited.length === 0) return [];
     const warnings: EvalWarning[] = [];
-    for (const f of findings) {
-      if (f.kind === "mcp-server") {
-        warnings.push({
-          code: SHIPS_MCP_CONFIG,
-          message: `MCP server "${f.name}" (${f.file}:${f.line}): ${ADVICE}`,
-          file: f.file,
-          line: f.line,
-        });
-      } else if (
-        f.folded &&
-        f.folded.entries > 0 &&
-        (shipsServers || isMcpConfigFile(f.file)) &&
-        lowerBaseName(f.file) !== "hooks.json"
-      ) {
-        warnings.push({
-          code: SHIPS_MCP_CONFIG,
-          message: `${f.folded.entries} more servers or hooks in ${f.file} not listed: ${ADVICE}`,
-          file: f.file,
-          line: f.line,
-        });
-      } else if (f.kind === "unreadable" && mayHideServers(f.file, f.name)) {
-        warnings.push({
-          code: SHIPS_MCP_CONFIG,
-          message: `${f.file}: ${f.name}; asm could not check it for MCP servers or hooks`,
-          file: f.file,
-        });
+    const depthLimited = new Set(scan.depthLimited);
+    if (scan.found) {
+      const links: ExternalSymlink[] = [];
+      const unread: string[] = [];
+      const files = await readFilesRecursive(dir, {
+        anchored: options.anchored,
+        onExternalSymlink: (link) => links.push(link),
+        onUnreadFile: (relPath) => unread.push(relPath),
+        onDepthLimit: (relPath) => depthLimited.add(relPath),
+      });
+      const findings = scanAgentConfigs({
+        files,
+        unread,
+        externalSymlinks: links,
+      });
+      // A fold note counts servers and hooks together, and a manifest folds
+      // the servers of the files it names under its own name: it is a warning
+      // when the skill ships any server, unless it folds a hooks file.
+      const shipsServers = findings.some((f) => f.kind === "mcp-server");
+      for (const f of findings) {
+        if (f.kind === "mcp-server") {
+          warnings.push({
+            code: SHIPS_MCP_CONFIG,
+            message: `MCP server "${f.name}" (${f.file}:${f.line}): ${ADVICE}`,
+            file: f.file,
+            line: f.line,
+          });
+        } else if (
+          f.folded &&
+          f.folded.entries > 0 &&
+          (shipsServers || isMcpConfigFile(f.file)) &&
+          lowerBaseName(f.file) !== "hooks.json"
+        ) {
+          warnings.push({
+            code: SHIPS_MCP_CONFIG,
+            message: `${f.folded.entries} more servers or hooks in ${f.file} not listed: ${ADVICE}`,
+            file: f.file,
+            line: f.line,
+          });
+        } else if (f.kind === "unreadable" && mayHideServers(f.file, f.name)) {
+          warnings.push({
+            code: SHIPS_MCP_CONFIG,
+            message: `${f.file}: ${f.name}; asm could not check it for MCP servers or hooks`,
+            file: f.file,
+          });
+        }
       }
+    }
+    for (const relPath of depthLimited) {
+      const clean = stripControlBytes(relPath);
+      warnings.push({
+        code: SHIPS_MCP_CONFIG,
+        message: `${clean}: folder nested past the maximum walk depth; asm could not check it for MCP servers or hooks`,
+        file: clean,
+      });
     }
     return warnings;
   } catch {

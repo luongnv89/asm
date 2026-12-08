@@ -13,10 +13,11 @@ import {
 } from "fs/promises";
 import { join, sep } from "path";
 import { tmpdir } from "os";
-import { spawnSync } from "child_process";
+import { execFileSync, spawnSync } from "child_process";
 import { createHash } from "crypto";
 import {
   copySkillTree,
+  DEFAULT_MAX_DEPTH,
   hashBoundedFile,
   isPathInside,
   linksLeavingFolder,
@@ -804,6 +805,98 @@ describe.skipIf(process.platform === "win32")(
       });
       expect(files).toBe(2);
       expect(limited).toHaveLength(2);
+    });
+
+    test("maxDepth caps recursion and reports stopped folders via onDepthLimit (#961)", async () => {
+      const root = join(base, "depth");
+      await mkdir(join(root, "a", "b", "c"), { recursive: true });
+      await writeFile(join(root, "top.md"), "0");
+      await writeFile(join(root, "a", "d1.md"), "1");
+      await writeFile(join(root, "a", "b", "d2.md"), "2");
+      await writeFile(join(root, "a", "b", "c", "d3.md"), "3");
+
+      const seen: string[] = [];
+      const depthLimited: string[] = [];
+      await walkFiles(root, (f) => void seen.push(f.relPath), {
+        onExternalSymlink: () => {},
+        onDepthLimit: (p) => depthLimited.push(p),
+        maxDepth: 2,
+      });
+      expect(seen.sort()).toEqual(["a/b/d2.md", "a/d1.md", "top.md"]);
+      expect(depthLimited).toEqual(["a/b/c"]);
+
+      // Unconfined branch (no onExternalSymlink) applies the same depth bound.
+      const unconfinedSeen: string[] = [];
+      const unconfinedLimited: string[] = [];
+      await walkFiles(root, (f) => void unconfinedSeen.push(f.relPath), {
+        onDepthLimit: (p) => unconfinedLimited.push(p),
+        maxDepth: 2,
+      });
+      expect(unconfinedSeen.sort()).toEqual(["a/b/d2.md", "a/d1.md", "top.md"]);
+      expect(unconfinedLimited).toEqual(["a/b/c"]);
+
+      // readFilesRecursive forwards onDepthLimit and falls back to onUnreadFile.
+      const explicitDepth: string[] = [];
+      const readExplicit = await readFilesRecursive(root, {
+        maxDepth: 2,
+        onDepthLimit: (p) => explicitDepth.push(p),
+      });
+      expect(readExplicit.map((f) => f.relPath).sort()).toEqual([
+        "a/b/d2.md",
+        "a/d1.md",
+        "top.md",
+      ]);
+      expect(explicitDepth).toEqual(["a/b/c"]);
+
+      const fallbackUnread: string[] = [];
+      await readFilesRecursive(root, {
+        maxDepth: 2,
+        onUnreadFile: (p) => fallbackUnread.push(p),
+      });
+      expect(fallbackUnread).toEqual(["a/b/c"]);
+    });
+
+    test("depth-1000 tree finishes fast under DEFAULT_MAX_DEPTH (#961)", async () => {
+      const root = join(base, "deep1000");
+      await mkdir(root);
+      execFileSync(
+        process.execPath,
+        [
+          "-e",
+          `const fs = require("fs");
+           for (let i = 0; i < 1000; i++) { fs.mkdirSync("a"); process.chdir("a"); }
+           fs.writeFileSync("leaf.md", "# deep\\n");`,
+        ],
+        { cwd: root },
+      );
+      try {
+        const seen: string[] = [];
+        const depthLimited: string[] = [];
+        const started = Date.now();
+        await walkFiles(root, (f) => void seen.push(f.relPath), {
+          onExternalSymlink: () => {},
+          onDepthLimit: (p) => depthLimited.push(p),
+        });
+        expect(Date.now() - started).toBeLessThan(5000);
+        expect(seen).toEqual([]);
+        expect(depthLimited).toEqual([
+          Array.from({ length: DEFAULT_MAX_DEPTH + 1 }, () => "a").join("/"),
+        ]);
+      } finally {
+        // Remove bottom-up so macOS PATH_MAX (1024) never blocks cleanup.
+        execFileSync(
+          process.execPath,
+          [
+            "-e",
+            `const fs = require("fs");
+             let d = 0;
+             while (fs.existsSync("a")) { process.chdir("a"); d++; }
+             if (fs.existsSync("leaf.md")) fs.unlinkSync("leaf.md");
+             for (let i = 0; i < d; i++) { process.chdir(".."); fs.rmdirSync("a"); }`,
+          ],
+          { cwd: root },
+        );
+      }
     });
   },
 );
