@@ -203,13 +203,6 @@ export interface LockEntry {
   skillPath?: string;
   /** Absolute installed directory at the time the lock entry was written. */
   targetDir?: string;
-  /**
-   * Where `targetDir`'s own entry really was then, its linked parents
-   * resolved (#1021). `asm uninstall` removes a skill reached through a
-   * linked provider folder only while this still matches: `targetDir` alone
-   * can lead into a collection linked there later.
-   */
-  targetRealPath?: string;
   /** How the skill was resolved: registry, github, or local */
   sourceType?: "registry" | "github" | "local";
   /** Registry name for registry-installed skills (e.g. "code-review") */

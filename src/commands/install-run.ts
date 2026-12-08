@@ -57,7 +57,6 @@ import {
 } from "../registry";
 import type { ResolutionSource } from "../registry";
 import { writeLockEntry, getCommitHash } from "../utils/lock";
-import { realEntryPath } from "../utils/path-overlap";
 import {
   formatMachineOutput,
   formatMachineError,
@@ -987,7 +986,6 @@ export async function cmdInstall(args: ParsedArgs) {
                 ),
               ),
               targetDir: inspection.plan.targetDir,
-              targetRealPath: await realEntryPath(inspection.plan.targetDir),
               sourceType,
               ...(resolutionSource === "registry"
                 ? { registryName: result.name }

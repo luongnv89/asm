@@ -71,13 +71,13 @@ export async function cmdUninstall(args: ParsedArgs) {
     process.exit(1);
   }
 
-  // A folder reached through a linked provider folder is the source: refuse
-  // the whole uninstall before anything is shown, asked or removed (#1021).
+  // A real folder reached through a link is not asm's to delete: refuse the
+  // whole uninstall before anything is shown, asked or removed (#1021).
   const refusals = await findRemovalRefusals(plan);
   if (refusals.length > 0) {
-    for (const r of refusals) console.error(`  ${ansi.red("•")} ${r.reason}.`);
+    for (const r of refusals) console.error(`  ${ansi.red("•")} ${r.reason}`);
     error(
-      `Refused to uninstall "${stripControlBytes(skillName)}": that would delete the source. Nothing was removed. Remove the skill from its folder yourself if that is what you want.`,
+      `Refused to uninstall "${stripControlBytes(skillName)}". Nothing was removed.`,
     );
     process.exit(1);
   }

@@ -3,7 +3,11 @@ import { join } from "path";
 import { stripControlBytes } from "./utils/control-chars";
 import { parseFrontmatter, resolveVersion } from "./utils/frontmatter";
 import { createDirSymlink } from "./utils/fs";
-import { findPathOverlap, resolvesThrough } from "./utils/path-overlap";
+import {
+  findPathOverlap,
+  linkedRemovalRefusal,
+  resolvesThrough,
+} from "./utils/path-overlap";
 
 export interface LinkableSkill {
   /** Absolute path to the skill directory */
@@ -63,8 +67,8 @@ export async function validateLinkSource(
  * (`~/.claude/skills -> ~/R/skills`) the link path is the source itself:
  * replacing it deleted the source and left a link to itself. Checked with the
  * install's real-path and device/inode test (`findPathOverlap`). An existing
- * link that only leads to the source is replaced (a relink), unless the
- * source path resolves through it.
+ * link is replaced (a relink), unless the source path resolves through it;
+ * an existing real folder reached through a linked ancestor is refused.
  */
 export async function findLinkRefusal(
   sourcePath: string,
@@ -79,14 +83,18 @@ export async function findLinkRefusal(
       `is a link the source ${source} is reached through: replacing it would cut the source off`,
     );
   const o = await findPathOverlap(targetPath, sourcePath);
-  if (!o || o.via === "followed") return null;
-  return refuse(
-    o.relation === "same"
-      ? `is the source ${source} itself (its folder links to the source)`
-      : o.relation === "a-inside-b"
-        ? `is inside the source ${source}: the link would be written into the source tree`
-        : `holds the source ${source}: replacing it would delete the source`,
-  );
+  if (o && o.via === "entry")
+    return refuse(
+      o.relation === "same"
+        ? `is the source ${source} itself (its folder links to the source)`
+        : o.relation === "a-inside-b"
+          ? `is inside the source ${source}: the link would be written into the source tree`
+          : `holds the source ${source}: replacing it would delete the source`,
+    );
+  // Any other real folder there is only replaced when no link leads to it:
+  // the same rule as `asm uninstall`, from the disk alone.
+  const linked = await linkedRemovalRefusal(targetPath);
+  return linked ? `${linked} Nothing was removed or linked.` : null;
 }
 
 export async function createLink(

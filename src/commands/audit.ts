@@ -2,7 +2,11 @@ import { loadConfig, getLibrarySkillsDir } from "../config";
 import { scanAllSkills } from "../scanner";
 import { realpath as fsRealpath, stat as fsStat } from "fs/promises";
 import { basename, dirname, join, relative, resolve } from "path";
-import { buildRemovalPlan, executeRemoval } from "../uninstaller";
+import {
+  buildRemovalPlan,
+  executeRemoval,
+  findRemovalRefusals,
+} from "../uninstaller";
 import { formatJSON, ansi, shortenPath } from "../formatter";
 import {
   parseSource,
@@ -184,6 +188,8 @@ export async function cmdAudit(args: ParsedArgs) {
     console.error(ansi.bold("\nAuto-removing duplicates..."));
     let removed = 0;
     let skipped = 0;
+    // A copy reached through a link is never removed, --force or not (#1021).
+    let refused = 0;
     for (const group of report.duplicateGroups) {
       const sorted = sortInstancesForKeep(group.instances);
       const kept = sorted[0];
@@ -213,6 +219,16 @@ export async function cmdAudit(args: ParsedArgs) {
           continue;
         }
         const plan = buildRemovalPlan(skill, config);
+        const refusals = await findRemovalRefusals(plan);
+        if (refusals.length > 0) {
+          skipped++;
+          refused++;
+          for (const r of refusals)
+            console.error(
+              ansi.yellow(`  Skipping ${stripControlBytes(r.reason)}`),
+            );
+          continue;
+        }
         const log = await executeRemoval(plan, kept.path);
         for (const entry of log) {
           console.error(stripControlBytes(entry));
@@ -221,9 +237,15 @@ export async function cmdAudit(args: ParsedArgs) {
       }
     }
     if (skipped > 0) {
+      const why =
+        refused === skipped
+          ? "reached through a link"
+          : refused > 0
+            ? "content differs, could not be verified, or reached through a link"
+            : "content differs or could not be verified";
       console.error(
         ansi.yellow(
-          `\n${skipped} duplicate cop${skipped === 1 ? "y" : "ies"} skipped (content differs or could not be verified).`,
+          `\n${skipped} duplicate cop${skipped === 1 ? "y" : "ies"} skipped (${why}).`,
         ),
       );
     }
@@ -232,6 +254,8 @@ export async function cmdAudit(args: ParsedArgs) {
         `\nDone. Removed ${removed} duplicate cop${removed === 1 ? "y" : "ies"}.`,
       ),
     );
+    // A removal the user asked for that asm refused is not a success.
+    if (refused > 0) process.exitCode = 1;
   }
 }
 

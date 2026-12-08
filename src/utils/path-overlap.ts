@@ -6,7 +6,9 @@
  * source.
  */
 import { lstat, readlink, realpath, stat } from "fs/promises";
+import { homedir } from "os";
 import { basename, dirname, isAbsolute, join, parse, resolve } from "path";
+import { stripControlBytes } from "./control-chars";
 import { isPathInside } from "./fs";
 
 /**
@@ -166,4 +168,45 @@ export async function resolvesThrough(
     rest = [...segments(to), ...rest];
   }
   return false;
+}
+
+/**
+ * The nearest folder above `path` that is a link, or null (#1021). Every
+ * ancestor up to the root is checked, except one that holds HOME or the
+ * current folder: a linked home (`/home -> /data/home`) does not count. A
+ * real folder below such a link is not where its path says: deleting it
+ * deletes whatever the link leads to, such as the user's own collection.
+ */
+export async function linkedAncestorOf(path: string): Promise<string | null> {
+  const abs = resolve(path);
+  const kept = [resolve(homedir()), resolve(process.cwd())];
+  for (let dir = dirname(abs); ; dir = dirname(dir)) {
+    if (!kept.some((k) => isPathInside(dir, k))) {
+      const info = await lstat(dir).catch(() => null);
+      if (info?.isSymbolicLink()) return dir;
+    }
+    if (dirname(dir) === dir) return null;
+  }
+}
+
+/**
+ * Why asm will not delete the entry at `path`, decided from the disk alone
+ * (#1021), or null. A link is never refused: only the link is removed. A real
+ * folder reached through a linked ancestor is refused, whatever the lock says.
+ */
+export async function linkedRemovalRefusal(
+  path: string,
+): Promise<string | null> {
+  const info = await lstat(path).catch(() => null);
+  if (!info || info.isSymbolicLink()) return null;
+  const link = await linkedAncestorOf(path);
+  if (!link) return null;
+  const to = await readlink(link).catch(() => "?");
+  const real = await realEntryPath(path);
+  return (
+    `${stripControlBytes(path)} is reached through the linked folder ` +
+    `${stripControlBytes(link)} -> ${stripControlBytes(to)}: it really lives at ` +
+    `${stripControlBytes(real)}. asm does not delete folders reached through ` +
+    `a link. Delete it yourself if you want it gone.`
+  );
 }

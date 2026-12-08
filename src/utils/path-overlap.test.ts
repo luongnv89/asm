@@ -39,7 +39,7 @@ vi.mock("fs/promises", async (importOriginal) => {
   };
 });
 
-const { findPathOverlap, realEntryPath, resolvesThrough } =
+const { findPathOverlap, realEntryPath, resolvesThrough, linkedAncestorOf } =
   await import("./path-overlap");
 
 describe.skipIf(process.platform === "win32")("findPathOverlap (#1019)", () => {
@@ -159,5 +159,28 @@ describe.skipIf(process.platform === "win32")("findPathOverlap (#1019)", () => {
     expect(await resolvesThrough(join(base, "elsewhere"), link)).toBe(false);
     // Not a link: nothing resolves through it.
     expect(await resolvesThrough(w4, w4)).toBe(false);
+  });
+
+  test("#1021: linkedAncestorOf finds a link anywhere above a path, but not one above HOME or cwd", async () => {
+    await symlink(join(base, "R"), join(base, "L"));
+    const path = join(base, "L", "skills", "w4");
+    expect(await linkedAncestorOf(path)).toBe(join(base, "L"));
+    // The entry itself is not an ancestor: a link there is not counted.
+    expect(await linkedAncestorOf(join(base, "L"))).toBeNull();
+    expect(await linkedAncestorOf(join(base, "R", "skills", "w4"))).toBeNull();
+    const savedHome = process.env.HOME;
+    try {
+      // HOME under the link: that link holds HOME, so it does not count.
+      process.env.HOME = join(base, "L", "home");
+      expect(await linkedAncestorOf(path)).toBeNull();
+    } finally {
+      process.env.HOME = savedHome;
+    }
+    const cwd = vi.spyOn(process, "cwd").mockReturnValue(join(base, "L", "p"));
+    try {
+      expect(await linkedAncestorOf(path)).toBeNull();
+    } finally {
+      cwd.mockRestore();
+    }
   });
 });

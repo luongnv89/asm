@@ -9,11 +9,13 @@ import {
   symlink,
   link,
   realpath,
+  readlink,
 } from "fs/promises";
 import { tmpdir } from "os";
 import { spawnSync } from "child_process";
 import { runCLI, runCliInProcess, CLI_BIN } from "./cli-test-harness";
 import { spawnCollect } from "./utils/test-spawn";
+import { snapshotTree } from "./utils/test-tree-snapshot";
 
 // `asm audit` CLI tests — split from cli.test.ts (issue #678).
 describe("CLI integration: audit", () => {
@@ -1646,3 +1648,61 @@ describe("installed, --all and github: audits never read outside the skill folde
     );
   });
 });
+
+// ─── audit -y never removes through a linked provider folder (#1021) ───────
+//
+// A1 from the #1022 review: `~/.claude/skills -> ~/R/skills` holds w4, and an
+// identical real copy sits in `~/.agents/skills`. Agents is kept, so the
+// Claude entry, the collection's own w4, is the one -y removes. Main replaced
+// the source with a link to the Agents copy; the first fix printed a refusal
+// and then "Removed 1 duplicate copy" with exit 0.
+
+describe.skipIf(process.platform === "win32")(
+  "CLI integration: audit -y never removes through a linked provider folder (#1021)",
+  () => {
+    let base: string;
+    let home: string;
+
+    beforeEach(async () => {
+      base = await realpath(await mkdtemp(join(tmpdir(), "asm-1021-audit-")));
+      home = join(base, "home");
+      const body = `---\nname: w4\nversion: 1.0.0\ndescription: test skill\n---\n# w4\n`;
+      for (const dir of [
+        join(home, "R", "skills", "w4"),
+        join(home, ".agents", "skills", "w4"),
+      ]) {
+        await mkdir(dir, { recursive: true });
+        await writeFile(join(dir, "SKILL.md"), body);
+        await writeFile(join(dir, "notes.md"), "notes\n");
+      }
+      await mkdir(join(home, ".claude"));
+      await symlink(join(home, "R", "skills"), join(home, ".claude", "skills"));
+      await mkdir(join(base, "work"));
+    });
+
+    afterEach(async () => {
+      await rm(base, { recursive: true, force: true });
+    });
+
+    for (const flags of [["-y"], ["-y", "--force"]]) {
+      test(`audit ${flags.join(" ")}: the linked copy is refused and counted as skipped, exit 1, the source is byte-identical`, async () => {
+        const before = await snapshotTree(join(home, "R"));
+        const res = await runCliInProcess(["audit", ...flags], {
+          cwd: join(base, "work"),
+          env: { HOME: home },
+        });
+        expect(res.exitCode).toBe(1);
+        expect(res.stderr).toMatch(
+          /is reached through the linked folder .*asm does not delete folders reached through a link/s,
+        );
+        expect(res.stderr).toContain("Removed 0 duplicate copies");
+        expect(res.stderr).not.toContain("Removed 1 duplicate copy");
+        expect(res.stderr).toMatch(/1 duplicate copy skipped/);
+        expect(await snapshotTree(join(home, "R"))).toEqual(before);
+        expect(await readlink(join(home, ".claude", "skills"))).toBe(
+          join(home, "R", "skills"),
+        );
+      });
+    }
+  },
+);
