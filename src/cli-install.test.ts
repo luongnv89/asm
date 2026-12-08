@@ -911,6 +911,134 @@ describe.skipIf(process.platform === "win32")(
         await writeFile(join(target, "notes.md"), "OLD\n");
       }
     });
+
+    // The scope decides whether a link holding the current folder counts
+    // (`linkedAncestorOf`): a project install skips it, a global one never
+    // does. getcwd() resolves links on POSIX, so the logical current folder
+    // a Windows junction keeps is stubbed over the real one.
+    const asmAt = async (real: string, logical: string, ...args: string[]) => {
+      const saved = process.cwd();
+      process.chdir(real);
+      const spy = vi.spyOn(process, "cwd").mockReturnValue(logical);
+      try {
+        return await runCliInProcess(args, { env: { HOME: home } });
+      } finally {
+        spy.mockRestore();
+        process.chdir(saved);
+      }
+    };
+
+    test("scope: a project reinstall -f under a current folder reached through a link replaces the project's copy, as before", async () => {
+      const realProj = join(base, "P");
+      const target = join(realProj, ".claude", "skills", "w4");
+      await writeSkill(target, "w4", "OLD");
+      const viaLink = join(base, "L");
+      await symlink(realProj, viaLink);
+      const res = await asmAt(
+        realProj,
+        viaLink,
+        "install",
+        join(other, "skills", "w4"),
+        "-p",
+        "claude",
+        "-s",
+        "project",
+        "-y",
+        "-f",
+      );
+      expect(res.exitCode).toBe(0);
+      expect(await readFile(join(target, "notes.md"), "utf-8")).toBe("OTHER\n");
+    });
+
+    test("scope: a global reinstall -f is refused even when the current folder is the linked provider folder", async () => {
+      await linkProvider();
+      const before = await snapshotTree(mine);
+      const res = await asmAt(
+        join(mine, "skills"),
+        join(home, ".claude", "skills"),
+        "install",
+        join(other, "skills", "w4"),
+        ...global,
+        "-f",
+      );
+      expectRefused(res);
+      await expectMineIntact(before);
+    });
+
+    test("--method vercel: the refusal says `npx skills add` ran first, not that nothing was copied", async () => {
+      await linkProvider();
+      // A stand-in npx: `npx skills add` "succeeds" without writing anything.
+      const bin = join(base, "bin");
+      await mkdir(bin);
+      await writeFile(join(bin, "npx"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+      const before = await snapshotTree(mine);
+      const res = await runCliInProcess(
+        [
+          "install",
+          join(other, "skills", "w4"),
+          "--method",
+          "vercel",
+          ...global,
+          "-f",
+        ],
+        {
+          cwd: base,
+          env: { HOME: home, PATH: `${bin}:${process.env.PATH}` },
+        },
+      );
+      expect(res.exitCode).toBe(1);
+      const out = res.stdout + res.stderr;
+      expect(out).toContain("Vercel skills CLI install completed");
+      expect(out).toContain(`really lives at ${realW4()}.`);
+      expect(out).toContain(
+        "asm removed and copied nothing, but `npx skills add` ran first and may already have written into the current folder.",
+      );
+      expect(out).not.toContain("Nothing was removed or copied");
+      await expectMineIntact(before);
+    });
+
+    test("scope: a global bundle install --force is refused even when the current folder is the linked provider folder", async () => {
+      await linkProvider();
+      const bundlePath = join(base, "w4-bundle.json");
+      await writeFile(
+        bundlePath,
+        JSON.stringify({
+          version: 1,
+          name: "w4-bundle",
+          description: "d",
+          author: "tester",
+          createdAt: new Date().toISOString(),
+          skills: [
+            {
+              name: "w4",
+              installUrl: join(other, "skills", "w4"),
+              description: "d",
+              version: "1.0.0",
+            },
+          ],
+        }),
+      );
+      const before = await snapshotTree(mine);
+      const res = await asmAt(
+        join(mine, "skills"),
+        join(home, ".claude", "skills"),
+        "bundle",
+        "install",
+        bundlePath,
+        "--json",
+        "--force",
+        "--tool",
+        "claude",
+        "--scope",
+        "global",
+        "--yes",
+      );
+      expect(res.exitCode).toBe(1);
+      const out = JSON.parse(res.stdout);
+      expect(out.results[0].status).toBe("failed");
+      expect(out.results[0].reason).toContain(`really lives at ${realW4()}.`);
+      await expectMineIntact(before);
+    });
   },
 );
 

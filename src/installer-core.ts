@@ -1405,13 +1405,15 @@ export async function blockingTargetOverlap(
  * a linked folder (`~/.claude/skills -> ~/R/skills`) is the user's own, and
  * `-f` does not change that. A link there is only unlinked, and nothing
  * there installs fresh, as before. The same rule as uninstall (#1021).
+ * `outcome` ends the reason: what was (not) done when it fires.
  */
 export async function linkedTargetRefusal(
   target: string,
   scope: "global" | "project",
+  outcome = "Nothing was removed or copied.",
 ): Promise<string | null> {
   const reason = await linkedRemovalRefusal(target, scope, "replace");
-  return reason && `${reason} Nothing was removed or copied.`;
+  return reason && `${reason} ${outcome}`;
 }
 
 /** Each other provider's link path for a `-p all` install of `plan`. */
