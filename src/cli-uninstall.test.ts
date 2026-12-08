@@ -9,6 +9,7 @@ import {
 } from "vitest";
 import { join, dirname } from "path";
 import {
+  chmod,
   mkdtemp,
   rm,
   writeFile,
@@ -22,6 +23,25 @@ import {
 import { tmpdir } from "os";
 import { runCLI, runCliInProcess } from "./cli-test-harness";
 import { snapshotTree } from "./utils/test-tree-snapshot";
+
+// A hook run just before `removeLockEntryIf` takes the lock-file lock, to
+// stage an `asm install` that lands between uninstall's first look at a
+// stale entry and its removal (#1021). Everything else passes through.
+const lockHooks = vi.hoisted(() => ({
+  beforeRemoveIf: null as null | (() => Promise<void>),
+}));
+vi.mock("./utils/lock", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./utils/lock")>();
+  return {
+    ...actual,
+    removeLockEntryIf: async (
+      ...args: Parameters<typeof actual.removeLockEntryIf>
+    ) => {
+      await lockHooks.beforeRemoveIf?.();
+      return actual.removeLockEntryIf(...args);
+    },
+  };
+});
 
 // `asm uninstall` CLI tests — split from cli.test.ts (issue #678).
 describe("CLI integration: uninstall", () => {
@@ -233,6 +253,7 @@ describe.skipIf(process.platform === "win32")(
     });
 
     afterEach(async () => {
+      lockHooks.beforeRemoveIf = null;
       await rm(base, { recursive: true, force: true });
     });
 
@@ -589,6 +610,159 @@ describe.skipIf(process.platform === "win32")(
       const again = await asm("uninstall", "w4", "-y");
       expect(again.exitCode).toBe(1);
       expect(again.stderr).toContain("not found or nothing to remove");
+    });
+
+    // ── The stale-lock cleanup: forget an entry only when its folder is
+    // really gone, and only one the filters select. ──
+    const lockFile = async () =>
+      join(
+        dirname((await asm("config", "path")).stdout.trim()),
+        ".skill-lock.json",
+      );
+    const lockSkills = async () =>
+      JSON.parse(await readFile(await lockFile(), "utf-8")).skills;
+    const globalCopy = () => join(home, ".claude", "skills", "w4");
+    /** A global claude install of w4, its copy then deleted by hand. */
+    const installThenDelete = async () => {
+      expect(
+        (await asm("install", "./skills/w4", "-p", "claude", "-y")).exitCode,
+      ).toBe(0);
+      await rm(globalCopy(), { recursive: true });
+      return (await lockSkills()).w4;
+    };
+    const expectKept = async (
+      res: { exitCode: number; stdout: string; stderr: string },
+      entry: unknown,
+    ) => {
+      expect(res.exitCode).toBe(1);
+      expect(res.stderr).not.toContain("Removed its lock entry");
+      expect((await lockSkills()).w4).toEqual(entry);
+    };
+
+    for (const [what, plant] of [
+      ["a dangling link", () => symlink(join(base, "nowhere"), globalCopy())],
+      ["an empty folder", () => mkdir(globalCopy())],
+    ] as const) {
+      test(`stale lock: ${what} at the recorded folder is not "gone": exit 1, entry kept, disk unchanged`, async () => {
+        const entry = await installThenDelete();
+        await plant();
+        const before = await snapshotTree(base);
+        const res = await asm("uninstall", "w4", "-y");
+        await expectKept(res, entry);
+        expect(res.stderr).toContain("not found or nothing to remove");
+        expect(await snapshotTree(base)).toEqual(before);
+      });
+    }
+
+    test("stale lock: -s project leaves a global entry alone; -s global forgets it", async () => {
+      const entry = await installThenDelete();
+      const res = await asm("uninstall", "w4", "-s", "project", "-y");
+      await expectKept(res, entry);
+      expect(res.stderr).toContain("not found or nothing to remove");
+      const ok = await asm("uninstall", "w4", "-s", "global", "-y");
+      expect(ok.exitCode).toBe(0);
+      expect(ok.stderr).toContain("Removed its lock entry");
+      expect(await lockSkills()).not.toHaveProperty("w4");
+    });
+
+    test.skipIf(process.getuid?.() === 0)(
+      'stale lock: an unreadable parent (mode 000) is not "gone": exit 1, the error shown, entry and copy kept',
+      async () => {
+        expect(
+          (await asm("install", "./skills/w4", "-p", "claude", "-y")).exitCode,
+        ).toBe(0);
+        const entry = (await lockSkills()).w4;
+        const parent = join(home, ".claude", "skills");
+        await chmod(parent, 0o000);
+        let res;
+        try {
+          res = await asm("uninstall", "w4", "-y");
+        } finally {
+          await chmod(parent, 0o755);
+        }
+        await expectKept(res, entry);
+        expect(res.stderr).toContain(
+          'Could not check whether skill "w4" is still on disk (~/.claude/skills/w4): ',
+        );
+        expect(res.stderr).toContain("EACCES");
+        expect(res.stderr).toContain(
+          "Kept its lock entry; nothing was changed.",
+        );
+        expect((await lstat(join(globalCopy(), "SKILL.md"))).isFile()).toBe(
+          true,
+        );
+      },
+    );
+
+    // Hooks run inside the uninstall run: no nested CLI call (it would undo
+    // the harness's process.exit stub), so the lock path is resolved first.
+    let racedLockFile = "";
+    for (const [what, race] of [
+      [
+        "rewrote the lock entry",
+        async () => {
+          const file = racedLockFile;
+          const lock = JSON.parse(await readFile(file, "utf-8"));
+          lock.skills.w4.installedAt = "2099-01-01T00:00:00.000Z";
+          await writeFile(file, JSON.stringify(lock, null, 2));
+        },
+      ],
+      ["put the folder back", () => writeSkill(globalCopy(), "w4")],
+    ] as const) {
+      test(`stale lock: an install that ${what} between the check and the removal keeps the entry`, async () => {
+        await installThenDelete();
+        racedLockFile = await lockFile();
+        lockHooks.beforeRemoveIf = race;
+        const res = await asm("uninstall", "w4", "-y");
+        lockHooks.beforeRemoveIf = null;
+        const now = (await lockSkills()).w4;
+        await expectKept(res, now);
+        expect(now).toBeDefined();
+        expect(res.stderr).toContain(
+          'Skill "w4" changed while asm was checking it (installed again?). Kept its lock entry; nothing was changed.',
+        );
+      });
+    }
+
+    test("stale lock: an older project entry without targetDir is never resolved against the current folder", async () => {
+      const proj = join(base, "proj");
+      const work = join(base, "work");
+      await mkdir(proj);
+      await mkdir(work);
+      const inst = await runCliInProcess(
+        [
+          "install",
+          join(repo, "skills", "w4"),
+          "-p",
+          "claude",
+          "-s",
+          "project",
+          "-y",
+        ],
+        { cwd: proj, env: { HOME: home } },
+      );
+      expect(inst.exitCode).toBe(0);
+      // A lock written before targetDir existed (c6dd9fd).
+      const file = await lockFile();
+      const lock = JSON.parse(await readFile(file, "utf-8"));
+      expect(lock.skills.w4.scope).toBe("project");
+      delete lock.skills.w4.targetDir;
+      await writeFile(file, JSON.stringify(lock, null, 2));
+      const entry = lock.skills.w4;
+      const before = await snapshotTree(base);
+      const res = await runCliInProcess(["uninstall", "w4", "-y"], {
+        cwd: work,
+        env: { HOME: home },
+      });
+      await expectKept(res, entry);
+      expect(res.stderr).toContain(
+        "can't tell where it was installed. Kept its lock entry; nothing was changed.",
+      );
+      expect(res.stderr).toContain(
+        'If it is still installed, run "asm uninstall w4" from that project\'s folder. If it is gone, delete the "w4" entry from ',
+      );
+      expect(res.stderr).not.toContain(work);
+      expect(await snapshotTree(base)).toEqual(before);
     });
 
     test("HOME itself under a link: a normal copy is still removed (folders holding HOME are not counted)", async () => {

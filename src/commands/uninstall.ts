@@ -1,5 +1,5 @@
 import { lstat } from "fs/promises";
-import { loadConfig, resolveProviderPath } from "../config";
+import { getLockPath, loadConfig, resolveProviderPath } from "../config";
 import { scanAllSkills } from "../scanner";
 import {
   buildFullRemovalPlan,
@@ -10,10 +10,11 @@ import {
 } from "../uninstaller";
 import { ansi, shortenPath } from "../formatter";
 import { stripControlBytes } from "../utils/control-chars";
-import type { AppConfig, RelocationInfo } from "../utils/types";
+import type { AppConfig, LockEntry, RelocationInfo } from "../utils/types";
 import {
   readLockReadOnly,
   removeLockEntry,
+  removeLockEntryIf,
   setLockEntryProvider,
 } from "../utils/lock";
 import { join, resolve } from "path";
@@ -43,16 +44,37 @@ ${ansi.bold("Examples:")}
   asm uninstall code-review -p claude    ${ansi.dim("Remove from Claude only")}`);
 }
 
+type DiskState = "present" | "gone" | { error: unknown };
+
+/** Only ENOENT/ENOTDIR mean gone; any other lstat error leaves it open. */
+async function diskState(target: string): Promise<DiskState> {
+  try {
+    await lstat(target);
+    return "present";
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | null)?.code;
+    return code === "ENOENT" || code === "ENOTDIR" ? "gone" : { error: err };
+  }
+}
+
+type StaleLock =
+  | { kind: "gone"; target: string; entry: LockEntry }
+  | { kind: "unchecked"; target: string; error: unknown }
+  | { kind: "unknown-project" };
+
 /**
- * The folder the lock entry for `name` records, when nothing is there any
- * more and the entry matches the `-p`/`-s` filters; else null (#1021). An
- * entry without `targetDir` (older locks) uses its provider's folder.
+ * The lock entry for `name` when it matches the `-p`/`-s` filters and the
+ * folder it records cannot be found (#1021): "gone" when nothing is there,
+ * "unchecked" when the disk cannot say, "unknown-project" for an older
+ * project entry without `targetDir` (never resolved against the current
+ * folder). An older global entry uses its provider's global folder. Null
+ * when there is no such entry or its folder is there.
  */
-async function staleLockTarget(
+async function staleLockEntry(
   name: string,
   config: AppConfig,
   options: { providerFilter?: string; scopeFilter?: Scope },
-): Promise<string | null> {
+): Promise<StaleLock | null> {
   const skills = (await readLockReadOnly()).skills;
   if (!Object.hasOwn(skills, name)) return null;
   const entry = skills[name];
@@ -62,12 +84,36 @@ async function staleLockTarget(
   if (options.scopeFilter && options.scopeFilter !== scope) return null;
   let target = entry.targetDir;
   if (!target) {
+    if (scope === "project") return { kind: "unknown-project" };
     const provider = config.providers.find((p) => p.name === entry.provider);
     if (!provider) return null;
-    const dir = scope === "project" ? provider.project : provider.global;
-    target = join(resolveProviderPath(dir), name);
+    target = join(resolveProviderPath(provider.global), name);
   }
-  return (await lstat(target).catch(() => null)) ? null : target;
+  const state = await diskState(target);
+  if (state === "present") return null;
+  if (state === "gone") return { kind: "gone", target, entry };
+  return { kind: "unchecked", target, error: state.error };
+}
+
+/**
+ * Forget a "gone" entry, re-checking under the lock-file lock that it is the
+ * same entry and its folder is still gone: an `asm install` that ran since
+ * the first look keeps its entry.
+ */
+function forgetStaleEntry(
+  name: string,
+  stale: { target: string; entry: LockEntry },
+): Promise<boolean> {
+  const was = stale.entry;
+  return removeLockEntryIf(
+    name,
+    async (now) =>
+      now.installedAt === was.installedAt &&
+      now.targetDir === was.targetDir &&
+      now.provider === was.provider &&
+      now.scope === was.scope &&
+      (await diskState(stale.target)) === "gone",
+  );
 }
 
 export async function cmdUninstall(args: ParsedArgs) {
@@ -101,18 +147,47 @@ export async function cmdUninstall(args: ParsedArgs) {
   if (existing.length === 0) {
     // The folder the lock records is gone (deleted by hand after a refusal,
     // #1021): forget the entry. Only the lock changes, never the disk.
-    const gone = await staleLockTarget(skillName, config, options);
-    if (gone !== null) {
-      await removeLockEntry(skillName);
-      console.error(
-        ansi.yellow(
-          stripControlBytes(
-            `Skill "${skillName}" is no longer on disk (${shortenPath(gone)}). ` +
-              `Removed its lock entry; nothing on disk was changed.`,
+    const stale = await staleLockEntry(skillName, config, options);
+    if (stale?.kind === "gone") {
+      if (await forgetStaleEntry(skillName, stale)) {
+        console.error(
+          ansi.yellow(
+            stripControlBytes(
+              `Skill "${skillName}" is no longer on disk (${shortenPath(stale.target)}). ` +
+                `Removed its lock entry; nothing on disk was changed.`,
+            ),
           ),
+        );
+        return;
+      }
+      error(
+        `Skill "${skillName}" changed while asm was checking it (installed again?). ` +
+          `Kept its lock entry; nothing was changed. Run the command again.`,
+      );
+      process.exit(1);
+    }
+    if (stale?.kind === "unchecked") {
+      error(
+        `Could not check whether skill "${skillName}" is still on disk ` +
+          `(${shortenPath(stale.target)}): ${errorMessage(stale.error)}. ` +
+          `Kept its lock entry; nothing was changed.`,
+      );
+      process.exit(1);
+    }
+    if (stale?.kind === "unknown-project") {
+      error(
+        `Skill "${skillName}" not found. Its lock entry is a project install ` +
+          `from an older asm that did not record the project folder, so asm ` +
+          `can't tell where it was installed. Kept its lock entry; nothing was changed.`,
+      );
+      console.error(
+        stripControlBytes(
+          `If it is still installed, run "asm uninstall ${skillName}" from that ` +
+            `project's folder. If it is gone, delete the "${skillName}" entry ` +
+            `from ${shortenPath(getLockPath())}.`,
         ),
       );
-      return;
+      process.exit(1);
     }
     error(`Skill "${skillName}" not found or nothing to remove.`);
     process.exit(1);

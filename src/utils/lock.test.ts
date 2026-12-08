@@ -28,6 +28,7 @@ import {
   readLockReadOnly,
   writeLockEntry,
   removeLockEntry,
+  removeLockEntryIf,
   setLockEntryProvider,
   getCommitHash,
 } from "./lock";
@@ -415,6 +416,60 @@ describe("removeLockEntry", () => {
   test("no-op when lock file does not exist", async () => {
     // Should not throw
     await removeLockEntry("anything");
+  });
+});
+
+// ─── removeLockEntryIf tests ─────────────────────────────────────────────────
+
+describe("removeLockEntryIf", () => {
+  const entry = (installedAt: string) => ({
+    source: "github:owner/a",
+    commitHash: "aaa",
+    ref: "main",
+    installedAt,
+    provider: "claude",
+  });
+
+  test("removes the entry when the check, given the entry as it is now, agrees", async () => {
+    await writeFile(
+      mockState.lockPath,
+      JSON.stringify({
+        version: 1,
+        skills: { a: entry("t1"), b: entry("t1") },
+      }),
+      "utf-8",
+    );
+    const seen: string[] = [];
+    const removed = await removeLockEntryIf("a", async (e) => {
+      seen.push(e.installedAt);
+      return true;
+    });
+    expect(removed).toBe(true);
+    expect(seen).toEqual(["t1"]);
+    const lock = await readLock();
+    expect(lock.skills.a).toBeUndefined();
+    expect(lock.skills.b).toBeDefined();
+  });
+
+  test("keeps the entry, and the file byte-identical, when the check disagrees", async () => {
+    const raw = JSON.stringify({ version: 1, skills: { a: entry("t2") } });
+    await writeFile(mockState.lockPath, raw, "utf-8");
+    const removed = await removeLockEntryIf("a", (e) => e.installedAt === "t1");
+    expect(removed).toBe(false);
+    expect(await readFile(mockState.lockPath, "utf-8")).toBe(raw);
+  });
+
+  test("a missing or inherited name is never removed and the check never runs", async () => {
+    await writeFile(
+      mockState.lockPath,
+      JSON.stringify({ version: 1, skills: { a: entry("t1") } }),
+      "utf-8",
+    );
+    const check = vi.fn(() => true);
+    expect(await removeLockEntryIf("missing", check)).toBe(false);
+    expect(await removeLockEntryIf("constructor", check)).toBe(false);
+    expect(check).not.toHaveBeenCalled();
+    expect((await readLock()).skills.a).toBeDefined();
   });
 });
 
