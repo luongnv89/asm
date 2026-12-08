@@ -1160,6 +1160,90 @@ describe.skipIf(!onPosix)("asm sync: review round 2 (#954)", () => {
     expect(out.summary).toMatchObject({ installed: 1, skipped: 1, failed: 0 });
   });
 
+  test("#979: a skill that appears on the remote between the first and second install is skipped, not replaced", async () => {
+    await writeSkill("alpha", {});
+    await writeSkill("bravo", {});
+    const afterFirst = join(tmp, "remote-export-after-install.json");
+    await writeFile(
+      afterFirst,
+      JSON.stringify({
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        digest: DIGEST_SCHEME,
+        skills: [remoteSkill({ dirName: "bravo", version: "9.9.9" })],
+      }),
+    );
+    const r = await run(["devbox", "--all", "-y", "--json"], {
+      FAKE_REMOTE_EXPORT_AFTER_INSTALL: afterFirst,
+    });
+    expect(r.exitCode, r.stderr).toBe(0);
+    const out = JSON.parse(r.stdout);
+    expect(
+      out.results.find((x: { name: string }) => x.name === "alpha"),
+    ).toMatchObject({ status: "installed" });
+    expect(
+      out.results.find((x: { name: string }) => x.name === "bravo"),
+    ).toMatchObject({
+      status: "skipped",
+      method: null,
+      reason: "installed on devbox since the comparison; run asm sync again",
+    });
+    const calls = await dbl.asmCalls();
+    expect(calls.filter((c) => c.argv[0] === "export")).toHaveLength(3);
+    const installs = calls.filter((c) => c.argv[0] === "install");
+    expect(installs.map((c) => c.argv[c.argv.indexOf("--name") + 1])).toEqual([
+      "alpha",
+    ]);
+    const uploads = (await dbl.sshCalls()).filter((c) =>
+      c.at(-1)!.includes("tar -xf"),
+    );
+    expect(uploads).toHaveLength(1);
+    expect(out.summary).toMatchObject({ installed: 1, skipped: 1, failed: 0 });
+  });
+
+  test("#979: a skill that changes on the remote between the first and second install is skipped, not replaced", async () => {
+    await writeSkill("alpha", {});
+    await writeSkill("bravo", { version: "2.0.0" });
+    await setRemote([
+      remoteSkill({ dirName: "bravo", version: "1.0.0", digest: "old-bravo" }),
+    ]);
+    const afterFirst = join(tmp, "remote-export-after-install.json");
+    await writeFile(
+      afterFirst,
+      JSON.stringify({
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        digest: DIGEST_SCHEME,
+        skills: [
+          remoteSkill({
+            dirName: "bravo",
+            version: "1.5.0",
+            digest: "changed-mid-push",
+          }),
+        ],
+      }),
+    );
+    const r = await run(["devbox", "--all", "-y", "--json"], {
+      FAKE_REMOTE_EXPORT_AFTER_INSTALL: afterFirst,
+    });
+    expect(r.exitCode, r.stderr).toBe(0);
+    const out = JSON.parse(r.stdout);
+    expect(
+      out.results.find((x: { name: string }) => x.name === "bravo"),
+    ).toMatchObject({
+      status: "skipped",
+      method: null,
+      reason: "changed on devbox since the comparison; run asm sync again",
+    });
+    const installs = (await dbl.asmCalls()).filter(
+      (c) => c.argv[0] === "install",
+    );
+    expect(installs.map((c) => c.argv[c.argv.indexOf("--name") + 1])).toEqual([
+      "alpha",
+    ]);
+    expect(out.summary).toMatchObject({ installed: 1, skipped: 1, failed: 0 });
+  });
+
   test.each([
     ["with a space", () => join(tmp, "remote tmp")],
     ["relative", () => "rel-tmp"],
