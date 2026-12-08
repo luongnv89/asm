@@ -3912,6 +3912,76 @@ describe("executeInstall", () => {
   });
 });
 
+// ─── A dangling link at the target is unlinked, never followed (#1027) ─────
+//
+// It was taken for a missing target, so the copy met it and failed with
+// EISDIR. A live link there is unlinked and replaced (#1024); a dangling one
+// is the same entry with nothing behind it.
+
+describe.skipIf(process.platform === "win32")(
+  "executeInstall over a dangling link at the target (#1027)",
+  () => {
+    let base: string;
+
+    beforeEach(async () => {
+      base = await realpath(await mkdtemp(join(tmpdir(), "asm-1027-")));
+      await mkdir(join(base, "src", "w4"), { recursive: true });
+      await writeFile(
+        join(base, "src", "w4", "SKILL.md"),
+        "---\nname: w4\nversion: 1.0.0\n---\n# w4\n",
+      );
+      await mkdir(join(base, "skills"));
+    });
+
+    afterEach(async () => {
+      await rm(base, { recursive: true, force: true });
+    });
+
+    const plan = (target: string, force: boolean) => ({
+      source: {
+        owner: "",
+        repo: "",
+        ref: null,
+        subpath: null,
+        cloneUrl: "",
+        sshCloneUrl: "",
+        isLocal: true,
+        localPath: join(base, "src", "w4"),
+      },
+      tempDir: join(base, "src", "w4"),
+      sourceDir: join(base, "src", "w4"),
+      targetDir: target,
+      skillName: "w4",
+      force,
+      providerName: "claude",
+      providerLabel: "Claude Code",
+      scope: "global" as const,
+    });
+
+    for (const [label, dest] of [
+      ["absolute", () => join(base, "nowhere")],
+      ["relative, through a missing folder", () => "../gone/deeper"],
+    ] as const) {
+      for (const force of [false, true]) {
+        test(`${label} link, force ${force}: unlinked, a real copy installed, nothing created where it led`, async () => {
+          const target = join(base, "skills", "w4");
+          await symlink(dest(), target);
+          const result = await executeInstall(plan(target, force));
+          expect(result.path).toBe(target);
+          const info = await lstat(target);
+          expect(info.isSymbolicLink()).toBe(false);
+          expect(info.isDirectory()).toBe(true);
+          expect(await readFile(join(target, "SKILL.md"), "utf-8")).toContain(
+            "# w4",
+          );
+          expect(existsSync(join(base, "nowhere"))).toBe(false);
+          expect(existsSync(join(base, "gone"))).toBe(false);
+        });
+      }
+    }
+  },
+);
+
 // ─── Never remove or write into the source through a link (#1019) ──────────
 
 describe.skipIf(process.platform === "win32")(

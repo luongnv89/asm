@@ -66,7 +66,8 @@ overwrites all conflicts without asking. Neither ever replaces a real folder
 reached through a linked folder: that skill is reported as failed (see
 "asm uninstall"). Skills whose source files cannot
 be found locally are reported as failed — install them first with
-"asm install".
+"asm install". Any failed skill makes the command exit 1, with or
+without --json; the other skills are still imported.
 
 ${ansi.bold("Options:")}
   -s, --scope <s>    Filter: global, project, or both (default: both)
@@ -295,6 +296,9 @@ export async function cmdImport(args: ParsedArgs) {
     await printImportConflictDiffs(summary.results);
   }
 
+  // A failed skill exits 1 in every mode, --json included (#1027).
+  if (summary.failed > 0) process.exitCode = 1;
+
   // Output results
   if (args.flags.json) {
     console.log(stringifyForOutput(summary, null, 2));
@@ -331,10 +335,6 @@ export async function cmdImport(args: ParsedArgs) {
         "Conflicts were skipped. Re-run in a terminal to resolve each one, add --diff to inspect, or --force to overwrite all.",
       ),
     );
-  }
-
-  if (summary.failed > 0) {
-    process.exitCode = 1;
   }
 }
 
