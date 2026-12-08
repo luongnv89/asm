@@ -17,6 +17,8 @@ import {
   findEmails,
   isPlaceholderEmail,
   isReservedEmailDomain,
+  LINTER_MAX_OUTPUT_BYTES,
+  LINTER_TIMEOUT_MS,
   resolveLinter,
   runLinter,
   scorePII,
@@ -1683,4 +1685,270 @@ describe("scorePII in linear time (#965)", () => {
     expect(isReservedEmailDomain(`a${".".repeat(131_072)}com`)).toBe(false);
     expect(Date.now() - started).toBeLessThan(5000);
   });
+});
+
+// Issue #972 — script linting must pass maxOutputBytes and timeoutMs to
+// runCommand and report explicit findings when either bound is hit.
+describe("script linter output and timeout caps (#972)", () => {
+  let base: string;
+  let linters: string;
+
+  beforeEach(async () => {
+    base = await mkdtemp(join(tmpdir(), "lint-972-"));
+    linters = join(base, "bin");
+    await mkdir(linters);
+    for (const name of ["shellcheck", "python3"]) {
+      const p = join(linters, name);
+      await writeFile(p, "#!/bin/sh\n");
+      await chmod(p, 0o755);
+    }
+    vi.stubEnv("PATH", linters);
+    runCommandMock.mockReset();
+  });
+
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    await rm(base, { recursive: true, force: true });
+  });
+
+  it("passes default maxOutputBytes and timeoutMs to runCommand", async () => {
+    runCommandMock.mockResolvedValue({ exitCode: 0, stdout: "", stderr: "" });
+
+    await runLinter(SH_FILE, ".sh");
+
+    expect(runCommandMock).toHaveBeenCalledWith(
+      [
+        process.platform === "win32"
+          ? "shellcheck"
+          : join(linters, "shellcheck"),
+        "--norc",
+        "--format=json1",
+        SH_FILE,
+      ],
+      expect.objectContaining({
+        maxOutputBytes: LINTER_MAX_OUTPUT_BYTES,
+        timeoutMs: LINTER_TIMEOUT_MS,
+      }),
+    );
+  });
+
+  it.each([
+    [
+      ".sh",
+      SH_FILE,
+      {
+        exitCode: 124,
+        stdout: '{"comments":[{"line":1,"level":"error","message":"partial"}',
+        stderr: "",
+        outputLimitExceeded: true,
+      },
+    ],
+    [
+      ".py",
+      "/tmp/skill/big.py",
+      {
+        exitCode: 124,
+        stdout: "",
+        stderr: '  File "/tmp/skill/big.py", line 1\nSyntaxError: partial',
+        outputLimitExceeded: true,
+      },
+    ],
+  ])(
+    "reports lint output truncated for %s without parsing partial output",
+    async (ext, file, mockResult) => {
+      runCommandMock.mockResolvedValue(mockResult);
+
+      const findings = await runLinter(file, ext);
+
+      expect(findings).toEqual([
+        {
+          file,
+          line: 0,
+          severity: "error",
+          message: "Linter stopped: lint output truncated (exceeded 1 MiB)",
+          outputTruncated: true,
+        },
+      ]);
+    },
+  );
+
+  it.each([
+    [".sh", SH_FILE],
+    [".py", "/tmp/skill/slow.py"],
+  ])("reports linter timed out for %s", async (ext, file) => {
+    runCommandMock.mockResolvedValue({
+      exitCode: 124,
+      stdout: "",
+      stderr: "",
+      timedOut: true,
+    });
+
+    const findings = await runLinter(file, ext);
+
+    expect(findings).toEqual([
+      {
+        file,
+        line: 0,
+        severity: "warning",
+        message: "Linter stopped: linter timed out after 15s",
+      },
+    ]);
+  });
+
+  it("zeroes scoreScriptLint on a single script whose lint output is truncated", async () => {
+    const skill = join(base, "skill-truncated");
+    await mkdir(join(skill, "scripts"), { recursive: true });
+    await writeFile(
+      join(skill, "SKILL.md"),
+      "---\nname: truncated\ndescription: Test skill.\n---\n# Truncated\n",
+    );
+    await writeFile(join(skill, "scripts", "noisy.sh"), "#!/bin/sh\necho hi\n");
+
+    runCommandMock.mockResolvedValue({
+      exitCode: 124,
+      stdout: '{"comments":[{"line":1,"level":"error","message":"partial"}',
+      stderr: "",
+      outputLimitExceeded: true,
+    });
+
+    const result = await scoreScriptLint(skill);
+
+    expect(result.score).toBe(0);
+    expect(result.findings).toEqual(
+      expect.arrayContaining([
+        "[ERROR] scripts/noisy.sh:* — Linter stopped: lint output truncated (exceeded 1 MiB)",
+        "Found 1 error(s) and 0 warning(s) across 1 script(s).",
+      ]),
+    );
+  });
+
+  it("preserves normal single-script scoring when lint output fits within the cap", async () => {
+    const skill = join(base, "skill-normal");
+    await mkdir(join(skill, "scripts"), { recursive: true });
+    await writeFile(
+      join(skill, "SKILL.md"),
+      "---\nname: normal\ndescription: Test skill.\n---\n# Normal\n",
+    );
+    await writeFile(join(skill, "scripts", "check.sh"), "#!/bin/sh\necho hi\n");
+
+    runCommandMock.mockResolvedValueOnce({
+      exitCode: 0,
+      stdout: "",
+      stderr: "",
+    });
+    expect((await scoreScriptLint(skill)).score).toBe(10);
+
+    runCommandMock.mockResolvedValueOnce({
+      exitCode: 1,
+      stdout: JSON.stringify({
+        comments: [
+          {
+            line: 2,
+            level: "warning",
+            message: "Double quote to prevent globbing",
+          },
+        ],
+      }),
+      stderr: "",
+    });
+    expect((await scoreScriptLint(skill)).score).toBe(9);
+
+    runCommandMock.mockResolvedValueOnce({
+      exitCode: 1,
+      stdout: JSON.stringify({
+        comments: [{ line: 2, level: "error", message: "Syntax error" }],
+      }),
+      stderr: "",
+    });
+    expect((await scoreScriptLint(skill)).score).toBe(7);
+  });
+
+  it("surfaces truncation and timeout findings in scoreScriptLint", async () => {
+    const skill = join(base, "skill");
+    await mkdir(join(skill, "scripts"), { recursive: true });
+    await writeFile(
+      join(skill, "SKILL.md"),
+      "---\nname: capped\ndescription: Test skill.\n---\n# Capped\n",
+    );
+    await writeFile(join(skill, "scripts", "noisy.sh"), "#!/bin/sh\necho hi\n");
+    await writeFile(join(skill, "scripts", "slow.py"), "x = 1\n");
+
+    runCommandMock.mockImplementation(async (argv: string[]) => {
+      const target = argv[argv.length - 1];
+      if (target.endsWith(".sh")) {
+        return {
+          exitCode: 124,
+          stdout: '{"comments":[',
+          stderr: "",
+          outputLimitExceeded: true,
+        };
+      }
+      return { exitCode: 124, stdout: "", stderr: "", timedOut: true };
+    });
+
+    const result = await scoreScriptLint(skill);
+
+    expect(result.score).toBe(0);
+    expect(result.findings).toEqual(
+      expect.arrayContaining([
+        "[ERROR] scripts/noisy.sh:* — Linter stopped: lint output truncated (exceeded 1 MiB)",
+        "[WARNING] scripts/slow.py:* — Linter stopped: linter timed out after 15s",
+      ]),
+    );
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "enforces maxOutputBytes and timeoutMs end-to-end against real child processes",
+    async () => {
+      const { runCommand: realRunCommand } =
+        await vi.importActual<typeof import("./utils/spawn")>("./utils/spawn");
+      runCommandMock.mockImplementation(
+        (argv: string[], opts?: import("./utils/spawn").RunCommandOptions) =>
+          realRunCommand(argv, opts),
+      );
+
+      // Noisy linter: writes well over 1 KiB to stdout immediately.
+      await writeFile(
+        join(linters, "shellcheck"),
+        `#!/bin/sh\nexec "${process.execPath}" -e "process.stdout.write('x'.repeat(65536))"\n`,
+      );
+      await chmod(join(linters, "shellcheck"), 0o755);
+
+      // Hanging linter: sleeps well past the 200ms test timeout.
+      await writeFile(
+        join(linters, "python3"),
+        `#!/bin/sh\nexec "${process.execPath}" -e "setTimeout(() => {}, 10000)"\n`,
+      );
+      await chmod(join(linters, "python3"), 0o755);
+
+      const truncated = await runLinter(SH_FILE, ".sh", {
+        maxOutputBytes: 1024,
+        timeoutMs: 10_000,
+      });
+      expect(truncated).toEqual([
+        {
+          file: SH_FILE,
+          line: 0,
+          severity: "error",
+          message: "Linter stopped: lint output truncated (exceeded 1 KiB)",
+          outputTruncated: true,
+        },
+      ]);
+
+      const started = Date.now();
+      const timedOut = await runLinter("/tmp/skill/hang.py", ".py", {
+        timeoutMs: 200,
+        maxOutputBytes: 1024 * 1024,
+      });
+      expect(Date.now() - started).toBeLessThan(5000);
+      expect(timedOut).toEqual([
+        {
+          file: "/tmp/skill/hang.py",
+          line: 0,
+          severity: "warning",
+          message: "Linter stopped: linter timed out after 200ms",
+        },
+      ]);
+    },
+  );
 });

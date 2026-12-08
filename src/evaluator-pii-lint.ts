@@ -474,6 +474,8 @@ interface LintFinding {
   line: number;
   severity: "error" | "warning" | "info";
   message: string;
+  /** Set when linter output exceeded maxOutputBytes and was cut short (#972). */
+  outputTruncated?: true;
 }
 
 /** A lint that did not happen, and why (the text after "lint skipped — "). */
@@ -482,6 +484,34 @@ interface LintSkip {
 }
 
 const MAX_LINT_TEXT = 200;
+
+/**
+ * Per-script linter stdout+stderr cap (#972). Matches asm sync's
+ * MAX_OUTPUT_BYTES (1 MiB): ample for a single script's python3 compile error
+ * or shellcheck JSON report while preventing unbounded buffering on third-party
+ * skills.
+ */
+export const LINTER_MAX_OUTPUT_BYTES = 1024 * 1024;
+
+/**
+ * Per-script linter execution time cap (#972). Plenty for python3 compile or
+ * shellcheck on a large script while bounding a hung or slow checker.
+ */
+export const LINTER_TIMEOUT_MS = 15_000;
+
+function formatByteCap(bytes: number): string {
+  if (bytes >= 1024 * 1024 && bytes % (1024 * 1024) === 0) {
+    return `${bytes / (1024 * 1024)} MiB`;
+  }
+  if (bytes >= 1024 && bytes % 1024 === 0) {
+    return `${bytes / 1024} KiB`;
+  }
+  return `${bytes} B`;
+}
+
+function formatTimeout(ms: number): string {
+  return ms >= 1000 && ms % 1000 === 0 ? `${ms / 1000}s` : `${ms}ms`;
+}
 
 /**
  * The first `max` code points of `s`, never splitting a surrogate pair.
@@ -557,8 +587,17 @@ export async function resolveLinter(cmd: string): Promise<string | null> {
  * TMPDIR inside the skill a `..` entry climbs back into the skill folder.
  * The rest of the environment is passed through unchanged.
  */
-function linterSpawnOptions(cwd: string | undefined): RunCommandOptions {
-  return { ...(cwd === undefined ? {} : { cwd }), env: absolutePathEnv() };
+function linterSpawnOptions(
+  cwd: string | undefined,
+  timeoutMs: number,
+  maxOutputBytes: number,
+): RunCommandOptions {
+  return {
+    ...(cwd === undefined ? {} : { cwd }),
+    env: absolutePathEnv(),
+    timeoutMs,
+    maxOutputBytes,
+  };
 }
 
 /** python3's one-line "Sorry: <Type>: …" compile error, up to its colon. */
@@ -617,6 +656,10 @@ export interface RunLinterOptions {
    * skill ships in the caller's cwd (#890). Omitted: the caller's cwd.
    */
   cwd?: string;
+  /** Override LINTER_TIMEOUT_MS for this call (#972). */
+  timeoutMs?: number;
+  /** Override LINTER_MAX_OUTPUT_BYTES for this call (#972). */
+  maxOutputBytes?: number;
 }
 
 /**
@@ -629,7 +672,12 @@ export interface RunLinterOptions {
 export async function runLinter(
   filePath: string,
   ext: string,
-  { paths = new Map(), cwd }: RunLinterOptions = {},
+  {
+    paths = new Map(),
+    cwd,
+    timeoutMs = LINTER_TIMEOUT_MS,
+    maxOutputBytes = LINTER_MAX_OUTPUT_BYTES,
+  }: RunLinterOptions = {},
 ): Promise<LintFinding[] | LintSkip> {
   const config = LINTER_CONFIG[ext];
   if (!config) return { skipped: `no linter for ${ext || "this file"}` };
@@ -645,7 +693,38 @@ export async function runLinter(
 
   try {
     const argv = [linter, ...config.args, filePath];
-    const result = await runCommand(argv, linterSpawnOptions(cwd));
+    const result = await runCommand(
+      argv,
+      linterSpawnOptions(cwd, timeoutMs, maxOutputBytes),
+    );
+
+    // Output and time caps (#972): runCommand kills the child with SIGKILL
+    // and reports exit 124 with `outputLimitExceeded` or `timedOut`. Report
+    // that directly rather than crashing or silently parsing partial output.
+    // Truncated output counts as an error and zeroes the lint score in
+    // scoreScriptLint so overflowing the cap never scores higher than a
+    // noisy script whose full diagnostics fit.
+    if (result.outputLimitExceeded) {
+      return [
+        {
+          file: filePath,
+          line: 0,
+          severity: "error",
+          message: `Linter stopped: lint output truncated (exceeded ${formatByteCap(maxOutputBytes)})`,
+          outputTruncated: true,
+        },
+      ];
+    }
+    if (result.timedOut) {
+      return [
+        {
+          file: filePath,
+          line: 0,
+          severity: "warning",
+          message: `Linter stopped: linter timed out after ${formatTimeout(timeoutMs)}`,
+        },
+      ];
+    }
 
     // Not installed (#884): runCommand reports a missing binary (spawn
     // ENOENT) as exit 127 instead of rejecting, and 127 is also the shell's
@@ -916,7 +995,8 @@ export async function scoreScriptLint(
   } else {
     const errors = allFindings.filter((f) => f.severity === "error").length;
     const warnings = allFindings.filter((f) => f.severity === "warning").length;
-    score = Math.max(0, 10 - errors * 3 - warnings);
+    const truncated = allFindings.some((f) => f.outputTruncated);
+    score = truncated ? 0 : Math.max(0, 10 - errors * 3 - warnings);
     findings.push(
       `Found ${errors} error(s) and ${warnings} warning(s) across ${lintedCount} script(s).`,
     );
