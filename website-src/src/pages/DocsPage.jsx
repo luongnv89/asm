@@ -585,7 +585,10 @@ asm install https://github.com/user/skills/tree/main/skills/code-review`}</CodeB
                 "--no-cache",
                 "Force fresh registry fetch (bypass 1-hour TTL cache)",
               ],
-              ["-f, --force", "Overwrite if skill already exists"],
+              [
+                "-f, --force",
+                "Overwrite if skill already exists (never a real folder reached through a linked folder)",
+              ],
               ["-y, --yes", "Skip confirmation prompt"],
               ["--json", "Output result as JSON"],
               [

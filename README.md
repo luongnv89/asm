@@ -758,7 +758,7 @@ Multiple `asm` binaries on `PATH` can shadow a fresh upgrade.
 | `asm deps discover\|acquire\|release\|cleanup` | Manage caller-owned temporary dependency leases |
 | `asm install <source>` | Install from GitHub or registry |
 | `asm publish [path]` | Publish to ASM Registry |
-| `asm uninstall <skill-name>` | Remove a skill. A skill entry that is a link is unlinked. A real folder reached through a linked folder (`.claude/skills -> ../skills`, a dotfiles `~/.claude -> ~/dot/claude`) is never deleted, even one asm installed there: asm names where it really lives, removes nothing and exits 1, and you delete it yourself; `asm uninstall <skill-name>` then forgets its lock entry. `asm audit -y` and `asm link -f` follow the same rule |
+| `asm uninstall <skill-name>` | Remove a skill. A skill entry that is a link is unlinked. A real folder reached through a linked folder (`.claude/skills -> ../skills`, a dotfiles `~/.claude -> ~/dot/claude`) is never deleted, even one asm installed there: asm names where it really lives, removes nothing and exits 1, and you delete it yourself; `asm uninstall <skill-name>` then forgets its lock entry. `asm audit -y` and `asm link -f` follow the same rule, and so does every command that would replace such a folder: `asm install` (a reinstall, with or without `-f`), `asm update` and `asm bundle install --force` refuse it, name where it really lives, copy nothing and exit 1. A fresh name installs into a linked folder as before |
 | `asm init <name>` | Scaffold a new skill |
 | `asm link <path> [<path2> ...]` | Symlink skills for live dev |
 | `asm audit` | Detect duplicate skills |
@@ -781,7 +781,7 @@ Multiple `asm` binaries on `PATH` can shadow a fresh upgrade.
 | `asm import <file>` | Import skills from exported manifest |
 | `asm sync <host>` | Compare global skills with another machine over SSH and install the ones you pick there through its asm (`--dry-run`, `--skills`, `--all`, `-y`, `--json`) |
 | `asm outdated` | Show outdated skills, with `metadata.version` for GitHub sources; a commit outside the skill's folder does not count, a skill whose SKILL.md is gone upstream is `removed-upstream`, and one whose latest SKILL.md sets `metadata.deprecated: true` shows `deprecated → <replacement>` beside its status. The table output exits 1 when any skill is outdated, removed upstream, or could not be checked (`error`, e.g. an unreachable source) |
-| `asm update [name...]` | Update outdated skills; keeps the installed copy when the incoming folder has no SKILL.md (or is reached through a symlink) and reports it as failed. A skill whose source cannot be checked (e.g. unreachable) is reported as failed with the error. Any failed skill makes every output mode (table, `--json`, `--machine`) exit 1 |
+| `asm update [name...]` | Update outdated skills; keeps the installed copy when the incoming folder has no SKILL.md (or is reached through a symlink), or when the installed copy is a real folder reached through a linked folder (see `asm uninstall`), and reports it as failed. A skill whose source cannot be checked (e.g. unreachable) is reported as failed with the error. Any failed skill makes every output mode (table, `--json`, `--machine`) exit 1 |
 | `asm update <name> --rollback` | Reinstall the commit the last update replaced (see [Roll back and canary updates](#roll-back-and-canary-updates)) |
 | `asm disable <target>` | Disable skill(s) without uninstalling |
 | `asm enable <target>` | Re-enable disabled skill(s) |
@@ -1100,18 +1100,18 @@ asm install github:user/private-skill -t auto
 asm install github:user/skills --method vercel --skill my-skill
 ```
 
-| Flag                     | Description                    |
-| ------------------------ | ------------------------------ |
-| `-p, --tool <name>`      | Target agent                   |
-| `--name <name>`          | Override directory name        |
-| `--path <subdir>`        | Install from subdirectory      |
-| `--all`                  | Install all skills in repo     |
-| `-m, --method <method>`  | `default` or `vercel`          |
-| `-t, --transport <mode>` | `https`, `ssh`, or `auto`      |
-| `--library`              | Install into the local library |
-| `-f, --force`            | Overwrite existing             |
-| `-y, --yes`              | Skip confirmation              |
-| `--json`                 | JSON output                    |
+| Flag                     | Description                                                              |
+| ------------------------ | ------------------------------------------------------------------------ |
+| `-p, --tool <name>`      | Target agent                                                             |
+| `--name <name>`          | Override directory name                                                  |
+| `--path <subdir>`        | Install from subdirectory                                                |
+| `--all`                  | Install all skills in repo                                               |
+| `-m, --method <method>`  | `default` or `vercel`                                                    |
+| `-t, --transport <mode>` | `https`, `ssh`, or `auto`                                                |
+| `--library`              | Install into the local library                                           |
+| `-f, --force`            | Overwrite existing (never a real folder reached through a linked folder) |
+| `-y, --yes`              | Skip confirmation                                                        |
+| `--json`                 | JSON output                                                              |
 
 Multi-skill repos: scans up to 5 levels deep. Root `SKILL.md` installs by default; use `--all` for every skill. Requires `git` on PATH.
 
