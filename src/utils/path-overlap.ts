@@ -172,14 +172,24 @@ export async function resolvesThrough(
 
 /**
  * The nearest folder above `path` that is a link, or null (#1021). Every
- * ancestor up to the root is checked, except one that holds HOME or the
- * current folder: a linked home (`/home -> /data/home`) does not count. A
- * real folder below such a link is not where its path says: deleting it
- * deletes whatever the link leads to, such as the user's own collection.
+ * ancestor up to the root is checked, except one that holds HOME: a linked
+ * home (`/home -> /data/home`) does not count. A real folder below such a
+ * link is not where its path says: deleting it deletes whatever the link
+ * leads to, such as the user's own collection.
+ *
+ * For a `project` entry a link that holds the current folder does not count
+ * either: project paths are built from it, and on Windows it keeps the
+ * junction the user `cd`'d through. A `global` entry gets no such skip:
+ * after `cd ~\.claude\skills` (a junction to the collection) the current
+ * folder is the link itself, and skipping it would delete the source.
  */
-export async function linkedAncestorOf(path: string): Promise<string | null> {
+export async function linkedAncestorOf(
+  path: string,
+  scope: "global" | "project" = "global",
+): Promise<string | null> {
   const abs = resolve(path);
-  const kept = [resolve(homedir()), resolve(process.cwd())];
+  const kept = [resolve(homedir())];
+  if (scope === "project") kept.push(resolve(process.cwd()));
   for (let dir = dirname(abs); ; dir = dirname(dir)) {
     if (!kept.some((k) => isPathInside(dir, k))) {
       const info = await lstat(dir).catch(() => null);
@@ -193,13 +203,15 @@ export async function linkedAncestorOf(path: string): Promise<string | null> {
  * Why asm will not delete the entry at `path`, decided from the disk alone
  * (#1021), or null. A link is never refused: only the link is removed. A real
  * folder reached through a linked ancestor is refused, whatever the lock says.
+ * `scope` is the entry's install scope (see `linkedAncestorOf`).
  */
 export async function linkedRemovalRefusal(
   path: string,
+  scope: "global" | "project" = "global",
 ): Promise<string | null> {
   const info = await lstat(path).catch(() => null);
   if (!info || info.isSymbolicLink()) return null;
-  const link = await linkedAncestorOf(path);
+  const link = await linkedAncestorOf(path, scope);
   if (!link) return null;
   const to = await readlink(link).catch(() => "?");
   const real = await realEntryPath(path);

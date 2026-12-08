@@ -39,8 +39,13 @@ vi.mock("fs/promises", async (importOriginal) => {
   };
 });
 
-const { findPathOverlap, realEntryPath, resolvesThrough, linkedAncestorOf } =
-  await import("./path-overlap");
+const {
+  findPathOverlap,
+  realEntryPath,
+  resolvesThrough,
+  linkedAncestorOf,
+  linkedRemovalRefusal,
+} = await import("./path-overlap");
 
 describe.skipIf(process.platform === "win32")("findPathOverlap (#1019)", () => {
   let base: string;
@@ -161,7 +166,7 @@ describe.skipIf(process.platform === "win32")("findPathOverlap (#1019)", () => {
     expect(await resolvesThrough(w4, w4)).toBe(false);
   });
 
-  test("#1021: linkedAncestorOf finds a link anywhere above a path, but not one above HOME or cwd", async () => {
+  test("#1021: linkedAncestorOf finds a link anywhere above a path, but not one above HOME, nor above cwd for a project entry", async () => {
     await symlink(join(base, "R"), join(base, "L"));
     const path = join(base, "L", "skills", "w4");
     expect(await linkedAncestorOf(path)).toBe(join(base, "L"));
@@ -176,11 +181,25 @@ describe.skipIf(process.platform === "win32")("findPathOverlap (#1019)", () => {
     } finally {
       process.env.HOME = savedHome;
     }
-    const cwd = vi.spyOn(process, "cwd").mockReturnValue(join(base, "L", "p"));
-    try {
-      expect(await linkedAncestorOf(path)).toBeNull();
-    } finally {
-      cwd.mockRestore();
+    // A link holding the current folder (Windows keeps the junction path
+    // after `cd`) is skipped for a project entry only.
+    for (const at of [["p"], [], ["skills"], ["skills", "w4"]]) {
+      const cwd = vi
+        .spyOn(process, "cwd")
+        .mockReturnValue(join(base, "L", ...at));
+      try {
+        expect(await linkedAncestorOf(path)).toBe(join(base, "L"));
+        expect(await linkedAncestorOf(path, "global")).toBe(join(base, "L"));
+        expect(await linkedRemovalRefusal(join(base, "L", "skills"))).toMatch(
+          /is reached through the linked folder/,
+        );
+        expect(await linkedAncestorOf(path, "project")).toBeNull();
+        expect(
+          await linkedRemovalRefusal(join(base, "L", "skills"), "project"),
+        ).toBeNull();
+      } finally {
+        cwd.mockRestore();
+      }
     }
   });
 });

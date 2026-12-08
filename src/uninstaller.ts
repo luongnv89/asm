@@ -43,6 +43,7 @@ export function buildRemovalPlan(
   plan.directories.push({
     path: skill.originalPath,
     isSymlink: skill.isSymlink,
+    scope: skill.scope,
   });
 
   const name = skill.dirName;
@@ -320,17 +321,25 @@ export async function findRemovalRefusals(
 ): Promise<RemovalRefusal[]> {
   const refusals: RemovalRefusal[] = [];
   for (const dir of plan.directories) {
-    const reason = await linkedRemovalRefusal(dir.path);
+    const reason = await linkedRemovalRefusal(dir.path, dir.scope);
     if (reason) refusals.push({ path: dir.path, reason });
   }
   return refusals;
 }
 
-export async function cleanEmptyParentDirs(paths: string[]): Promise<string[]> {
+/**
+ * Remove the emptied parent folder of each removed path. A bare string is
+ * judged as a global entry; pass `{ path, scope }` for a project one (#1021).
+ */
+export async function cleanEmptyParentDirs(
+  paths: Array<string | { path: string; scope?: "global" | "project" }>,
+): Promise<string[]> {
   const cleaned: string[] = [];
   const seen = new Set<string>();
 
-  for (const p of paths) {
+  for (const item of paths) {
+    const p = typeof item === "string" ? item : item.path;
+    const scope = typeof item === "string" ? undefined : item.scope;
     const parent = dirname(p);
     if (seen.has(parent)) continue;
     seen.add(parent);
@@ -339,7 +348,7 @@ export async function cleanEmptyParentDirs(paths: string[]): Promise<string[]> {
       // A provider folder that is a link, or sits behind one, is the user's:
       // never removed (#1021).
       if ((await lstat(parent)).isSymbolicLink()) continue;
-      if (await linkedAncestorOf(p)) continue;
+      if (await linkedAncestorOf(p, scope)) continue;
       const entries = await readdir(parent);
       // .DS_Store is OS noise (macOS Finder); a checked-in .gitkeep is a
       // deliberate placeholder and must keep the directory alive.
@@ -538,8 +547,7 @@ export async function executeRemoval(
   }
 
   // Clean up empty parent directories
-  const removedDirs = plan.directories.map((d) => d.path);
-  const emptyDirs = await cleanEmptyParentDirs(removedDirs);
+  const emptyDirs = await cleanEmptyParentDirs(plan.directories);
   for (const dir of emptyDirs) {
     log.push(`Removed empty parent directory: ${dir}`);
   }

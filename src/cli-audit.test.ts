@@ -1704,5 +1704,25 @@ describe.skipIf(process.platform === "win32")(
         );
       });
     }
+
+    test("audit -y run from inside the linked folder (cwd keeps the link, as on Windows): still refused", async () => {
+      // POSIX getcwd is the real path; Windows keeps the junction path.
+      const before = await snapshotTree(join(home, "R"));
+      const cwd = vi
+        .spyOn(process, "cwd")
+        .mockReturnValue(join(home, ".claude", "skills"));
+      let res;
+      try {
+        res = await runCliInProcess(["audit", "-y"], { env: { HOME: home } });
+      } finally {
+        cwd.mockRestore();
+      }
+      expect(res.exitCode).toBe(1);
+      expect(res.stderr).toMatch(
+        /is reached through the linked folder .*asm does not delete folders reached through a link/s,
+      );
+      expect(res.stderr).toContain("Removed 0 duplicate copies");
+      expect(await snapshotTree(join(home, "R"))).toEqual(before);
+    });
   },
 );

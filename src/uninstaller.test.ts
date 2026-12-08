@@ -1580,5 +1580,74 @@ describe.skipIf(process.platform === "win32")(
         await rm(base, { recursive: true, force: true });
       }
     });
+
+    // On Windows the current folder keeps the junction it was entered
+    // through; POSIX getcwd is the real path, so the logical one is faked.
+    it("a link holding the current folder still counts for a global entry, and only a project one skips it", async () => {
+      const { base, real, plan } = await linkedLayout();
+      const cwd = vi
+        .spyOn(process, "cwd")
+        .mockReturnValue(join(base, "provider"));
+      try {
+        expect(await findRemovalRefusals(plan)).toHaveLength(1);
+        const global: RemovalPlan = {
+          ...plan,
+          directories: [{ ...plan.directories[0], scope: "global" }],
+        };
+        expect(await findRemovalRefusals(global)).toHaveLength(1);
+        const log = await executeRemoval(global);
+        expect(log.join("\n")).toContain("Refused to remove");
+        expect((await lstat(real)).isDirectory()).toBe(true);
+        const project: RemovalPlan = {
+          ...plan,
+          directories: [{ ...plan.directories[0], scope: "project" }],
+        };
+        expect(await findRemovalRefusals(project)).toEqual([]);
+      } finally {
+        cwd.mockRestore();
+        await rm(base, { recursive: true, force: true });
+      }
+    });
+
+    it("cleanEmptyParentDirs keeps an emptied linked folder holding the current folder for a global entry", async () => {
+      const base = await realpath(
+        await mkdtemp(join(tmpdir(), "asm-1021-ex-")),
+      );
+      const cwd = vi
+        .spyOn(process, "cwd")
+        .mockReturnValue(join(base, "provider", "skills"));
+      try {
+        await mkdir(join(base, "coll", "skills"), { recursive: true });
+        await symlink(join(base, "coll"), join(base, "provider"));
+        const w4 = join(base, "provider", "skills", "w4");
+        expect(await cleanEmptyParentDirs([w4])).toEqual([]);
+        expect(
+          await cleanEmptyParentDirs([{ path: w4, scope: "global" }]),
+        ).toEqual([]);
+        expect((await lstat(join(base, "coll", "skills"))).isDirectory()).toBe(
+          true,
+        );
+        // A project entry: the link is how the project was entered.
+        expect(
+          await cleanEmptyParentDirs([{ path: w4, scope: "project" }]),
+        ).toEqual([join(base, "provider", "skills")]);
+      } finally {
+        cwd.mockRestore();
+        await rm(base, { recursive: true, force: true });
+      }
+    });
+
+    it("a removal plan records each folder's install scope", () => {
+      const config = makeConfig();
+      for (const scope of ["global", "project"] as const) {
+        const skill = makeSkill({ dirName: "w4", scope });
+        expect(buildRemovalPlan(skill, config).directories[0].scope).toBe(
+          scope,
+        );
+        expect(
+          buildFullRemovalPlan("w4", [skill], config).directories[0].scope,
+        ).toBe(scope);
+      }
+    });
   },
 );

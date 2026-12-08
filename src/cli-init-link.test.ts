@@ -1,4 +1,4 @@
-import { describe, test, expect, beforeEach, afterEach } from "vitest";
+import { describe, test, expect, beforeEach, afterEach, vi } from "vitest";
 import { createDirSymlink } from "./utils/fs";
 import { join } from "path";
 import {
@@ -686,6 +686,33 @@ describe.skipIf(process.platform === "win32")(
       await symlink(dot, join(home, ".claude"));
       const before = await snapshotTree(join(base, "dot"));
       const res = await link(home, "./skills/w4", "-p", "claude", "-f");
+      expect(res.exitCode).not.toBe(0);
+      expect(res.stderr).toContain(
+        `really lives at ${join(dot, "skills", "w4")}`,
+      );
+      expect(res.stderr).toContain("Nothing was removed or linked");
+      expect(await snapshotTree(join(base, "dot"))).toEqual(before);
+    });
+
+    test("the same, run from inside the linked folder (cwd keeps the link, as on Windows): still refused", async () => {
+      // POSIX getcwd is the real path; Windows keeps the junction path.
+      const dot = join(base, "dot", "claude");
+      await mkdir(join(dot, "skills", "w4"), { recursive: true });
+      await writeFile(join(dot, "skills", "w4", "mine.md"), "mine\n");
+      await symlink(dot, join(home, ".claude"));
+      const before = await snapshotTree(join(base, "dot"));
+      const cwd = vi
+        .spyOn(process, "cwd")
+        .mockReturnValue(join(home, ".claude", "skills"));
+      let res;
+      try {
+        res = await runCliInProcess(
+          ["link", join(repo, "skills", "w4"), "-p", "claude", "-f"],
+          { env: { HOME: home, ASM_CONFIG_DIR: join(base, "cfg") } },
+        );
+      } finally {
+        cwd.mockRestore();
+      }
       expect(res.exitCode).not.toBe(0);
       expect(res.stderr).toContain(
         `really lives at ${join(dot, "skills", "w4")}`,

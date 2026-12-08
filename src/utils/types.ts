@@ -512,7 +512,15 @@ export interface InstalledOverlapReport {
 }
 
 export interface RemovalPlan {
-  directories: Array<{ path: string; isSymlink: boolean }>;
+  /**
+   * `scope` is the install scope of the skill the folder belongs to; absent
+   * is judged as global, the stricter case (#1021).
+   */
+  directories: Array<{
+    path: string;
+    isSymlink: boolean;
+    scope?: "global" | "project";
+  }>;
   ruleFiles: string[];
   agentsBlocks: Array<{ file: string; skillName: string }>;
 }

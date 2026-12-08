@@ -5,6 +5,7 @@ import {
   beforeAll,
   beforeEach,
   afterEach,
+  vi,
 } from "vitest";
 import { join, dirname } from "path";
 import {
@@ -499,6 +500,56 @@ describe.skipIf(process.platform === "win32")(
       expect(await readlink(join(home, ".claude"))).toBe(dot);
       // The emptied folder sits behind the link: it is not removed either.
       expect((await lstat(join(dot, "skills"))).isDirectory()).toBe(true);
+    });
+
+    // On Windows the current folder keeps the junction it was entered through
+    // (`cd ~\.claude\skills; asm uninstall w4`); POSIX getcwd is always the
+    // real path, so the logical one is faked. A link that holds the current
+    // folder still counts for a global entry.
+    const fromCwd = async (cwd: string, args: string[]) => {
+      const spy = vi.spyOn(process, "cwd").mockReturnValue(cwd);
+      try {
+        return await runCliInProcess(args, { env: { HOME: home } });
+      } finally {
+        spy.mockRestore();
+      }
+    };
+
+    for (const sub of [[], ["w4"]]) {
+      test(`global layout, run from inside the linked folder${sub.length ? " (its w4)" : ""} as on Windows: refused, the source is byte-identical`, async () => {
+        await mkdir(join(home, ".claude"));
+        await symlink(join(repo, "skills"), join(home, ".claude", "skills"));
+        const before = await snapshotTree(repo);
+        expectRefused(
+          await fromCwd(join(home, ".claude", "skills", ...sub), [
+            "uninstall",
+            "w4",
+            "-y",
+          ]),
+        );
+        expect(await snapshotTree(repo)).toEqual(before);
+      });
+    }
+
+    test("a project entered through a link (cwd keeps the link, as on Windows): its project copy is still removed", async () => {
+      const proj = join(base, "proj");
+      const copy = join(proj, ".claude", "skills", "w4");
+      await writeSkill(copy, "w4");
+      await symlink(proj, join(base, "plink"));
+      const before = await snapshotTree(repo);
+      const res = await fromCwd(join(base, "plink"), [
+        "uninstall",
+        "w4",
+        "-p",
+        "claude",
+        "-s",
+        "project",
+        "-y",
+      ]);
+      expect(res.exitCode).toBe(0);
+      expect(res.stderr).toContain("Done.");
+      await expect(lstat(copy)).rejects.toMatchObject({ code: "ENOENT" });
+      expect(await snapshotTree(repo)).toEqual(before);
     });
 
     test("HOME itself under a link: a normal copy is still removed (folders holding HOME are not counted)", async () => {
