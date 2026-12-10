@@ -128,6 +128,8 @@ import {
   searchSkills,
   sortSkills,
   scanAllSkills,
+  scanDanglingLinks,
+  probeDanglingLink,
   scanPluginMarketplaces,
   scanCodexPluginCache,
   readCodexMarketplaceFiles,
@@ -2590,3 +2592,73 @@ describe("scanPluginMarketplaces skips a skill's docs folders (#986)", () => {
     expect(skills.map((s) => s.name).sort()).toEqual(["kept", "x", "y"]);
   });
 });
+
+describe.skipIf(process.platform === "win32")(
+  "scanDanglingLinks and probeDanglingLink (#1025)",
+  () => {
+    let base: string;
+    beforeEach(async () => {
+      base = await mkdtemp(join(tmpdir(), "scanner-dangling-1025-"));
+    });
+    afterEach(async () => {
+      await rm(base, { recursive: true, force: true });
+    });
+
+    it("detects dangling symlinks while ignoring valid symlinks and real directories", async () => {
+      const providerDir = join(base, "claude-skills");
+      const validSrc = join(base, "valid-skill");
+      const regularFile = join(base, "note.txt");
+      await mkdir(providerDir, { recursive: true });
+      await mkdir(validSrc, { recursive: true });
+      await writeFile(join(validSrc, "SKILL.md"), "---\nname: ok\n---\n");
+      await writeFile(regularFile, "hello");
+
+      // Valid dir symlink, valid file symlink, real dir, and dangling symlink.
+      await symlink(validSrc, join(providerDir, "valid-link"));
+      await symlink(regularFile, join(providerDir, "file-link"));
+      await mkdir(join(providerDir, "real-dir"));
+      await symlink(join(base, "missing-dir"), join(providerDir, "broken-w4"));
+
+      expect(await probeDanglingLink(join(providerDir, "broken-w4"))).toEqual({
+        isDangling: true,
+        target: join(base, "missing-dir"),
+      });
+      expect(
+        await probeDanglingLink(join(providerDir, "valid-link")),
+      ).toBeNull();
+      expect(
+        await probeDanglingLink(join(providerDir, "file-link")),
+      ).toBeNull();
+      expect(await probeDanglingLink(join(providerDir, "real-dir"))).toBeNull();
+
+      const config = {
+        version: 1 as const,
+        providers: [
+          {
+            name: "claude",
+            label: "Claude Code",
+            global: providerDir,
+            project: join(base, "proj-claude-skills"),
+            enabled: true,
+          },
+        ],
+        customPaths: [],
+        preferences: {
+          defaultScope: "both" as const,
+          defaultSort: "name" as const,
+        },
+      };
+
+      const links = await scanDanglingLinks(config, "both");
+      expect(links).toEqual([
+        expect.objectContaining({
+          dirName: "broken-w4",
+          provider: "claude",
+          scope: "global",
+          symlinkTarget: join(base, "missing-dir"),
+        }),
+      ]);
+      expect(await scanDanglingLinks(config, "project")).toEqual([]);
+    });
+  },
+);

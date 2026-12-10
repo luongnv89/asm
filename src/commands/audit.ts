@@ -1,5 +1,5 @@
 import { loadConfig, getLibrarySkillsDir } from "../config";
-import { scanAllSkills } from "../scanner";
+import { scanAllSkills, scanDanglingLinks } from "../scanner";
 import { realpath as fsRealpath, stat as fsStat } from "fs/promises";
 import { basename, dirname, join, relative, resolve } from "path";
 import {
@@ -147,11 +147,17 @@ export async function cmdAudit(args: ParsedArgs) {
 
   const config = await loadConfig();
   // Always scan all providers regardless of --scope
-  const allSkills = await scanAllSkills(config, "both");
+  const [allSkills, danglingLinks] = await Promise.all([
+    scanAllSkills(config, "both"),
+    scanDanglingLinks(config, "both"),
+  ]);
   // Fingerprinting (#562) needs SKILL.md content; the scanner usually caches
   // it, but reconstructed rows (e.g. disabled skills) may lack it.
   await Promise.all(allSkills.map(ensureSkillMdContent));
   const report = detectDuplicates(allSkills);
+  if (danglingLinks.length > 0) {
+    report.danglingLinks = danglingLinks;
+  }
 
   if (args.flags.machine) {
     const data = {
@@ -168,6 +174,17 @@ export async function cmdAudit(args: ParsedArgs) {
       })),
       total_duplicates: report.duplicateGroups.length,
       totalDuplicateInstances: report.totalDuplicateInstances,
+      ...(danglingLinks.length > 0
+        ? {
+            dangling_links: danglingLinks.map((d) => ({
+              name: d.dirName,
+              path: d.path,
+              scope: d.scope,
+              provider: d.provider,
+              target: d.symlinkTarget,
+            })),
+          }
+        : {}),
     };
     console.log(formatMachineOutput("audit duplicates", data, startTime));
     return;
@@ -703,9 +720,12 @@ function auditInstalledSkill(
 
 export async function cmdAuditSecurityAll(args: ParsedArgs, startTime: number) {
   const config = await loadConfig();
-  const allSkills = await scanAllSkills(config, args.flags.scope);
+  const [allSkills, danglingLinks] = await Promise.all([
+    scanAllSkills(config, args.flags.scope),
+    scanDanglingLinks(config, args.flags.scope),
+  ]);
 
-  if (allSkills.length === 0) {
+  if (allSkills.length === 0 && danglingLinks.length === 0) {
     if (args.flags.machine) {
       console.log(formatMachineOutput("audit security", [], startTime));
     } else if (args.flags.json) {
@@ -724,8 +744,16 @@ export async function cmdAuditSecurityAll(args: ParsedArgs, startTime: number) {
     return true;
   });
 
+  const seenDangling = new Set<string>();
+  const uniqueDangling = danglingLinks.filter((d) => {
+    if (seenDangling.has(d.path)) return false;
+    seenDangling.add(d.path);
+    return true;
+  });
+
+  const totalCount = uniqueSkills.length + uniqueDangling.length;
   console.error(
-    `Auditing ${uniqueSkills.length} skill${uniqueSkills.length > 1 ? "s" : ""}...\n`,
+    `Auditing ${totalCount} skill${totalCount > 1 ? "s" : ""}...\n`,
   );
 
   const reports = [];
@@ -733,6 +761,19 @@ export async function cmdAuditSecurityAll(args: ParsedArgs, startTime: number) {
     const name = await installedSkillName(skill);
     console.error(`  Scanning ${ansi.bold(stripControlBytes(name))}...`);
     reports.push(await auditInstalledSkill(skill, name));
+  }
+  for (const link of uniqueDangling) {
+    console.error(
+      `  Scanning ${ansi.bold(stripControlBytes(link.dirName))} (dangling symlink)...`,
+    );
+    reports.push(
+      await auditSkillSecurity(link.path, link.dirName, undefined, undefined, {
+        readFiles: false,
+        externalSymlinks: [
+          externalLink(".", link.symlinkTarget ?? "", "dangling"),
+        ],
+      }),
+    );
   }
 
   printSecurityReports(args, reports, startTime);
@@ -846,6 +887,28 @@ export async function cmdAuditSecurityInstalled(
   const matches = allSkills.filter((s) => s.dirName === target);
 
   if (matches.length === 0) {
+    const dangling = (await scanDanglingLinks(config, args.flags.scope)).find(
+      (d) => d.dirName === target,
+    );
+    if (dangling) {
+      console.error(
+        `Auditing installed skill: ${ansi.bold(stripControlBytes(dangling.dirName))} (dangling symlink)...\n`,
+      );
+      const report = await auditSkillSecurity(
+        dangling.path,
+        dangling.dirName,
+        undefined,
+        undefined,
+        {
+          readFiles: false,
+          externalSymlinks: [
+            externalLink(".", dangling.symlinkTarget ?? "", "dangling"),
+          ],
+        },
+      );
+      printSingleSecurityReport(args, report, startTime);
+      return;
+    }
     const hint = GITHUB_SHORTHAND_RE.test(target)
       ? ` Did you mean github:${target}?`
       : "";

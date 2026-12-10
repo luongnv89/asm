@@ -520,7 +520,14 @@ export async function executeRemoval(
 
       // lstat now, not the scan's view: unlink a link, never recurse through it.
       const now = await lstat(dir.path).catch(() => null);
-      if (now ? now.isSymbolicLink() : dir.isSymlink) {
+      if (dir.linkOnly) {
+        if (!now || !now.isSymbolicLink()) {
+          log.push(`Skipped non-symlink path: ${dir.path}`);
+          continue;
+        }
+        await unlink(dir.path);
+        log.push(`Removed symlink: ${dir.path}`);
+      } else if (now ? now.isSymbolicLink() : dir.isSymlink) {
         await unlink(dir.path);
         log.push(`Removed symlink: ${dir.path}`);
       } else {
@@ -583,10 +590,18 @@ export async function getExistingTargets(plan: RemovalPlan): Promise<string[]> {
   const existing: string[] = [];
 
   for (const dir of plan.directories) {
-    if (await fileExists(dir.path)) {
+    try {
       const lstats = await lstat(dir.path);
-      const type = lstats.isSymbolicLink() ? "symlink" : "directory";
-      existing.push(`${dir.path} (${type})`);
+      if (lstats.isSymbolicLink()) {
+        const dangling = !(await fileExists(dir.path));
+        existing.push(
+          `${dir.path} (${dangling ? "dangling symlink" : "symlink"})`,
+        );
+      } else {
+        existing.push(`${dir.path} (directory)`);
+      }
+    } catch {
+      // target does not exist on disk
     }
   }
 
