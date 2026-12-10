@@ -1,3 +1,4 @@
+import { resolve } from "path";
 import { loadConfig } from "../config";
 import { scanAllSkills, scanDanglingLinks, sortSkills } from "../scanner";
 import type { DanglingSkillLink, SkillInfo } from "../utils/types";
@@ -134,11 +135,16 @@ export async function cmdList(args: ParsedArgs) {
     args.flags.provider,
     activeKeys,
   );
-  for (const s of disabledSkills) {
-    activeKeys.add(`${s.dirName}||${s.provider}||${s.scope}`);
+  // Suppress only duplicate observations of the same resolved install path so
+  // two global custom locations sharing a dirName (one active, one dangling)
+  // both remain visible.
+  const knownInstallPaths = new Set<string>();
+  for (const s of [...allSkills, ...disabledSkills]) {
+    knownInstallPaths.add(resolve(s.originalPath));
+    knownInstallPaths.add(resolve(s.path));
   }
   const danglingSkills = danglingLinks
-    .filter((d) => !activeKeys.has(`${d.dirName}||${d.provider}||${d.scope}`))
+    .filter((d) => !knownInstallPaths.has(resolve(d.originalPath)))
     .map(danglingLinkToSkillInfo);
   allSkills = [...allSkills, ...disabledSkills, ...danglingSkills];
 

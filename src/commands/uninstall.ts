@@ -371,7 +371,25 @@ export async function cmdUninstall(args: ParsedArgs) {
   // Known limitation: in the two-real-folders case the lock points at
   // ONE provider only; that provider may not be the one that survived.
   // Per-provider lock entries are the long-term fix (tracked separately).
-  const removedDirSet = new Set(plan.directories.map((d) => resolve(d.path)));
+  // Confirm which planned targets are actually gone on disk before dropping
+  // lock metadata: executeRemoval catches unlink/rm errors and skips linkOnly
+  // paths that turned into real directories, leaving them on disk.
+  const removedDirSet = new Set<string>();
+  const remainingDirs: string[] = [];
+  for (const d of plan.directories) {
+    const abs = resolve(d.path);
+    const stillPresent = await lstat(d.path)
+      .then(() => true)
+      .catch(
+        (err: NodeJS.ErrnoException) =>
+          err.code !== "ENOENT" && err.code !== "ENOTDIR",
+      );
+    if (stillPresent) {
+      remainingDirs.push(d.path);
+    } else {
+      removedDirSet.add(abs);
+    }
+  }
   const survivingInstances = matchingSkills.filter(
     (s) => !removedDirSet.has(resolve(s.originalPath)),
   );
@@ -379,7 +397,9 @@ export async function cmdUninstall(args: ParsedArgs) {
     (d) => !removedDirSet.has(resolve(d.originalPath)),
   );
   try {
-    if (targetProvider && survivingInstances.length > 0) {
+    if (remainingDirs.length > 0) {
+      // Retain lock metadata when any planned target could not be removed.
+    } else if (targetProvider && survivingInstances.length > 0) {
       if (relocationInfo?.needed && !relocationInfo.repointOnly) {
         await setLockEntryProvider(skillName, relocationInfo.toProvider);
       }
@@ -399,6 +419,13 @@ export async function cmdUninstall(args: ParsedArgs) {
     }
   } catch {
     // Lock cleanup failure is non-fatal
+  }
+
+  if (remainingDirs.length > 0) {
+    error(
+      `Uninstall incomplete: ${remainingDirs.length} target(s) still present on disk.`,
+    );
+    process.exit(1);
   }
 
   console.error(ansi.green("\nDone."));

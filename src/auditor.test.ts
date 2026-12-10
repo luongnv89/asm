@@ -15,7 +15,7 @@ import {
   skillContentFingerprint,
   ensureSkillMdContent,
 } from "./auditor";
-import type { SkillInfo } from "./utils/types";
+import type { DanglingSkillLink, SkillInfo } from "./utils/types";
 
 function makeSkill(overrides: Partial<SkillInfo> = {}): SkillInfo {
   const path = overrides.path ?? "/home/user/.claude/skills/test-skill";
@@ -1428,5 +1428,76 @@ describe("detectDuplicates same-content rule (#562)", () => {
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("formatAuditReport with dangling symlinks (#1025)", () => {
+  const danglingLink: DanglingSkillLink = {
+    dirName: "broken-skill",
+    path: "/home/user/.claude/skills/broken-skill",
+    originalPath: "/home/user/.claude/skills/broken-skill",
+    location: "global-claude",
+    scope: "global",
+    provider: "claude",
+    providerLabel: "Claude Code",
+    symlinkTarget: "/home/user/moved-repo/broken-skill",
+  };
+
+  it("renders a dangling-only report in human and JSON output", () => {
+    const report = {
+      ...detectDuplicates([]),
+      danglingLinks: [danglingLink],
+    };
+
+    const output = formatAuditReport(report);
+    expect(output).toContain("No duplicate skills found.");
+    expect(output).toContain("Found 1 dangling symlink(s):");
+    expect(output).toContain('"broken-skill"');
+    expect(output).toContain("[dangling]");
+    expect(output).toContain("moved-repo/broken-skill");
+    expect(output).toContain("asm uninstall <name>");
+    expect(output).not.toContain("asm audit -y");
+
+    const parsed = JSON.parse(formatAuditReportJSON(report));
+    expect(parsed.duplicateGroups).toEqual([]);
+    expect(parsed.danglingLinks).toEqual([danglingLink]);
+  });
+
+  it("renders both duplicate groups and dangling symlinks together in a mixed report", () => {
+    const base = detectDuplicates([
+      makeSkill({
+        name: "review",
+        dirName: "review",
+        path: "/home/user/.claude/skills/review",
+        location: "global-claude",
+        provider: "claude",
+        providerLabel: "Claude Code",
+      }),
+      makeSkill({
+        name: "review",
+        dirName: "review",
+        path: "/home/user/.codex/skills/review",
+        location: "global-codex",
+        provider: "codex",
+        providerLabel: "Codex",
+      }),
+    ]);
+    const report = {
+      ...base,
+      danglingLinks: [danglingLink],
+    };
+
+    const output = formatAuditReport(report);
+    expect(output).toContain("Found 1 duplicate group(s)");
+    expect(output).toContain('"review"');
+    expect(output).toContain("asm audit -y");
+    expect(output).toContain("Found 1 dangling symlink(s):");
+    expect(output).toContain('"broken-skill"');
+    expect(output).toContain("[dangling]");
+    expect(output).toContain("asm uninstall <name>");
+
+    const parsed = JSON.parse(formatAuditReportJSON(report));
+    expect(parsed.duplicateGroups).toHaveLength(1);
+    expect(parsed.danglingLinks).toEqual([danglingLink]);
   });
 });

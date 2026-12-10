@@ -937,5 +937,26 @@ describe.skipIf(process.platform === "win32")(
       });
       expect(await lockSkills()).not.toHaveProperty("w4");
     });
+
+    test.skipIf(process.getuid?.() === 0)(
+      "retains lock entry and exits non-zero when unlinking a dangling symlink fails (#1025)",
+      async () => {
+        await installThenDelete();
+        await symlink(join(base, "nowhere"), globalCopy());
+        const skillsDir = dirname(globalCopy());
+        await chmod(skillsDir, 0o555);
+        try {
+          const res = await asm("uninstall", "w4", "-y");
+          expect(res.exitCode).toBe(1);
+          expect(res.stderr).toContain("Failed to remove");
+          expect(res.stderr).toContain("Uninstall incomplete");
+          expect(res.stderr).not.toContain("Done.");
+          expect((await lstat(globalCopy())).isSymbolicLink()).toBe(true);
+          expect(await lockSkills()).toHaveProperty("w4");
+        } finally {
+          await chmod(skillsDir, 0o755);
+        }
+      },
+    );
   },
 );

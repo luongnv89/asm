@@ -326,4 +326,71 @@ describe("CLI integration: list shows dangling symlinks clearly (#1025)", () => 
       }
     },
   );
+
+  test.skipIf(process.platform === "win32")(
+    "retains a dangling link in one global custom path when another custom path has an active skill of the same dirName",
+    async () => {
+      const home = await mkdtemp(join(homedir(), "home-1025-custom-list-"));
+      try {
+        const customA = join(home, "skills-a");
+        const customB = join(home, "skills-b");
+        await mkdir(join(customA, "review"), { recursive: true });
+        await writeFile(
+          join(customA, "review", "SKILL.md"),
+          "---\nname: review\ndescription: Active review skill\nversion: 1.0.0\n---\n# Review\n",
+        );
+        await mkdir(customB, { recursive: true });
+        const missingTarget = join(home, "moved-review");
+        const danglingPath = join(customB, "review");
+        await symlink(missingTarget, danglingPath);
+
+        const opts = { env: { HOME: home, NO_COLOR: "1" }, cwd: home };
+        const cfgPath = (
+          await runCliInProcess(["config", "path"], opts)
+        ).stdout.trim();
+        await mkdir(join(cfgPath, ".."), { recursive: true });
+        await writeFile(
+          cfgPath,
+          JSON.stringify(
+            {
+              version: 1,
+              providers: [],
+              customPaths: [
+                { path: customA, label: "Custom A", scope: "global" },
+                { path: customB, label: "Custom B", scope: "global" },
+              ],
+              preferences: { defaultScope: "both", defaultSort: "name" },
+            },
+            null,
+            2,
+          ),
+        );
+
+        const json = await runCliInProcess(["list", "--json"], opts);
+        expect(json.exitCode).toBe(0);
+        const rows = JSON.parse(json.stdout) as Array<{
+          dirName: string;
+          originalPath: string;
+          dangling?: boolean;
+          provider: string;
+        }>;
+        expect(rows).toHaveLength(2);
+        expect(
+          rows.find((r) => r.originalPath === join(customA, "review")),
+        ).toMatchObject({
+          dirName: "review",
+          provider: "custom",
+        });
+        expect(rows.find((r) => r.originalPath === danglingPath)).toMatchObject(
+          {
+            dirName: "review",
+            provider: "custom",
+            dangling: true,
+          },
+        );
+      } finally {
+        await rm(home, { recursive: true, force: true });
+      }
+    },
+  );
 });
