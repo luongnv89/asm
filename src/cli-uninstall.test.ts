@@ -18,6 +18,7 @@ import {
   lstat,
   readlink,
   realpath,
+  rename,
   symlink,
 } from "fs/promises";
 import { tmpdir } from "os";
@@ -639,20 +640,28 @@ describe.skipIf(process.platform === "win32")(
       expect((await lockSkills()).w4).toEqual(entry);
     };
 
-    for (const [what, plant] of [
-      ["a dangling link", () => symlink(join(base, "nowhere"), globalCopy())],
-      ["an empty folder", () => mkdir(globalCopy())],
-    ] as const) {
-      test(`stale lock: ${what} at the recorded folder is not "gone": exit 1, entry kept, disk unchanged`, async () => {
-        const entry = await installThenDelete();
-        await plant();
-        const before = await snapshotTree(base);
-        const res = await asm("uninstall", "w4", "-y");
-        await expectKept(res, entry);
-        expect(res.stderr).toContain("not found or nothing to remove");
-        expect(await snapshotTree(base)).toEqual(before);
+    test('stale lock: an empty folder at the recorded folder is not "gone": exit 1, entry kept, disk unchanged', async () => {
+      const entry = await installThenDelete();
+      await mkdir(globalCopy());
+      const before = await snapshotTree(base);
+      const res = await asm("uninstall", "w4", "-y");
+      await expectKept(res, entry);
+      expect(res.stderr).toContain("not found or nothing to remove");
+      expect(await snapshotTree(base)).toEqual(before);
+    });
+
+    test("stale lock: a dangling link at the recorded folder is unlinked, its lock entry is removed, exit 0 (#1025)", async () => {
+      await installThenDelete();
+      await symlink(join(base, "nowhere"), globalCopy());
+      const res = await asm("uninstall", "w4", "-y");
+      expect(res.exitCode).toBe(0);
+      expect(res.stderr).toContain("(dangling symlink)");
+      expect(res.stderr).toContain("Removed symlink");
+      await expect(lstat(globalCopy())).rejects.toMatchObject({
+        code: "ENOENT",
       });
-    }
+      expect(await lockSkills()).not.toHaveProperty("w4");
+    });
 
     test("stale lock: -s project leaves a global entry alone; -s global forgets it", async () => {
       const entry = await installThenDelete();
@@ -808,5 +817,125 @@ describe.skipIf(process.platform === "win32")(
         expect(await snapshotTree(join(repo, "skills"))).toEqual(before);
       });
     }
+
+    // ── Dangling links left after moving/deleting a linked source (#1025) ──
+
+    test("asm link then moving the source: uninstall unlinks only the dangling link and exits 0 (#1025)", async () => {
+      const link = await asm("link", "./skills/w4", "-p", "claude");
+      expect(link.exitCode).toBe(0);
+      const linkPath = join(home, ".claude", "skills", "w4");
+      expect((await lstat(linkPath)).isSymbolicLink()).toBe(true);
+
+      const moved = join(repo, "skills", "w4.moved");
+      await rename(join(repo, "skills", "w4"), moved);
+      const movedBefore = await snapshotTree(moved);
+
+      const res = await asm("uninstall", "w4", "-y");
+      expect(res.exitCode).toBe(0);
+      expect(res.stderr).toContain("(dangling symlink)");
+      expect(res.stderr).toContain("Removed symlink");
+      expect(res.stderr).toContain("Done.");
+      await expect(lstat(linkPath)).rejects.toMatchObject({ code: "ENOENT" });
+      expect(await snapshotTree(moved)).toEqual(movedBefore);
+    });
+
+    test("dangling link respects -p and -s filters and non-interactive confirmation (#1025)", async () => {
+      expect((await asm("link", "./skills/w4", "-p", "claude")).exitCode).toBe(
+        0,
+      );
+      await rename(
+        join(repo, "skills", "w4"),
+        join(repo, "skills", "w4.moved"),
+      );
+      const linkPath = join(home, ".claude", "skills", "w4");
+
+      // Wrong provider or scope must not touch the dangling link.
+      const wrongProvider = await asm("uninstall", "w4", "-p", "codex", "-y");
+      expect(wrongProvider.exitCode).toBe(1);
+      expect((await lstat(linkPath)).isSymbolicLink()).toBe(true);
+
+      const wrongScope = await asm("uninstall", "w4", "-s", "project", "-y");
+      expect(wrongScope.exitCode).toBe(1);
+      expect((await lstat(linkPath)).isSymbolicLink()).toBe(true);
+
+      // Without -y in non-interactive mode: refuses with exit 2 and keeps the link.
+      const noYes = await asm("uninstall", "w4", "-p", "claude");
+      expect(noYes.exitCode).toBe(2);
+      expect((await lstat(linkPath)).isSymbolicLink()).toBe(true);
+
+      // Matching filters with -y unlinks only the link.
+      const ok = await asm(
+        "uninstall",
+        "w4",
+        "-p",
+        "claude",
+        "-s",
+        "global",
+        "-y",
+      );
+      expect(ok.exitCode).toBe(0);
+      await expect(lstat(linkPath)).rejects.toMatchObject({ code: "ENOENT" });
+    });
+
+    test("dangling link inside a linked provider folder is unlinked; folder link stays intact (#1025)", async () => {
+      const dot = join(base, "dot", "claude");
+      await mkdir(join(dot, "skills"), { recursive: true });
+      await symlink(dot, join(home, ".claude"));
+      expect((await asm("link", "./skills/w4", "-p", "claude")).exitCode).toBe(
+        0,
+      );
+      await rename(
+        join(repo, "skills", "w4"),
+        join(repo, "skills", "w4.moved"),
+      );
+      const linkPath = join(dot, "skills", "w4");
+      expect((await lstat(linkPath)).isSymbolicLink()).toBe(true);
+
+      const res = await asm("uninstall", "w4", "-p", "claude", "-y");
+      expect(res.exitCode).toBe(0);
+      expect(res.stderr).toContain("Removed symlink");
+      await expect(lstat(linkPath)).rejects.toMatchObject({ code: "ENOENT" });
+      expect(await readlink(join(home, ".claude"))).toBe(dot);
+      expect((await lstat(join(dot, "skills"))).isDirectory()).toBe(true);
+    });
+
+    test("partial uninstall of a dangling link keeps a surviving valid install and its lock entry (#1025)", async () => {
+      expect(
+        (await asm("install", "./skills/w4", "-p", "codex", "-y")).exitCode,
+      ).toBe(0);
+      await mkdir(join(home, ".claude", "skills"), { recursive: true });
+      const danglingPath = join(home, ".claude", "skills", "w4");
+      await symlink(join(base, "missing-source"), danglingPath);
+
+      const res = await asm("uninstall", "w4", "-p", "claude", "-y");
+      expect(res.exitCode).toBe(0);
+      await expect(lstat(danglingPath)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      // Codex copy and lock entry survive untouched.
+      expect(
+        (await lstat(join(home, ".codex", "skills", "w4"))).isDirectory(),
+      ).toBe(true);
+      expect(await lockSkills()).toHaveProperty("w4");
+    });
+
+    test("dangling link recorded in lock for a disabled provider is still found and unlinked (#1025)", async () => {
+      await installThenDelete();
+      await symlink(join(base, "nowhere"), globalCopy());
+      const cfgPath = (await asm("config", "path")).stdout.trim();
+      expect((await asm("list", "--json")).exitCode).toBe(0);
+      const cfg = JSON.parse(await readFile(cfgPath, "utf-8"));
+      for (const provider of cfg.providers) {
+        if (provider.name === "claude") provider.enabled = false;
+      }
+      await writeFile(cfgPath, JSON.stringify(cfg, null, 2));
+
+      const res = await asm("uninstall", "w4", "-y");
+      expect(res.exitCode).toBe(0);
+      await expect(lstat(globalCopy())).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      expect(await lockSkills()).not.toHaveProperty("w4");
+    });
   },
 );

@@ -58,6 +58,18 @@ function validateYamlFrontmatter(content: string): string | null {
 }
 
 export async function checkHealth(skill: SkillInfo): Promise<SkillWarning[]> {
+  // A dangling symlink has no target to inspect (#1025): never follow it.
+  if (skill.dangling) {
+    return [
+      {
+        category: "dangling-symlink",
+        message: skill.symlinkTarget
+          ? `Dangling symlink: target does not exist (${skill.symlinkTarget})`
+          : "Dangling symlink: target does not exist",
+      },
+    ];
+  }
+
   // A SKILL.md that leaves the skill folder is never read (#795): report it
   // alone, since every other check would describe content asm refused.
   // A disabled skill's marker is the renamed SKILL.md.disabled (#869).

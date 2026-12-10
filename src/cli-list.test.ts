@@ -253,3 +253,77 @@ describe("CLI integration: list disabled skills with cwd = HOME (#806)", () => {
     },
   );
 });
+
+describe("CLI integration: list shows dangling symlinks clearly (#1025)", () => {
+  test.skipIf(process.platform === "win32")(
+    "shows dangling links in default, --flat, --compact, --json and --machine outputs",
+    async () => {
+      const home = await mkdtemp(join(homedir(), "home-1025-list-"));
+      try {
+        const skillsDir = join(home, ".claude", "skills");
+        await mkdir(skillsDir, { recursive: true });
+        const missingTarget = join(home, "moved-source", "w4");
+        await symlink(missingTarget, join(skillsDir, "w4"));
+
+        const opts = { env: { HOME: home, NO_COLOR: "1" }, cwd: home };
+
+        const table = await runCliInProcess(["list"], opts);
+        expect(table.exitCode).toBe(0);
+        expect(table.stdout).toContain("w4 [dangling]");
+        expect(table.stdout).toContain("dangling symlink");
+        expect(table.stdout).toContain("1 global, 0 project");
+
+        const flat = await runCliInProcess(["list", "--flat"], opts);
+        expect(flat.exitCode).toBe(0);
+        expect(flat.stdout).toContain("w4 [dangling]");
+        expect(flat.stdout).toContain("dangling symlink");
+        expect(flat.stdout).toContain("-> ~/moved-source/w4");
+
+        const compact = await runCliInProcess(["list", "--compact"], opts);
+        expect(compact.exitCode).toBe(0);
+        expect(compact.stdout).toContain("w4 [dangling]");
+
+        const json = await runCliInProcess(["list", "--json"], opts);
+        expect(json.exitCode).toBe(0);
+        const rows = JSON.parse(json.stdout) as Array<{
+          name: string;
+          dangling?: boolean;
+          isSymlink: boolean;
+          symlinkTarget: string | null;
+          warnings?: Array<{ category: string }>;
+        }>;
+        expect(rows).toHaveLength(1);
+        expect(rows[0]).toMatchObject({
+          name: "w4",
+          dangling: true,
+          isSymlink: true,
+          symlinkTarget: missingTarget,
+        });
+        expect(rows[0].warnings?.map((w) => w.category)).toEqual([
+          "dangling-symlink",
+        ]);
+
+        const machine = await runCliInProcess(["list", "--machine"], opts);
+        expect(machine.exitCode).toBe(0);
+        const env = JSON.parse(machine.stdout);
+        expect(env.data).toEqual([
+          expect.objectContaining({
+            name: "w4",
+            dangling: true,
+            symlinkTarget: missingTarget,
+          }),
+        ]);
+
+        // Provider filter excludes unmatched providers.
+        const codexOnly = await runCliInProcess(
+          ["list", "-p", "codex", "--json"],
+          opts,
+        );
+        expect(codexOnly.exitCode).toBe(0);
+        expect(JSON.parse(codexOnly.stdout)).toEqual([]);
+      } finally {
+        await rm(home, { recursive: true, force: true });
+      }
+    },
+  );
+});

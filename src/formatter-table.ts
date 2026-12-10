@@ -54,17 +54,23 @@ export function formatSkillTable(skills: SkillInfo[]): string {
   // Author strings are stripped per cell, at render (#830).
   const rows = skills
     .map((s) => [
-      // Append a `[disabled]` tag to the name cell for disabled instances so the
-      // column width accounts for it; the whole line is dimmed below (issue #91).
-      s.disabled ? `${s.name} [disabled]` : s.name,
-      s.version,
+      // Append `[dangling]` or `[disabled]` tags to the name cell so the
+      // column width accounts for them (#91, #1025).
+      s.dangling
+        ? `${s.name} [dangling]`
+        : s.disabled
+          ? `${s.name} [disabled]`
+          : s.name,
+      s.dangling && !s.version ? "\u2014" : s.version,
       s.creator || "\u2014",
       s.effort || "\u2014",
       formatInvocability(s.modelInvocable, s.userInvocable),
       s.providerLabel,
       s.scope,
-      s.isSymlink ? "symlink" : "directory",
-      shortenPath(s.path),
+      s.dangling ? "dangling symlink" : s.isSymlink ? "symlink" : "directory",
+      s.dangling && s.symlinkTarget
+        ? `${shortenPath(s.path)} -> ${shortenPath(s.symlinkTarget)}`
+        : shortenPath(s.path),
     ])
     .map((row) => row.map(stripControlBytesLine));
 
@@ -79,7 +85,8 @@ export function formatSkillTable(skills: SkillInfo[]): string {
   const separator = widths.map((w) => "-".repeat(w)).join("--");
   const dataLines = rows.map((row, idx) => {
     const line = row.map((cell, i) => pad(cell, widths[i])).join("  ");
-    // Dim the entire row for disabled instances.
+    // Highlight dangling symlinks in yellow; dim disabled instances.
+    if (skills[idx].dangling) return ansi.yellow(line);
     return skills[idx].disabled ? ansi.dim(line) : line;
   });
 
@@ -101,20 +108,23 @@ interface GroupedSkill {
   tokens: string;
   providers: Array<{ provider: string; label: string }>;
   scope: "global" | "project" | "mixed";
-  type: "symlink" | "directory" | "mixed";
+  type: "symlink" | "directory" | "mixed" | "dangling symlink";
   path: string;
   warningCount: number;
   /** True when every instance in this group is disabled (issue #91). */
   disabled: boolean;
+  /** True when every instance in this group is a dangling symlink (#1025). */
+  dangling: boolean;
 }
 
 export function groupSkills(skills: SkillInfo[]): GroupedSkill[] {
   const groups = new Map<string, SkillInfo[]>();
 
   for (const s of skills) {
-    // Include disabled state in the key so a disabled instance never collapses
-    // into the same row as an active instance of the same dirName+scope.
-    const key = `${s.dirName}||${s.scope}||${s.disabled ? "off" : "on"}`;
+    // Include dangling/disabled state in the key so broken or disabled
+    // instances never collapse into the same row as active ones (#91, #1025).
+    const state = s.dangling ? "dangling" : s.disabled ? "off" : "on";
+    const key = `${s.dirName}||${s.scope}||${state}`;
     const list = groups.get(key) ?? [];
     list.push(s);
     groups.set(key, list);
@@ -124,13 +134,16 @@ export function groupSkills(skills: SkillInfo[]): GroupedSkill[] {
   for (const [, members] of groups) {
     const ref = members[0];
     const scopes = new Set(members.map((m) => m.scope));
+    const isDangling = members.every((m) => m.dangling === true);
     const types = new Set(
-      members.map((m) => (m.isSymlink ? "symlink" : "directory")),
+      members.map((m) =>
+        m.dangling ? "dangling symlink" : m.isSymlink ? "symlink" : "directory",
+      ),
     );
 
     result.push({
       name: ref.name,
-      version: ref.version,
+      version: isDangling && !ref.version ? "\u2014" : ref.version,
       creator: ref.creator || "",
       effort: ref.effort || "",
       invoke: formatInvocability(ref.modelInvocable, ref.userInvocable),
@@ -143,13 +156,21 @@ export function groupSkills(skills: SkillInfo[]): GroupedSkill[] {
         label: m.providerLabel,
       })),
       scope: scopes.size > 1 ? "mixed" : ref.scope,
-      type: types.size > 1 ? "mixed" : ref.isSymlink ? "symlink" : "directory",
+      type:
+        types.size > 1
+          ? "mixed"
+          : isDangling
+            ? "dangling symlink"
+            : ref.isSymlink
+              ? "symlink"
+              : "directory",
       path: shortenPath(ref.path),
       warningCount: members.reduce(
         (sum, m) => sum + (m.warnings?.length ?? 0),
         0,
       ),
       disabled: members.every((m) => m.disabled === true),
+      dangling: isDangling,
     });
   }
 
@@ -157,10 +178,11 @@ export function groupSkills(skills: SkillInfo[]): GroupedSkill[] {
 }
 
 /**
- * Display name for a grouped row — appends ` [disabled]` for disabled groups so
- * column-width math and the rendered cell stay consistent (issue #91).
+ * Display name for a grouped row — appends ` [dangling]` or ` [disabled]` so
+ * column-width math and the rendered cell stay consistent (#91, #1025).
  */
 function groupDisplayName(g: GroupedSkill): string {
+  if (g.dangling) return `${g.name} [dangling]`;
   return g.disabled ? `${g.name} [disabled]` : g.name;
 }
 
@@ -317,7 +339,11 @@ export function formatCompactTable(skills: SkillInfo[]): string {
     const scope = ansi.dim(pad(g.scope, scopeW));
     const invoke = pad(g.invoke, 5);
     const row = `${name}  ${version}  ${invoke}  ${prov}  ${scope}`;
-    lines.push(g.disabled ? ansi.dim(row) : row);
+    if (g.dangling) {
+      lines.push(ansi.yellow(row));
+    } else {
+      lines.push(g.disabled ? ansi.dim(row) : row);
+    }
   }
 
   // Footer — short, just total/unique count
@@ -435,7 +461,7 @@ export function formatGroupedTable(skills: SkillInfo[]): string {
   const lines: string[] = [];
 
   // Calculate column widths
-  const nameW = Math.max(4, ...grouped.map((g) => g.name.length));
+  const nameW = Math.max(4, ...grouped.map((g) => groupDisplayName(g).length));
   const versionW = Math.max(7, ...grouped.map((g) => g.version.length));
   const creatorW = Math.max(
     7,
@@ -453,7 +479,7 @@ export function formatGroupedTable(skills: SkillInfo[]): string {
     ? Math.max(6, ...grouped.map((g) => (g.tokens || "\u2014").length))
     : 0;
   const scopeW = 7; // "project" is longest
-  const typeW = 9; // "directory" is longest
+  const typeW = Math.max(9, ...grouped.map((g) => g.type.length));
 
   // Build provider badges (measure without ANSI codes)
   const providerStrs = grouped.map((g) =>
@@ -503,7 +529,11 @@ export function formatGroupedTable(skills: SkillInfo[]): string {
 
     const invoke = pad(g.invoke, invokeW);
     const row = `${name}  ${version}  ${creator}  ${effort}  ${invoke}${tokensCell}  ${prov}  ${scope}  ${type}${warn}`;
-    lines.push(g.disabled ? ansi.dim(row) : row);
+    if (g.dangling) {
+      lines.push(ansi.yellow(row));
+    } else {
+      lines.push(g.disabled ? ansi.dim(row) : row);
+    }
   }
 
   // Footer summary

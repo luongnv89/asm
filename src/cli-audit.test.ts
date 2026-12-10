@@ -1726,3 +1726,97 @@ describe.skipIf(process.platform === "win32")(
     });
   },
 );
+
+describe.skipIf(process.platform === "win32")(
+  "CLI integration: audit reports dangling symlinks clearly (#1025)",
+  () => {
+    let base: string;
+    let home: string;
+    let cwd: string;
+
+    beforeEach(async () => {
+      base = await realpath(await mkdtemp(join(tmpdir(), "asm-audit-1025-")));
+      home = join(base, "home");
+      cwd = join(base, "work");
+      await mkdir(join(home, ".claude", "skills"), { recursive: true });
+      await mkdir(cwd, { recursive: true });
+      await symlink(
+        join(base, "moved", "w4"),
+        join(home, ".claude", "skills", "w4"),
+      );
+    });
+
+    afterEach(async () => {
+      await rm(base, { recursive: true, force: true });
+    });
+
+    const runAudit = (...args: string[]) =>
+      runCliInProcess(args, {
+        cwd,
+        env: { HOME: home, NO_COLOR: "1" },
+      });
+
+    test("asm audit (text, --json, --machine) surfaces dangling symlinks and -y leaves them for uninstall", async () => {
+      const text = await runAudit("audit");
+      expect(text.exitCode).toBe(0);
+      expect(text.stdout).toContain("Found 1 dangling symlink(s):");
+      expect(text.stdout).toContain('"w4"');
+      expect(text.stdout).toContain("[dangling]");
+      expect(text.stdout).toContain(join(base, "moved", "w4"));
+      expect(text.stdout).toContain("asm uninstall <name>");
+
+      const json = await runAudit("audit", "--json");
+      expect(json.exitCode).toBe(0);
+      const report = JSON.parse(json.stdout);
+      expect(report.danglingLinks).toEqual([
+        expect.objectContaining({
+          dirName: "w4",
+          provider: "claude",
+          scope: "global",
+          symlinkTarget: join(base, "moved", "w4"),
+        }),
+      ]);
+
+      const machine = await runAudit("audit", "--machine");
+      expect(machine.exitCode).toBe(0);
+      const envelope = JSON.parse(machine.stdout);
+      expect(envelope.data.dangling_links).toEqual([
+        expect.objectContaining({
+          name: "w4",
+          provider: "claude",
+          scope: "global",
+          target: join(base, "moved", "w4"),
+        }),
+      ]);
+
+      // `asm audit -y` is for duplicate auto-removal; dangling links stay for explicit uninstall.
+      const auto = await runAudit("audit", "-y");
+      expect(auto.exitCode).toBe(0);
+      expect(
+        (await lstat(join(home, ".claude", "skills", "w4"))).isSymbolicLink(),
+      ).toBe(true);
+    });
+
+    test("asm audit security <name> and --all report dangling symlinks as unread warning findings", async () => {
+      const one = await runAudit("audit", "security", "w4", "--json");
+      expect(one.exitCode).toBe(0);
+      const report = JSON.parse(one.stdout);
+      expect(report.skillName).toBe("w4");
+      expect(report.verdict).toBe("warning");
+      expect(report.externalSymlinks).toEqual([
+        expect.objectContaining({
+          path: ".",
+          kind: "dangling",
+          target: join(base, "moved", "w4"),
+        }),
+      ]);
+
+      const all = await runAudit("audit", "security", "--all", "--json");
+      expect(all.exitCode).toBe(0);
+      const reports = JSON.parse(all.stdout);
+      expect(reports).toHaveLength(1);
+      expect(reports[0].skillName).toBe("w4");
+      expect(reports[0].verdict).toBe("warning");
+    });
+  },
+);

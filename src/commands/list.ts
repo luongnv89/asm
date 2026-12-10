@@ -1,5 +1,6 @@
 import { loadConfig } from "../config";
-import { scanAllSkills, sortSkills } from "../scanner";
+import { scanAllSkills, scanDanglingLinks, sortSkills } from "../scanner";
+import type { DanglingSkillLink, SkillInfo } from "../utils/types";
 import { matchesInvocabilityFilters } from "../utils/frontmatter";
 import { loadSkillState } from "../skill-state";
 import {
@@ -67,6 +68,34 @@ ${ansi.bold("Examples:")}
   asm list --machine                ${ansi.dim("Machine-readable v1 envelope output")}`);
 }
 
+function danglingLinkToSkillInfo(link: DanglingSkillLink): SkillInfo {
+  const targetDesc = link.symlinkTarget
+    ? `Dangling symlink -> ${link.symlinkTarget}`
+    : "Dangling symlink (target missing)";
+  return {
+    name: link.dirName,
+    version: "",
+    description: targetDesc,
+    creator: "",
+    license: "",
+    compatibility: "",
+    allowedTools: [],
+    modelInvocable: false,
+    userInvocable: false,
+    dirName: link.dirName,
+    path: link.path,
+    originalPath: link.originalPath,
+    location: link.location,
+    scope: link.scope,
+    provider: link.provider,
+    providerLabel: link.providerLabel,
+    isSymlink: true,
+    symlinkTarget: link.symlinkTarget,
+    realPath: link.path,
+    dangling: true,
+  };
+}
+
 export async function cmdList(args: ParsedArgs) {
   if (args.flags.help) {
     printListHelp();
@@ -84,7 +113,11 @@ export async function cmdList(args: ParsedArgs) {
 
   const startTime = performance.now();
   const config = await loadConfig();
-  let allSkills = await scanAllSkills(config, args.flags.scope);
+  const [scannedSkills, danglingLinks] = await Promise.all([
+    scanAllSkills(config, args.flags.scope),
+    scanDanglingLinks(config, args.flags.scope),
+  ]);
+  let allSkills = scannedSkills;
 
   // Re-surface skills asm has disabled: the scanner can't see them because
   // their SKILL.md was renamed, so reconstruct them from the state file
@@ -101,7 +134,13 @@ export async function cmdList(args: ParsedArgs) {
     args.flags.provider,
     activeKeys,
   );
-  allSkills = [...allSkills, ...disabledSkills];
+  for (const s of disabledSkills) {
+    activeKeys.add(`${s.dirName}||${s.provider}||${s.scope}`);
+  }
+  const danglingSkills = danglingLinks
+    .filter((d) => !activeKeys.has(`${d.dirName}||${d.provider}||${d.scope}`))
+    .map(danglingLinkToSkillInfo);
+  allSkills = [...allSkills, ...disabledSkills, ...danglingSkills];
 
   const tagState = await loadSkillTagState();
   applySkillTagState(allSkills, tagState);
@@ -136,6 +175,7 @@ export async function cmdList(args: ParsedArgs) {
       provider: s.provider,
       path: s.path,
       tags: s.tags || [],
+      ...(s.dangling ? { dangling: true, symlinkTarget: s.symlinkTarget } : {}),
     }));
     console.log(formatMachineOutput("list", data, startTime));
     return;
