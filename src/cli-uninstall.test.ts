@@ -958,5 +958,56 @@ describe.skipIf(process.platform === "win32")(
         }
       },
     );
+
+    test.skipIf(process.getuid?.() === 0)(
+      "records completed provider relocation even when another dangling target fails to unlink (#1025)",
+      async () => {
+        expect(
+          (await asm("install", "./skills/w4", "-p", "claude", "-y")).exitCode,
+        ).toBe(0);
+        const claudeGlobal = join(home, ".claude", "skills", "w4");
+        const codexGlobal = join(home, ".codex", "skills", "w4");
+        await mkdir(dirname(codexGlobal), { recursive: true });
+        await symlink(claudeGlobal, codexGlobal);
+
+        const projectClaudeSkills = join(repo, ".claude", "skills");
+        const projectDangling = join(projectClaudeSkills, "w4");
+        await mkdir(projectClaudeSkills, { recursive: true });
+        await symlink(join(base, "missing-source"), projectDangling);
+        await chmod(projectClaudeSkills, 0o555);
+
+        try {
+          const res = await asm("uninstall", "w4", "-p", "claude", "-y");
+          expect(res.exitCode).toBe(1);
+          expect(res.stderr).toContain("Relocated real folder");
+          expect(res.stderr).toContain("Failed to remove");
+          expect(res.stderr).toContain("Uninstall incomplete");
+          expect(res.stderr).not.toContain("Done.");
+
+          await expect(lstat(claudeGlobal)).rejects.toMatchObject({
+            code: "ENOENT",
+          });
+          expect((await lstat(codexGlobal)).isDirectory()).toBe(true);
+          expect((await lstat(projectDangling)).isSymbolicLink()).toBe(true);
+
+          const locks = await lockSkills();
+          expect(locks).toHaveProperty("w4");
+          expect(locks.w4.provider).toBe("codex");
+        } finally {
+          await chmod(projectClaudeSkills, 0o755);
+        }
+
+        // Retrying after permissions are restored finishes cleanup and keeps
+        // the relocated codex install and lock entry intact.
+        const retry = await asm("uninstall", "w4", "-p", "claude", "-y");
+        expect(retry.exitCode).toBe(0);
+        expect(retry.stderr).toContain("Done.");
+        await expect(lstat(projectDangling)).rejects.toMatchObject({
+          code: "ENOENT",
+        });
+        expect((await lstat(codexGlobal)).isDirectory()).toBe(true);
+        expect((await lockSkills()).w4.provider).toBe("codex");
+      },
+    );
   },
 );

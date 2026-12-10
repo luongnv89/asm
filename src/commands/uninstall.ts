@@ -396,16 +396,25 @@ export async function cmdUninstall(args: ParsedArgs) {
   const survivingDangling = matchingDanglingAll.filter(
     (d) => !removedDirSet.has(resolve(d.originalPath)),
   );
+  const relocationCompleted = Boolean(
+    targetProvider &&
+    relocationInfo?.needed &&
+    !relocationInfo.repointOnly &&
+    removedDirSet.has(resolve(relocationInfo.fromPath)) &&
+    survivingInstances.length > 0,
+  );
   try {
+    if (relocationCompleted && relocationInfo) {
+      // Record a completed real-folder relocation even if a separate planned
+      // target remains on disk (keeping the lock entry and non-zero exit).
+      await setLockEntryProvider(skillName, relocationInfo.toProvider);
+    }
     if (remainingDirs.length > 0) {
       // Retain lock metadata when any planned target could not be removed.
     } else if (targetProvider && survivingInstances.length > 0) {
-      if (relocationInfo?.needed && !relocationInfo.repointOnly) {
-        await setLockEntryProvider(skillName, relocationInfo.toProvider);
-      }
-      // else: keep the lock entry as-is — two-real-folders or
-      // repoint-only, both leave the original provider's real folder
-      // intact, so source-tracking metadata stays accurate.
+      // Keep the lock entry as-is — any real-folder relocation updated
+      // `provider` above; two-real-folders or repoint-only leave the original
+      // provider's real folder intact, so source-tracking metadata stays accurate.
     } else if (targetProvider && survivingDangling.length > 0) {
       const lockSkills = (await readLockReadOnly()).skills;
       const lockProvider = Object.hasOwn(lockSkills, skillName)
