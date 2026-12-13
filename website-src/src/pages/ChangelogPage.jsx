@@ -64,16 +64,18 @@ const ENTRIES = [
             this is the first update since 2.24.0 and also brings everything in
             2.27.0, 2.26.0 and 2.25.0 below. It also includes {pr(752)}, which
             the npm 2.24.0 package missed because it was packed from an old
-            build. {pr(916)}, in 2.26.0, makes <code>npm publish</code> refuse a
-            build of another version; a plain <code>npm pack</code> in the repo
-            does not run that check.
+            build. {pr(916)}, in 2.26.0, makes <code>npm publish</code> from the
+            repo folder refuse a build of another version. A plain{" "}
+            <code>npm pack</code>, <code>npm publish --ignore-scripts</code> and
+            publishing a <code>.tgz</code> file skip that check, and it compares
+            versions only.
           </>,
           <>
             <code>asm eval</code>&apos;s context-efficiency length points fall
             on a slope from 4 at 1,500 words to 0 at 4,500 words, instead of
-            dropping at 1,500 and 3,000. Scores for bodies over 1,500 words
-            change, and none is lower on context-efficiency than in 2.27.0.{" "}
-            {pr(1007)} {pr(1017)}
+            dropping at 1,500 and 3,000. Length points for bodies from 1,501 to
+            4,499 words go up (except at exactly 3,000), and no score is lower
+            on context-efficiency than in 2.27.0. {pr(1007)} {pr(1017)}
           </>,
           <>
             A copy asm installed into a linked provider folder (a dotfiles or
@@ -99,11 +101,13 @@ const ENTRIES = [
             <code>asm update</code>, <code>asm import</code>,{" "}
             <code>asm uninstall</code> and <code>asm link -f</code> refuse to
             delete or replace a real folder reached through that link, say where
-            it really lives, and report it as an error. Not covered: a folder
-            swapped for a link while asm runs, and <code>npx skills add</code>{" "}
-            under <code>--method vercel</code>, which runs before asm&apos;s
-            check. This is the fix pinned issue {issue(1023)} waits for.{" "}
-            {pr(1020)} {pr(1022)} {pr(1026)}
+            it really lives, and report it as an error (the TUI removes nothing
+            but does not say so). Not covered: a folder swapped for a link while
+            asm runs, and <code>npx skills add</code> under{" "}
+            <code>--method vercel</code>, which runs before asm&apos;s check.
+            Windows is not tested in CI; the changelog lists every limit. This
+            is the fix pinned issue {issue(1023)} waits for. {pr(1020)}{" "}
+            {pr(1022)} {pr(1026)}
           </>,
           <>
             A link that leads out of a skill folder, such as{" "}
