@@ -9,6 +9,68 @@ import {
   formatSecurityReportJSON,
 } from "./security-auditor-report";
 import { externalLink } from "./utils/fs";
+import type { SecurityAuditReport, SecurityVerdict } from "./utils/types";
+
+function stripAnsi(str: string): string {
+  // eslint-disable-next-line no-control-regex -- strip ANSI CSI color codes
+  return str.replace(/\x1b\[[0-9;]*m/g, "");
+}
+
+function makeReport(
+  overrides: Partial<SecurityAuditReport> = {},
+): SecurityAuditReport {
+  return {
+    skillName: "weather-brief",
+    skillPath: "/tmp/weather-brief",
+    source: null,
+    verdict: "warning",
+    verdictReason: "Skill makes network requests.",
+    totalFiles: 1,
+    totalLines: 4,
+    codeScans: [],
+    permissions: [],
+    scannedAt: "2026-12-13T11:37:00.000Z",
+    ...overrides,
+  };
+}
+
+function withColorMode<T>(enabled: boolean, fn: () => T): T {
+  const prevNoColor = process.env.NO_COLOR;
+  const prevCliNoColor = globalThis.__CLI_NO_COLOR;
+  const prevIsTTY = Object.getOwnPropertyDescriptor(process.stdout, "isTTY");
+  try {
+    if (enabled) {
+      delete process.env.NO_COLOR;
+      globalThis.__CLI_NO_COLOR = false;
+      Object.defineProperty(process.stdout, "isTTY", {
+        value: true,
+        configurable: true,
+      });
+    } else {
+      process.env.NO_COLOR = "1";
+      globalThis.__CLI_NO_COLOR = true;
+    }
+    return fn();
+  } finally {
+    if (prevNoColor === undefined) delete process.env.NO_COLOR;
+    else process.env.NO_COLOR = prevNoColor;
+    globalThis.__CLI_NO_COLOR = prevCliNoColor;
+    if (prevIsTTY) {
+      Object.defineProperty(process.stdout, "isTTY", prevIsTTY);
+    } else {
+      delete (process.stdout as { isTTY?: boolean }).isTTY;
+    }
+  }
+}
+
+function extractHeaderBox(output: string): string[] {
+  const lines = output.split("\n");
+  const topIdx = lines.findIndex((l) =>
+    stripAnsi(l).startsWith("  +-- Security Audit"),
+  );
+  expect(topIdx).toBeGreaterThanOrEqual(0);
+  return lines.slice(topIdx, topIdx + 4);
+}
 describe("formatSecurityReport", () => {
   let tempDir: string;
 
@@ -98,6 +160,91 @@ describe("formatSecurityReport", () => {
     expect(output).not.toContain("e\x1b[31mvil");
     expect(output).not.toContain("t\x1b[31marget");
     expect(output).not.toContain("l\x1bnk");
+  });
+
+  test("aligns all header box lines to equal width across verdicts and colour modes (#1031)", () => {
+    const verdicts: SecurityVerdict[] = [
+      "safe",
+      "caution",
+      "warning",
+      "dangerous",
+    ];
+    for (const verdict of verdicts) {
+      const report = makeReport({ skillName: "weather-brief", verdict });
+      const plainOutput = withColorMode(false, () =>
+        formatSecurityReport(report),
+      );
+      const coloredOutput = withColorMode(true, () =>
+        formatSecurityReport(report),
+      );
+
+      expect(plainOutput).not.toContain("\x1b[");
+      expect(coloredOutput).toContain("\x1b[");
+
+      const plainBox = extractHeaderBox(plainOutput);
+      const coloredBoxStripped = extractHeaderBox(coloredOutput).map(stripAnsi);
+
+      expect(coloredBoxStripped).toEqual(plainBox);
+      const widths = plainBox.map((line) => line.length);
+      expect(new Set(widths).size).toBe(1);
+      expect(widths[0]).toBe(56);
+      // Both interior lines keep breathing space before the closing border.
+      expect(plainBox[1]).toMatch(/ \|$/);
+      expect(plainBox[2]).toMatch(/ \|$/);
+    }
+  });
+
+  test("truncates long, tabbed, and emoji-edge skill names without overflowing the header box (#1031)", () => {
+    const verdicts: SecurityVerdict[] = [
+      "safe",
+      "caution",
+      "warning",
+      "dangerous",
+    ];
+    const names = [
+      "a".repeat(80),
+      "very-long-skill-name-with-tabs\tand-extra-segments-that-exceeds-box-width",
+      `${"a".repeat(33)}${"\u{1F600}".repeat(10)}`,
+    ];
+
+    for (const verdict of verdicts) {
+      for (const skillName of names) {
+        for (const colorEnabled of [false, true]) {
+          const output = withColorMode(colorEnabled, () =>
+            formatSecurityReport(makeReport({ skillName, verdict })),
+          );
+          const box = extractHeaderBox(output).map(stripAnsi);
+          const widths = box.map((line) => line.length);
+          expect(new Set(widths).size).toBe(1);
+          expect(widths[0]).toBe(56);
+          expect(box[1]).toContain("...");
+          expect(box[1]).not.toContain("\t");
+          expect(box[1]).not.toMatch(
+            /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/,
+          );
+        }
+      }
+    }
+  });
+
+  test("pluralises file and line counts in the header box (#1031)", () => {
+    const cases: Array<[number, number, string]> = [
+      [0, 0, "0 files | 0 lines"],
+      [1, 1, "1 file | 1 line"],
+      [1, 4, "1 file | 4 lines"],
+      [2, 1, "2 files | 1 line"],
+      [1234, 5678, "1,234 files | 5,678 lines"],
+    ];
+
+    for (const [totalFiles, totalLines, expected] of cases) {
+      const output = withColorMode(false, () =>
+        formatSecurityReport(makeReport({ totalFiles, totalLines })),
+      );
+      const box = extractHeaderBox(output);
+      expect(box[2]).toContain(`  ${expected} `);
+      expect(new Set(box.map((l) => l.length)).size).toBe(1);
+      expect(box[0].length).toBe(56);
+    }
   });
 });
 

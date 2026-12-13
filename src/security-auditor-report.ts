@@ -12,6 +12,7 @@ import {
   clipText,
   stringifyForOutput,
   stripControlBytesDeep,
+  stripControlBytesLine,
 } from "./utils/control-chars";
 // Split from security-auditor.ts (issue #677).
 
@@ -169,38 +170,59 @@ export function formatSecurityReport(report: SecurityAuditReport): string {
   const lines: string[] = [];
 
   // ── Zone A: Header Box ──
+  // Total rendered width is BOX_WIDTH (56): 2-space indent + 54-char box
+  // (matching the 54-char `=` dividers below), leaving 52 columns between `|`.
+  const boxInnerWidth = BOX_WIDTH - 4;
+  const leftPad = "  ";
+  const rightPad = " ";
+  const contentWidth = boxInnerWidth - leftPad.length - rightPad.length;
+
+  const boxTitle = "Security Audit";
+  const topPrefix = "-- ";
+  const topDashes = Math.max(
+    1,
+    boxInnerWidth - topPrefix.length - boxTitle.length - 1,
+  );
+
   const badgeText = verdictBadge(report.verdict);
-  const badgePlain = stripAnsi(badgeText);
-  const namePart = `  ${color.bold(report.skillName)}`;
-  const namePlain = `  ${report.skillName}`;
-  const innerWidth = BOX_WIDTH - 4; // minus │ + space on each side
-  const gap = Math.max(1, innerWidth - namePlain.length - badgePlain.length);
+  const badgeWidth = visibleLength(badgeText);
+  const cleanName = stripControlBytesLine(report.skillName);
+  const maxNameWidth = Math.max(1, contentWidth - badgeWidth - 1);
+  const displayName = truncate(cleanName, maxNameWidth);
+  const nameGap = Math.max(1, contentWidth - displayName.length - badgeWidth);
+
+  const fileLabel = report.totalFiles === 1 ? "file" : "files";
+  const lineLabel = report.totalLines === 1 ? "line" : "lines";
+  const statsPlain = truncate(
+    `${formatNumber(report.totalFiles)} ${fileLabel} | ${formatNumber(report.totalLines)} ${lineLabel}`,
+    contentWidth,
+  );
+  const statsPad = Math.max(0, contentWidth - statsPlain.length);
 
   lines.push("");
   lines.push(
-    color.dim("  +-- ") +
-      color.bold("Security Audit") +
-      color.dim(" " + "-".repeat(BOX_WIDTH - 19) + "+"),
-  );
-  lines.push(
-    color.dim("  |") + namePart + " ".repeat(gap) + badgeText + color.dim("|"),
+    color.dim(`  +${topPrefix}`) +
+      color.bold(boxTitle) +
+      color.dim(` ${"-".repeat(topDashes)}+`),
   );
   lines.push(
     color.dim("  |") +
-      color.dim(
-        `  ${formatNumber(report.totalFiles)} files | ${formatNumber(report.totalLines)} lines`,
-      ) +
-      " ".repeat(
-        Math.max(
-          1,
-          innerWidth -
-            `  ${formatNumber(report.totalFiles)} files | ${formatNumber(report.totalLines)} lines`
-              .length,
-        ),
-      ) +
+      leftPad +
+      color.bold(displayName) +
+      " ".repeat(nameGap) +
+      badgeText +
+      rightPad +
       color.dim("|"),
   );
-  lines.push(color.dim("  +" + "-".repeat(BOX_WIDTH - 2) + "+"));
+  lines.push(
+    color.dim("  |") +
+      leftPad +
+      color.dim(statsPlain) +
+      " ".repeat(statsPad) +
+      rightPad +
+      color.dim("|"),
+  );
+  lines.push(color.dim(`  +${"-".repeat(boxInnerWidth)}+`));
   if (report.resolvedPath) {
     lines.push(
       `  ${color.dim("Resolved:")} ${report.resolvedPath} ${color.dim("(target is a symlink; followed)")}`,
