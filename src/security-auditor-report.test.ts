@@ -4,7 +4,9 @@ import { join } from "path";
 import { tmpdir } from "os";
 import { auditSkillSecurity } from "./security-auditor";
 import {
+  clipToDisplayWidth,
   describeSecurityHold,
+  displayWidth,
   formatSecurityReport,
   formatSecurityReportJSON,
 } from "./security-auditor-report";
@@ -194,30 +196,49 @@ describe("formatSecurityReport", () => {
     }
   });
 
-  test("truncates long, tabbed, and emoji-edge skill names without overflowing the header box (#1031)", () => {
+  test("truncates long, tabbed, CJK, combining-mark, and emoji skill names by terminal display width (#1031)", () => {
     const verdicts: SecurityVerdict[] = [
       "safe",
       "caution",
       "warning",
       "dangerous",
     ];
-    const names = [
-      "a".repeat(80),
-      "very-long-skill-name-with-tabs\tand-extra-segments-that-exceeds-box-width",
-      `${"a".repeat(33)}${"\u{1F600}".repeat(10)}`,
+    const cases: Array<{ skillName: string; expectEllipsis?: boolean }> = [
+      { skillName: "a".repeat(80), expectEllipsis: true },
+      {
+        skillName:
+          "very-long-skill-name-with-tabs\tand-extra-segments-that-exceeds-box-width",
+        expectEllipsis: true,
+      },
+      {
+        skillName: `${"a".repeat(33)}${"\u{1F600}".repeat(10)}`,
+        expectEllipsis: true,
+      },
+      // Wide CJK: 20 code units = 40 terminal columns (fits SAFE=42, clips WARNING=39/DANGEROUS=37)
+      { skillName: "界".repeat(20) },
+      // Longer CJK & odd/even column boundary (1 + 2*25 = 51 cols; clips on every verdict + extra pad)
+      { skillName: "中".repeat(30), expectEllipsis: true },
+      { skillName: `a${"界".repeat(25)}`, expectEllipsis: true },
+      // Combining marks: 20 UTF-16 code units = 10 terminal columns (must not shrink or clip)
+      { skillName: "e\u0301".repeat(10), expectEllipsis: false },
+      // Long combining marks: 100 code units = 50 columns (must clip on grapheme boundaries)
+      { skillName: "e\u0301".repeat(50), expectEllipsis: true },
+      // ZWJ emoji sequence: 2 columns per family grapheme
+      { skillName: "👨‍👩‍👧‍👦".repeat(25), expectEllipsis: true },
     ];
 
     for (const verdict of verdicts) {
-      for (const skillName of names) {
+      for (const { skillName, expectEllipsis } of cases) {
         for (const colorEnabled of [false, true]) {
           const output = withColorMode(colorEnabled, () =>
             formatSecurityReport(makeReport({ skillName, verdict })),
           );
           const box = extractHeaderBox(output).map(stripAnsi);
-          const widths = box.map((line) => line.length);
+          const widths = box.map((line) => displayWidth(line));
           expect(new Set(widths).size).toBe(1);
           expect(widths[0]).toBe(56);
-          expect(box[1]).toContain("...");
+          if (expectEllipsis === true) expect(box[1]).toContain("...");
+          if (expectEllipsis === false) expect(box[1]).not.toContain("...");
           expect(box[1]).not.toContain("\t");
           expect(box[1]).not.toMatch(
             /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/,
@@ -225,6 +246,37 @@ describe("formatSecurityReport", () => {
         }
       }
     }
+  });
+
+  test("displayWidth and clipToDisplayWidth handle ASCII, ANSI, CJK, combining marks, and emoji (#1031)", () => {
+    expect(displayWidth("weather-brief")).toBe(13);
+    expect(displayWidth("\x1b[1mweather-brief\x1b[0m")).toBe(13);
+    expect(displayWidth("界".repeat(20))).toBe(40);
+    expect(displayWidth("日本語テスト")).toBe(12);
+    expect(displayWidth("한국어")).toBe(6);
+    expect(displayWidth("ｱｲｳ")).toBe(3);
+    expect(displayWidth("ＡＢ")).toBe(4);
+    expect(displayWidth("e\u0301".repeat(10))).toBe(10);
+    expect(displayWidth("界\u0301")).toBe(2);
+    expect(displayWidth("\u0301")).toBe(0);
+    expect(displayWidth("😀")).toBe(2);
+    expect(displayWidth("👨‍👩‍👧‍👦")).toBe(2);
+    expect(displayWidth("❤️")).toBe(2);
+    expect(displayWidth("❤\uFE0E")).toBe(1);
+    expect(displayWidth("🇫🇷")).toBe(2);
+
+    // Clipping preserves grapheme boundaries and respects exact column budget.
+    const clippedCjk = clipToDisplayWidth("界".repeat(20), 39);
+    expect(clippedCjk).toBe(`${"界".repeat(18)}...`);
+    expect(displayWidth(clippedCjk)).toBe(39);
+
+    const clippedOdd = clipToDisplayWidth(`a${"界".repeat(20)}`, 39);
+    expect(clippedOdd).toBe(`a${"界".repeat(17)}...`);
+    expect(displayWidth(clippedOdd)).toBe(38);
+
+    const clippedCombining = clipToDisplayWidth("e\u0301".repeat(50), 10);
+    expect(clippedCombining).toBe(`${"e\u0301".repeat(7)}...`);
+    expect(displayWidth(clippedCombining)).toBe(10);
   });
 
   test("pluralises file and line counts in the header box (#1031)", () => {
