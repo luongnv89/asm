@@ -334,70 +334,103 @@ export function reasonLabel(reason: DuplicateGroup["reason"]): string {
 export function formatAuditReport(report: AuditReport): string {
   // Strip only at render (#830): the keep order and the version list come
   // from the original instances, the same order `asm audit --yes` acts on.
-  if (report.duplicateGroups.length === 0) {
+  const dangling = report.danglingLinks ?? [];
+  if (report.duplicateGroups.length === 0 && dangling.length === 0) {
     return ansi.green("No duplicate skills found.");
   }
 
   const lines: string[] = [];
-  lines.push("");
-  lines.push(
-    ansi.bold(
-      `  Found ${report.duplicateGroups.length} duplicate group(s) (${report.totalDuplicateInstances} total instances):`,
-    ),
-  );
-  lines.push("");
-
-  for (const group of report.duplicateGroups) {
-    const key = stripControlBytes(group.key);
+  if (report.duplicateGroups.length === 0) {
+    lines.push(ansi.green("No duplicate skills found."));
+  } else {
+    lines.push("");
     lines.push(
-      `  ${ansi.yellow(`"${key}"`)} ${ansi.dim(`(${reasonLabel(group.reason)})`)}`,
+      ansi.bold(
+        `  Found ${report.duplicateGroups.length} duplicate group(s) (${report.totalDuplicateInstances} total instances):`,
+      ),
     );
-    if (group.variants && group.variants.length > 1) {
-      const spellings = stripControlBytesDeep(group.variants)
-        .map((v) => `"${v}"`)
-        .join(", ");
-      lines.push(ansi.dim(`     variants: ${spellings}`));
-    }
-    if (group.contentClass === "identical") {
-      lines.push(ansi.green("     ✓ identical copies"));
-    } else if (group.contentClass === "diverged") {
-      lines.push(ansi.yellow("     ⚠ diverged copies"));
+    lines.push("");
+
+    for (const group of report.duplicateGroups) {
+      const key = stripControlBytes(group.key);
       lines.push(
-        ansi.dim(
-          "     auto-remove skips copies that differ unless you pass --force",
-        ),
+        `  ${ansi.yellow(`"${key}"`)} ${ansi.dim(`(${reasonLabel(group.reason)})`)}`,
       );
+      if (group.variants && group.variants.length > 1) {
+        const spellings = stripControlBytesDeep(group.variants)
+          .map((v) => `"${v}"`)
+          .join(", ");
+        lines.push(ansi.dim(`     variants: ${spellings}`));
+      }
+      if (group.contentClass === "identical") {
+        lines.push(ansi.green("     ✓ identical copies"));
+      } else if (group.contentClass === "diverged") {
+        lines.push(ansi.yellow("     ⚠ diverged copies"));
+        lines.push(
+          ansi.dim(
+            "     auto-remove skips copies that differ unless you pass --force",
+          ),
+        );
+      }
+      if (group.versionDivergence) {
+        const newestFirst = stripControlBytesDeep(
+          distinctVersions(group.instances).slice().reverse(),
+        );
+        lines.push(
+          ansi.red(
+            `     ⚠ versions differ: ${newestFirst.map((v) => `v${v}`).join(", ")} — possible upgrade/shadow, not identical copies`,
+          ),
+        );
+      }
+      // Row 0 is the copy `asm audit --yes` keeps.
+      const sorted = stripControlBytesDeep(
+        sortInstancesForKeep(group.instances),
+      );
+      for (let i = 0; i < sorted.length; i++) {
+        const s = sorted[i];
+        const provider = colorProvider(s.provider, s.providerLabel);
+        const keepTag = i === 0 ? ansi.green(" [keep]") : ansi.dim("       ");
+        const scope = ansi.dim(`(${s.scope})`);
+        const version = (s.version ?? "").trim();
+        const versionTag = version ? ansi.dim(` (v${version})`) : "";
+        lines.push(
+          `   ${keepTag} ${provider} ${scope}${versionTag}  ${ansi.dim(shortenPath(s.path))}`,
+        );
+      }
+      lines.push("");
     }
-    if (group.versionDivergence) {
-      const newestFirst = stripControlBytesDeep(
-        distinctVersions(group.instances).slice().reverse(),
-      );
-      lines.push(
-        ansi.red(
-          `     ⚠ versions differ: ${newestFirst.map((v) => `v${v}`).join(", ")} — possible upgrade/shadow, not identical copies`,
-        ),
-      );
-    }
-    // Row 0 is the copy `asm audit --yes` keeps.
-    const sorted = stripControlBytesDeep(sortInstancesForKeep(group.instances));
-    for (let i = 0; i < sorted.length; i++) {
-      const s = sorted[i];
-      const provider = colorProvider(s.provider, s.providerLabel);
-      const keepTag = i === 0 ? ansi.green(" [keep]") : ansi.dim("       ");
-      const scope = ansi.dim(`(${s.scope})`);
-      const version = (s.version ?? "").trim();
-      const versionTag = version ? ansi.dim(` (v${version})`) : "";
-      lines.push(
-        `   ${keepTag} ${provider} ${scope}${versionTag}  ${ansi.dim(shortenPath(s.path))}`,
-      );
-    }
+
+    lines.push(
+      ansi.dim(`  Run ${ansi.bold("asm audit -y")} to auto-remove duplicates`),
+    );
     lines.push("");
   }
 
-  lines.push(
-    ansi.dim(`  Run ${ansi.bold("asm audit -y")} to auto-remove duplicates`),
-  );
-  lines.push("");
+  if (dangling.length > 0) {
+    lines.push("");
+    lines.push(
+      ansi.yellow(ansi.bold(`  Found ${dangling.length} dangling symlink(s):`)),
+    );
+    lines.push("");
+    for (const link of stripControlBytesDeep(dangling)) {
+      const provider = colorProvider(link.provider, link.providerLabel);
+      const scope = ansi.dim(`(${link.scope})`);
+      const target = link.symlinkTarget
+        ? ` -> ${shortenPath(link.symlinkTarget)}`
+        : "";
+      lines.push(
+        `    ${ansi.yellow(`"${link.dirName}"`)} ${provider} ${scope}  ${ansi.dim(`${shortenPath(link.path)}${target}`)} ${ansi.yellow("[dangling]")}`,
+      );
+    }
+    lines.push("");
+    lines.push(
+      ansi.dim(
+        `  Run ${ansi.bold("asm uninstall <name>")} to remove a dangling symlink`,
+      ),
+    );
+    lines.push("");
+  }
+
   return lines.join("\n");
 }
 

@@ -1649,5 +1649,54 @@ describe.skipIf(process.platform === "win32")(
         ).toBe(scope);
       }
     });
+
+    it("getExistingTargets reports a dangling symlink and executeRemoval with linkOnly never runs rm on a real dir (#1025)", async () => {
+      const base = await realpath(
+        await mkdtemp(join(tmpdir(), "asm-1025-unit-")),
+      );
+      try {
+        const skillsDir = join(base, "skills");
+        await mkdir(skillsDir);
+        const linkPath = join(skillsDir, "dangling-w4");
+        await symlink(join(base, "gone-target"), linkPath);
+        const plan: RemovalPlan = {
+          directories: [
+            {
+              path: linkPath,
+              isSymlink: true,
+              scope: "global",
+              linkOnly: true,
+            },
+          ],
+          ruleFiles: [],
+          agentsBlocks: [],
+        };
+        expect(await getExistingTargets(plan)).toEqual([
+          `${linkPath} (dangling symlink)`,
+        ]);
+
+        const log = await executeRemoval(plan);
+        expect(log).toContain(`Removed symlink: ${linkPath}`);
+        await expect(lstat(linkPath)).rejects.toMatchObject({ code: "ENOENT" });
+
+        // If the path was swapped for a real folder before executeRemoval runs,
+        // linkOnly refuses recursive rm and leaves the folder intact.
+        const realDir = join(base, "real-folder");
+        await mkdir(realDir, { recursive: true });
+        await writeFile(join(realDir, "keep.txt"), "keep");
+        const realPlan: RemovalPlan = {
+          directories: [
+            { path: realDir, isSymlink: true, scope: "global", linkOnly: true },
+          ],
+          ruleFiles: [],
+          agentsBlocks: [],
+        };
+        const skippedLog = await executeRemoval(realPlan);
+        expect(skippedLog).toContain(`Skipped non-symlink path: ${realDir}`);
+        expect((await lstat(join(realDir, "keep.txt"))).isFile()).toBe(true);
+      } finally {
+        await rm(base, { recursive: true, force: true });
+      }
+    });
   },
 );

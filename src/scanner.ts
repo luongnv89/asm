@@ -35,6 +35,7 @@ import type {
   AppConfig,
   CodexPluginManifest,
   ExternalSymlink,
+  DanglingSkillLink,
 } from "./utils/types";
 
 const PLUGIN_MARKETPLACES_DIR = join(
@@ -599,6 +600,93 @@ export async function scanDirectory(
 
   debug(`found ${skills.length} skill(s) in ${loc.dir}`);
   return skills;
+}
+
+/**
+ * Check whether `entryPath` is a symbolic link whose target does not exist
+ * (ENOENT / ENOTDIR) or loops (ELOOP). Never reads or mutates the target
+ * (#1025). Returns the link text when dangling, or null otherwise.
+ */
+export async function probeDanglingLink(
+  entryPath: string,
+): Promise<{ isDangling: true; target: string | null } | null> {
+  let linkStat;
+  try {
+    linkStat = await lstat(entryPath);
+  } catch {
+    return null;
+  }
+  if (!linkStat.isSymbolicLink()) return null;
+  try {
+    await stat(entryPath);
+    return null;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | null)?.code;
+    if (code !== "ENOENT" && code !== "ENOTDIR" && code !== "ELOOP") {
+      return null;
+    }
+  }
+  const target = await readlink(entryPath).catch(() => null);
+  return { isDangling: true, target };
+}
+
+async function scanDanglingDirectory(
+  loc: ScanLocation,
+  scheduler: ScanEntryScheduler,
+): Promise<DanglingSkillLink[]> {
+  let entries: Dirent[];
+  try {
+    entries = await readdir(loc.dir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+
+  return scheduler.run(entries, async (dirent) => {
+    // Fast-skip entries whose dirent type already rules out a symlink.
+    if (
+      dirent.isDirectory() ||
+      dirent.isFile() ||
+      dirent.isFIFO() ||
+      dirent.isSocket() ||
+      dirent.isBlockDevice() ||
+      dirent.isCharacterDevice()
+    ) {
+      return;
+    }
+    const entryPath = join(loc.dir, dirent.name);
+    const probed = await probeDanglingLink(entryPath);
+    if (!probed) return;
+    return {
+      dirName: dirent.name,
+      path: resolve(entryPath),
+      originalPath: entryPath,
+      location: loc.location,
+      scope: loc.scope,
+      provider: loc.providerName,
+      providerLabel: loc.providerLabel,
+      symlinkTarget: probed.target,
+    };
+  });
+}
+
+/**
+ * Discover dangling symlinks directly inside enabled provider and custom skill
+ * folders (#1025). Respects `scope` and drops project aliases of global folders
+ * identically to `scanAllSkills`. Never follows links to read or modify targets.
+ */
+export async function scanDanglingLinks(
+  config: AppConfig,
+  scope: Scope,
+): Promise<DanglingSkillLink[]> {
+  const locations = await dropProjectAliasesOfGlobal(
+    config,
+    buildScanLocations(config, scope),
+  );
+  const scheduler = createScanEntryScheduler();
+  const results = await Promise.all(
+    locations.map((loc) => scanDanglingDirectory(loc, scheduler)),
+  );
+  return results.flat();
 }
 
 /**

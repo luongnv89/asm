@@ -1,6 +1,10 @@
 import { lstat } from "fs/promises";
 import { getLockPath, loadConfig, resolveProviderPath } from "../config";
-import { scanAllSkills } from "../scanner";
+import {
+  probeDanglingLink,
+  scanAllSkills,
+  scanDanglingLinks,
+} from "../scanner";
 import {
   buildFullRemovalPlan,
   executeRemoval,
@@ -96,6 +100,34 @@ async function staleLockEntry(
 }
 
 /**
+ * Resolve a lock entry for `name` (respecting `-p`/`-s`) when the recorded path
+ * is a dangling symlink on disk (#1025). Never resolves an older project entry
+ * without `targetDir` against cwd.
+ */
+async function danglingLockTarget(
+  name: string,
+  config: AppConfig,
+  options: { providerFilter?: string; scopeFilter?: Scope },
+): Promise<{ target: string; scope: "global" | "project" } | null> {
+  const skills = (await readLockReadOnly()).skills;
+  if (!Object.hasOwn(skills, name)) return null;
+  const entry = skills[name];
+  const scope = entry.scope ?? "global";
+  if (options.providerFilter && options.providerFilter !== entry.provider)
+    return null;
+  if (options.scopeFilter && options.scopeFilter !== scope) return null;
+  let target = entry.targetDir;
+  if (!target) {
+    if (scope === "project") return null;
+    const provider = config.providers.find((p) => p.name === entry.provider);
+    if (!provider) return null;
+    target = join(resolveProviderPath(provider.global), name);
+  }
+  const probed = await probeDanglingLink(target);
+  return probed ? { target, scope } : null;
+}
+
+/**
  * Forget a "gone" entry after re-reading the lock and re-checking that it is
  * the same entry and its folder is still gone: an `asm install` that ran
  * since the first look keeps its entry. The lock-file lock orders writers in
@@ -133,7 +165,10 @@ export async function cmdUninstall(args: ParsedArgs) {
   }
 
   const config = await loadConfig();
-  const allSkills = await scanAllSkills(config, args.flags.scope);
+  const [allSkills, allDangling] = await Promise.all([
+    scanAllSkills(config, args.flags.scope),
+    scanDanglingLinks(config, args.flags.scope),
+  ]);
 
   // Apply provider filter if --tool flag is provided
   const options: { providerFilter?: string; scopeFilter?: Scope } = {};
@@ -145,6 +180,49 @@ export async function cmdUninstall(args: ParsedArgs) {
   }
 
   const plan = buildFullRemovalPlan(skillName, allSkills, config, options);
+
+  // Include matching dangling symlinks in provider folders (and in the lock
+  // record, if any) so `asm uninstall <name>` can unlink them safely (#1025).
+  const matchingDanglingAll = allDangling.filter(
+    (d) => d.dirName === skillName,
+  );
+  let matchingDangling = matchingDanglingAll;
+  if (options.providerFilter) {
+    matchingDangling = matchingDangling.filter(
+      (d) => d.provider === options.providerFilter,
+    );
+  }
+  if (options.scopeFilter) {
+    matchingDangling = matchingDangling.filter(
+      (d) => d.scope === options.scopeFilter,
+    );
+  }
+  const seenPlanDirs = new Set(plan.directories.map((d) => resolve(d.path)));
+  for (const link of matchingDangling) {
+    const abs = resolve(link.originalPath);
+    if (!seenPlanDirs.has(abs)) {
+      seenPlanDirs.add(abs);
+      plan.directories.push({
+        path: link.originalPath,
+        isSymlink: true,
+        scope: link.scope,
+        linkOnly: true,
+      });
+    }
+  }
+  const lockDangling = await danglingLockTarget(skillName, config, options);
+  if (lockDangling) {
+    const abs = resolve(lockDangling.target);
+    if (!seenPlanDirs.has(abs)) {
+      seenPlanDirs.add(abs);
+      plan.directories.push({
+        path: lockDangling.target,
+        isSymlink: true,
+        scope: lockDangling.scope,
+        linkOnly: true,
+      });
+    }
+  }
 
   const existing = await getExistingTargets(plan);
   if (existing.length === 0) {
@@ -228,7 +306,9 @@ export async function cmdUninstall(args: ParsedArgs) {
   }
   console.error("");
   for (const target of existing) {
-    console.error(`  ${ansi.red("•")} ${shortenPath(target)}`);
+    console.error(
+      `  ${ansi.red("•")} ${stripControlBytes(shortenPath(target))}`,
+    );
   }
 
   if (!args.flags.yes) {
@@ -291,23 +371,70 @@ export async function cmdUninstall(args: ParsedArgs) {
   // Known limitation: in the two-real-folders case the lock points at
   // ONE provider only; that provider may not be the one that survived.
   // Per-provider lock entries are the long-term fix (tracked separately).
-  const removedDirSet = new Set(plan.directories.map((d) => resolve(d.path)));
+  // Confirm which planned targets are actually gone on disk before dropping
+  // lock metadata: executeRemoval catches unlink/rm errors and skips linkOnly
+  // paths that turned into real directories, leaving them on disk.
+  const removedDirSet = new Set<string>();
+  const remainingDirs: string[] = [];
+  for (const d of plan.directories) {
+    const abs = resolve(d.path);
+    const stillPresent = await lstat(d.path)
+      .then(() => true)
+      .catch(
+        (err: NodeJS.ErrnoException) =>
+          err.code !== "ENOENT" && err.code !== "ENOTDIR",
+      );
+    if (stillPresent) {
+      remainingDirs.push(d.path);
+    } else {
+      removedDirSet.add(abs);
+    }
+  }
   const survivingInstances = matchingSkills.filter(
     (s) => !removedDirSet.has(resolve(s.originalPath)),
   );
+  const survivingDangling = matchingDanglingAll.filter(
+    (d) => !removedDirSet.has(resolve(d.originalPath)),
+  );
+  const relocationCompleted = Boolean(
+    targetProvider &&
+    relocationInfo?.needed &&
+    !relocationInfo.repointOnly &&
+    removedDirSet.has(resolve(relocationInfo.fromPath)) &&
+    survivingInstances.length > 0,
+  );
   try {
-    if (targetProvider && survivingInstances.length > 0) {
-      if (relocationInfo?.needed && !relocationInfo.repointOnly) {
-        await setLockEntryProvider(skillName, relocationInfo.toProvider);
+    if (relocationCompleted && relocationInfo) {
+      // Record a completed real-folder relocation even if a separate planned
+      // target remains on disk (keeping the lock entry and non-zero exit).
+      await setLockEntryProvider(skillName, relocationInfo.toProvider);
+    }
+    if (remainingDirs.length > 0) {
+      // Retain lock metadata when any planned target could not be removed.
+    } else if (targetProvider && survivingInstances.length > 0) {
+      // Keep the lock entry as-is — any real-folder relocation updated
+      // `provider` above; two-real-folders or repoint-only leave the original
+      // provider's real folder intact, so source-tracking metadata stays accurate.
+    } else if (targetProvider && survivingDangling.length > 0) {
+      const lockSkills = (await readLockReadOnly()).skills;
+      const lockProvider = Object.hasOwn(lockSkills, skillName)
+        ? lockSkills[skillName].provider
+        : undefined;
+      if (lockProvider === targetProvider) {
+        await removeLockEntry(skillName);
       }
-      // else: keep the lock entry as-is — two-real-folders or
-      // repoint-only, both leave the original provider's real folder
-      // intact, so source-tracking metadata stays accurate.
     } else {
       await removeLockEntry(skillName);
     }
   } catch {
     // Lock cleanup failure is non-fatal
+  }
+
+  if (remainingDirs.length > 0) {
+    error(
+      `Uninstall incomplete: ${remainingDirs.length} target(s) still present on disk.`,
+    );
+    process.exit(1);
   }
 
   console.error(ansi.green("\nDone."));

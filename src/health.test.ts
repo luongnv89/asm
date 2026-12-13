@@ -321,4 +321,23 @@ name: test-skill
       },
     ]);
   });
+
+  it("reports a single dangling-symlink warning without reading disk (#1025)", async () => {
+    const warnings = await checkHealth(
+      makeSkill({
+        path: join(tempDir, "nonexistent-dangling"),
+        isSymlink: true,
+        symlinkTarget: "/gone/source/w4",
+        dangling: true,
+        description: "",
+        version: "",
+      }),
+    );
+    expect(warnings).toEqual([
+      {
+        category: "dangling-symlink",
+        message: "Dangling symlink: target does not exist (/gone/source/w4)",
+      },
+    ]);
+  });
 });
