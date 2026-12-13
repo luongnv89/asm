@@ -27,6 +27,110 @@ function issue(n) {
 
 const ENTRIES = [
   {
+    version: "2.28.0",
+    date: "2026-12-13",
+    sections: [
+      {
+        tag: "added",
+        items: [
+          <>
+            <code>asm install</code> and <code>asm update</code> copy the source
+            repository&apos;s licence file into an installed skill whose folder
+            has none, byte for byte: the file <code>asm eval</code> credits on
+            the source, or nothing. <code>--json</code> names it in{" "}
+            <code>licenseCarried</code>, or says why not in{" "}
+            <code>licenseNotCarried</code>. <code>--library</code> installs and
+            a skill folder that is a link carry nothing. {pr(1016)}
+          </>,
+          <>
+            The install preview flags dangerous instructions in every file: a
+            download piped into a shell, process substitution, a downloaded file
+            that is then run, <code>base64 -d | sh</code>, reverse shells, and
+            curl or wget uploads. <code>asm audit security</code> checks them in
+            code files and in <code>SKILL.md</code>, so a skill&apos;s verdict
+            can become WARNING, or DANGEROUS when it also has network access,
+            and DANGEROUS blocks <code>asm update</code> and{" "}
+            <code>asm publish</code>. Plain-language instructions and several
+            other shapes are not flagged in <code>SKILL.md</code>; the changelog
+            lists them. {pr(1002)}
+          </>,
+        ],
+      },
+      {
+        tag: "changed",
+        items: [
+          <>
+            v2.25.0, v2.26.0 and v2.27.0 were never published to npm, so on npm
+            this is the first update since 2.24.0 and also brings everything in
+            2.27.0, 2.26.0 and 2.25.0 below. It also includes {pr(752)}, which
+            the npm 2.24.0 package missed because it was packed from an old
+            build. {pr(916)}, in 2.26.0, makes <code>npm publish</code> refuse a
+            build of another version; a plain <code>npm pack</code> in the repo
+            does not run that check.
+          </>,
+          <>
+            <code>asm eval</code>&apos;s context-efficiency length points fall
+            on a slope from 4 at 1,500 words to 0 at 4,500 words, instead of
+            dropping at 1,500 and 3,000. Scores for bodies over 1,500 words
+            change, and none is lower on context-efficiency than in 2.27.0.{" "}
+            {pr(1007)} {pr(1017)}
+          </>,
+          <>
+            A copy asm installed into a linked provider folder (a dotfiles or
+            stow <code>~/.claude</code>) can no longer be reinstalled, updated
+            or uninstalled by asm: delete it by hand, then install it again, or
+            run <code>asm uninstall</code> to forget its lock entry. {pr(1022)}{" "}
+            {pr(1026)}
+          </>,
+          <>
+            <code>asm eval</code> lints a skill&apos;s scripts in parallel, and
+            the CLI loads each command only when it runs. {pr(1009)}
+          </>,
+        ],
+      },
+      {
+        tag: "fixed",
+        items: [
+          <>
+            With a provider&apos;s skills folder linked to your own skills (
+            <code>.claude/skills -&gt; ../skills</code>),{" "}
+            <code>asm install</code> no longer deletes the source when it is the
+            install target, and <code>asm install -f</code>,{" "}
+            <code>asm update</code>, <code>asm import</code>,{" "}
+            <code>asm uninstall</code> and <code>asm link -f</code> refuse to
+            delete or replace a real folder reached through that link, say where
+            it really lives, and report it as an error. Not covered: a folder
+            swapped for a link while asm runs, and <code>npx skills add</code>{" "}
+            under <code>--method vercel</code>, which runs before asm&apos;s
+            check. This is the fix pinned issue {issue(1023)} waits for.{" "}
+            {pr(1020)} {pr(1022)} {pr(1026)}
+          </>,
+          <>
+            A link that leads out of a skill folder, such as{" "}
+            <code>LICENSE -&gt; /etc/passwd</code>, is no longer copied into the
+            installed skill; the preview and <code>--json</code> name it as
+            dropped. {pr(1020)}
+          </>,
+          <>
+            The install preview no longer rates a documentation-only skill High
+            Risk for a <code>```bash</code> fence line. {pr(1002)}
+          </>,
+          <>
+            Fifteen edge-case bugs found while checking the code&apos;s
+            invariants are fixed, among them a skill named{" "}
+            <code>__proto__</code> or <code>constructor</code> mishandled in the
+            disable state, which is now written atomically, and a PII check that
+            skipped the text between two <code>---</code> lines. {pr(1010)}
+          </>,
+          <>
+            The CI dependency audit no longer allowlists any advisory.{" "}
+            {pr(1018)}
+          </>,
+        ],
+      },
+    ],
+  },
+  {
     version: "2.27.0",
     date: "2026-12-04",
     sections: [

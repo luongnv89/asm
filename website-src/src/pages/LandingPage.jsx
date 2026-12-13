@@ -171,51 +171,53 @@ function FeaturedSkills({ skills }) {
   );
 }
 
-/* ─── What's New (v2.27.0) ─────────────────────────────────────────── */
+/* ─── What's New (v2.28.0) ─────────────────────────────────────────── */
 
 function WhatsNew() {
   const highlights = [
     {
-      tag: "New",
-      head: "asm sync: push skills over SSH",
-      body: "asm sync <host> compares your skills with another machine's and installs the ones you pick there, through that machine's asm, so its security audit runs; that install proceeds past audit warnings, high-risk ones included, and asm sync does not show its verdict. --dry-run changes nothing on either side.",
-    },
-    {
-      tag: "New",
-      head: "Evals live beside the skill",
-      body: "asm eval finds a skill's eval cases in <skill>-docs/evals/ or meta/<skill>/evals/, so a skill folder holds only what the agent loads. skill-creator 2.5.0 writes that layout.",
-    },
-    {
-      tag: "New",
-      head: "Check routing with asm eval trace",
-      body: "asm eval trace reads an agent transcript and shows which skills and files loaded. --case checks the run against an eval case's expected_loads. Advisory: no score changes.",
-    },
-    {
       tag: "Fixed",
-      head: "Safer import, honest --dry-run",
-      body: "asm import installs only folders, regular files and in-folder relative links, and refuses a skill holding anything else; a hard link is still copied as a file, and the copy has no size cap (limits in docs/security/symlink-rule.md). --dry-run on a command without a dry run stops with an error and changes nothing.",
+      head: "Linked skills folders: refuse, not delete",
+      body: "If a provider's skills folder is a link to your own skills (.claude/skills -> ../skills), asm install, update, import, uninstall and link -f now refuse to delete or replace a real folder reached through that link, and say where it really lives; a copy asm put there must now be deleted by hand. Not covered: a folder swapped for a link while asm runs, and npx skills add (--method vercel), which runs before asm's check. Details and limits in the changelog.",
+    },
+    {
+      tag: "New",
+      head: "The licence travels with the skill",
+      body: "asm install and asm update copy the source repository's licence file into an installed skill whose folder has none, byte for byte: the file asm eval credits, or nothing. Not for --library installs or a skill folder that is a link.",
+    },
+    {
+      tag: "New",
+      head: "Dangerous instructions flagged",
+      body: "The install preview flags shapes such as curl | sh, reverse shells and credential uploads in every file, and asm audit security now checks them in SKILL.md too, so a verdict can become WARNING or DANGEROUS. Plain-language instructions are not flagged. A ```bash fence line alone is no longer High Risk.",
+    },
+    {
+      tag: "Changed",
+      head: "A slope, not a cliff, for long skills",
+      body: "asm eval's context-efficiency length points fall on a slope from 1,500 to 4,500 words, where one extra word used to cost two points at 1,501. No body length scores lower on context-efficiency than in v2.27.0.",
     },
   ];
   return (
     <Reveal
       as="section"
       className="flex flex-col gap-8"
-      aria-label="What's new in v2.27.0"
+      aria-label="What's new in v2.28.0"
     >
       <header className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
         <div className="flex flex-col gap-3 max-w-[680px]">
           <span className="lp-kicker">
             <span className="dot" aria-hidden="true" />
-            what&apos;s new · v2.27.0
+            what&apos;s new · v2.28.0
           </span>
           <h2 className="lp-section-title">
-            Sync skills over SSH. Evals beside the skill.
+            Safer with linked skills folders. Licences carried.
           </h2>
           <p className="lp-lede">
-            v2.27.0 pushes skills to another machine with asm sync, reads eval
-            cases from a skill&apos;s docs folder, checks routing from an agent
-            transcript, and makes import and --dry-run safer. The catalog lists
-            7,298 skills from 88 repos.
+            v2.28.0 refuses to delete or replace your own skills through a
+            linked skills folder in the cases its changelog lists, carries the
+            source repository&apos;s licence into installed skills, flags
+            dangerous instructions in the install preview and audit, and grades
+            long skills on a slope. The catalog lists 7,298 skills from 88
+            repos.
           </p>
         </div>
         <Link
