@@ -410,17 +410,21 @@ decides from the disk alone, never from the lockfile
 - **Fresh installs and unlinked folders are unchanged**: installing a fresh
   skill name when nothing exists at the target still writes into the linked
   provider folder, and a real folder under an unlinked provider folder is
-  deleted or replaced as before. Separately, for provider installs, a primary
-  target that overlaps the source itself (including through a linked provider
+  deleted or replaced as before. Separately, for provider installs, a blocking
+  primary-target overlap with the source (including through a linked provider
   folder) — or, with `-p all`, a secondary link path sitting inside the source
   (`src/installer-core.ts:1447,1455`) — is refused before anything is removed
   or copied and exits `1` ([#1020](https://github.com/luongnv89/asm/pull/1020);
   `findPathOverlap` at `src/utils/path-overlap.ts:102`,
-  `findTargetSourceOverlap` / `findInstallBlocker` at
-  `src/installer-core.ts:1357,1447`). With `-p all`, when the primary target is
-  elsewhere and not blocked, a secondary provider target that is the source,
-  holds it, or links to it is skipped (recorded in `providersSkipped`) while
-  the primary install proceeds rather than refusing the batch with exit `1`
+  `findTargetSourceOverlap` / `blockingTargetOverlap` / `findInstallBlocker` at
+  `src/installer-core.ts:1357,1389,1447`). Two exceptions apply instead of
+  exit `1`: (1) when the primary target is itself a symlink whose target meets
+  the source only where it leads and the source path does not resolve through
+  that symlink, it is not refused — a forced install (`-f`) unlinks that
+  symlink and writes a copy (`src/installer-core.ts:1395,1479`); (2) with
+  `-p all`, when the primary target is elsewhere and not blocked, a secondary
+  provider target that is the source, holds it, or links to it is skipped
+  (recorded in `providersSkipped`) while the primary install proceeds
   (`src/installer-core.ts:1566,1582`).
 
 ### What is refused and exit codes
