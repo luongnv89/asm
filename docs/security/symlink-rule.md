@@ -137,18 +137,46 @@ Review those targets by hand. In practice:
   `--machine` carry the same list as `securityReasons` /
   `security_reasons`.
 - The `asm install` and `asm get` previews list the link under
-  `[Symlinks not read]` and label the skill **High Risk**. Whether
-  `asm install` then copies such a link is tracked in
-  [#753](https://github.com/luongnv89/asm/issues/753).
+  `[Symlinks not read]` and label the skill **High Risk**. For copied
+  installs, the `asm install` preview also predicts dropped links via
+  `linksLeavingFolder` (`src/utils/fs.ts:213`, called at
+  `src/commands/install-inspect.ts:177`) and prints `Links dropped:`
+  (`src/commands/install-inspect.ts:348`, formatted by `formatLinksDropped`
+  at `src/formatter-core.ts:46`).
 
-When `asm install` and `asm update` copy a skill, a relative link whose
-target stays inside the copied folder (by its text and by its real path,
-through real files and folders only, never through another link) keeps its
-relative text, so it still resolves in the installed copy. Every
-other link is copied as before: a relative link that leaves the folder,
-dangles or loops is rewritten to an absolute path into the source
-(the temporary clone for a remote skill), and an absolute link is kept
-([#819](https://github.com/luongnv89/asm/issues/819)).
+When `asm install`, `asm install --library`, `asm bundle install`, and
+`asm update` (including `--rollback`) copy a skill (`copySkillTree` at
+`src/utils/fs.ts:168`, called from `src/installer-core.ts:1495`,
+`src/library-core.ts:487`, and `src/updater-updates.ts:581,640`), a relative
+link whose target stays inside the copied folder (by its text and by its real
+path, through real files and folders only, never through another link) keeps
+its relative text, so it still resolves in the installed copy
+([#819](https://github.com/luongnv89/asm/issues/819)) — except when a skill
+ships a real `.git` directory and an in-folder link points into it, since
+ordinary and `--library` installs remove `.git` after copying
+(`src/installer-core.ts:1510`, `src/library-core.ts:488`), leaving that link
+dangling without listing it in `linksDropped`. Every other link —
+absolute, leaving the folder, walking through another link, dangling, or
+looping — is **dropped** from the copy and named instead
+([#1020](https://github.com/luongnv89/asm/pull/1020)):
+
+- `asm install` prints `Links dropped:` in the preview
+  (`src/commands/install-inspect.ts:348`) and after install
+  (`src/commands/install-run.ts:967`), and reports `linksDropped` in `--json`
+  (`src/installer-core.ts:1557`; `src/commands/install-inspect.ts:449` for
+  `--library`) and `links_dropped` in `--machine`
+  (`src/commands/install-run.ts:1054`).
+- `asm update` (and `--rollback`) prints `Links dropped:`
+  (`src/commands/outdated-update.ts:271`), and reports `linksDropped` in
+  `--json` (`src/updater-updates.ts:1137`) and `links_dropped` in `--machine`
+  (`src/commands/outdated-update.ts:220`).
+- `asm bundle install` prints `Links dropped:` (`src/commands/bundle.ts:454`)
+  and includes `linksDropped` per skill in `--json`
+  (`src/commands/bundle.ts:445`).
+- A source folder that is itself a link is copied as that link
+  (`src/utils/fs.ts:173`) and is not walked by `copySkillTree`; remaining
+  `npm install` handling for linked skill folders is tracked in
+  [#753](https://github.com/luongnv89/asm/issues/753).
 
 ## In `asm eval`
 
@@ -343,6 +371,130 @@ Every file read inside the folder is bounded. It is opened non-blocking,
 `512 KiB + 1` bytes are read. `asm eval` raises that bound to the file's
 size as the walk saw it, so a large file inside the folder is still read in
 full.
+
+## Linked provider folders
+
+When a provider's skills folder (or any folder above it) is a link to a real
+folder — for example `~/.claude/skills -> ~/skills`, `~/.claude -> ~/dot/claude`,
+or `.claude/skills -> ../skills` — deleting or replacing a real folder at that
+path would delete or overwrite the user's real collection. asm therefore
+decides from the disk alone, never from the lockfile
+([#1022](https://github.com/luongnv89/asm/pull/1022),
+[#1026](https://github.com/luongnv89/asm/pull/1026);
+`linkedAncestorOf` at `src/utils/path-overlap.ts:186`,
+`linkedRemovalRefusal` at `src/utils/path-overlap.ts:210`,
+`linkedTargetRefusal` at `src/installer-core.ts:1410`):
+
+- **An entry that is itself a link is only unlinked** (`lstat` first, never
+  followed), including a link inside a linked provider folder or a dangling
+  link.
+- **A real folder reached through a linked ancestor is refused** for deletion
+  or replacement across provider installs and removals. asm reports where the
+  folder really lives (`it really lives at <realpath>`) and removes or copies
+  nothing for it. With `-p all`, the linked-target preflight checks the primary
+  target only (unlike the source-overlap preflight, which also refuses a
+  secondary target sitting inside the source at
+  `src/installer-core.ts:1447,1455`); when the primary target is not refused,
+  it may be replaced while any existing non-symlink folder at a secondary
+  provider target (including a real folder under a linked provider folder) is
+  left untouched and skipped rather than reported as a refusal
+  (`src/installer-core.ts:1570,1602`). This
+  linked-target and source-overlap preflight does not cover
+  `asm install --library`, which writes to the library folder and skips that
+  preflight (`src/commands/install-run.ts:755`).
+- **Ancestor skip rules** (`src/utils/path-overlap.ts:191`): a parent that
+  contains `HOME` is skipped (so a linked home such as `/home -> /data/home`
+  does not trigger refusal). For `project`-scope entries, a parent that
+  contains `process.cwd()` is skipped as well; `global`-scope entries (and
+  callers without a scope, such as `asm link`) get no `cwd` skip.
+- **Fresh installs and unlinked folders are unchanged**: installing a fresh
+  skill name when nothing exists at the target still writes into the linked
+  provider folder, and a real folder under an unlinked provider folder is
+  deleted or replaced as before. Separately, for provider installs, a blocking
+  primary-target overlap with the source (including through a linked provider
+  folder) — or, with `-p all`, a secondary link path sitting inside the source
+  (`src/installer-core.ts:1447,1455`) — is refused before anything is removed
+  or copied and exits `1` ([#1020](https://github.com/luongnv89/asm/pull/1020);
+  `findPathOverlap` at `src/utils/path-overlap.ts:102`,
+  `findTargetSourceOverlap` / `blockingTargetOverlap` / `findInstallBlocker` at
+  `src/installer-core.ts:1357,1389,1447`). Two exceptions apply instead of
+  exit `1`: (1) when the primary target is itself a symlink whose target meets
+  the source only where it leads and the source path does not resolve through
+  that symlink, it is not refused — a forced install (`-f`) unlinks that
+  symlink and writes a copy (`src/installer-core.ts:1395,1479`); (2) with
+  `-p all`, when the primary target is elsewhere and not blocked, a secondary
+  provider target that is the source, holds it, or links to it is skipped
+  (recorded in `providersSkipped`) while the primary install proceeds
+  (`src/installer-core.ts:1566,1582`).
+
+### What is refused and exit codes
+
+| Command                                                                                                          | Behaviour on a real folder reached through a linked ancestor                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | Exit code                                                                                                                                                                                                                                                                                                       |
+| ---------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `asm uninstall` (`src/uninstaller.ts:319`, `src/commands/uninstall.ts:201`)                                      | Refuses before the plan or prompt, lists real path(s), prints `Refused to uninstall "<name>". Nothing was removed.`; `cleanEmptyParentDirs` (`src/uninstaller.ts:334`) never removes a linked parent                                                                                                                                                                                                                                                                                                                                                                                          | `1` (`0` after deleting the copy by hand when no matching targets remain on disk and only the stale lock entry is forgotten via `src/commands/uninstall.ts:150` / `removeLockEntryIf` at `src/utils/lock.ts:65`)                                                                                                |
+| `asm audit -y` (`src/commands/audit.ts:156,176,204,222`)                                                         | In text mode, skips refused duplicate copies once the content check passes or `--force` is supplied, prints `Skipping <reason>`, and removes nothing for them; `--json` and `--machine` return the audit report before removal or refusal checks and remove nothing                                                                                                                                                                                                                                                                                                                           | `1` in text mode when a linked-folder refusal runs (`src/commands/audit.ts:258`); `0` with `--json` / `--machine` (`src/commands/audit.ts:156,176`), or without `--force` when a differing/unverifiable duplicate is skipped before the refusal check and no other refusal occurs (`src/commands/audit.ts:204`) |
+| `asm link -f` (`src/linker.ts:73,100`, `src/commands/link.ts:105`)                                               | Also refuses a link path the source resolves through (`resolvesThrough` at `src/utils/path-overlap.ts:140`) or that overlaps the source; prints `Nothing was removed or linked.`                                                                                                                                                                                                                                                                                                                                                                                                              | `2` for a single skill (`src/commands/link.ts:434`); `1` in multi-skill or multi-path mode (`src/commands/link.ts:316,541`)                                                                                                                                                                                     |
+| `asm install -f` and plain reinstall (`src/commands/install-run.ts:762`, `src/installer-core.ts:1471,1570,1602`) | `-f` does not override; refuses the whole batch before anything is removed or copied when a primary target is a real folder under a linked ancestor. With `-p all`, the linked-target preflight checks only the primary target (the source-overlap preflight still checks secondary targets for sitting inside the source at `src/installer-core.ts:1447,1455`): when the primary target is not refused, it may be replaced while a secondary target that is an existing non-symlink folder (including under a linked provider folder) is skipped untouched rather than reported as a refusal | `1` when a primary target is refused (`0` when `-p all` only skips an existing non-symlink secondary target and no other refusal or failure occurs)                                                                                                                                                             |
+| `asm update`, `--all`, and `--rollback` (`src/updater-updates.ts:526`)                                           | Marks the skill `failed` with its real path, leaves it untouched, and continues with other skills                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | `1` in text, `--json`, and `--machine` (`src/commands/outdated-update.ts:223,229,310`)                                                                                                                                                                                                                          |
+| `asm bundle install --force` (`src/installer-core.ts:1471,1570,1602`, `src/commands/bundle.ts:438,469`)          | Marks the skill `failed` with its real path when the primary target is refused and continues with other skills; with `-p all`, when the primary target is not refused, it may be replaced while an existing non-symlink folder at a secondary target is skipped untouched                                                                                                                                                                                                                                                                                                                     | `1` when any skill fails (`src/commands/bundle.ts:513`); `0` when `-p all` only skips an existing non-symlink secondary target and no skill fails                                                                                                                                                               |
+| `asm import --force` and interactive "use imported" (`src/importer.ts:842,993`)                                  | Marks the skill `failed` with its real path, leaves it untouched, and continues with other skills                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | `1` in text (`src/commands/export-import.ts:336`); **`0` with `--json`** with the skill reported in `failed` (`src/commands/export-import.ts:299`)                                                                                                                                                              |
+
+### Limits of the linked-provider-folder rule
+
+These limits come from [#1020](https://github.com/luongnv89/asm/pull/1020),
+[#1022](https://github.com/luongnv89/asm/pull/1022), and
+[#1026](https://github.com/luongnv89/asm/pull/1026) and remain open:
+
+- **Dotfiles / stow behaviour change:** a copy that asm itself installed into
+  a linked provider folder (such as `~/.claude -> ~/dot/claude` or
+  `~/.claude/skills -> <collection>`) can no longer be uninstalled,
+  reinstalled, updated, or overwritten by `asm import` through asm. Delete
+  the folder by hand first, then install again or run `asm uninstall <name>`
+  to forget its lock entry. The lock-only cleanup path runs only when no
+  matching targets remain planned on disk (`src/commands/uninstall.ts:150`):
+  if another provider or scope copy of `<name>` still exists, narrow the
+  command with `-p`/`-s`, otherwise `asm uninstall <name>` plans removing
+  that remaining copy too if confirmed. (An `asm link` symlink in that folder
+  is still unlinked.)
+- **Library installs excluded from provider-folder preflight:** `asm install --library`
+  skips the linked-target and source-overlap preflight
+  (`src/commands/install-run.ts:755`), so library installs are outside the
+  provider-folder refusal guarantee above.
+- **Check-then-act race:** the linked-ancestor and source-overlap checks run
+  before `rm`, `rename`, or `cp`. A real folder swapped for a link between
+  the check and the removal or copy is not covered.
+- **Windows is not tested in CI:** CI runs on Linux only. Windows junction
+  and logical-`cwd` cases are covered only by unit tests that stub
+  `process.cwd()`. On macOS, a provider path outside `HOME` and the project
+  under a system link (such as `/tmp -> private/tmp`) is treated as reached
+  through a link, whereas a link containing `HOME` (such as
+  `/var -> private/var` for a temp `HOME` under `/var/folders`) is skipped.
+- **TUI refuses without saying so:** the TUI calls `executeRemoval`
+  (`src/index.tsx:223,326`) and ignores the returned log, so a linked-folder
+  refusal removes nothing but shows no refusal message.
+- **`asm install --method vercel`:** `executeNpxSkillsAdd`
+  (`src/commands/install-run.ts:334`) runs before asm's linked-target check
+  (`src/commands/install-run.ts:762`). When asm refuses afterwards, its
+  message says asm removed and copied nothing, but `npx skills add` ran
+  first and may already have written into the current folder (one author run
+  observed `npx skills add` 1.10.1 modifying a project target through
+  `.claude/skills -> ../skills`, though later review runs did not reproduce
+  that).
+- **Unlinked folder holding a local source:** because the rule decides from
+  the disk alone without consulting the lockfile, a real unlinked provider
+  folder (for example a real `.claude/skills/x`) that happens to hold a local
+  source recorded in the lock is not refused by this rule.
+- **Cross-process stale-lock race:** `withFileMutationLock`
+  (`src/utils/atomic-file.ts:66`), used by `removeLockEntryIf`
+  (`src/utils/lock.ts:65`) when forgetting a manually deleted copy's lock
+  entry, serializes writers within one process only. A concurrent
+  `asm install` in another process that lands between the re-check and the
+  lock write can lose its new lock entry; files on disk are unaffected.
+- **Simulated alias matching and execute-time errors:** `#1020`'s `dev`/`ino`
+  alias check was tested with a mocked `realpath` rather than a live Linux
+  bind mount. Pre-existing behaviour where an execute-time install failure
+  exits `0` or a dangling-link target returns `EISDIR` is tracked separately
+  ([#1027](https://github.com/luongnv89/asm/issues/1027)).
 
 ## Known limits
 
