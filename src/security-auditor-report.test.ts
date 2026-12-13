@@ -197,48 +197,148 @@ describe("formatSecurityReport", () => {
   });
 
   test("truncates long, tabbed, CJK, combining-mark, and emoji skill names by terminal display width (#1031)", () => {
-    const verdicts: SecurityVerdict[] = [
-      "safe",
-      "caution",
-      "warning",
-      "dangerous",
+    const verdicts: Array<{ verdict: SecurityVerdict; badge: string }> = [
+      { verdict: "safe", badge: " SAFE " },
+      { verdict: "caution", badge: " CAUTION " },
+      { verdict: "warning", badge: " WARNING " },
+      { verdict: "dangerous", badge: " DANGEROUS " },
     ];
-    const cases: Array<{ skillName: string; expectEllipsis?: boolean }> = [
-      { skillName: "a".repeat(80), expectEllipsis: true },
+    // Independent expected-width cases (never calling displayWidth under test):
+    // each input consists of known-width units or an exact expected rendered name.
+    const cases: Array<{
+      skillName: string;
+      /** Known terminal cell width of each unit when unclipped. */
+      unit: string;
+      unitWidth: number;
+      count: number;
+      expectEllipsis?: boolean;
+    }> = [
+      {
+        skillName: "a".repeat(80),
+        unit: "a",
+        unitWidth: 1,
+        count: 80,
+        expectEllipsis: true,
+      },
       {
         skillName:
           "very-long-skill-name-with-tabs\tand-extra-segments-that-exceeds-box-width",
+        unit: "x",
+        unitWidth: 1,
+        count: 72,
         expectEllipsis: true,
+      },
+      // Wide CJK: 20 x 2 = 40 cols (fits SAFE=42, clips WARNING=39/DANGEROUS=37)
+      { skillName: "界".repeat(20), unit: "界", unitWidth: 2, count: 20 },
+      // Wide CJK + U+FE0E (VS15): VS15 must not narrow a wide CJK base (20 cols / 40 cols)
+      {
+        skillName: "界\uFE0E".repeat(10),
+        unit: "界\uFE0E",
+        unitWidth: 2,
+        count: 10,
+        expectEllipsis: false,
       },
       {
-        skillName: `${"a".repeat(33)}${"\u{1F600}".repeat(10)}`,
+        skillName: "界\uFE0E".repeat(20),
+        unit: "界\uFE0E",
+        unitWidth: 2,
+        count: 20,
+      },
+      // Narrow text-presentation heart (U+2764 + U+FE0E): 1 col each
+      {
+        skillName: "❤\uFE0E".repeat(10),
+        unit: "❤\uFE0E",
+        unitWidth: 1,
+        count: 10,
+        expectEllipsis: false,
+      },
+      // Emoji-presentation heart (U+2764 + U+FE0F): 2 cols each
+      {
+        skillName: "❤\uFE0F".repeat(10),
+        unit: "❤\uFE0F",
+        unitWidth: 2,
+        count: 10,
+        expectEllipsis: false,
+      },
+      // Longer CJK: 30 x 2 = 60 cols
+      {
+        skillName: "中".repeat(30),
+        unit: "中",
+        unitWidth: 2,
+        count: 30,
         expectEllipsis: true,
       },
-      // Wide CJK: 20 code units = 40 terminal columns (fits SAFE=42, clips WARNING=39/DANGEROUS=37)
-      { skillName: "界".repeat(20) },
-      // Longer CJK & odd/even column boundary (1 + 2*25 = 51 cols; clips on every verdict + extra pad)
-      { skillName: "中".repeat(30), expectEllipsis: true },
-      { skillName: `a${"界".repeat(25)}`, expectEllipsis: true },
-      // Combining marks: 20 UTF-16 code units = 10 terminal columns (must not shrink or clip)
-      { skillName: "e\u0301".repeat(10), expectEllipsis: false },
-      // Long combining marks: 100 code units = 50 columns (must clip on grapheme boundaries)
-      { skillName: "e\u0301".repeat(50), expectEllipsis: true },
-      // ZWJ emoji sequence: 2 columns per family grapheme
-      { skillName: "👨‍👩‍👧‍👦".repeat(25), expectEllipsis: true },
+      // Combining marks: 10 x 1 = 10 cols (unclipped); 50 x 1 = 50 cols (clipped on grapheme boundary)
+      {
+        skillName: "e\u0301".repeat(10),
+        unit: "e\u0301",
+        unitWidth: 1,
+        count: 10,
+        expectEllipsis: false,
+      },
+      {
+        skillName: "e\u0301".repeat(50),
+        unit: "e\u0301",
+        unitWidth: 1,
+        count: 50,
+        expectEllipsis: true,
+      },
+      // ZWJ emoji sequence: 2 cols per family grapheme
+      {
+        skillName: "👨‍👩‍👧‍👦".repeat(25),
+        unit: "👨‍👩‍👧‍👦",
+        unitWidth: 2,
+        count: 25,
+        expectEllipsis: true,
+      },
     ];
 
-    for (const verdict of verdicts) {
-      for (const { skillName, expectEllipsis } of cases) {
+    const expectedTop =
+      "  +-- Security Audit ----------------------------------+";
+    const expectedStats =
+      "  |  1 file | 4 lines                                  |";
+    const expectedBottom =
+      "  +----------------------------------------------------+";
+
+    for (const { verdict, badge } of verdicts) {
+      const contentWidth = 49; // 56 total - 2 indent - 2 borders - 2 leftPad - 1 rightPad
+      const maxNameWidth = contentWidth - badge.length - 1;
+      for (const c of cases) {
+        const totalNameCols = c.count * c.unitWidth;
+        const shouldClip = totalNameCols > maxNameWidth;
+        let expectedNameRow: string | null = null;
+        if (c.skillName === c.unit.repeat(c.count)) {
+          const keptUnits = shouldClip
+            ? Math.floor((maxNameWidth - 3) / c.unitWidth)
+            : c.count;
+          const renderedName = shouldClip
+            ? `${c.unit.repeat(keptUnits)}...`
+            : c.skillName;
+          const renderedCols = shouldClip
+            ? keptUnits * c.unitWidth + 3
+            : totalNameCols;
+          const gap = contentWidth - renderedCols - badge.length;
+          expectedNameRow = `  |  ${renderedName}${" ".repeat(gap)}${badge} |`;
+        }
+
         for (const colorEnabled of [false, true]) {
           const output = withColorMode(colorEnabled, () =>
-            formatSecurityReport(makeReport({ skillName, verdict })),
+            formatSecurityReport(
+              makeReport({ skillName: c.skillName, verdict }),
+            ),
           );
           const box = extractHeaderBox(output).map(stripAnsi);
-          const widths = box.map((line) => displayWidth(line));
-          expect(new Set(widths).size).toBe(1);
-          expect(widths[0]).toBe(56);
-          if (expectEllipsis === true) expect(box[1]).toContain("...");
-          if (expectEllipsis === false) expect(box[1]).not.toContain("...");
+          expect(box[0]).toBe(expectedTop);
+          expect(box[2]).toBe(expectedStats);
+          expect(box[3]).toBe(expectedBottom);
+          if (expectedNameRow !== null) {
+            expect(box[1]).toBe(expectedNameRow);
+          } else {
+            // Non-uniform ASCII+TAB case: every remaining char is 1 col.
+            expect(box[1].length).toBe(56);
+          }
+          if (c.expectEllipsis === true) expect(box[1]).toContain("...");
+          if (c.expectEllipsis === false) expect(box[1]).not.toContain("...");
           expect(box[1]).not.toContain("\t");
           expect(box[1]).not.toMatch(
             /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/,
@@ -246,12 +346,42 @@ describe("formatSecurityReport", () => {
         }
       }
     }
+
+    // Explicit odd-column-boundary & emoji-edge exact-row checks (no displayWidth call):
+    // `a` (1 col) + 25 x `界` (50 cols) under WARNING (maxNameWidth=39, budget=36):
+    // keeps `a` (1) + 17 x `界` (34) = 35 cols + `...` (3) = 38 cols -> 2 gap spaces.
+    const oddBox = extractHeaderBox(
+      withColorMode(false, () =>
+        formatSecurityReport(
+          makeReport({ skillName: `a${"界".repeat(25)}`, verdict: "warning" }),
+        ),
+      ),
+    );
+    expect(oddBox[1]).toBe(`  |  a${"界".repeat(17)}...   WARNING  |`);
+
+    // Emoji at clip edge (`a` x 33 + 10 x 😀) under WARNING (budget=36):
+    // keeps 33 x `a` (33) + 1 x 😀 (2) = 35 cols + `...` (3) = 38 cols -> 2 gap spaces.
+    const emojiEdgeBox = extractHeaderBox(
+      withColorMode(false, () =>
+        formatSecurityReport(
+          makeReport({
+            skillName: `${"a".repeat(33)}${"\u{1F600}".repeat(10)}`,
+            verdict: "warning",
+          }),
+        ),
+      ),
+    );
+    expect(emojiEdgeBox[1]).toBe(
+      `  |  ${"a".repeat(33)}\u{1F600}...   WARNING  |`,
+    );
   });
 
-  test("displayWidth and clipToDisplayWidth handle ASCII, ANSI, CJK, combining marks, and emoji (#1031)", () => {
+  test("displayWidth and clipToDisplayWidth handle ASCII, ANSI, CJK, combining marks, VS15/VS16, and emoji (#1031)", () => {
     expect(displayWidth("weather-brief")).toBe(13);
     expect(displayWidth("\x1b[1mweather-brief\x1b[0m")).toBe(13);
     expect(displayWidth("界".repeat(20))).toBe(40);
+    expect(displayWidth("界\uFE0E")).toBe(2);
+    expect(displayWidth("界\uFE0E".repeat(10))).toBe(20);
     expect(displayWidth("日本語テスト")).toBe(12);
     expect(displayWidth("한국어")).toBe(6);
     expect(displayWidth("ｱｲｳ")).toBe(3);
@@ -263,20 +393,22 @@ describe("formatSecurityReport", () => {
     expect(displayWidth("👨‍👩‍👧‍👦")).toBe(2);
     expect(displayWidth("❤️")).toBe(2);
     expect(displayWidth("❤\uFE0E")).toBe(1);
+    expect(displayWidth("❤\uFE0E".repeat(10))).toBe(10);
     expect(displayWidth("🇫🇷")).toBe(2);
 
     // Clipping preserves grapheme boundaries and respects exact column budget.
-    const clippedCjk = clipToDisplayWidth("界".repeat(20), 39);
-    expect(clippedCjk).toBe(`${"界".repeat(18)}...`);
-    expect(displayWidth(clippedCjk)).toBe(39);
-
-    const clippedOdd = clipToDisplayWidth(`a${"界".repeat(20)}`, 39);
-    expect(clippedOdd).toBe(`a${"界".repeat(17)}...`);
-    expect(displayWidth(clippedOdd)).toBe(38);
-
-    const clippedCombining = clipToDisplayWidth("e\u0301".repeat(50), 10);
-    expect(clippedCombining).toBe(`${"e\u0301".repeat(7)}...`);
-    expect(displayWidth(clippedCombining)).toBe(10);
+    expect(clipToDisplayWidth("界".repeat(20), 39)).toBe(
+      `${"界".repeat(18)}...`,
+    );
+    expect(clipToDisplayWidth("界\uFE0E".repeat(20), 39)).toBe(
+      `${"界\uFE0E".repeat(18)}...`,
+    );
+    expect(clipToDisplayWidth(`a${"界".repeat(20)}`, 39)).toBe(
+      `a${"界".repeat(17)}...`,
+    );
+    expect(clipToDisplayWidth("e\u0301".repeat(50), 10)).toBe(
+      `${"e\u0301".repeat(7)}...`,
+    );
   });
 
   test("pluralises file and line counts in the header box (#1031)", () => {

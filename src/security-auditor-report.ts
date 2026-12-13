@@ -131,11 +131,15 @@ function isFullwidthCodePoint(cp: number): boolean {
 
 function graphemeWidth(segment: string): number {
   if (ZERO_WIDTH_CLUSTER_RE.test(segment)) return 0;
-  if (segment.includes("\uFE0E")) return 1;
+  // U+FE0E (VS15) suppresses emoji presentation without narrowing wide bases
+  // such as CJK ideographs; fall through to the base code point's width.
+  const textPresentation =
+    segment.lastIndexOf("\uFE0E") > segment.lastIndexOf("\uFE0F");
   if (
-    segment.includes("\u20E3") ||
-    EMOJI_WIDE_RE.test(segment) ||
-    (segment.includes("\uFE0F") && EXTENDED_PICTOGRAPHIC_RE.test(segment))
+    !textPresentation &&
+    (segment.includes("\u20E3") ||
+      EMOJI_WIDE_RE.test(segment) ||
+      (segment.includes("\uFE0F") && EXTENDED_PICTOGRAPHIC_RE.test(segment)))
   ) {
     return 2;
   }
