@@ -6,6 +6,7 @@ Messages git writes itself (merge, revert, reapply, fixup!/squash!/amend!)
 pass unchanged.
 """
 import re
+import subprocess
 import sys
 
 TYPES = "build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test"
@@ -14,9 +15,12 @@ GIT_WRITTEN = ("Merge ", 'Revert "', 'Reapply "', "fixup! ", "squash! ", "amend!
 
 
 def main(path):
-    with open(path, encoding="utf-8") as handle:
-        lines = [line for line in handle.read().splitlines() if not line.startswith("#")]
-    subject = next((line for line in lines if line.strip()), "")
+    # Let Git interpret core.commentChar and core.commentString for this repo.
+    with open(path, "rb") as handle:
+        message = subprocess.check_output(
+            ["git", "stripspace", "--strip-comments"], stdin=handle
+        )
+    subject = message.partition(b"\n")[0].decode("utf-8", errors="replace")
     if subject.startswith(GIT_WRITTEN) or PATTERN.match(subject):
         return 0
     sys.stderr.write(

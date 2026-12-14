@@ -91,7 +91,8 @@ Open a [feature request](https://github.com/luongnv89/asm/issues/new?template=fe
 
 This project uses [pre-commit](https://pre-commit.com/) hooks to enforce code quality and security.
 
-Install them once after cloning:
+Run this after cloning. If you installed hooks before the commit-msg stage was added, rerun it to
+install the pre-commit, commit-msg and pre-push hooks:
 
 ```bash
 pre-commit install

@@ -72,6 +72,8 @@ A plain `pre-commit install` installs the commit, commit-msg and push stages
 pre-commit install
 ```
 
+If you installed hooks before the commit-msg stage was added, rerun `pre-commit install` to pick up all three stages.
+
 ## Debugging
 
 Since this is a TUI application, standard `console.log` will interfere with the terminal UI. For debugging:

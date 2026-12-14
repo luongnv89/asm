@@ -43,7 +43,7 @@ repos:
         name: typecheck
         entry: npx tsc --noEmit
         language: system
-        types: [ts, tsx]
+        types_or: [ts, tsx]
         pass_filenames: false
         stages: [pre-commit]
 

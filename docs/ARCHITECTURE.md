@@ -119,7 +119,7 @@ Each view is an ink/React component:
 | Updater             | `updater.ts`                         | `asm update` / `asm outdated`                                                                                                                        |
 | Doctor              | `doctor.ts`                          | `asm doctor` environment/PATH-shadowing diagnostics                                                                                                  |
 | Health              | `health.ts`                          | Skill health checks surfaced in `list`/`inspect`                                                                                                     |
-| Skill Dedupe        | `skill-dedupe.ts`                    | Shared dedup logic used by index ingestion (`ingester.ts`) and `semantic-overlap.ts`                                                                 |
+| Skill Dedupe        | `skill-dedupe.ts`                    | Deduplicates skills by name during index ingestion (`ingester.ts`)                                                                                   |
 | Stats               | `stats.ts`                           | `asm stats` / `stats repo` / `stats author` / `stats index`; splits into `stats-tokens.ts`, `stats-index.ts`                                         |
 | Verifier            | `verifier.ts`                        | Catalog skill verification badge criteria                                                                                                            |
 | Security Auditor    | `security-auditor.ts`                | `asm audit security` — pre-install risk scanning; splits into `security-auditor-scan.ts`, `security-auditor-report.ts`                               |

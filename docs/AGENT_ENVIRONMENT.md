@@ -24,7 +24,7 @@ If they ever diverge from `engines`, treat `engines` as correct.
 `git status --porcelain` was unchanged before and after these commands — no tracked
 modifications, and the same set of untracked scratch files either side.
 
-The observed `60 passed (60)` is the 58 test files under `src/` plus the 11 under
+The observed `60 passed (60)` is the 49 test files under `src/` plus the 11 under
 `website-src/src/__tests__/`; only the 6 files in `tests/e2e/` are excluded.
 
 ### Baseline note
