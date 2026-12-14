@@ -31,11 +31,11 @@ graph TD
 `cli.ts` is a thin argv dispatcher — parsing and routing only, no command
 logic:
 
-- `parseArgs()` (`src/cli.ts:109`) normalizes argv into a `ParsedArgs` struct
+- `parseArgs()` (`src/cli.ts:158`) normalizes argv into a `ParsedArgs` struct
   (command, subcommand, positionals, flags).
-- `isCLIMode()` (`src/cli.ts:647`) decides whether the invocation runs the
+- `isCLIMode()` (`src/cli.ts:979`) decides whether the invocation runs the
   CLI or falls through to the TUI.
-- `runCLI()` (`src/cli.ts:482`) switches on the parsed command and delegates
+- `runCLI()` (`src/cli.ts:730`) switches on the parsed command and delegates
   to the matching `cmd*` handler.
 
 The handlers live one-per-command under `src/commands/` — `cmdList` in
@@ -119,7 +119,7 @@ Each view is an ink/React component:
 | Updater             | `updater.ts`                         | `asm update` / `asm outdated`                                                                                                                        |
 | Doctor              | `doctor.ts`                          | `asm doctor` environment/PATH-shadowing diagnostics                                                                                                  |
 | Health              | `health.ts`                          | Skill health checks surfaced in `list`/`inspect`                                                                                                     |
-| Skill Dedupe        | `skill-dedupe.ts`                    | Shared dedup logic used by `auditor.ts` and index ingestion                                                                                          |
+| Skill Dedupe        | `skill-dedupe.ts`                    | Shared dedup logic used by index ingestion (`ingester.ts`) and `semantic-overlap.ts`                                                                 |
 | Stats               | `stats.ts`                           | `asm stats` / `stats repo` / `stats author` / `stats index`; splits into `stats-tokens.ts`, `stats-index.ts`                                         |
 | Verifier            | `verifier.ts`                        | Catalog skill verification badge criteria                                                                                                            |
 | Security Auditor    | `security-auditor.ts`                | `asm audit security` — pre-install risk scanning; splits into `security-auditor-scan.ts`, `security-auditor-report.ts`                               |
@@ -197,7 +197,7 @@ Application state lives in React hooks inside the root component in
 - `allSkills` / `filteredSkills` — current skill data
 - `scope` / `sort` / `searchQuery` — filter state
 - `view` — the active overlay (`ViewState`: `dashboard`, `detail`, `confirm`,
-  `help`, `config`, `audit`; the `audit` state renders `duplicates.tsx`)
+  `help`, `config`, `audit`, `link`; the `audit` state renders `duplicates.tsx`)
 
 State transitions are driven by keyboard events (`useInput`) and propagated to
 views via props and callback setters.

@@ -28,7 +28,7 @@ npx tsx bin/agent-skill-manager.ts list   # Test CLI commands
 ### Running Tests
 
 ```bash
-npm test             # Run all tests
+npm test             # Run unit and site tests (not tests/e2e)
 npm run typecheck    # Type-check without emitting
 ```
 
@@ -105,7 +105,7 @@ and runs only at commit time. Contributors without `python3`, or those using
 ## Pull Request Process
 
 1. Fill out the PR template
-2. Ensure CI passes (type-check + tests)
+2. Ensure CI passes (lint, tests, build)
 3. Keep PRs focused — one feature or fix per PR
 4. A maintainer will review and merge
 

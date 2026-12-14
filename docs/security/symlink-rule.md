@@ -145,10 +145,10 @@ When `asm install` and `asm update` copy a skill, a relative link whose
 target stays inside the copied folder (by its text and by its real path,
 through real files and folders only, never through another link) keeps its
 relative text, so it still resolves in the installed copy. Every
-other link is copied as before: a relative link that leaves the folder,
-dangles or loops is rewritten to an absolute path into the source
-(the temporary clone for a remote skill), and an absolute link is kept
-([#819](https://github.com/luongnv89/asm/issues/819)).
+other link (one that leaves the folder, is absolute, dangles or loops) is
+left out of the copy and named
+([#819](https://github.com/luongnv89/asm/issues/819),
+[#1019](https://github.com/luongnv89/asm/issues/1019)).
 
 ## In `asm eval`
 
