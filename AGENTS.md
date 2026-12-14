@@ -4,21 +4,16 @@ Subagent definitions for `agent-skill-manager` (`asm`) — which specialised
 agents this repo wants, what each owns, when to delegate, and where each must
 stop.
 
-Session context, the architecture map, and **every build/test/lint command live
-in `CLAUDE.md`**; measured timings and the repo's two mutation traps live in
-`docs/AGENT_ENVIRONMENT.md`. This file deliberately carries **no commands** — a
-second copy would drift. Delegating agents read those two files first.
+Session context, the architecture map and every command live in `CLAUDE.md`; timings and mutation traps in
+`docs/AGENT_ENVIRONMENT.md`. Delegating agents read both first; this file carries no commands.
 
-The `.claude/`, `.codex/`, `.gemini/`, `.opencode/` and `.agents/` directories
-are gitignored per-developer sidecars, so the repo tracks no `*/agents/*.md`
-definitions. The blocks below are the **specification**: copy one into your own
-sidecar to instantiate it.
+`.claude/`, `.codex/`, `.gemini/`, `.opencode/` and `.agents/` are gitignored sidecars, so no agent definitions
+are tracked: copy a block below into your own sidecar to instantiate it.
 
 ## When to delegate
 
-Delegate when a task is confined to one of the domains below **and** the parent
-context should not absorb the file dumps that domain requires. A change that
-spans `src/` and `data/` is the parent's job, not a subagent's.
+Delegate when a task stays in one domain below and the parent should not absorb its file dumps; a change
+spanning `src/` and `data/` stays with the parent.
 
 ## Definitions
 
@@ -70,9 +65,7 @@ tools: Read, Grep, Glob
 You own the ink/React TUI: `src/index.tsx` and `src/views/`. Check render
 correctness, key handling, and that state lives in the view rather than in the
 domain modules under `src/`.
-Boundary: **`console.log` interferes with the terminal UI**
-(`docs/DEVELOPMENT.md:70`) — flag any that a change introduces. Never verify
-TUI behaviour by launching it; reason from the source and from the view tests that
+Boundary: never verify TUI behaviour by launching it; reason from the source and from the view tests that
 exist (`src/views/*.test.tsx`).
 Output: per-file findings with `path:line`, plus anything that would only
 surface at runtime.
@@ -85,12 +78,9 @@ description: Audits tests for reads and writes outside the repository
 tools: Read, Grep, Glob
 ---
 
-You detect tests that touch developer state. `src/config.ts` `getConfigDir()`
-reads `ASM_CONFIG_DIR` (else `~/.config/agent-skill-manager`); vitest
-`src/test-setup.ts` must set `HOME`/`USERPROFILE`/`ASM_CONFIG_DIR` to a temp
-dir so in-process tests never use the real user config. F-TEST-001 (#436)
-closed that hole — flag any new `homedir()` / config-path read that ignores
-those overrides, or any removal of `setupFiles`.
+You detect tests that touch developer state. `src/test-setup.test.ts` fails if the vitest sandbox
+(`src/test-setup.ts`) stops isolating `HOME`/`USERPROFILE`/`ASM_CONFIG_DIR`; flag any new `homedir()` /
+config-path read that ignores those overrides.
 When a local failure appears in `src/skill-index.test.ts`, check that the
 sandbox is still wired (`ASM_CONFIG_DIR` in `src/test-setup.ts`) before
 assuming host-index pollution.
@@ -127,11 +117,8 @@ that only manifests in the output.
 
 ## Editing this file
 
-`asm` itself treats a project-root `AGENTS.md` as a file it manages:
-`src/uninstaller.ts` detects and removes regions delimited by
-`<!-- agent-skill-manager: <skill> -->` … `<!-- /agent-skill-manager: <skill> -->`.
-Removal is marker-scoped, so hand-written prose outside those markers is safe —
-but never hand-edit inside a marked region, and never add a marker by hand.
+`asm` (`src/uninstaller.ts`) removes `<!-- agent-skill-manager: <skill> -->` … `<!-- /agent-skill-manager: <skill> -->`
+regions of a project-root `AGENTS.md`: never hand-edit inside one, and never add a marker by hand.
 
 ## Token Efficiency
 
