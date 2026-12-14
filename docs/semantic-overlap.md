@@ -1,7 +1,7 @@
 # Semantic Overlap Detection
 
 Detects skills that do substantially the same job — even when they have different
-names — by comparing descriptions and SKILL.md bodies using token-based similarity
+names — by comparing names and descriptions using token-based similarity
 (Jaccard index).
 
 ## How it works
@@ -12,7 +12,7 @@ names — by comparing descriptions and SKILL.md bodies using token-based simila
    divided by the union size, giving a 0..1 score.
 3. **Weighted combination** — description similarity (weight 0.6) and name similarity
    (weight 0.4) are combined.
-4. **Thresholding** — pairs above `MIN_OVERLAP_SCORE` (0.55) are reported.
+4. **Thresholding** — pairs at or above `MIN_OVERLAP_SCORE` (0.55) are reported.
 5. **Grouping** — overlapping skills are merged into clusters using union-find.
 
 ## Relationship to existing dedupe

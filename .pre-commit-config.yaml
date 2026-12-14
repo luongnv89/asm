@@ -1,3 +1,6 @@
+# A plain `pre-commit install` then also installs the pre-push stage.
+default_install_hook_types: [pre-commit, pre-push, commit-msg]
+
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v5.0.0
@@ -40,9 +43,16 @@ repos:
         name: typecheck
         entry: npx tsc --noEmit
         language: system
-        types: [ts, tsx]
+        types_or: [ts, tsx]
         pass_filenames: false
         stages: [pre-commit]
+
+      # ── Commit-msg stage ────────────────────────────────────────────────────
+      - id: conventional-commit
+        name: conventional commit message
+        entry: python3 scripts/check-commit-msg.py
+        language: system
+        stages: [commit-msg]
 
       # ── Push stage ──────────────────────────────────────────────────────────
       - id: unit-tests
