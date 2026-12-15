@@ -1,11 +1,15 @@
 # Step 10 — Commit, push, and PR
 
 `website/catalog.json` is gitignored and rebuilt by CI (`deploy-website.yml`) on
-merge. Never stage it — stage only the data files:
+merge. Never stage it — stage only the data files. First rebuild
+`data/skill-search-index.json`, the slim file a search reads, from the index
+files (no clone; it writes only that file):
 
 ```bash
+npm run preindex -- --search-only
 git add data/skill-index-resources.json
 git add data/skill-index/{owner}_{repo}.json   # one per added or updated repo
+git add data/skill-search-index.json   # rebuilt by the line above
 git add data/repo-stars.json   # only when the run adds a NEW repo (Step 8 star baseline)
 ```
 

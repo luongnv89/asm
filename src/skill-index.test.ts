@@ -1,8 +1,11 @@
-import { describe, expect, it, beforeEach, afterEach } from "vitest";
-import { mkdir, readdir, rm, writeFile } from "fs/promises";
+import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "fs/promises";
+import { tmpdir } from "os";
 import { join } from "path";
 import {
   searchSkills,
+  buildSearchIndex,
+  writeSearchIndex,
   compareSearchResults,
   getAllIndexedSkills,
   getTotalSkillCount,
@@ -11,14 +14,34 @@ import {
   resolveIndexedSkillByName,
   _resetMemo,
   _getReadFileCount,
+  _searchedViaSearchIndexLast,
 } from "./skill-index";
 import type { IndexedSkillMatch } from "./skill-index";
 import {
   getSkillIndexResourcesPath,
   getBundledIndexDir,
+  getBundledSearchIndexPath,
   getIndexDir,
 } from "./config";
 import type { IndexedSkill } from "./utils/types";
+
+// The slim search index tests (#1051) point the bundled paths at a temp
+// corpus; every other test leaves both null and gets the real paths.
+const bundledPaths = vi.hoisted(() => ({
+  indexDir: null as string | null,
+  searchIndexPath: null as string | null,
+}));
+
+vi.mock("./config", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./config")>();
+  return {
+    ...actual,
+    getBundledIndexDir: () =>
+      bundledPaths.indexDir ?? actual.getBundledIndexDir(),
+    getBundledSearchIndexPath: () =>
+      bundledPaths.searchIndexPath ?? actual.getBundledSearchIndexPath(),
+  };
+});
 
 // These tests exercise loadAllIndices/searchSkills/etc. against the bundled
 // index that ships with the package (data/skill-index/). The user index dir
@@ -686,5 +709,395 @@ describe("compareSearchResults deprecation (#907)", () => {
       deprecated,
       current,
     ]);
+  });
+});
+
+describe("slim search index (issue #1051)", () => {
+  /** Search cold (the slim path when it applies), then over the full corpus. */
+  async function coldAndFull(
+    ...args: Parameters<typeof searchSkills>
+  ): Promise<{
+    cold: unknown;
+    full: unknown;
+    coldReads: number;
+    viaSlim: boolean;
+  }> {
+    _resetMemo();
+    const cold = await searchSkills(...args);
+    const coldReads = _getReadFileCount();
+    const viaSlim = _searchedViaSearchIndexLast();
+    await loadAllIndices();
+    const full = await searchSkills(...args);
+    expect(_searchedViaSearchIndexLast()).toBe(false);
+    _resetMemo();
+    return { cold, full, coldReads, viaSlim };
+  }
+
+  describe("bundled corpus", () => {
+    afterEach(() => _resetMemo());
+
+    it("is the committed output of buildSearchIndex over data/skill-index/", async () => {
+      // Stale? Rebuild it without an ingest: npm run preindex -- --search-only
+      const committed = await readFile(getBundledSearchIndexPath(), "utf-8");
+      const built = await buildSearchIndex(getBundledIndexDir());
+      expect(committed === JSON.stringify(built) + "\n").toBe(true);
+    });
+
+    it("a cold search reads the slim file and only the repo files of its hits", async () => {
+      const bundledFiles = (await readdir(getBundledIndexDir())).length;
+      _resetMemo();
+      const results = await searchSkills("pdf", 5);
+      const hitRepos = new Set(
+        results.map((r) => `${r.repo.owner}/${r.repo.repo}`),
+      );
+      expect(results).toHaveLength(5);
+      expect(_getReadFileCount()).toBe(1 + hitRepos.size);
+      expect(_getReadFileCount()).toBeLessThan(bundledFiles);
+    });
+
+    it("returns what a search of the full corpus returns", async () => {
+      const cases: Parameters<typeof searchSkills>[] = [
+        ["pdf"],
+        ["code review", 50],
+        ["react", 5],
+        ["a", 200],
+        ["zzzzqqqxxx"],
+        ["", 20, { missing: ["license"] }],
+        ["", 50, { has: ["license", "creator", "version"] }],
+        ["review", 20, { modelInvocable: true, userInvocable: true }],
+        ["", 20, { tags: ["security"] }],
+        ["pdf", 20, undefined, new Set(["pdf"])],
+      ];
+      for (const args of cases) {
+        const { cold, full, viaSlim } = await coldAndFull(...args);
+        expect(viaSlim).toBe(true);
+        expect(cold).toEqual(full);
+      }
+    }, 60_000);
+  });
+
+  describe("temp corpus", () => {
+    let root: string;
+    let indexDir: string;
+    let searchIndexPath: string;
+    const userFiles: string[] = [];
+
+    function skill(name: string, extra: Partial<IndexedSkill> = {}) {
+      return { ...fixtureSkill(name, name), ...extra };
+    }
+
+    async function writeRepo(
+      dir: string,
+      owner: string,
+      repo: string,
+      skills: unknown[],
+    ): Promise<string> {
+      const path = join(dir, `${owner}_${repo}.json`);
+      await writeFile(
+        path,
+        JSON.stringify({
+          repoUrl: `https://github.com/${owner}/${repo}`,
+          owner,
+          repo,
+          updatedAt: "2026-01-01T00:00:00.000Z",
+          skillCount: skills.length,
+          skills,
+        }),
+        "utf-8",
+      );
+      return path;
+    }
+
+    async function writeUserRepo(
+      owner: string,
+      repo: string,
+      skills: unknown[],
+    ): Promise<void> {
+      await mkdir(getIndexDir(), { recursive: true });
+      userFiles.push(await writeRepo(getIndexDir(), owner, repo, skills));
+    }
+
+    beforeEach(async () => {
+      root = await mkdtemp(join(tmpdir(), "asm-search-index-"));
+      indexDir = join(root, "skill-index");
+      searchIndexPath = join(root, "skill-search-index.json");
+      await mkdir(indexDir);
+      await writeRepo(indexDir, "acme", "alpha", [
+        skill("zqslim-one", {
+          tags: ["CLI", "Testing"],
+          version: "2.0.0",
+          creator: "Acme",
+        }),
+        // No license, creator or tags keys: an index older than those fields.
+        {
+          name: "zqslim-legacy",
+          description: "zqslim legacy record",
+          version: "0.0.0",
+          installUrl: "github:acme/alpha:skills/zqslim-legacy",
+          relPath: "skills/zqslim-legacy",
+        },
+        skill("zqslim-hidden", { modelInvocable: false }),
+        skill("zqslim-old", { deprecated: true }),
+      ]);
+      await writeRepo(indexDir, "acme", "beta", [
+        skill("zqslim-scored", {
+          tokenCount: 40,
+          evalSummary: {
+            overallScore: 88,
+            grade: "B",
+            categories: [],
+            evaluatedAt: "2026-01-01T00:00:00.000Z",
+          },
+        }),
+        // The same name twice in one repo: only file order separates them.
+        skill("zqslim-twin", { relPath: "a/zqslim-twin" }),
+        skill("zqslim-twin", { relPath: "b/zqslim-twin" }),
+      ]);
+      await writeSearchIndex(indexDir, searchIndexPath);
+      bundledPaths.indexDir = indexDir;
+      bundledPaths.searchIndexPath = searchIndexPath;
+      _resetMemo();
+    });
+
+    afterEach(async () => {
+      bundledPaths.indexDir = null;
+      bundledPaths.searchIndexPath = null;
+      await Promise.all(userFiles.splice(0).map((f) => rm(f, { force: true })));
+      await rm(root, { recursive: true, force: true });
+      _resetMemo();
+    });
+
+    it("builds one entry per index file, with only the fields a search reads", async () => {
+      const built = await buildSearchIndex(indexDir);
+      expect(built.version).toBe(1);
+      expect(built.repos.map((r) => r.file)).toEqual([
+        "acme_alpha.json",
+        "acme_beta.json",
+      ]);
+      const alphaBytes = (await readFile(join(indexDir, "acme_alpha.json")))
+        .length;
+      expect(built.repos[0].bytes).toBe(alphaBytes);
+      expect(built.repos[0].skills).toEqual([
+        {
+          name: "zqslim-one",
+          description: "zqslim-one description",
+          relPath: "zqslim-one",
+          version: "2.0.0",
+          license: "MIT",
+          creator: "Acme",
+          tags: ["cli", "testing"],
+          tokenCount: 100,
+          at: [expect.any(Number), expect.any(Number)],
+        },
+        {
+          name: "zqslim-legacy",
+          description: "zqslim legacy record",
+          relPath: "skills/zqslim-legacy",
+          version: "0.0.0",
+          at: [expect.any(Number), expect.any(Number)],
+        },
+        expect.objectContaining({
+          name: "zqslim-hidden",
+          modelInvocable: false,
+        }),
+        expect.objectContaining({ name: "zqslim-old", deprecated: true }),
+      ]);
+      expect(built.repos[1].skills[0]).toEqual(
+        expect.objectContaining({ evalScore: 88, tokenCount: 40 }),
+      );
+      expect(JSON.parse(await readFile(searchIndexPath, "utf-8"))).toEqual(
+        built,
+      );
+    });
+
+    it("records where each skill's record is in its index file", async () => {
+      // A multi-byte description, and braces, brackets and quotes in strings.
+      await writeRepo(indexDir, "acme", "gamma", [
+        skill("zqslim-bytes", { description: 'é {x} ["y"] \\ ✓ }' }),
+        skill("zqslim-after"),
+      ]);
+      const built = await buildSearchIndex(indexDir);
+      expect(built.repos).toHaveLength(3);
+      for (const repo of built.repos) {
+        const content = await readFile(join(indexDir, repo.file));
+        const records = JSON.parse(content.toString("utf-8")).skills;
+        expect(repo.skills).toHaveLength(records.length);
+        repo.skills.forEach((slim, i) => {
+          const [start, length] = slim.at!;
+          expect(
+            JSON.parse(content.toString("utf-8", start, start + length)),
+          ).toEqual(records[i]);
+        });
+      }
+    });
+
+    it("searches without the recorded positions, from the whole hit file", async () => {
+      const searchIndex = JSON.parse(await readFile(searchIndexPath, "utf-8"));
+      for (const repo of searchIndex.repos) {
+        for (const slim of repo.skills) delete slim.at;
+      }
+      await writeFile(searchIndexPath, JSON.stringify(searchIndex), "utf-8");
+      const { cold, full, viaSlim } = await coldAndFull("zqslim", 50);
+      expect(viaSlim).toBe(true);
+      expect(cold).toEqual(full);
+    });
+
+    it("serves concurrent cold searches from one read of the slim file", async () => {
+      _resetMemo();
+      const [scored, twins] = await Promise.all([
+        searchSkills("zqslim-scored", 1),
+        searchSkills("zqslim-twin", 2),
+      ]);
+      // The slim file once, then acme_beta.json for each search.
+      expect(_getReadFileCount()).toBe(3);
+      expect(scored[0].skill.name).toBe("zqslim-scored");
+      expect(twins.map((r) => r.skill.relPath)).toEqual([
+        "a/zqslim-twin",
+        "b/zqslim-twin",
+      ]);
+    });
+
+    it("returns the full records, having read only the hit repo's file", async () => {
+      const { cold, full, coldReads, viaSlim } = await coldAndFull(
+        "zqslim-scored",
+        1,
+      );
+      expect(viaSlim).toBe(true);
+      expect(cold).toEqual(full);
+      expect((cold as { skill: IndexedSkill }[])[0].skill.installUrl).toBe(
+        "github:acme/skills:zqslim-scored",
+      );
+      // The slim file and acme_beta.json; acme_alpha.json holds no hit.
+      expect(coldReads).toBe(2);
+    });
+
+    it("matches the full search for queries, filters, exclusions and limits", async () => {
+      const cases: Parameters<typeof searchSkills>[] = [
+        ["zqslim"],
+        ["zqslim", 2],
+        ["zqslim-twin"],
+        ["legacy record"],
+        ["", 20, { missing: ["license"] }],
+        ["", 20, { has: ["license", "creator"] }],
+        ["", 20, { missing: ["version"] }],
+        ["zqslim", 20, { modelInvocable: true }],
+        ["zqslim", 20, { tags: ["cli", "testing"] }],
+        ["zqslim", 20, undefined, new Set(["zqslim-one", "zqslim-twin"])],
+        ["nothing-matches-this"],
+      ];
+      for (const args of cases) {
+        const { cold, full, viaSlim } = await coldAndFull(...args);
+        expect(viaSlim).toBe(true);
+        expect(cold).toEqual(full);
+      }
+    });
+
+    it("lets a user index replace a bundled repo and add its own", async () => {
+      await writeUserRepo("acme", "alpha", [
+        skill("zqslim-one", { description: "zqslim replaced by the user" }),
+      ]);
+      await writeUserRepo("user", "only", [skill("zqslim-user-only")]);
+
+      const { cold, full, viaSlim } = await coldAndFull("zqslim", 50);
+      expect(viaSlim).toBe(true);
+      expect(cold).toEqual(full);
+      const names = (cold as { skill: IndexedSkill }[]).map(
+        (r) => r.skill.name,
+      );
+      expect(names).toContain("zqslim-user-only");
+      expect(names).not.toContain("zqslim-legacy");
+      const one = (cold as { skill: IndexedSkill }[]).find(
+        (r) => r.skill.name === "zqslim-one",
+      );
+      expect(one?.skill.description).toBe("zqslim replaced by the user");
+    });
+
+    describe("falls back to the full corpus", () => {
+      /** Reads of a cold search over the full corpus: both bundled files. */
+      const FULL_READS = 2;
+
+      async function expectFullSearch(slimReads: number): Promise<void> {
+        const { cold, full, coldReads, viaSlim } = await coldAndFull(
+          "zqslim",
+          50,
+        );
+        expect(viaSlim).toBe(false);
+        expect(cold).toEqual(full);
+        expect(coldReads).toBe(slimReads + FULL_READS);
+      }
+
+      it("when the slim file is missing", async () => {
+        await rm(searchIndexPath);
+        await expectFullSearch(1);
+      });
+
+      it("when the slim file is not a search index", async () => {
+        await writeFile(searchIndexPath, '{"version":2,"repos":[]}', "utf-8");
+        await expectFullSearch(1);
+      });
+
+      it("when the slim file's entries are malformed", async () => {
+        await writeFile(
+          searchIndexPath,
+          '{"version":1,"repos":[null]}',
+          "utf-8",
+        );
+        await expectFullSearch(1);
+      });
+
+      it("when a hit's description is no longer the one the slim file ranked", async () => {
+        // Same size and same position, so only the record itself can tell.
+        const path = join(indexDir, "acme_beta.json");
+        const content = await readFile(path, "utf-8");
+        await writeFile(
+          path,
+          content.replace(
+            "zqslim-scored description",
+            "zqslim-scored descriptiom",
+          ),
+          "utf-8",
+        );
+        const { cold, full, viaSlim } = await coldAndFull("zqslim", 50);
+        expect(viaSlim).toBe(false);
+        expect(cold).toEqual(full);
+      });
+
+      it("when an index file was added after the slim file was built", async () => {
+        await writeRepo(indexDir, "acme", "gamma", [skill("zqslim-new")]);
+        const { cold, full, viaSlim } = await coldAndFull("zqslim", 50);
+        expect(viaSlim).toBe(false);
+        expect(cold).toEqual(full);
+        expect(
+          (cold as { skill: IndexedSkill }[]).map((r) => r.skill.name),
+        ).toContain("zqslim-new");
+      });
+
+      it("when an index file changed size", async () => {
+        await writeRepo(indexDir, "acme", "beta", [skill("zqslim-rewritten")]);
+        const { cold, full, viaSlim } = await coldAndFull("zqslim", 50);
+        expect(viaSlim).toBe(false);
+        expect(cold).toEqual(full);
+        expect(
+          (cold as { skill: IndexedSkill }[]).map((r) => r.skill.name),
+        ).toContain("zqslim-rewritten");
+      });
+
+      it("when a hit's record is no longer the skill the slim file names", async () => {
+        // Same size, so only loading the record can tell.
+        const path = join(indexDir, "acme_beta.json");
+        const content = await readFile(path, "utf-8");
+        await writeFile(
+          path,
+          content.replaceAll("zqslim-scored", "zqslim-scared"),
+          "utf-8",
+        );
+        const { cold, full, viaSlim } = await coldAndFull("zqslim", 50);
+        expect(viaSlim).toBe(false);
+        expect(cold).toEqual(full);
+        expect(
+          (cold as { skill: IndexedSkill }[]).map((r) => r.skill.name),
+        ).toContain("zqslim-scared");
+      });
+    });
   });
 });

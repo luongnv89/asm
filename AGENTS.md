@@ -22,9 +22,11 @@ Codex, Gemini and OpenClaw. Timings and mutation traps: `docs/AGENT_ENVIRONMENT.
 ## Constraints
 
 - Never run `npm run preindex`, `npm run build:website` or `npm run refresh:repo-bundles` as a probe: they rewrite
-  tracked `data/skill-index/` and `website/`, and `preindex` also rewrites the real
+  tracked `data/skill-index/`, `data/skill-search-index.json` and `website/`, and `preindex` also rewrites the real
   `~/.config/agent-skill-manager/skill-index/`, a change no git diff shows.
-- Never hand-edit `data/skill-index/`; it is generated.
+- Never hand-edit `data/skill-index/` or `data/skill-search-index.json`; they are generated. The second is the slim
+  file a search reads, a function of the first: after any change to `data/skill-index/`, rebuild it with
+  `npm run preindex -- --search-only` (no clone, writes only that file).
 - `CI=true` does not isolate the suite: hermeticity comes from the env override in `src/test-setup.ts` plus the lazy
   `getConfigDir()`.
 - Most of `website/` is gitignored, but `website/*-stats.json` and `website/robots.txt` are tracked: commit them only
