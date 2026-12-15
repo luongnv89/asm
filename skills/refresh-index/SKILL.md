@@ -6,7 +6,7 @@ compatibility: "Claude Code"
 allowed-tools: Bash Read Write Edit Grep Glob
 effort: high
 metadata:
-  version: 1.4.3
+  version: 1.4.4
   author: luongnv89
 ---
 
@@ -126,12 +126,13 @@ Verification: the first two commands exit 0. If either fails, stop — the data 
 
 ### Step 6: Detect unexpected diff scope
 
-Confirm the only files that changed are under `data/skill-index/` (and `data/skill-index-resources.json` only if the user explicitly bumped `updatedAt`):
+Confirm the only files that changed are under `data/skill-index/`, plus `data/skill-search-index.json`, the slim search file `preindex` rebuilds from them (and `data/skill-index-resources.json` only if the user explicitly bumped `updatedAt`):
 
 ```bash
 ROOT="$(git rev-parse --show-toplevel)"; cd "$ROOT"
 UNEXPECTED=$({ git status --porcelain --untracked-files=no; git status --porcelain -- data/; } | cut -c4- | sort -u \
   | grep -v -E '^data/skill-index/' \
+  | grep -v -E '^data/skill-search-index\.json$' \
   | grep -v -E '^data/skill-index-resources\.json$' \
   || true)
 if [ -n "$UNEXPECTED" ]; then
@@ -148,7 +149,7 @@ Render the markdown in `references/summary-template.md`. If `X + Y + Z + W` does
 
 ### Step 8: Confirmation gate, commit, and PR
 
-**Do not proceed without explicit user confirmation** (`yes` only). Never commit on `main`: if the current branch is `main`, create `chore/refresh-index-<YYYYMMDD>` first. Read `references/commit-and-pr.md` for the branch step, the diff-stat prompt, conventional-commit message, and `gh pr create` body. Stage **only** `data/skill-index/` (plus the resources file if intentionally modified). Never stage `website/catalog.json`.
+**Do not proceed without explicit user confirmation** (`yes` only). Never commit on `main`: if the current branch is `main`, create `chore/refresh-index-<YYYYMMDD>` first. Read `references/commit-and-pr.md` for the branch step, the diff-stat prompt, conventional-commit message, and `gh pr create` body. Stage **only** `data/skill-index/` and `data/skill-search-index.json` (plus the resources file if intentionally modified). Never stage `website/catalog.json`.
 
 Verification: `gh pr view --json url` returns the new PR URL. Print it back to the user.
 
@@ -193,7 +194,7 @@ On a successful run, verify all of the following:
 2. **`npm run preindex` completed** — exit code captured; per-repo lines visible in the log.
 3. **Every repo bucketed** — every enabled repo lands in exactly one of updated / unchanged / failed, and every disabled repo (if any) lands in skipped. Totals add up.
 4. **`npx tsx scripts/build-catalog.ts` succeeded** — `website/catalog.json` rebuilt and is valid JSON. **Not staged.**
-5. **Diff scope contained** — only `data/skill-index/*.json` (and optionally `data/skill-index-resources.json` if explicitly refreshed) appear in `git diff`.
+5. **Diff scope contained** — only `data/skill-index/*.json` and `data/skill-search-index.json` (and optionally `data/skill-index-resources.json` if explicitly refreshed) appear in `git diff`.
 6. **User confirmed** — explicit `yes` recorded before commit + push.
 7. **PR opened** — conventional-commit title (`chore(index): refresh indexed skill sources`), body filled from the Step 8 template, URL returned to the user.
 
@@ -201,7 +202,7 @@ If any of items 1–5 fails, stop before the Step 8 confirmation gate: no commit
 
 ## Acceptance Criteria
 
-- Exactly the files under `data/skill-index/` (and optionally `data/skill-index-resources.json`) are staged
+- Exactly the files under `data/skill-index/` and `data/skill-search-index.json` (and optionally `data/skill-index-resources.json`) are staged
 - `website/catalog.json` was rebuilt as a check and was **not** staged
 - `preindex` ran with `ASM_CONFIG_DIR` pointing under `/tmp/refresh-index/`
 - Four-bucket totals equal `len(enabled) + len(disabled)`
