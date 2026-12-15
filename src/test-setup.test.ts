@@ -4,7 +4,8 @@
  * ~/.config/agent-skill-manager.
  */
 import { describe, expect, it } from "vitest";
-import { realpathSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { getConfigDir } from "./config";
@@ -23,6 +24,28 @@ describe("unit-test sandbox (src/test-setup.ts)", () => {
       expect(value, key).toBeTruthy();
       expect(under(value!, tmpdir()), `${key}=${value}`).toBe(true);
       expect(value).not.toBe(process.env.ASM_TEST_HOST_HOME);
+    }
+  });
+
+  // Vacuous unless the suite is launched with these exported, as git does for
+  // the pre-push hook: `GIT_DIR=/some/repo/.git npx vitest run src/` (#1050).
+  it("clears the git location variables a hook inherits", () => {
+    for (const key of ["GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE"]) {
+      expect(process.env[key], key).toBeUndefined();
+    }
+  });
+
+  it("lets git resolve a temp repo from its cwd", () => {
+    const repo = mkdtempSync(join(tmpdir(), "asm-test-setup-git-"));
+    try {
+      execFileSync("git", ["init", "-q", repo]);
+      const gitDir = execFileSync("git", ["rev-parse", "--absolute-git-dir"], {
+        cwd: repo,
+        encoding: "utf8",
+      }).trim();
+      expect(realpathSync(gitDir)).toBe(realpathSync(join(repo, ".git")));
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
     }
   });
 
