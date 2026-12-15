@@ -46,9 +46,31 @@ function extractRawFrontmatter(content: string): string | null {
   return null;
 }
 
+/**
+ * True for a block made only of `key: plain words` lines with distinct keys.
+ * Such a block is valid YAML, so the parser need not run to learn that. Keys
+ * are compared without case because YAML reads null/Null and true/True as
+ * one key. Anything else (quotes, lists, comments, CRLF, non-ASCII) is left
+ * to the parser.
+ */
+const PLAIN_PAIR =
+  /^([A-Za-z][A-Za-z0-9_-]*): ([A-Za-z0-9][A-Za-z0-9 .,'()/_-]*)$/;
+function isPlainPairsYaml(raw: string): boolean {
+  const keys = new Set<string>();
+  for (const line of raw.split("\n")) {
+    const m = PLAIN_PAIR.exec(line);
+    if (!m) return false;
+    const key = m[1].toLowerCase();
+    if (keys.has(key)) return false;
+    keys.add(key);
+  }
+  return true;
+}
+
 function validateYamlFrontmatter(content: string): string | null {
   const raw = extractRawFrontmatter(content);
   if (raw === null) return null;
+  if (isPlainPairsYaml(raw)) return null;
   try {
     parseYaml(raw);
     return null;
