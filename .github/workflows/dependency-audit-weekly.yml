@@ -1,0 +1,36 @@
+name: Weekly dependency audit
+
+# Advisories change without commits; ci.yml audits only on push and PR.
+on:
+  schedule:
+    - cron: "17 6 * * 1" # Mondays 06:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Audit production dependencies
+        timeout-minutes: 3
+        run: npx tsx scripts/ci-npm-audit.ts --omit=dev
+
+      - name: Audit all dependencies
+        timeout-minutes: 3
+        run: npx tsx scripts/ci-npm-audit.ts
