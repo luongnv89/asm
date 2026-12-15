@@ -647,6 +647,30 @@ export async function validateSkill(tempDir: string): Promise<{
   };
 }
 
+/** The fields of a discovered skill that come from its SKILL.md. */
+function discoveredSkillFields(
+  content: string,
+  fallbackName: string,
+): Omit<DiscoveredSkill, "relPath"> {
+  const fm = parseFrontmatter(content);
+  return {
+    name: fm.name || fallbackName,
+    version: resolveVersion(fm),
+    description: (fm.description || "").replace(/\s*\n\s*/g, " ").trim(),
+    effort: fm.effort || fm["metadata.effort"] || undefined,
+    ...resolveDeprecation(fm),
+    license: (fm.license || "").trim(),
+    creator: resolveCreator(fm),
+    compatibility: resolveCompatibility(fm),
+    allowedTools: resolveAllowedTools(fm),
+    tags: resolveTags(fm),
+    dependencies: resolveSkillDependencies(fm),
+    modelInvocable: resolveModelInvocable(fm),
+    userInvocable: resolveUserInvocable(fm),
+    tokenCount: estimateTokenCount(content),
+  };
+}
+
 /**
  * Discover the skills in `tempDir`: its own SKILL.md, then nested skill
  * folders. A SKILL.md that links out of its folder is skipped unread and not
@@ -675,24 +699,9 @@ export async function discoverSkills(
   }
   if (rootContent !== null) {
     try {
-      const content = rootContent;
-      const fm = parseFrontmatter(content);
       skills.push({
         relPath: "",
-        name: fm.name || basename(tempDir),
-        version: resolveVersion(fm),
-        description: (fm.description || "").replace(/\s*\n\s*/g, " ").trim(),
-        effort: fm.effort || fm["metadata.effort"] || undefined,
-        ...resolveDeprecation(fm),
-        license: (fm.license || "").trim(),
-        creator: resolveCreator(fm),
-        compatibility: resolveCompatibility(fm),
-        allowedTools: resolveAllowedTools(fm),
-        tags: resolveTags(fm),
-        dependencies: resolveSkillDependencies(fm),
-        modelInvocable: resolveModelInvocable(fm),
-        userInvocable: resolveUserInvocable(fm),
-        tokenCount: estimateTokenCount(content),
+        ...discoveredSkillFields(rootContent, basename(tempDir)),
       });
     } catch {
       // No root skill; subdirectory discovery still runs below.
@@ -732,23 +741,9 @@ export async function discoverSkills(
       }
       try {
         if (content === null) throw new Error("no SKILL.md");
-        const fm = parseFrontmatter(content);
         skills.push({
           relPath,
-          name: fm.name || entry,
-          version: resolveVersion(fm),
-          description: (fm.description || "").replace(/\s*\n\s*/g, " ").trim(),
-          effort: fm.effort || fm["metadata.effort"] || undefined,
-          ...resolveDeprecation(fm),
-          license: (fm.license || "").trim(),
-          creator: resolveCreator(fm),
-          compatibility: resolveCompatibility(fm),
-          allowedTools: resolveAllowedTools(fm),
-          tags: resolveTags(fm),
-          dependencies: resolveSkillDependencies(fm),
-          modelInvocable: resolveModelInvocable(fm),
-          userInvocable: resolveUserInvocable(fm),
-          tokenCount: estimateTokenCount(content),
+          ...discoveredSkillFields(content, entry),
         });
         // Don't recurse into directories that have SKILL.md
       } catch {
