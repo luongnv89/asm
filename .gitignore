@@ -131,3 +131,5 @@ security/security-report.md
 # Backups created by /security-setup
 .pre-commit-config.yaml.bak
 SECURITY.md.bak
+.idd
+.idd/cache/
