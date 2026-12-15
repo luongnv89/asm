@@ -1,0 +1,13 @@
+# zizmor baseline: findings present when zizmor.yml was added. New findings still fail.
+# Line-based: moving one of these checkouts needs its entry updated.
+rules:
+  artipacked:
+    ignore:
+      - ci.yml:40
+      - ci.yml:102
+      - ci.yml:129
+      - ci.yml:158
+      - ci.yml:213
+      - ci.yml:258
+      - deploy-website.yml:45
+      - security.yml:27
