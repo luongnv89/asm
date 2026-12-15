@@ -759,7 +759,6 @@ export async function scanPluginMarketplaces(
       if (!read) continue;
       const content = "content" in read ? read.content : "";
 
-      const fm = parseFrontmatter(content);
       const entry = basename(skillDir);
 
       // findSkillDirs() skips symlinks, so marketplace skill dirs are always
@@ -773,19 +772,7 @@ export async function scanPluginMarketplaces(
       }
 
       const skill: SkillInfo = {
-        name: fm.name || entry,
-        version: resolveVersion(fm),
-        description: (fm.description || "").replace(/\s*\n\s*/g, " ").trim(),
-        creator: resolveCreator(fm),
-        license: (fm.license || "").trim(),
-        compatibility: resolveCompatibility(fm),
-        allowedTools: resolveAllowedTools(fm),
-        tags: resolveTags(fm),
-        dependencies: resolveSkillDependencies(fm),
-        modelInvocable: resolveModelInvocable(fm),
-        userInvocable: resolveUserInvocable(fm),
-        effort: fm.effort || fm["metadata.effort"] || undefined,
-        ...resolveDeprecation(fm),
+        ...skillFieldsFromSkillMd(content, entry),
         dirName: entry,
         path: resolvedPath,
         originalPath: skillDir,
