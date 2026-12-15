@@ -184,9 +184,12 @@ const ENTRIES = [
             v2.25.0 and v2.26.0 were never published to npm, so on npm this is
             the first update since 2.24.0 and also brings everything in 2.26.0
             and 2.25.0 below. It also includes {pr(752)}, which the npm 2.24.0
-            package missed because it was packed from an old build; {pr(916)},
-            in 2.26.0, stops <code>npm publish</code> from publishing a build of
-            another version.
+            package missed because it was packed from an old build. {pr(916)},
+            in 2.26.0, makes <code>npm publish</code> from the repo folder
+            refuse a build of another version. A plain <code>npm pack</code>,{" "}
+            <code>npm publish --ignore-scripts</code> and publishing a{" "}
+            <code>.tgz</code> file skip that check, and it compares versions
+            only.
           </>,
           <>
             <code>--dry-run</code> now works only with <code>asm sync</code>,{" "}
