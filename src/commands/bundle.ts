@@ -33,6 +33,7 @@ import {
   removeBundle,
 } from "../bundler";
 import type {
+  BundleManifest,
   BundleSkillRef,
   CarriedLicense,
   DroppedLink,
@@ -111,6 +112,24 @@ async function loadBundleOrExit(nameOrPath: string) {
   } catch (err) {
     error(errorMessage(err));
     process.exit(1);
+  }
+}
+
+/** One bundle of `bundle list`: name, skill count, tags and description. */
+function printBundleRow(listed: BundleManifest, withAuthor: boolean) {
+  const bundle = stripControlBytesDeep(listed); // render only (#830)
+  const tagsStr =
+    bundle.tags && bundle.tags.length > 0
+      ? ` ${ansi.dim(`[${bundle.tags.join(", ")}]`)}`
+      : "";
+  console.error(
+    `  ${ansi.cyan(bundle.name)} ${ansi.dim(`(${bundle.skills.length} skills)`)}${tagsStr}`,
+  );
+  if (bundle.description) {
+    console.error(`    ${ansi.dim(bundle.description)}`);
+  }
+  if (withAuthor && bundle.author) {
+    console.error(`    ${ansi.dim(`by ${bundle.author}`)}`);
   }
 }
 
@@ -544,21 +563,7 @@ export async function cmdBundle(args: ParsedArgs) {
           console.error(
             ansi.bold(`Pre-defined Bundles (${predefinedBundles.length}):\n`),
           );
-          // Same rows as the saved list below, which adds the author; kept
-          // apart: no test asserts these rows, for a saving of six lines.
-          for (const listed of predefinedBundles) {
-            const bundle = stripControlBytesDeep(listed); // render only (#830)
-            const tagsStr =
-              bundle.tags && bundle.tags.length > 0
-                ? ` ${ansi.dim(`[${bundle.tags.join(", ")}]`)}`
-                : "";
-            console.error(
-              `  ${ansi.cyan(bundle.name)} ${ansi.dim(`(${bundle.skills.length} skills)`)}${tagsStr}`,
-            );
-            if (bundle.description) {
-              console.error(`    ${ansi.dim(bundle.description)}`);
-            }
-          }
+          for (const listed of predefinedBundles) printBundleRow(listed, false);
           console.error(
             `\n${ansi.dim("Install a bundle with: asm bundle install <name>")}`,
           );
@@ -587,22 +592,7 @@ export async function cmdBundle(args: ParsedArgs) {
         console.log(stringifyForOutput(bundles, null, 2));
       } else {
         console.error(ansi.bold(`Saved Bundles (${bundles.length}):\n`));
-        for (const listed of bundles) {
-          const bundle = stripControlBytesDeep(listed); // render only (#830)
-          const tagsStr =
-            bundle.tags && bundle.tags.length > 0
-              ? ` ${ansi.dim(`[${bundle.tags.join(", ")}]`)}`
-              : "";
-          console.error(
-            `  ${ansi.cyan(bundle.name)} ${ansi.dim(`(${bundle.skills.length} skills)`)}${tagsStr}`,
-          );
-          if (bundle.description) {
-            console.error(`    ${ansi.dim(bundle.description)}`);
-          }
-          if (bundle.author) {
-            console.error(`    ${ansi.dim(`by ${bundle.author}`)}`);
-          }
-        }
+        for (const listed of bundles) printBundleRow(listed, true);
       }
       break;
     }
