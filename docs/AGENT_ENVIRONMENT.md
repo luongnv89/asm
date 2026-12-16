@@ -65,9 +65,9 @@ A run is as long as its slowest file, because files run in parallel and one file
 hangs leaves no ssh call running after asm exits` waits on the 30 s cleanup bound of `removeDir` in `src/sync.ts`.
 That test and the three beside it now run in `src/cli-sync-interrupt.test.ts`, in a worker of their own.
 
-vitest starts files in the order of their cached durations, slowest first. When any file has no cached duration it
-orders by file size, so a small slow file would start last: at the base, without the cache, the last file started
-36.8 s into the run. `src/test-sequencer.ts` therefore lists the slowest files, and `vitest.config.ts` starts them
+vitest starts files in the order of their cached durations, slowest first. A file with no cached duration is placed
+by its size instead, and when no file has one the whole order is by size, so a small slow file would start last: at
+the base, without the cache, the last file started 36.8 s into the run. `src/test-sequencer.ts` therefore lists the slowest files, and `vitest.config.ts` starts them
 first; without the cache they now start within 0.3 s. Because the config sets a sequencer, `--sequence.shuffle`
 does not shuffle the file order.
 
