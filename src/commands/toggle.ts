@@ -37,6 +37,26 @@ import type { ParsedArgs } from "../cli";
 import { stringifyForOutput, stripControlBytes } from "../utils/control-chars";
 import { AtomicWritePostRenameError } from "../utils/atomic-file";
 
+/** The Targets and Options of the disable and enable help, to "Examples:". */
+function toggleHelpOptions(all: string): string {
+  return `${ansi.bold("Targets:")}
+  <name>               Exact skill name or directory name
+  '<glob>*'            Glob match (${ansi.dim("* matches any characters")})
+  <prefix>: | <prefix>-  Prefix match (e.g. ${ansi.dim("openspec:")}, ${ansi.dim("asc-")})
+
+${ansi.bold("Options:")}
+  --all, -a            ${all}
+  -p, --tool <name>    Limit to one tool/provider (e.g. claude, codex)
+  -s, --scope <s>      Filter: global, local, project, or both (default: both)
+  -y, --yes            Skip confirmation prompt
+  --json               Output result as JSON
+  --machine            Tab-separated output
+  --no-color           Disable ANSI colors
+  -V, --verbose        Show debug output
+
+${ansi.bold("Examples:")}`;
+}
+
 function printDisableHelp() {
   console.log(`${ansi.bold("Usage:")} asm disable <target> [options]
         asm disable --all [options]
@@ -49,22 +69,7 @@ ${ansi.dim("Note: skills installed to several tools at once share one SKILL.md")
 ${ansi.dim("(siblings are symlinks), so disabling one affects all of them — asm warns")}
 ${ansi.dim("and records every sibling. Separately-installed copies stay independent.")}
 
-${ansi.bold("Targets:")}
-  <name>               Exact skill name or directory name
-  '<glob>*'            Glob match (${ansi.dim("* matches any characters")})
-  <prefix>: | <prefix>-  Prefix match (e.g. ${ansi.dim("openspec:")}, ${ansi.dim("asc-")})
-
-${ansi.bold("Options:")}
-  --all, -a            Disable every matching skill
-  -p, --tool <name>    Limit to one tool/provider (e.g. claude, codex)
-  -s, --scope <s>      Filter: global, local, project, or both (default: both)
-  -y, --yes            Skip confirmation prompt
-  --json               Output result as JSON
-  --machine            Tab-separated output
-  --no-color           Disable ANSI colors
-  -V, --verbose        Show debug output
-
-${ansi.bold("Examples:")}
+${toggleHelpOptions("Disable every matching skill")}
   asm disable code-review              ${ansi.dim("# one skill")}
   asm disable 'workflow*'             ${ansi.dim("# glob")}
   asm disable '*-review'             ${ansi.dim("# glob suffix")}
@@ -84,22 +89,7 @@ ${ansi.dim("SKILL.md.disabled")} back to ${ansi.dim("SKILL.md")} so asm and your
 ${ansi.dim("Note: a skill shared across tools via symlinks re-enables for every tool")}
 ${ansi.dim("at once (one shared SKILL.md); asm warns and clears state for all siblings.")}
 
-${ansi.bold("Targets:")}
-  <name>               Exact skill name or directory name
-  '<glob>*'            Glob match (${ansi.dim("* matches any characters")})
-  <prefix>: | <prefix>-  Prefix match (e.g. ${ansi.dim("openspec:")}, ${ansi.dim("asc-")})
-
-${ansi.bold("Options:")}
-  --all, -a            Enable every matching disabled skill
-  -p, --tool <name>    Limit to one tool/provider (e.g. claude, codex)
-  -s, --scope <s>      Filter: global, local, project, or both (default: both)
-  -y, --yes            Skip confirmation prompt
-  --json               Output result as JSON
-  --machine            Tab-separated output
-  --no-color           Disable ANSI colors
-  -V, --verbose        Show debug output
-
-${ansi.bold("Examples:")}
+${toggleHelpOptions("Enable every matching disabled skill")}
   asm enable code-review
   asm enable '*-review'
   asm enable openspec:
@@ -338,6 +328,27 @@ function validateToggleTarget(args: ParsedArgs): boolean {
   return true;
 }
 
+/** The skills of `pool` the target or --all selects; says so when none do. */
+function matchToggleTargets(
+  args: ParsedArgs,
+  pool: SkillInfo[],
+  kind: "active" | "disabled",
+): SkillInfo[] {
+  const target = args.subcommand;
+  const provider = args.flags.provider;
+  const candidates = provider
+    ? pool.filter((s) => s.provider === provider)
+    : pool;
+  const matched = args.flags.all
+    ? candidates
+    : matchSkills(candidates, target!);
+  if (matched.length === 0) {
+    const label = target ? ` for '${target}'` : "";
+    console.log(ansi.dim(`No matching ${kind} skills${label}.`));
+  }
+  return matched;
+}
+
 async function confirmTogglePreview(
   args: ParsedArgs,
   groups: SiblingGroup[],
@@ -409,13 +420,11 @@ export async function cmdDisable(args: ParsedArgs) {
     return;
   }
 
-  const target = args.subcommand;
   if (!validateToggleTarget(args)) {
     return;
   }
 
   const config = await loadConfig();
-  const providerFilter = args.flags.provider;
 
   // Disable operates on currently-active (scanned) skills. Scan the FULL set
   // first (provider filter applied only when matching) so we can discover
@@ -426,19 +435,8 @@ export async function cmdDisable(args: ParsedArgs) {
     // pseudo-skills that have no writable SKILL.md we manage).
     (s) => s.provider !== "plugin" && s.provider !== "codex-plugin",
   );
-  const candidates = providerFilter
-    ? scanned.filter((s) => s.provider === providerFilter)
-    : scanned;
-
-  const matched = args.flags.all
-    ? candidates
-    : matchSkills(candidates, target!);
-
-  if (matched.length === 0) {
-    const label = target ? ` for '${target}'` : "";
-    console.log(ansi.dim(`No matching active skills${label}.`));
-    return;
-  }
+  const matched = matchToggleTargets(args, scanned, "active");
+  if (matched.length === 0) return;
 
   // Collapse matched instances onto their shared on-disk sources. A symlinked
   // skill resolves to one canonical SKILL.md, so each group is disabled once
@@ -490,13 +488,11 @@ export async function cmdEnable(args: ParsedArgs) {
     return;
   }
 
-  const target = args.subcommand;
   if (!validateToggleTarget(args)) {
     return;
   }
 
   const config = await loadConfig();
-  const providerFilter = args.flags.provider;
 
   // Enable operates on currently-DISABLED skills, which the scanner can't see;
   // reconstruct them from the state file. Reconstruct the FULL disabled set
@@ -513,19 +509,8 @@ export async function cmdEnable(args: ParsedArgs) {
     undefined,
     aliased,
   );
-  const candidates = providerFilter
-    ? disabledPool.filter((s) => s.provider === providerFilter)
-    : disabledPool;
-
-  const matched = args.flags.all
-    ? candidates
-    : matchSkills(candidates, target!);
-
-  if (matched.length === 0) {
-    const label = target ? ` for '${target}'` : "";
-    console.log(ansi.dim(`No matching disabled skills${label}.`));
-    return;
-  }
+  const matched = matchToggleTargets(args, disabledPool, "disabled");
+  if (matched.length === 0) return;
 
   // Collapse onto shared sources like cmdDisable: one rename per canonical
   // SKILL.md.disabled re-enables every sibling, so clear state for all of them.

@@ -104,6 +104,16 @@ ${ansi.bold("Examples:")}
   asm bundle export my-workflow out.json         ${ansi.dim("Export bundle to file")}`);
 }
 
+/** Load a bundle; on failure print the error and exit 1. */
+async function loadBundleOrExit(nameOrPath: string) {
+  try {
+    return await loadBundle(nameOrPath);
+  } catch (err) {
+    error(errorMessage(err));
+    process.exit(1);
+  }
+}
+
 export async function cmdBundle(args: ParsedArgs) {
   if (args.flags.help) {
     printBundleHelp();
@@ -221,6 +231,8 @@ export async function cmdBundle(args: ParsedArgs) {
 
       const bundle = buildBundle(bundleName, description, author, skillRefs);
 
+      // "modify" repeats this save-and-report with another message; kept
+      // apart: a helper taking the message would not be shorter.
       const savedPath = await saveBundle(bundle);
 
       if (args.flags.json) {
@@ -244,13 +256,7 @@ export async function cmdBundle(args: ParsedArgs) {
         process.exit(2);
       }
 
-      let bundle;
-      try {
-        bundle = await loadBundle(nameOrPath);
-      } catch (err) {
-        error(errorMessage(err));
-        process.exit(1);
-      }
+      const bundle = await loadBundleOrExit(nameOrPath);
 
       // Bundle files are shared: their strings are stripped at render (#830).
       const shown = stripControlBytesDeep({
@@ -331,7 +337,8 @@ export async function cmdBundle(args: ParsedArgs) {
         process.exit(1);
       }
 
-      // Confirm
+      // Confirm. "remove" and other commands repeat the y/N check; kept
+      // inline: each has its own prompt and the shared part is three lines.
       if (!args.flags.yes && process.stdin.isTTY) {
         const countLabel =
           skillsToInstall.length === bundle.skills.length
@@ -537,6 +544,8 @@ export async function cmdBundle(args: ParsedArgs) {
           console.error(
             ansi.bold(`Pre-defined Bundles (${predefinedBundles.length}):\n`),
           );
+          // Same rows as the saved list below, which adds the author; kept
+          // apart: no test asserts these rows, for a saving of six lines.
           for (const listed of predefinedBundles) {
             const bundle = stripControlBytesDeep(listed); // render only (#830)
             const tagsStr =
@@ -606,13 +615,7 @@ export async function cmdBundle(args: ParsedArgs) {
         process.exit(2);
       }
 
-      let bundle;
-      try {
-        bundle = await loadBundle(nameOrPath);
-      } catch (err) {
-        error(errorMessage(err));
-        process.exit(1);
-      }
+      const bundle = await loadBundleOrExit(nameOrPath);
 
       if (args.flags.json) {
         console.log(stringifyForOutput(bundle, null, 2));
@@ -692,13 +695,7 @@ export async function cmdBundle(args: ParsedArgs) {
         process.exit(2);
       }
 
-      let bundle: import("../utils/types").BundleManifest;
-      try {
-        bundle = await loadBundle(bundleName);
-      } catch (err) {
-        error(errorMessage(err));
-        process.exit(1);
-      }
+      const bundle = await loadBundleOrExit(bundleName);
 
       let modified = false;
 
@@ -851,13 +848,7 @@ export async function cmdBundle(args: ParsedArgs) {
         process.exit(2);
       }
 
-      let bundle: import("../utils/types").BundleManifest;
-      try {
-        bundle = await loadBundle(bundleName);
-      } catch (err) {
-        error(errorMessage(err));
-        process.exit(1);
-      }
+      const bundle = await loadBundleOrExit(bundleName);
 
       const outputFile =
         (args.positional[1] as string | undefined) ?? `./${bundleName}.json`;

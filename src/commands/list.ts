@@ -73,6 +73,9 @@ export async function cmdList(args: ParsedArgs) {
     return;
   }
 
+  // search.ts repeats this check and the provider and invocability filters
+  // below; kept apart: it restores the console first, its provider filter has
+  // no command guard, and neither command module imports the other.
   const parsedTags = parseTagInputs(args.flags.tagFilters);
   if (parsedTags.invalid.length > 0) {
     error(

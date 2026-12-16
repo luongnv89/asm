@@ -417,6 +417,8 @@ export async function installSelectedLibrarySkill(input: {
     scanBaseDir,
     force,
   } = input;
+  // install-run.ts builds the same two lock values for its own lock entry;
+  // kept apart: an exported helper with its two call sites is longer.
   const sourceStr = isLocal
     ? `local:${source.localPath}`
     : `github:${source.owner}/${source.repo}`;
