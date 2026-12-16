@@ -1603,3 +1603,42 @@ describe.skipIf(process.platform === "win32")(
     });
   },
 );
+
+// Issue #1055: pins the missing-argument and load-failure output of every
+// subcommand that loads a bundle.
+describe("CLI integration: bundle argument and load failures (#1055)", () => {
+  test.each(["install", "show"])(
+    "bundle %s without a name prints the usage and exits 2",
+    async (sub) => {
+      const res = await runCliInProcess(["bundle", sub]);
+      expect(res.exitCode).toBe(2);
+      expect(res.stdout).toBe("");
+      expect(res.stderr).toBe(
+        `Error: Missing required argument: <name|file>\nUsage: asm bundle ${sub} <name|file>\n`,
+      );
+    },
+  );
+
+  test.each([
+    ["install", []],
+    ["show", []],
+    ["show", ["--json"]],
+    ["modify", ["--description", "d"]],
+    ["export", []],
+  ])(
+    "bundle %s %j on a missing file names it and exits 1",
+    async (sub, flags) => {
+      const tmpDir = await mkdtemp(join(tmpdir(), "cli-bundle-1055-"));
+      try {
+        const missing = join(tmpDir, 'no "such" bundle é.json');
+        const res = await runCliInProcess(["bundle", sub, missing, ...flags]);
+        expect(res.exitCode).toBe(1);
+        expect(res.stdout).toBe("");
+        expect(res.stderr).toBe(`Error: Bundle file not found: ${missing}\n`);
+        expect(await readdir(tmpDir)).toEqual([]);
+      } finally {
+        await rm(tmpDir, { recursive: true, force: true });
+      }
+    },
+  );
+});

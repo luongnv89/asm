@@ -393,3 +393,71 @@ describe("MCP servers and hooks in the report (#886)", () => {
     expect(hold.findings).toEqual([".mcp.json:1 (MCP servers and hooks)"]);
   });
 });
+
+// Issue #1055: pins each width a file name or match is clipped to.
+describe("clip widths in the report (#1055)", () => {
+  const reportOf = (
+    category: string,
+    matches: Array<{ file: string; line: number; match: string }>,
+  ) =>
+    formatSecurityReport({
+      scannedAt: "2026-01-01T00:00:00.000Z",
+      skillName: "clip",
+      skillPath: "/tmp/clip",
+      source: null,
+      codeScans: [
+        {
+          category,
+          description: "d",
+          matches: matches.map((m) => ({ ...m, severity: "warning" as const })),
+        },
+      ],
+      permissions: [],
+      totalFiles: 1,
+      totalLines: 1,
+      verdict: "warning",
+      verdictReason: "r",
+    }).split("\n");
+
+  test("a server finding: file name at 40, match at 140", () => {
+    const lines = reportOf("MCP servers and hooks", [
+      { file: "a".repeat(45), line: 7, match: "m".repeat(150) },
+    ]);
+    expect(lines).toContain(
+      `     ${"a".repeat(37)}...:7 -- ${"m".repeat(137)}...`,
+    );
+  });
+
+  test("a server finding at the widths is printed whole", () => {
+    const lines = reportOf("MCP servers and hooks", [
+      { file: "a".repeat(40), line: 7, match: "m".repeat(140) },
+    ]);
+    expect(lines).toContain(`     ${"a".repeat(40)}:7 -- ${"m".repeat(140)}`);
+  });
+
+  test("one finding in a file: file name at 24, match at 50", () => {
+    const lines = reportOf("Shell execution", [
+      { file: "a".repeat(30), line: 3, match: "x".repeat(60) },
+    ]);
+    expect(lines).toContain(
+      `     ${"a".repeat(21)}...  :3 -- ${"x".repeat(47)}...`,
+    );
+  });
+
+  test("two findings in a file: file name at 24, first match at 40", () => {
+    const lines = reportOf("Shell execution", [
+      { file: "b".repeat(30), line: 1, match: "y".repeat(45) },
+      { file: "b".repeat(30), line: 2, match: "z" },
+    ]);
+    expect(lines).toContain(
+      `     ${"b".repeat(21)}...  :1, :2 -- ${"y".repeat(37)}...`,
+    );
+  });
+
+  test("a clipped match keeps quotes, markup and non-ASCII text", () => {
+    const lines = reportOf("Shell execution", [
+      { file: "é.js", line: 1, match: `<b>"é"</b> ${"x".repeat(60)}` },
+    ]);
+    expect(lines).toContain(`     é.js  :1 -- <b>"é"</b> ${"x".repeat(36)}...`);
+  });
+});

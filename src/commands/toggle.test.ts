@@ -674,3 +674,152 @@ describe("toggle state durability unconfirmed after rename", () => {
     );
   });
 });
+
+// Issue #1055: pins the help text and the empty-match messages.
+describe("enable/disable help and empty matches (#1055)", () => {
+  let home: string;
+  beforeEach(async () => {
+    home = await mkdtemp(join(homedir(), "home-1055-"));
+    const skillDir = join(home, ".claude", "skills", "s1");
+    await mkdir(skillDir, { recursive: true });
+    await writeFile(
+      join(skillDir, "SKILL.md"),
+      "---\nname: s1\ndescription: d\n---\n",
+    );
+  });
+  afterEach(async () => {
+    await rm(home, { recursive: true, force: true });
+  });
+
+  const asm = (...argv: string[]) =>
+    runCliInProcess(argv, { env: { HOME: home }, cwd: home });
+
+  it("prints the disable help", async () => {
+    const res = await asm("disable", "--help");
+    expect(res.exitCode).toBe(0);
+    expect(res.stdout.split("\n")).toEqual([
+      "Usage: asm disable <target> [options]",
+      "        asm disable --all [options]",
+      "",
+      "Disable skills without uninstalling them. Disabling renames a skill's",
+      "SKILL.md to SKILL.md.disabled so neither asm nor your agent sees it.",
+      "The directory stays intact; asm enable reverses it.",
+      "",
+      "Note: skills installed to several tools at once share one SKILL.md",
+      "(siblings are symlinks), so disabling one affects all of them — asm warns",
+      "and records every sibling. Separately-installed copies stay independent.",
+      "",
+      "Targets:",
+      "  <name>               Exact skill name or directory name",
+      "  '<glob>*'            Glob match (* matches any characters)",
+      "  <prefix>: | <prefix>-  Prefix match (e.g. openspec:, asc-)",
+      "",
+      "Options:",
+      "  --all, -a            Disable every matching skill",
+      "  -p, --tool <name>    Limit to one tool/provider (e.g. claude, codex)",
+      "  -s, --scope <s>      Filter: global, local, project, or both (default: both)",
+      "  -y, --yes            Skip confirmation prompt",
+      "  --json               Output result as JSON",
+      "  --machine            Tab-separated output",
+      "  --no-color           Disable ANSI colors",
+      "  -V, --verbose        Show debug output",
+      "",
+      "Examples:",
+      "  asm disable code-review              # one skill",
+      "  asm disable 'workflow*'             # glob",
+      "  asm disable '*-review'             # glob suffix",
+      "  asm disable openspec:             # prefix (colon)",
+      "  asm disable asc-                 # prefix (hyphen)",
+      "  asm disable --all                # everything",
+      "  asm disable code-review --tool claude --scope local",
+      "",
+    ]);
+  });
+
+  it("prints the enable help", async () => {
+    const res = await asm("enable", "--help");
+    expect(res.exitCode).toBe(0);
+    expect(res.stdout.split("\n")).toEqual([
+      "Usage: asm enable <target> [options]",
+      "        asm enable --all [options]",
+      "",
+      "Re-enable skills previously disabled with asm disable. Enabling renames",
+      "SKILL.md.disabled back to SKILL.md so asm and your agent see it again.",
+      "",
+      "Note: a skill shared across tools via symlinks re-enables for every tool",
+      "at once (one shared SKILL.md); asm warns and clears state for all siblings.",
+      "",
+      "Targets:",
+      "  <name>               Exact skill name or directory name",
+      "  '<glob>*'            Glob match (* matches any characters)",
+      "  <prefix>: | <prefix>-  Prefix match (e.g. openspec:, asc-)",
+      "",
+      "Options:",
+      "  --all, -a            Enable every matching disabled skill",
+      "  -p, --tool <name>    Limit to one tool/provider (e.g. claude, codex)",
+      "  -s, --scope <s>      Filter: global, local, project, or both (default: both)",
+      "  -y, --yes            Skip confirmation prompt",
+      "  --json               Output result as JSON",
+      "  --machine            Tab-separated output",
+      "  --no-color           Disable ANSI colors",
+      "  -V, --verbose        Show debug output",
+      "",
+      "Examples:",
+      "  asm enable code-review",
+      "  asm enable '*-review'",
+      "  asm enable openspec:",
+      "  asm enable --all",
+      "",
+    ]);
+  });
+
+  it("disable says when nothing active matches the target, the tool or --all", async () => {
+    for (const [argv, line] of [
+      [["disable", "nope", "--yes"], "No matching active skills for 'nope'."],
+      [
+        ["disable", "s1", "--tool", "codex", "--yes"],
+        "No matching active skills for 's1'.",
+      ],
+      [
+        ["disable", "--all", "--tool", "codex", "--yes"],
+        "No matching active skills.",
+      ],
+    ] as Array<[string[], string]>) {
+      const res = await asm(...argv);
+      expect(res.exitCode).toBe(0);
+      expect(res.stdout).toBe(`${line}\n`);
+    }
+    expect(existsSync(join(home, ".claude", "skills", "s1", "SKILL.md"))).toBe(
+      true,
+    );
+  });
+
+  it("enable says when nothing disabled matches the target, the tool or --all", async () => {
+    expect((await asm("disable", "s1", "--yes")).exitCode).toBe(0);
+    for (const [argv, line] of [
+      [["enable", "nope", "--yes"], "No matching disabled skills for 'nope'."],
+      [
+        ["enable", "s1", "--tool", "codex", "--yes"],
+        "No matching disabled skills for 's1'.",
+      ],
+      [
+        ["enable", "--all", "--tool", "codex", "--yes"],
+        "No matching disabled skills.",
+      ],
+    ] as Array<[string[], string]>) {
+      const res = await asm(...argv);
+      expect(res.exitCode).toBe(0);
+      expect(res.stdout).toBe(`${line}\n`);
+    }
+    expect(
+      existsSync(disabledFilePath(join(home, ".claude", "skills", "s1"))),
+    ).toBe(true);
+  });
+
+  it("a tool filter that matches still disables and enables the skill", async () => {
+    const off = await asm("disable", "s1", "--tool", "claude", "--yes");
+    expect(off.stdout).toContain("disabled s1 (claude, global)");
+    const on = await asm("enable", "--all", "--tool", "claude", "--yes");
+    expect(on.stdout).toContain("enabled s1 (claude, global)");
+  });
+});
