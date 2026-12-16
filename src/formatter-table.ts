@@ -200,6 +200,8 @@ export function formatListSummary(
 
   const lines: string[] = [];
   const grouped = groupSkills(skills);
+  // formatGroupedTable counts the same for its footer; kept apart: the scope
+  // counts are used again below, so a shared line would add lines here.
   const uniqueCount = grouped.length;
   const totalCount = skills.length;
   const providerSet = new Set(skills.map((s) => s.provider));
@@ -282,6 +284,9 @@ export function formatListSummary(
  * without sacrificing readability. Each row is `name  version  [tools]  scope`
  * with aligned columns and colorized provider badges.
  */
+// The empty guard, the stripped groups and the provider columns below are
+// repeated in formatGroupedTable (and formatter-search.ts); kept apart: an
+// early return and two arrays per caller leave a helper no shorter.
 export function formatCompactTable(skills: SkillInfo[]): string {
   if (skills.length === 0) {
     return "No skills found.";
