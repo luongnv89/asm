@@ -1,0 +1,87 @@
+{
+  "repoUrl": "https://github.com/zero/stars.git",
+  "owner": "zero",
+  "repo": "stars",
+  "updatedAt": "2026-10-05T00:00:00.000Z",
+  "skillCount": 3,
+  "skills": [
+    {
+      "description": "Write a PostgreSQL database migration.",
+      "version": "1.0.0",
+      "license": "MIT",
+      "creator": "zero",
+      "compatibility": "",
+      "allowedTools": [],
+      "tags": [],
+      "name": "sql-migrate",
+      "installUrl": "github:zero/stars:skills/sql-migrate",
+      "relPath": "skills/sql-migrate",
+      "tokenCount": 500,
+      "evalSummary": {
+        "overallScore": 60,
+        "grade": "D",
+        "categories": [
+          {
+            "id": "structure",
+            "name": "Structure & completeness",
+            "score": 7,
+            "max": 10
+          },
+          {
+            "id": "safety",
+            "name": "Safety & guardrails",
+            "score": 9,
+            "max": 10
+          }
+        ],
+        "evaluatedAt": "2026-10-01T00:00:00.000Z",
+        "evaluatedVersion": "1.0.0"
+      }
+    },
+    {
+      "description": "Build a REST API server with Express.",
+      "version": "1.0.0",
+      "license": "MIT",
+      "creator": "zero",
+      "compatibility": "",
+      "allowedTools": [],
+      "tags": [],
+      "name": "api-server",
+      "installUrl": "github:zero/stars:skills/api-server",
+      "relPath": "skills/api-server",
+      "tokenCount": 700,
+      "evalSummary": {
+        "overallScore": 88,
+        "grade": "B",
+        "categories": [
+          {
+            "id": "structure",
+            "name": "Structure & completeness",
+            "score": 7,
+            "max": 10
+          },
+          {
+            "id": "safety",
+            "name": "Safety & guardrails",
+            "score": 9,
+            "max": 10
+          }
+        ],
+        "evaluatedAt": "2026-10-01T00:00:00.000Z",
+        "evaluatedVersion": "1.0.0"
+      }
+    },
+    {
+      "description": "Write a git commit message.",
+      "version": "1.0.0",
+      "license": "MIT",
+      "creator": "zero",
+      "compatibility": "",
+      "allowedTools": ["Bash"],
+      "tags": [],
+      "name": "commit-helper",
+      "installUrl": "github:zero/stars:skills/commit-helper",
+      "relPath": "skills/commit-helper"
+    }
+  ]
+}

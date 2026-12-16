@@ -11,6 +11,7 @@
 
 ### Refactoring
 
+- Make `scripts/build-catalog.ts` importable and testable: the catalog build now runs from an exported `buildCatalog({ root, outDir, offline })` only when the file is executed as a script, and the skill dedup key (`catalogSkillId`), the star-count helpers (`attachRepoStars`, `repoStarsForSkill`), `categorizeSkill` and `slugForId` are exported with unit tests. A fixture index is built into a temporary directory and compared with output recorded before the change; on the bundled index (88 repos, 7,298 skills) the old and new script wrote identical files ([#1054](https://github.com/luongnv89/asm/issues/1054)) — @luongnv89
 - Move the website's changelog entries and documentation prose out of JSX: `website-src/src/pages/ChangelogPage.jsx` and `DocsPage.jsx` now render `website-src/src/content/changelog.json` and `docs.json` through a small inline-node renderer (`website-src/src/components/InlineContent.jsx`), and shrink from 3,047 and 1,873 lines to 216 and 214. Both pages render the same HTML as before. A new site test, `content-parity.test.jsx`, compares each page's text, links and code spans with `website-src/src/__tests__/fixtures/content-baseline.json`, so an edit to either content file must update that fixture too. A release now adds its website changelog entry to `changelog.json`, not to the page component ([#1053](https://github.com/luongnv89/asm/issues/1053)) — @luongnv89
 
 ## v2.28.0 — 2026-12-13

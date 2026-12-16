@@ -1,0 +1,34 @@
+{
+  "repoUrl": "https://github.com/nostar/tools.git",
+  "owner": "nostar",
+  "repo": "tools",
+  "updatedAt": "2026-10-04T00:00:00.000Z",
+  "skillCount": 2,
+  "skills": [
+    {
+      "description": "Build a React table component with Tailwind CSS.",
+      "version": "1.0.0",
+      "license": "",
+      "creator": "nostar",
+      "compatibility": "",
+      "allowedTools": [],
+      "tags": [],
+      "name": "react-table",
+      "installUrl": "github:nostar/tools:skills/react-table",
+      "relPath": "skills/react-table",
+      "tokenCount": 400
+    },
+    {
+      "description": "Does a small thing.",
+      "version": "1.0.0",
+      "license": "MIT",
+      "creator": "nostar",
+      "compatibility": "",
+      "allowedTools": [],
+      "tags": [],
+      "name": "misc-helper",
+      "installUrl": "github:nostar/tools:skills/misc-helper",
+      "relPath": "skills/misc-helper"
+    }
+  ]
+}
