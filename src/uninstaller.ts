@@ -248,57 +248,98 @@ export function findRelocationTarget(
   return { path: remaining[0].originalPath, provider: remaining[0].provider };
 }
 
+function symlinkPointsToRemovedDir(
+  instance: SkillInfo,
+  removedTargets: Set<string>,
+): boolean {
+  if (!instance.isSymlink) return false;
+  if (instance.realPath && removedTargets.has(resolve(instance.realPath))) {
+    return true;
+  }
+  if (
+    instance.symlinkTarget &&
+    removedTargets.has(
+      resolve(dirname(instance.originalPath), instance.symlinkTarget),
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export function buildRelocationInfo(
   plan: RemovalPlan,
   skillInstances: SkillInfo[],
   removedProvider: string,
 ): RelocationInfo | null {
-  const hasRealFolder = plan.directories.some((d) => !d.isSymlink);
-  if (!hasRealFolder) return null;
+  const realDirs = plan.directories.filter((d) => !d.isSymlink);
+  if (realDirs.length === 0) return null;
 
+  const removedDirPaths = new Set(plan.directories.map((d) => resolve(d.path)));
   const remaining = skillInstances.filter(
-    (s) => s.provider !== removedProvider,
+    (s) => !removedDirPaths.has(resolve(s.originalPath)),
   );
   if (remaining.length === 0) return null;
 
-  const target = findRelocationTarget(skillInstances, removedProvider);
-  if (!target) return null;
+  for (const realDir of realDirs) {
+    const resolvedRealDir = resolve(realDir.path);
+    const removedInstance = skillInstances.find(
+      (s) => resolve(s.originalPath) === resolvedRealDir,
+    );
+    const removedTargets = new Set<string>([resolvedRealDir]);
+    if (removedInstance?.realPath) {
+      removedTargets.add(resolve(removedInstance.realPath));
+    }
 
-  const realDir = plan.directories.find((d) => !d.isSymlink);
-  // Only links are repointed (#1049): a surviving real folder is another
-  // tool's own copy and is never replaced.
-  const repointPaths = remaining
-    .filter((s) => s.isSymlink)
-    .map((s) => s.originalPath)
-    .filter((p) => p !== target.path);
+    // Only symlinks that actually resolve to the folder being removed would
+    // dangle when it is deleted. Unrelated symlinks (such as library
+    // activations or links to another provider's copy) must never be repointed
+    // or overwritten.
+    const dependentSymlinks = remaining.filter((s) =>
+      symlinkPointsToRemovedDir(s, removedTargets),
+    );
+    if (dependentSymlinks.length === 0) continue;
 
-  // If the relocation target is itself a real folder, the kept provider
-  // already has the content — don't rename (that would destroy it). But
-  // surviving symlinks may still point at the about-to-be-removed real
-  // folder; without repointing they become dangling. Emit a repoint-only
-  // plan when there's at least one symlink to fix; otherwise skip.
-  const targetInstance = remaining.find((s) => s.originalPath === target.path);
-  if (targetInstance && !targetInstance.isSymlink) {
-    if (repointPaths.length === 0) return null;
+    // A surviving real folder must be a distinct directory on disk — not an
+    // alias to the folder being deleted (e.g. `.agents/skills -> ../skills`,
+    // which shares the exact same `realPath` and disappears with the delete).
+    // Keep the relocation target in the same scope so a global symlink is
+    // never repointed into a project-local copy.
+    const removedScope = removedInstance?.scope ?? realDir.scope;
+    const survivingRealFolder = remaining.find((s) => {
+      if (s.isSymlink) return false;
+      if (s.realPath && removedTargets.has(resolve(s.realPath))) return false;
+      if (removedScope && s.scope !== removedScope) return false;
+      return true;
+    });
+
+    if (survivingRealFolder) {
+      return {
+        needed: true,
+        fromProvider: removedProvider,
+        fromPath: realDir.path,
+        toProvider: survivingRealFolder.provider,
+        toPath: survivingRealFolder.originalPath,
+        repointPaths: dependentSymlinks.map((s) => s.originalPath),
+        repointOnly: true,
+      };
+    }
+
+    // No distinct surviving real folder in scope: physically move the real
+    // folder into the first dependent symlink's slot and repoint the rest.
+    const target = dependentSymlinks[0];
+    const repointPaths = dependentSymlinks.slice(1).map((s) => s.originalPath);
     return {
       needed: true,
       fromProvider: removedProvider,
-      fromPath: realDir?.path || "",
+      fromPath: realDir.path,
       toProvider: target.provider,
-      toPath: target.path,
+      toPath: target.originalPath,
       repointPaths,
-      repointOnly: true,
     };
   }
 
-  return {
-    needed: true,
-    fromProvider: removedProvider,
-    fromPath: realDir?.path || "",
-    toProvider: target.provider,
-    toPath: target.path,
-    repointPaths,
-  };
+  return null;
 }
 
 // ─── Never remove a folder reached through a link (#1021) ──────────────────
