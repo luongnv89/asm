@@ -1,7 +1,8 @@
 # Agent Environment Notes
 
 Verified commands and the non-obvious traps, for anyone — human or coding agent — working here. Recorded
-2026-08-19 at `a46b652` by running each command; re-verify after any dependency or toolchain change.
+2026-08-19 at `a46b652` by running each command, except where a row or section gives its own date; re-verify
+after any dependency or toolchain change.
 
 ## Node and npm
 
@@ -9,14 +10,14 @@ Verified commands and the non-obvious traps, for anyone — human or coding agen
 If they ever diverge from `engines`, treat `engines` as correct.
 
 - **The measurements below were taken on Node `v26.7.0` / npm `11.19.0`** —
-  inside the declared range.
+  inside the declared range. _Unit suite run time_ names its own versions.
 
 ## Commands of record
 
 | Command             | Observed result                                                                                          | Wall time |
 | ------------------- | -------------------------------------------------------------------------------------------------------- | --------- |
 | `npm run build`     | **PASS** (exit 0) — `Built agent-skill-manager v2.16.0 (release-commit-hash)`, `11 output(s) in dist/`   | ~1 s      |
-| `CI=true npm test`  | **PASS** (exit 0) — Test Files `60 passed (60)`, Tests **`2100 passed (2100)`**, vitest Duration 90.72 s | ~91 s     |
+| `CI=true npm test`  | **PASS** (exit 0) — Test Files `286 passed (286)`, Tests `6391 passed \| 20 skipped (6411)` (2026-12-16) | ~40 s     |
 | `npm run typecheck` | **PASS** (exit 0) — `tsc --noEmit`, no output                                                            | ~2 s      |
 | `npm run lint:site` | **PASS** (exit 0) — eslint over `website-src/src/**/*.{js,jsx}`, no findings                             | ~1 s      |
 | `npm run lint`      | **PASS** (exit 0) — eslint over `src/` via the root flat config (#439)                                   | ~3 s      |
@@ -24,8 +25,9 @@ If they ever diverge from `engines`, treat `engines` as correct.
 `git status --porcelain` was unchanged before and after these commands — no tracked
 modifications, and the same set of untracked scratch files either side.
 
-The observed `60 passed (60)` is the 49 test files under `src/` plus the 11 under
-`website-src/src/__tests__/`; only the 6 files in `tests/e2e/` are excluded.
+The `CI=true npm test` row was recorded again on 2026-12-16 (_Unit suite run time_). Its `286 passed (286)` is
+the 263 test files under `src/` plus the 23 under `website-src/src/`; only the files in `tests/e2e/` are excluded.
+On 2026-08-19 the same command ran 60 files and 2100 tests in 90.72 s.
 
 ### Baseline note
 
@@ -33,6 +35,66 @@ The 2026-08-19 modernization audit recorded **2099/2100 locally** and 2100/2100
 in CI at commit `ad961d2`. This run observed **2100/2100 locally** at `a46b652`.
 The flip was `src/skill-index.test.ts` reading the developer's ingested `~/.config` index, before the sandbox
 (Trap 2) existed; a local pass then was not evidence of hermeticity.
+
+## Unit suite run time
+
+Recorded 2026-12-16 for #1056 on an Apple M1 Max (10 cores, 32 GB), macOS 27.3, Node `v26.14.0`, npm `11.21.3`.
+The base is `72881d6`. Each figure is the `real` line of `/usr/bin/time -p env CI=true npm test`.
+
+| Tree             | Cached durations | Runs (s)              | Median (s) | Result                                                  |
+| ---------------- | ---------------- | --------------------- | ---------- | ------------------------------------------------------- |
+| base `72881d6`   | yes              | 56.40 / 53.55 / 53.62 | 53.62      | 284 files, `6383 passed \| 20 skipped (6403)`, each run |
+| with this change | yes              | 41.51 / 39.55 / 35.94 | 39.55      | 286 files, `6391 passed \| 20 skipped (6411)`, each run |
+| base `72881d6`   | no               | 59.37                 | one run    | 284 files, `6383 passed \| 20 skipped (6403)`           |
+| with this change | no               | 36.33                 | one run    | 286 files, `6391 passed \| 20 skipped (6411)`           |
+
+The median fell by 14.07 s. The three runs with the change are consecutive, all passed, and are the record for the
+`sequence.sequencer` setting in `vitest.config.ts`. The two extra files and eight extra tests are
+`src/cli-sync-interrupt.test.ts` (four tests moved out of `src/cli-sync.test.ts`, none edited) and
+`src/test-sequencer.test.ts` (eight new tests). Every test name of the base run is in the run with the change.
+
+The runs without cached durations used the profile command below after deleting
+`node_modules/.vite/vitest/*/results.json`; CI and a fresh clone always run that way. The machine's load
+was not held constant: the load average was about 6 before the base runs and between 12 and 50 during the runs
+with the change.
+
+### Where the time goes
+
+A run is as long as its slowest file, because files run in parallel and one file runs its tests in order. At the base,
+`src/cli-sync.test.ts` took 53.3 s of a 53.6 s run, and 32.8 s of that was one test: `Ctrl-C while the remote rm
+hangs leaves no ssh call running after asm exits` waits on the 30 s cleanup bound of `removeDir` in `src/sync.ts`.
+That test and the three beside it now run in `src/cli-sync-interrupt.test.ts`, in a worker of their own.
+
+vitest starts files in the order of their cached durations, slowest first. A file with no cached duration is placed
+by its size instead, and when no file has one the whole order is by size, so a small slow file would start last: at
+the base, without the cache, the last file started 36.8 s into the run. `src/test-sequencer.ts` therefore lists the slowest files, and `vitest.config.ts` starts them
+first; without the cache they now start within 0.3 s. Because the config sets a sequencer, `--sequence.shuffle`
+does not shuffle the file order.
+
+The 10 slowest test files with the change, from one run with cached durations (time from a file's start to its end):
+
+| File                             | Time (s) |
+| -------------------------------- | -------- |
+| `src/cli-sync-interrupt.test.ts` | 34.9     |
+| `src/updater.test.ts`            | 30.4     |
+| `src/cli-update.test.ts`         | 18.8     |
+| `src/cli-sync.test.ts`           | 18.3     |
+| `src/installer.test.ts`          | 13.1     |
+| `src/updater-core.test.ts`       | 8.8      |
+| `src/index.test.tsx`             | 7.2      |
+| `src/cli-audit.test.ts`          | 6.7      |
+| `src/get-borrows.test.ts`        | 5.1      |
+| `src/evaluator-pii-lint.test.ts` | 4.9      |
+
+The list comes from these two commands, run from the repo root:
+
+```bash
+CI=true npx vitest run src/ --reporter=json --outputFile=/tmp/asm-profile.json
+node -e 'const r=require("/tmp/asm-profile.json");r.testResults.map(t=>[t.endTime-t.startTime,t.name]).sort((a,b)=>b[0]-a[0]).slice(0,10).forEach(([ms,f])=>console.log((ms/1000).toFixed(1)+" s",f.replace(process.cwd()+"/","")))'
+```
+
+When the list changes, update `SLOW_TEST_FILES` in `src/test-sequencer.ts`: its test fails if a listed file no
+longer exists.
 
 ## Trap 1 — scripts that rewrite tracked files
 
