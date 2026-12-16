@@ -27,6 +27,13 @@ export interface ParsedArgs {
     yes: boolean;
     noColor: boolean;
     scope: Scope;
+    /**
+     * True when `--scope`/`-s` was passed explicitly. The default scope is
+     * `both`, so consumers that must tell an explicit scope from an omitted
+     * one (e.g. `asm link`, where an omitted scope keeps the historical
+     * global behaviour) need this instead of comparing to the default.
+     */
+    scopeExplicit: boolean;
     sort: SortBy;
     provider: string | null;
     name: string | null;
@@ -169,6 +176,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
       yes: false,
       noColor: false,
       scope: "both",
+      scopeExplicit: false,
       sort: "name",
       provider: null,
       name: null,
@@ -245,6 +253,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
     } else if (arg === "--no-color") {
       result.flags.noColor = true;
     } else if (arg === "--scope" || arg === "-s") {
+      result.flags.scopeExplicit = true;
       i++;
       const val = args[i];
       // Accept "local" as an alias for "project" (issue #91 examples use it);
@@ -681,7 +690,7 @@ const NARROWING_FLAGS_READ: Record<string, readonly NarrowingFlag[]> = {
   uninstall: ["provider", "scope"],
   update: [],
   import: ["scope"],
-  link: ["provider", "name"],
+  link: ["provider", "scope", "name"],
   activate: ["provider", "scope", "name"],
   deactivate: ["provider", "scope", "name"],
   disable: ["provider", "scope"],

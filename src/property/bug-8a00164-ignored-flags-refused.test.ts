@@ -127,7 +127,7 @@ const READS: Record<string, readonly FlagKey[]> = {
   uninstall: ["provider", "scope"],
   update: [],
   import: ["scope"],
-  link: ["provider", "name"],
+  link: ["provider", "scope", "name"],
   activate: ["provider", "scope", "name"],
   deactivate: ["provider", "scope", "name"],
   disable: ["provider", "scope"],

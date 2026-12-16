@@ -35,12 +35,13 @@ const skillMd = (name: string): string =>
 
 interface LinkJson {
   success: boolean;
-  linked: Array<{ name: string; symlinkPath: string; targetPath: string }>;
+  linked: Array<{ name: string; path: string; target: string }>;
   failures: Array<{ name: string; error: string }>;
 }
 
-// Links `names` in one invocation. A name in `blocked` already has a folder
-// at its target, so it fails without --force (stdin is not a terminal).
+// Links `names` in one invocation. A name in `blocked` already has a real
+// folder at its target: without --force it fails as existing, and with --force
+// `asm link` refuses to overwrite non-symlink targets (#800).
 async function linkMany(
   names: string[],
   blocked: string[],
@@ -71,7 +72,7 @@ async function linkMany(
       { env: box.env, cwd: box.project },
     );
     const out = JSON.parse(res.stdout) as LinkJson;
-    const expectedFailures = force ? [] : [...blocked].sort();
+    const expectedFailures = [...blocked].sort();
     const expectedLinked = names
       .filter((n) => !expectedFailures.includes(n))
       .sort();
@@ -80,7 +81,9 @@ async function linkMany(
     expect(out.linked.map((l) => l.name).sort()).toEqual(expectedLinked);
     expect(out.failures.map((f) => f.name).sort()).toEqual(expectedFailures);
     for (const failure of out.failures) {
-      expect(failure.error).toContain("already exists");
+      expect(failure.error).toContain(
+        force ? "Refusing to overwrite" : "already exists",
+      );
     }
     expect(out.success).toBe(expectedFailures.length === 0);
     expect(res.exitCode).toBe(expectedFailures.length === 0 ? 0 : 1);
