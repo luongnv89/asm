@@ -69,6 +69,7 @@ import {
   emptyLibraryLock,
   activateLibrarySkill,
   deactivateLibrarySkill,
+  getLibraryInstallState,
   installLibrarySkill,
   readLibraryLock,
   updateLibrarySkill,
@@ -76,6 +77,7 @@ import {
   writeLibraryLock,
   type LibraryUpdateResult,
 } from "./library";
+import { getLibraryLockPath, getLibrarySkillsDir } from "./config";
 
 function deferred<T = void>() {
   let resolve!: (value: T | PromiseLike<T>) => void;
@@ -1973,5 +1975,127 @@ describe("updateLibrarySkill", () => {
     expect(summary.results.map((r) => r.name)).toEqual(names);
     expect(summary.failedCount).toBe(1);
     expect(summary.skippedCount).toBe(9);
+  });
+});
+
+describe("getLibraryInstallState", () => {
+  let prevConfigDir: string | undefined;
+  let configDir: string;
+
+  beforeEach(async () => {
+    prevConfigDir = process.env.ASM_CONFIG_DIR;
+    configDir = await mkdtemp(join(tmpdir(), "asm-library-state-"));
+    process.env.ASM_CONFIG_DIR = configDir;
+  });
+
+  afterEach(async () => {
+    if (prevConfigDir === undefined) delete process.env.ASM_CONFIG_DIR;
+    else process.env.ASM_CONFIG_DIR = prevConfigDir;
+    await rm(configDir, { recursive: true, force: true });
+  });
+
+  test("reports exists=false when directory is absent, even with a stale lock row", async () => {
+    const lock = emptyLibraryLock();
+    lock.skills.stale = {
+      name: "stale",
+      version: "1.2.3",
+      source: "local:/tmp/src",
+      sourceType: "local",
+      commitHash: "local",
+      ref: null,
+      skillPath: "stale",
+      libraryPath: join(getLibrarySkillsDir(), "stale"),
+      installedAt: "2026-01-01T00:00:00.000Z",
+    };
+    await writeLibraryLock(lock, getLibraryLockPath());
+
+    await expect(getLibraryInstallState("stale")).resolves.toEqual({
+      exists: false,
+      version: null,
+    });
+  });
+
+  test("returns exists=true and lock version when directory and lock entry exist", async () => {
+    const skillDir = join(getLibrarySkillsDir(), "demo");
+    await mkdir(skillDir, { recursive: true });
+    const lock = emptyLibraryLock();
+    lock.skills.demo = {
+      name: "Demo",
+      version: "2.1.0",
+      source: "local:/tmp/src",
+      sourceType: "local",
+      commitHash: "local",
+      ref: null,
+      skillPath: "demo",
+      libraryPath: skillDir,
+      installedAt: "2026-01-01T00:00:00.000Z",
+    };
+    await writeLibraryLock(lock, getLibraryLockPath());
+
+    await expect(getLibraryInstallState("demo")).resolves.toEqual({
+      exists: true,
+      version: "2.1.0",
+    });
+  });
+
+  test("stays read-only on a corrupt lock (writes no .bak and returns version=null)", async () => {
+    const skillDir = join(getLibrarySkillsDir(), "demo");
+    await mkdir(skillDir, { recursive: true });
+    await writeFile(getLibraryLockPath(), "{not-json");
+
+    await expect(getLibraryInstallState("demo")).resolves.toEqual({
+      exists: true,
+      version: null,
+    });
+    await expect(lstat(`${getLibraryLockPath()}.bak`)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  });
+
+  test("returns version=null for null or non-string lock entry versions", async () => {
+    const nullDir = join(getLibrarySkillsDir(), "null-entry");
+    const numDir = join(getLibrarySkillsDir(), "num-version");
+    await mkdir(nullDir, { recursive: true });
+    await mkdir(numDir, { recursive: true });
+    await writeFile(
+      getLibraryLockPath(),
+      JSON.stringify({
+        version: 1,
+        skills: { "null-entry": null, "num-version": { version: 42 } },
+      }),
+    );
+
+    await expect(getLibraryInstallState("null-entry")).resolves.toEqual({
+      exists: true,
+      version: null,
+    });
+    await expect(getLibraryInstallState("num-version")).resolves.toEqual({
+      exists: true,
+      version: null,
+    });
+  });
+
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "returns version=null instead of throwing on an unreadable lock",
+    async () => {
+      const skillDir = join(getLibrarySkillsDir(), "demo");
+      await mkdir(skillDir, { recursive: true });
+      await writeFile(getLibraryLockPath(), '{"version":1,"skills":{}}');
+      await chmod(getLibraryLockPath(), 0o000);
+      try {
+        await expect(getLibraryInstallState("demo")).resolves.toEqual({
+          exists: true,
+          version: null,
+        });
+      } finally {
+        await chmod(getLibraryLockPath(), 0o644);
+      }
+    },
+  );
+
+  test("rejects traversal names before probing the filesystem", async () => {
+    await expect(getLibraryInstallState("../evil")).rejects.toThrow(
+      /Invalid skill name/,
+    );
   });
 });

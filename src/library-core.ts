@@ -140,6 +140,66 @@ export function findLibrarySkill(
   return exactName ?? null;
 }
 
+/**
+ * Whether the library already holds a skill installed under `dirName` — the
+ * directory name a library install writes (`InstallLibrarySkillPlan.libraryName`).
+ *
+ * `asm install --library` decides NEW vs UPDATE and its overwrite from this,
+ * so the preview describes the state of the library itself rather than of any
+ * provider (#798). Unlike `findLibrarySkill` this never falls back to the
+ * SKILL.md frontmatter name: the install target is keyed by directory name, so
+ * a different directory is a different target.
+ *
+ * The test mirrors `installLibrarySkill`'s overwrite guard exactly — the
+ * directory on disk, not the lock entry. A lock row whose directory has gone
+ * (the state `asm library list` reports as `missing`) is not a conflict: the
+ * install re-creates the copy, so the preview must not claim `EXISTS`.
+ *
+ * Strictly read-only: never backs up a corrupt lock (`.bak`) and never fails
+ * the preview on an unreadable or malformed lock file.
+ */
+export async function getLibraryInstallState(
+  dirName: string,
+): Promise<{ exists: boolean; version: string | null }> {
+  const safeName = sanitizeName(dirName);
+  if (!(await pathExists(join(getLibrarySkillsDir(), safeName)))) {
+    return { exists: false, version: null };
+  }
+  try {
+    const raw = await readFile(getLibraryLockPath(), "utf-8");
+    const parsed: unknown = JSON.parse(raw);
+    if (
+      parsed &&
+      typeof parsed === "object" &&
+      !Array.isArray(parsed) &&
+      (parsed as { version?: unknown }).version === 1 &&
+      typeof (parsed as { skills?: unknown }).skills === "object" &&
+      (parsed as { skills?: unknown }).skills !== null &&
+      !Array.isArray((parsed as { skills?: unknown }).skills)
+    ) {
+      const skills = (parsed as { skills: Record<string, unknown> }).skills;
+      const entry = Object.hasOwn(skills, safeName)
+        ? skills[safeName]
+        : undefined;
+      if (
+        entry &&
+        typeof entry === "object" &&
+        !Array.isArray(entry) &&
+        typeof (entry as { version?: unknown }).version === "string" &&
+        (entry as { version: string }).version.trim() !== ""
+      ) {
+        return {
+          exists: true,
+          version: (entry as { version: string }).version,
+        };
+      }
+    }
+  } catch {
+    // Missing, unreadable, or corrupt lock: keep preview strictly read-only.
+  }
+  return { exists: true, version: null };
+}
+
 export function libraryUpdateFailure(
   name: string,
   reason: string,

@@ -105,7 +105,7 @@ async function inspect(
       skillDir,
       null,
       config,
-      target,
+      { kind: "provider", provider: target, allProviders: null },
       existing,
       "global",
     );
