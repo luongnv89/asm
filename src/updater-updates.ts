@@ -574,6 +574,24 @@ export async function updateSkill(
       previousCommitHash: entry.commitHash,
       installedAt: new Date().toISOString(),
     };
+    // The result of both install paths below: a lock write that failed after
+    // its rollback worked, and the update done.
+    const lockFailed = (lockErr: unknown): UpdateResult => ({
+      name,
+      status: "failed",
+      reason: `Lock file update failed: ${lockErr instanceof Error ? lockErr.message : String(lockErr)}`,
+    });
+    const updated = (): UpdateResult => ({
+      name,
+      status: "updated",
+      oldCommit: shortHash(entry.commitHash),
+      newCommit: shortHash(newCommit),
+      securityVerdict,
+      ...(securityReasons ? { securityReasons } : {}),
+      ...(licenseCarried ? { licenseCarried } : {}),
+      ...(licenseNotCarried ? { licenseNotCarried } : {}),
+      ...(linksDropped.length > 0 ? { linksDropped } : {}),
+    });
 
     if (!targetExists) {
       try {
@@ -594,6 +612,9 @@ export async function updateSkill(
       try {
         await writeLockFn(name, updatedEntry);
       } catch (lockErr: unknown) {
+        // The three "also failed" returns (here, and twice in the swap below)
+        // stay inline: each has its own rollback and wording, and the swap
+        // one cannot be reached from a test.
         try {
           await rm(targetDir, { recursive: true, force: true });
         } catch (rollbackErr: unknown) {
@@ -609,26 +630,10 @@ export async function updateSkill(
             reason: `Lock file update failed: ${lockMsg}. Removal of the new installation also failed: ${rbMsg}`,
           };
         }
-        const lockMsg =
-          lockErr instanceof Error ? lockErr.message : String(lockErr);
-        return {
-          name,
-          status: "failed",
-          reason: `Lock file update failed: ${lockMsg}`,
-        };
+        return lockFailed(lockErr);
       }
 
-      return {
-        name,
-        status: "updated",
-        oldCommit: shortHash(entry.commitHash),
-        newCommit: shortHash(newCommit),
-        securityVerdict,
-        ...(securityReasons ? { securityReasons } : {}),
-        ...(licenseCarried ? { licenseCarried } : {}),
-        ...(licenseNotCarried ? { licenseNotCarried } : {}),
-        ...(linksDropped.length > 0 ? { linksDropped } : {}),
-      };
+      return updated();
     }
 
     // Keep the old installation until the corresponding lock entry is durable.
@@ -687,13 +692,7 @@ export async function updateSkill(
           reason: `Lock file update failed: ${lockMsg}. Restore also failed; backup preserved at ${backupDir}: ${rbMsg}`,
         };
       }
-      const lockMsg =
-        lockErr instanceof Error ? lockErr.message : String(lockErr);
-      return {
-        name,
-        status: "failed",
-        reason: `Lock file update failed: ${lockMsg}`,
-      };
+      return lockFailed(lockErr);
     }
 
     // The target and lock now agree. Backup cleanup is best effort and must not
@@ -706,17 +705,7 @@ export async function updateSkill(
       }
     }
 
-    return {
-      name,
-      status: "updated",
-      oldCommit: shortHash(entry.commitHash),
-      newCommit: shortHash(newCommit),
-      securityVerdict,
-      ...(securityReasons ? { securityReasons } : {}),
-      ...(licenseCarried ? { licenseCarried } : {}),
-      ...(licenseNotCarried ? { licenseNotCarried } : {}),
-      ...(linksDropped.length > 0 ? { linksDropped } : {}),
-    };
+    return updated();
   } finally {
     // Cleanup temp directory
     try {
@@ -1066,6 +1055,8 @@ export function formatOutdatedTable(
 export function formatOutdatedJSON(summary: OutdatedSummary): string {
   return stringifyForOutput(
     {
+      // formatOutdatedMachine repeats the first five keys; kept apart: a
+      // shared row would save one line and the key order is the output.
       skills: summary.entries.map((e) => ({
         name: e.name,
         installed: e.installedCommit,
