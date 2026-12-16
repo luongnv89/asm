@@ -18,6 +18,7 @@ import {
 import { tmpdir, homedir } from "os";
 import { spawnCollect } from "./utils/test-spawn";
 import { loadConfig, resolveProviderPath } from "./config";
+import { listPredefinedBundles } from "./bundler";
 import {
   runCLI,
   runCliInProcess,
@@ -1641,4 +1642,68 @@ describe("CLI integration: bundle argument and load failures (#1055)", () => {
       }
     },
   );
+});
+
+// Issue #1055: pins every row line of both bundle lists.
+describe("CLI integration: bundle list rows (#1055)", () => {
+  async function listSaved(manifest: Record<string, unknown>) {
+    const home = await mkdtemp(join(homedir(), "home-1055-bundles-"));
+    try {
+      const dir = join(home, ".config", "agent-skill-manager", "bundles");
+      await mkdir(dir, { recursive: true });
+      await writeFile(join(dir, "b.json"), JSON.stringify(manifest));
+      return await runCliInProcess(["bundle", "list"], { env: { HOME: home } });
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  }
+  const skill = { name: "s", installUrl: "github:o/r", description: "d" };
+  const base = {
+    version: 1,
+    name: "b",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    skills: [skill, { ...skill, name: "t" }],
+  };
+
+  test("a saved bundle prints its tags, description and author", async () => {
+    const res = await listSaved({
+      ...base,
+      description: 'Tools for "é" <b>',
+      author: "Zoë",
+      tags: ["x", "y"],
+    });
+    expect(res.exitCode).toBe(0);
+    expect(res.stdout).toBe("");
+    expect(res.stderr).toBe(
+      'Saved Bundles (1):\n\n  b (2 skills) [x, y]\n    Tools for "é" <b>\n    by Zoë\n',
+    );
+  });
+
+  test("a saved bundle without tags prints no brackets", async () => {
+    const res = await listSaved({ ...base, description: "D", author: "A" });
+    expect(res.exitCode).toBe(0);
+    expect(res.stderr).toBe(
+      "Saved Bundles (1):\n\n  b (2 skills)\n    D\n    by A\n",
+    );
+  });
+
+  test("the pre-defined list prints tags and description, never the author", async () => {
+    const bundles = await listPredefinedBundles();
+    expect(bundles.some((b) => b.author && b.description && b.tags)).toBe(true);
+    const rows = bundles.flatMap((b) => [
+      `  ${b.name} (${b.skills.length} skills)${b.tags?.length ? ` [${b.tags.join(", ")}]` : ""}`,
+      ...(b.description ? [`    ${b.description}`] : []),
+    ]);
+    const res = await runCliInProcess(["bundle", "list", "--predefined"]);
+    expect(res.exitCode).toBe(0);
+    expect(res.stdout).toBe("");
+    expect(res.stderr.split("\n")).toEqual([
+      `Pre-defined Bundles (${bundles.length}):`,
+      "",
+      ...rows,
+      "",
+      "Install a bundle with: asm bundle install <name>",
+      "",
+    ]);
+  });
 });
