@@ -25,6 +25,8 @@ import { enrichWithHealth, error } from "./shared";
 import { reconstructDisabledSkills } from "./toggle";
 import type { ParsedArgs } from "../cli";
 
+// printSearchHelp (search.ts) repeats several of these option lines; kept
+// apart: each help lists its own options in its own order and wording.
 function printListHelp() {
   console.log(`${ansi.bold("Usage:")} asm list [options]
 

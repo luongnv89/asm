@@ -695,6 +695,8 @@ export async function findSkillFoldersByName(
       { cwd: repoDir, env, timeout: 10_000, maxBuffer: GIT_MAX_BUFFER },
     );
     const dirsByOid = new Map<string, string[]>();
+    // inspectSkillFolders splits `ls-tree -z` records the same way; kept apart:
+    // the two loops filter differently and a shared parser would be no shorter.
     for (const record of stdout.split("\0")) {
       const tab = record.indexOf("\t");
       if (tab === -1) continue;
