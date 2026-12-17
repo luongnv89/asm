@@ -182,67 +182,79 @@ export async function reconstructDisabledSkills(
         // A skill disabled in the provider's legacy global folder (#770)
         // is still listed and can be enabled.
         const legacy = scope === "global" ? legacyGlobalDir(provider) : null;
-        const skillDir = [resolveProviderPath(template), legacy]
-          .filter((d): d is string => d !== null)
-          .map((d) => joinPath(d, dirName))
-          .find((d) => existsSync(disabledFilePath(d)));
-        if (!skillDir) continue;
-        const inLegacy =
-          legacy !== null && skillDir === joinPath(legacy, dirName);
-        const marker = disabledFilePath(skillDir);
+        // Both folders can hold a disabled copy of one name: each is its own
+        // row, unless the two are one folder under two names.
+        const skillDirs: string[] = [];
+        const seenReal = new Set<string>();
+        for (const d of [resolveProviderPath(template), legacy]) {
+          if (d === null) continue;
+          const candidate = joinPath(d, dirName);
+          if (!existsSync(disabledFilePath(candidate))) continue;
+          const real = await realDir(candidate);
+          if (seenReal.has(real)) continue;
+          seenReal.add(real);
+          skillDirs.push(candidate);
+        }
+        for (const skillDir of skillDirs) {
+          const inLegacy =
+            legacy !== null && skillDir === joinPath(legacy, dirName);
+          const marker = disabledFilePath(skillDir);
 
-        // `asm disable` renames the SKILL.md link itself, so a marker that
-        // links out of the skill folder is never read: the row falls back to
-        // dirName and carries a warning instead (#795).
-        const outside = await skillMdOutside(marker);
-        let fm: Record<string, string> = {};
-        if (!outside) {
-          try {
-            fm = parseFrontmatter(await fsReadFile(marker, "utf-8"));
-          } catch {
-            // Best effort — fall back to dirName below.
+          // `asm disable` renames the SKILL.md link itself, so a marker that
+          // links out of the skill folder is never read: the row falls back to
+          // dirName and carries a warning instead (#795).
+          const outside = await skillMdOutside(marker);
+          let fm: Record<string, string> = {};
+          if (!outside) {
+            try {
+              fm = parseFrontmatter(await fsReadFile(marker, "utf-8"));
+            } catch {
+              // Best effort — fall back to dirName below.
+            }
           }
+          // Resolve the canonical source so symlinked siblings (which share one
+          // disabled SKILL.md.disabled) collapse onto the same realPath — enabling
+          // then renames once and clears state for every sibling (issue #91).
+          let realPath = skillDir;
+          try {
+            realPath = await fsRealpath(skillDir);
+          } catch {
+            // Directory unresolvable — keep skillDir; it still groups alone.
+          }
+          results.push({
+            name: fm.name || dirName,
+            version: fm["metadata.version"] || fm.version || "0.0.0",
+            description: (fm.description || "")
+              .replace(/\s*\n\s*/g, " ")
+              .trim(),
+            creator: resolveCreator(fm),
+            license: (fm.license || "").trim(),
+            compatibility: resolveCompatibility(fm),
+            allowedTools: [],
+            tags: resolveTags(fm),
+            modelInvocable: resolveModelInvocable(fm),
+            userInvocable: resolveUserInvocable(fm),
+            dirName,
+            path: skillDir,
+            originalPath: skillDir,
+            location: `${scope}-${providerName}${inLegacy ? "-legacy" : ""}`,
+            scope,
+            provider: providerName,
+            providerLabel: provider.label,
+            isSymlink: false,
+            symlinkTarget: null,
+            realPath,
+            disabled: true,
+            ...(outside || inLegacy
+              ? {
+                  warnings: [
+                    ...(outside ? [skillMdOutsideWarning(outside)] : []),
+                    ...(inLegacy ? [legacyPathWarning(provider)] : []),
+                  ],
+                }
+              : {}),
+          });
         }
-        // Resolve the canonical source so symlinked siblings (which share one
-        // disabled SKILL.md.disabled) collapse onto the same realPath — enabling
-        // then renames once and clears state for every sibling (issue #91).
-        let realPath = skillDir;
-        try {
-          realPath = await fsRealpath(skillDir);
-        } catch {
-          // Directory unresolvable — keep skillDir; it still groups alone.
-        }
-        results.push({
-          name: fm.name || dirName,
-          version: fm["metadata.version"] || fm.version || "0.0.0",
-          description: (fm.description || "").replace(/\s*\n\s*/g, " ").trim(),
-          creator: resolveCreator(fm),
-          license: (fm.license || "").trim(),
-          compatibility: resolveCompatibility(fm),
-          allowedTools: [],
-          tags: resolveTags(fm),
-          modelInvocable: resolveModelInvocable(fm),
-          userInvocable: resolveUserInvocable(fm),
-          dirName,
-          path: skillDir,
-          originalPath: skillDir,
-          location: `${scope}-${providerName}${inLegacy ? "-legacy" : ""}`,
-          scope,
-          provider: providerName,
-          providerLabel: provider.label,
-          isSymlink: false,
-          symlinkTarget: null,
-          realPath,
-          disabled: true,
-          ...(outside || inLegacy
-            ? {
-                warnings: [
-                  ...(outside ? [skillMdOutsideWarning(outside)] : []),
-                  ...(inLegacy ? [legacyPathWarning(provider)] : []),
-                ],
-              }
-            : {}),
-        });
       }
     }
   }

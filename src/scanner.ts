@@ -66,6 +66,12 @@ export interface ScanLocation {
   providerLabel: string;
   /** Added to every skill found here (a legacy provider folder, #770). */
   warning?: SkillWarning;
+  /**
+   * The folder the agent does read. A skill here that is the same real
+   * folder as the entry of its name there gets no `warning`: the agent
+   * reads it, and `asm doctor` has nothing to move.
+   */
+  readDir?: string;
 }
 
 /** Warning category for a skill in a folder its agent does not read (#770). */
@@ -250,6 +256,7 @@ function buildScanLocations(config: AppConfig, scope: Scope): ScanLocation[] {
           providerName: provider.name,
           providerLabel: provider.label,
           warning: legacyPathWarning(provider),
+          readDir: dir,
         });
       }
     }
@@ -622,7 +629,14 @@ export async function scanDirectory(
         skill.tokenCount = estimateTokenCount(content);
         cacheSkillMdContent(skill, content);
       }
-      if (loc.warning)
+      if (
+        loc.warning &&
+        !(
+          loc.readDir &&
+          (await realpath(join(loc.readDir, entry)).catch(() => null)) ===
+            resolvedRealPath
+        )
+      )
         skill.warnings = [...(skill.warnings ?? []), loc.warning];
       return skill;
     } catch {

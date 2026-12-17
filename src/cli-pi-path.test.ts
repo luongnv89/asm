@@ -284,6 +284,139 @@ describe("Pi global skills path (#770)", () => {
     });
   });
 
+  // Review N9: `asm disable` renames SKILL.md in both folders, so
+  // `asm enable` restores both.
+  test("a name in both Pi folders is disabled and enabled in both", async () => {
+    await withHome(async ({ home, run }) => {
+      const legacy = join(home, ".pi", "skills");
+      const current = join(home, ".pi", "agent", "skills");
+      await writeSkill(legacy, "dup");
+      await writeSkill(current, "dup");
+      const files = async () =>
+        Promise.all(
+          [legacy, current].flatMap((d) =>
+            ["SKILL.md", "SKILL.md.disabled"].map((f) =>
+              exists(join(d, "dup", f)),
+            ),
+          ),
+        );
+
+      expect((await run("disable", "dup", "-p", "pi", "--yes")).exitCode).toBe(
+        0,
+      );
+      expect(await files()).toEqual([false, true, false, true]);
+      const rows = JSON.parse(
+        (await run("list", "-p", "pi", "--json")).stdout,
+      ) as (ListRow & { disabled?: boolean })[];
+      expect(rows.map((r) => [r.path, r.disabled]).sort()).toEqual(
+        [
+          [join(current, "dup"), true],
+          [join(legacy, "dup"), true],
+        ].sort(),
+      );
+
+      expect((await run("enable", "dup", "-p", "pi", "--yes")).exitCode).toBe(
+        0,
+      );
+      expect(await files()).toEqual([true, false, true, false]);
+    });
+  });
+
+  test("a skill disabled where the two Pi folders are one folder is one row", async () => {
+    await withHome(async ({ home, run }) => {
+      const legacy = join(home, ".pi", "skills");
+      await writeSkill(legacy, "only-copy");
+      await mkdir(join(home, ".pi", "agent"), { recursive: true });
+      await symlink(join("..", "skills"), join(home, ".pi", "agent", "skills"));
+
+      expect(
+        (await run("disable", "only-copy", "-p", "pi", "--yes")).exitCode,
+      ).toBe(0);
+      const rows = JSON.parse(
+        (await run("list", "-p", "pi", "--json")).stdout,
+      ) as (ListRow & { disabled?: boolean })[];
+      expect(rows.map((r) => [r.name, r.disabled, r.warnings])).toEqual([
+        ["only-copy", true, []],
+      ]);
+
+      expect(
+        (await run("enable", "only-copy", "-p", "pi", "--yes")).exitCode,
+      ).toBe(0);
+      expect(await exists(join(legacy, "only-copy", "SKILL.md"))).toBe(true);
+    });
+  });
+
+  // Review N10: `asm list` sends the user to `asm doctor` only for a skill
+  // doctor has something to say about.
+  describe("asm list and asm doctor agree on a skill Pi reads through a link", () => {
+    const check = async (
+      run: (...args: string[]) => ReturnType<typeof runCliInProcess>,
+    ) => {
+      const json = await run("list", "-p", "pi", "--json");
+      expect(json.exitCode).toBe(0);
+      const rows = JSON.parse(json.stdout) as ListRow[];
+      const text = (await run("list", "-p", "pi")).stdout;
+      const doctor = JSON.parse((await run("doctor", "--json")).stdout) as {
+        checks: { name: string; status: string }[];
+      };
+      return {
+        rows,
+        warned: rows
+          .filter((r) =>
+            r.warnings?.some((w) => w.category === "legacy-provider-path"),
+          )
+          .map((r) => r.name),
+        text,
+        doctor: doctor.checks.find((c) => c.name === "Legacy skill folders")!
+          .status,
+      };
+    };
+
+    test("Pi's entry links to the old folder's skill", async () => {
+      await withHome(async ({ home, run }) => {
+        const legacy = join(home, ".pi", "skills");
+        const current = join(home, ".pi", "agent", "skills");
+        await writeSkill(legacy, "one");
+        await mkdir(current, { recursive: true });
+        await symlink(join("..", "..", "skills", "one"), join(current, "one"));
+
+        const linked = await check(run);
+        expect(linked.rows.length).toBeGreaterThan(0);
+        expect(linked.warned).toEqual([]);
+        expect(linked.text).not.toContain("does not read");
+        expect(linked.doctor).toBe("pass");
+
+        // A skill only in the old folder still gets both.
+        await writeSkill(legacy, "two");
+        const mixed = await check(run);
+        expect(mixed.warned).toEqual(["two"]);
+        expect(mixed.text).toContain(
+          "1 Pi skill is in ~/.pi/skills, which Pi does not read",
+        );
+        expect(mixed.doctor).toBe("warn");
+      });
+    });
+
+    test("both names link to a third folder", async () => {
+      await withHome(async ({ home, run }) => {
+        const legacy = join(home, ".pi", "skills");
+        const current = join(home, ".pi", "agent", "skills");
+        const third = join(home, "third");
+        await writeSkill(third, "one");
+        await mkdir(legacy, { recursive: true });
+        await mkdir(current, { recursive: true });
+        await symlink(join(third, "one"), join(legacy, "one"));
+        await symlink(join(third, "one"), join(current, "one"));
+
+        const both = await check(run);
+        expect(both.rows.length).toBeGreaterThan(0);
+        expect(both.warned).toEqual([]);
+        expect(both.text).not.toContain("does not read");
+        expect(both.doctor).toBe("pass");
+      });
+    });
+  });
+
   // Review S2.
   test("asm search --fuzzy finds a skill in the legacy folder", async () => {
     await withHome(async ({ home, run }) => {
