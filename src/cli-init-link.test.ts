@@ -830,5 +830,23 @@ describe("CLI integration: link results per call site (#1055)", () => {
         ),
       ).toEqual([{ name: failedName, error: refusal("d1055-taken") }]);
     });
+
+    test("--force replaces the target that refused the link", async () => {
+      const res = await runCliInProcess([
+        "link",
+        ...paths,
+        "--tool",
+        "claude",
+        "--force",
+        "--json",
+      ]);
+      const result = JSON.parse(res.stdout);
+      expect(result.linked.map((l: { name: string }) => l.name).sort()).toEqual(
+        ["d1055-ok", "d1055-taken"],
+      );
+      expect(await readlink(join(providerDir, "d1055-taken"))).toBe(
+        join(tempDir, "collection", "d1055-taken"),
+      );
+    });
   });
 });
