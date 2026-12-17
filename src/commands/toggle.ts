@@ -1,8 +1,9 @@
-import { loadConfig, resolveProviderPath } from "../config";
+import { legacyGlobalDir, loadConfig, resolveProviderPath } from "../config";
 import {
   scanAllSkills,
   isProjectAliasOfGlobal,
   skillMdOutsideWarning,
+  legacyPathWarning,
 } from "../scanner";
 import { skillMdOutside } from "../evaluator-files";
 import {
@@ -178,10 +179,17 @@ export async function reconstructDisabledSkills(
         const template =
           scope === "global" ? provider.global : provider.project;
         if (!template) continue;
-        const dir = resolveProviderPath(template);
-        const skillDir = joinPath(dir, dirName);
+        // A skill disabled in the provider's legacy global folder (#770)
+        // is still listed and can be enabled.
+        const legacy = scope === "global" ? legacyGlobalDir(provider) : null;
+        const skillDir = [resolveProviderPath(template), legacy]
+          .filter((d): d is string => d !== null)
+          .map((d) => joinPath(d, dirName))
+          .find((d) => existsSync(disabledFilePath(d)));
+        if (!skillDir) continue;
+        const inLegacy =
+          legacy !== null && skillDir === joinPath(legacy, dirName);
         const marker = disabledFilePath(skillDir);
-        if (!existsSync(marker)) continue;
 
         // `asm disable` renames the SKILL.md link itself, so a marker that
         // links out of the skill folder is never read: the row falls back to
@@ -218,7 +226,7 @@ export async function reconstructDisabledSkills(
           dirName,
           path: skillDir,
           originalPath: skillDir,
-          location: `${scope}-${providerName}`,
+          location: `${scope}-${providerName}${inLegacy ? "-legacy" : ""}`,
           scope,
           provider: providerName,
           providerLabel: provider.label,
@@ -226,7 +234,14 @@ export async function reconstructDisabledSkills(
           symlinkTarget: null,
           realPath,
           disabled: true,
-          ...(outside ? { warnings: [skillMdOutsideWarning(outside)] } : {}),
+          ...(outside || inLegacy
+            ? {
+                warnings: [
+                  ...(outside ? [skillMdOutsideWarning(outside)] : []),
+                  ...(inLegacy ? [legacyPathWarning(provider)] : []),
+                ],
+              }
+            : {}),
         });
       }
     }

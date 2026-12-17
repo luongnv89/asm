@@ -1,5 +1,5 @@
 import { describe, test, expect } from "vitest";
-import { access, mkdir, mkdtemp, rm, writeFile } from "fs/promises";
+import { access, mkdir, mkdtemp, rm, symlink, writeFile } from "fs/promises";
 import { homedir } from "os";
 import { join } from "path";
 import { runCliInProcess } from "./cli-test-harness";
@@ -138,13 +138,16 @@ describe("Pi global skills path (#770)", () => {
       expect(rows[0].warnings?.map((w) => w.category)).toEqual([
         "legacy-provider-path",
       ]);
-      expect(rows[0].warnings?.[0].message).toContain("Pi does not read");
+      expect(rows[0].warnings?.[0].message).toBe(
+        "In ~/.pi/skills, which Pi does not read as its global folder " +
+          "(it reads ~/.pi/agent/skills). Run asm doctor to see how to move it.",
+      );
 
       const table = await run("list", "-p", "pi");
       expect(table.exitCode).toBe(0);
       expect(table.stdout).toContain("pi-old");
       expect(table.stdout).toContain(
-        "1 Pi skill is in ~/.pi/skills, which Pi does not read",
+        "1 Pi skill is in ~/.pi/skills, which Pi does not read as its global folder.",
       );
       expect(table.stdout).toContain("asm doctor");
 
@@ -242,6 +245,122 @@ describe("Pi global skills path (#770)", () => {
         global: "~/.pi/agent/skills",
         project: ".pi/skills",
       });
+    });
+  });
+
+  // Review S1: `asm disable` records provider and scope only, so the
+  // marker is looked for in the old folder too.
+  test("a skill disabled in the legacy folder is listed with the note and can be enabled", async () => {
+    await withHome(async ({ home, run }) => {
+      const legacy = join(home, ".pi", "skills");
+      await writeSkill(legacy, "pi-off");
+
+      const off = await run("disable", "pi-off", "-p", "pi", "--yes");
+      expect(off.exitCode).toBe(0);
+      expect(await exists(join(legacy, "pi-off", "SKILL.md"))).toBe(false);
+
+      const list = await run("list", "-p", "pi", "--json");
+      expect(list.exitCode).toBe(0);
+      const rows = JSON.parse(list.stdout) as (ListRow & {
+        disabled?: boolean;
+      })[];
+      expect(
+        rows.map((r) => [r.name, r.scope, r.provider, r.disabled]),
+      ).toEqual([["pi-off", "global", "pi", true]]);
+      expect(rows[0].path).toBe(join(legacy, "pi-off"));
+      expect(rows[0].warnings?.map((w) => w.category)).toEqual([
+        "legacy-provider-path",
+      ]);
+
+      const on = await run("enable", "pi-off", "-p", "pi", "--yes");
+      expect(on.exitCode).toBe(0);
+      expect(await exists(join(legacy, "pi-off", "SKILL.md"))).toBe(true);
+      const after = JSON.parse(
+        (await run("list", "-p", "pi", "--json")).stdout,
+      ) as (ListRow & { disabled?: boolean })[];
+      expect(after.map((r) => [r.name, r.disabled ?? false])).toEqual([
+        ["pi-off", false],
+      ]);
+    });
+  });
+
+  // Review S2.
+  test("asm search --fuzzy finds a skill in the legacy folder", async () => {
+    await withHome(async ({ home, run }) => {
+      await writeSkill(join(home, ".pi", "skills"), "pi-old-find");
+      await writeSkill(join(home, ".pi", "agent", "skills"), "pi-new-find");
+
+      const res = await run("search", "find", "--fuzzy", "--json");
+      expect(res.exitCode).toBe(0);
+      expect(
+        (JSON.parse(res.stdout) as { path: string }[])
+          .map((r) => r.path)
+          .sort(),
+      ).toEqual([
+        join(home, ".pi", "agent", "skills", "pi-new-find"),
+        join(home, ".pi", "skills", "pi-old-find"),
+      ]);
+    });
+  });
+
+  // Review N1: a legacy location that is Pi's folder under another name is
+  // not scanned a second time (src/scanner.ts dropProjectAliasesOfGlobal).
+  test.each([
+    ["~/.pi/agent/skills -> ../skills", "new-to-old"],
+    ["~/.pi/skills -> agent/skills", "old-to-new"],
+  ])("with %s a skill is listed once, without the note", async (_t, way) => {
+    await withHome(async ({ home, run }) => {
+      const legacy = join(home, ".pi", "skills");
+      const current = join(home, ".pi", "agent", "skills");
+      if (way === "new-to-old") {
+        await writeSkill(legacy, "pi-one");
+        await mkdir(join(home, ".pi", "agent"), { recursive: true });
+        await symlink(join("..", "skills"), current);
+      } else {
+        await writeSkill(current, "pi-one");
+        await symlink(join("agent", "skills"), legacy);
+      }
+
+      const list = await run("list", "-p", "pi", "--json");
+      expect(list.exitCode).toBe(0);
+      const rows = JSON.parse(list.stdout) as ListRow[];
+      expect(rows.map((r) => r.path)).toEqual([join(current, "pi-one")]);
+      expect(rows[0].warnings ?? []).toEqual([]);
+
+      const fuzzy = await run("search", "pi-one", "--fuzzy", "--json");
+      expect(fuzzy.exitCode).toBe(0);
+      expect(
+        (JSON.parse(fuzzy.stdout) as { path: string }[]).map((r) => r.path),
+      ).toEqual([join(current, "pi-one")]);
+    });
+  });
+
+  // Review N1, N6: `asm doctor --machine` and `--json` print the commands
+  // and the notes as two arrays.
+  test("asm doctor --machine and --json print commands and notes apart", async () => {
+    await withHome(async ({ home, run }) => {
+      const legacy = join(home, ".pi", "skills");
+      const current = join(home, ".pi", "agent", "skills");
+      await writeSkill(legacy, "pi-old");
+      await writeSkill(legacy, "pi-both");
+      await writeSkill(current, "pi-both");
+      const commands = [`mv -n '${join(legacy, "pi-old")}' '${current}/'`];
+      const notes = [
+        `pi-both: already in ${current}; compare the two, then delete ${join(legacy, "pi-both")}`,
+      ];
+      type Check = { name: string; commands?: string[]; notes?: string[] };
+      const pick = (checks: Check[]) =>
+        checks.find((c) => c.name === "Legacy skill folders")!;
+
+      const machine = await run("doctor", "--machine");
+      const m = pick(JSON.parse(machine.stdout).data.checks);
+      expect(m.commands).toEqual(commands);
+      expect(m.notes).toEqual(notes);
+
+      const json = await run("doctor", "--json");
+      const j = pick(JSON.parse(json.stdout).checks);
+      expect(j.commands).toEqual(commands);
+      expect(j.notes).toEqual(notes);
     });
   });
 });
