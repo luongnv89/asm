@@ -17,7 +17,7 @@ import {
   rm,
   stat,
 } from "fs/promises";
-import { join, resolve } from "path";
+import { dirname, join, resolve } from "path";
 import { homedir } from "os";
 import { constants as fsConstants } from "fs";
 import {
@@ -48,8 +48,14 @@ export interface CheckResult {
   status: CheckStatus;
   message: string;
   fix?: string;
-  /** Extra lines shown under the fix, one command or note each. */
-  details?: string[];
+  /**
+   * Shell commands for the fix, one per entry, each runnable as printed
+   * (POSIX sh; PowerShell on Windows). Never prose: that goes in `notes`.
+   * `--json` and `--machine` print both arrays under these names.
+   */
+  commands?: string[];
+  /** Prose lines about the fix, shown after the commands. Never a command. */
+  notes?: string[];
 }
 
 export interface DoctorReport {
@@ -675,16 +681,34 @@ function psQuote(text: string): string {
   return `'${text.replace(/'/g, "''")}'`;
 }
 
+/**
+ * Global folders an agent reads besides its own, keyed by provider name
+ * (Pi also loads `~/.agents/skills`). A legacy link into one of them needs
+ * no new link: the agent already reads its target.
+ */
+const ALSO_READ_GLOBAL: Readonly<Record<string, readonly string[]>> = {
+  pi: ["~/.agents/skills"],
+};
+
 type LegacyEntry =
   | { name: string; kind: "folder" }
   | { name: string; kind: "link"; target: string }
+  | { name: string; kind: "covered-link"; target: string; via: string }
   | { name: string; kind: "broken-link" }
   | { name: string; kind: "duplicate" };
 
 async function readLegacyEntries(
   legacy: string,
   current: string,
+  alsoRead: readonly string[],
 ): Promise<LegacyEntry[]> {
+  const covered = new Map<string, string>();
+  for (const template of alsoRead) {
+    const real = await realpath(resolveProviderPath(template)).catch(
+      () => null,
+    );
+    if (real) covered.set(real, template);
+  }
   let names: string[];
   try {
     names = (await readdir(legacy)).filter((n) => !n.startsWith(".")).sort();
@@ -701,19 +725,32 @@ async function readLegacyEntries(
       continue;
     }
     if (!info.isDirectory() && !info.isSymbolicLink()) continue;
+    const to = join(current, name);
     if (
-      await lstat(join(current, name)).then(
+      await lstat(to).then(
         () => true,
         () => false,
       )
     ) {
+      // The same entry under both names (one folder links to the other, or
+      // the agent's entry links here): the agent reads it, and deleting it
+      // here would delete the only copy.
+      const [a, b] = await Promise.all(
+        [from, to].map((p) => realpath(p).catch(() => null)),
+      );
+      if (a !== null && a === b) continue;
       entries.push({ name, kind: "duplicate" });
     } else if (!info.isSymbolicLink()) {
       entries.push({ name, kind: "folder" });
     } else {
       const target = await realpath(from).catch(() => null);
+      const via = target ? covered.get(dirname(target)) : undefined;
       entries.push(
-        target ? { name, kind: "link", target } : { name, kind: "broken-link" },
+        !target
+          ? { name, kind: "broken-link" }
+          : via
+            ? { name, kind: "covered-link", target, via }
+            : { name, kind: "link", target },
       );
     }
   }
@@ -721,21 +758,32 @@ async function readLegacyEntries(
 }
 
 /**
- * One line per entry: the command that moves it to `current` without
- * overwriting anything. A link is made again with its absolute target, since
- * a relative link (as `-p all` makes) would break one folder deeper.
+ * The commands that move the entries to `current` without overwriting
+ * anything, and the notes about entries that are not moved. A link is made
+ * again with its absolute target, since a relative link (as `-p all` makes)
+ * would break one folder deeper; on Windows it is a junction, the link type
+ * asm itself creates there, and the old link goes only once the new one
+ * exists. A link the agent already reads through another folder is only
+ * removed (re-linking it would show the skill twice).
  */
-function legacyMoveCommands(
+function legacyMoveAdvice(
+  label: string,
   legacy: string,
   current: string,
   entries: LegacyEntry[],
   currentExists: boolean,
   platform: NodeJS.Platform,
-): string[] {
+): { commands: string[]; notes: string[] } {
   const win = platform === "win32";
   const q = win ? psQuote : shQuote;
   const lines: string[] = [];
-  if (!currentExists && entries.some((e) => e.kind !== "duplicate")) {
+  const notes: string[] = [];
+  const removeLink = (from: string) =>
+    win ? `(Get-Item -LiteralPath ${q(from)}).Delete()` : `rm ${q(from)}`;
+  if (
+    !currentExists &&
+    entries.some((e) => e.kind === "folder" || e.kind === "link")
+  ) {
     lines.push(
       win
         ? `New-Item -ItemType Directory -Force -Path ${q(current)}`
@@ -756,27 +804,28 @@ function legacyMoveCommands(
       case "link":
         lines.push(
           win
-            ? `New-Item -ItemType SymbolicLink -Path ${q(to)} -Target ${q(e.target)}; (Get-Item -LiteralPath ${q(from)}).Delete()`
+            ? `New-Item -ItemType Junction -Path ${q(to)} -Target ${q(e.target)}; if ($?) { ${removeLink(from)} }`
             : `ln -s ${q(e.target)} ${q(to)} && rm ${q(from)}`,
         );
         break;
-      case "broken-link":
-        lines.push(
-          `${e.name}: a broken link, safe to delete: ${
-            win
-              ? `(Get-Item -LiteralPath ${q(from)}).Delete()`
-              : `rm ${q(from)}`
-          }`,
+      case "covered-link":
+        lines.push(removeLink(from));
+        notes.push(
+          `${e.name}: links to ${e.target}, which ${label} already reads from ${e.via}; only the old link is removed`,
         );
         break;
+      case "broken-link":
+        lines.push(removeLink(from));
+        notes.push(`${e.name}: a broken link; only the link is removed`);
+        break;
       case "duplicate":
-        lines.push(
+        notes.push(
           `${e.name}: already in ${current}; compare the two, then delete ${from}`,
         );
         break;
     }
   }
-  return lines;
+  return { commands: lines, notes };
 }
 
 /**
@@ -790,33 +839,49 @@ export async function checkLegacySkillFolders(
 ): Promise<CheckResult> {
   const name = "Legacy skill folders";
   const messages: string[] = [];
-  const details: string[] = [];
+  const commands: string[] = [];
+  const notes: string[] = [];
   for (const provider of config.providers.filter((p) => p.enabled)) {
     const legacy = legacyGlobalDir(provider);
     if (!legacy) continue;
     const current = resolveProviderPath(provider.global);
-    const entries = await readLegacyEntries(legacy, current);
+    const entries = await readLegacyEntries(
+      legacy,
+      current,
+      ALSO_READ_GLOBAL[provider.name] ?? [],
+    );
     if (entries.length === 0) continue;
     const currentExists = await stat(current).then(
       (s) => s.isDirectory(),
       () => false,
     );
     messages.push(
-      `${provider.label} does not read ${legacyGlobalTemplate(provider)}: ` +
+      `${provider.label} does not read ${legacyGlobalTemplate(provider)} as its global folder: ` +
         `${entries.length} skill folder${entries.length === 1 ? "" : "s"} there ` +
         `(${entries.map((e) => e.name).join(", ")})`,
     );
-    details.push(
-      ...legacyMoveCommands(legacy, current, entries, currentExists, platform),
+    const advice = legacyMoveAdvice(
+      provider.label,
+      legacy,
+      current,
+      entries,
+      currentExists,
+      platform,
     );
+    commands.push(...advice.commands);
+    notes.push(...advice.notes);
   }
   if (messages.length === 0) return { name, status: "pass", message: "OK" };
   return {
     name,
     status: "warn",
     message: messages.join("; "),
-    fix: "Move them where the agent reads them with the commands below (nothing is overwritten)",
-    details,
+    fix:
+      commands.length > 0
+        ? "Move them where the agent reads them with the commands below (nothing is overwritten)"
+        : "Nothing to move; see the notes below",
+    ...(commands.length > 0 ? { commands } : {}),
+    ...(notes.length > 0 ? { notes } : {}),
   };
 }
 
@@ -942,7 +1007,10 @@ export function formatDoctorReport(report: DoctorReport): string {
         fixText = `Fix: ${check.fix}`;
       }
       lines.push(`      \u2192 ${stripControlBytes(fixText)}`);
-      for (const detail of check.details ?? []) {
+      for (const detail of [
+        ...(check.commands ?? []),
+        ...(check.notes ?? []),
+      ]) {
         lines.push(`        ${stripControlBytes(detail)}`);
       }
     }
@@ -964,7 +1032,8 @@ export function formatDoctorJSON(report: DoctorReport): string {
         status: c.status,
         message: c.message,
         ...(c.fix ? { fix: c.fix } : {}),
-        ...(c.details ? { details: c.details } : {}),
+        ...(c.commands ? { commands: c.commands } : {}),
+        ...(c.notes ? { notes: c.notes } : {}),
       })),
       summary: {
         passed: report.passed,
@@ -991,7 +1060,8 @@ export function formatDoctorMachine(report: DoctorReport): string {
         status: c.status,
         message: c.message,
         ...(c.fix ? { fix: c.fix } : {}),
-        ...(c.details ? { details: c.details } : {}),
+        ...(c.commands ? { commands: c.commands } : {}),
+        ...(c.notes ? { notes: c.notes } : {}),
       })),
       passed: report.passed,
       warnings: report.warnings,

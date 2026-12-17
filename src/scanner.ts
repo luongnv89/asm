@@ -76,8 +76,8 @@ export function legacyPathWarning(provider: ProviderConfig): SkillWarning {
   return {
     category: LEGACY_PROVIDER_PATH_CATEGORY,
     message:
-      `In ${legacyGlobalTemplate(provider)}, which ${provider.label} does not read ` +
-      `(it reads ${provider.global}). Run asm doctor to see how to move it.`,
+      `In ${legacyGlobalTemplate(provider)}, which ${provider.label} does not read as its ` +
+      `global folder (it reads ${provider.global}). Run asm doctor to see how to move it.`,
   };
 }
 

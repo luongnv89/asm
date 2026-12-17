@@ -720,60 +720,146 @@ describe("checkLegacySkillFolders (#770)", () => {
     expect((await checkLegacySkillFolders(config)).status).toBe("pass");
   });
 
-  test("warns with one command per entry, and the commands move them safely", async () => {
-    // A real folder, a relative link as `-p all` makes, a broken link, and
-    // a name already in Pi's folder.
+  test("warns with commands and notes apart, and the commands move them safely", async () => {
+    // A real folder, a relative link out of any folder Pi reads, a broken
+    // link, and a name already in Pi's folder.
     await skill(legacy(), "plain");
-    await skill(join(homedir(), ".agents", "skills"), "linked");
+    const outside = join(homedir(), "R-770", "skills");
+    await skill(outside, "linked");
     await symlink(
-      join("..", "..", ".agents", "skills", "linked"),
+      join("..", "..", "R-770", "skills", "linked"),
       join(legacy(), "linked"),
     );
     await symlink(join(legacy(), "nowhere"), join(legacy(), "broken"));
     await skill(legacy(), "both");
     await skill(current(), "both");
 
-    const result = await checkLegacySkillFolders(getDefaultConfig(), "linux");
-    expect(result.status).toBe("warn");
-    expect(result.message).toBe(
-      "Pi does not read ~/.pi/skills: 4 skill folders there (both, broken, linked, plain)",
-    );
-    const details = result.details!;
-    expect(details).toEqual([
-      `both: already in ${current()}; compare the two, then delete ${join(legacy(), "both")}`,
-      `broken: a broken link, safe to delete: rm '${join(legacy(), "broken")}'`,
-      `ln -s '${join(homedir(), ".agents", "skills", "linked")}' '${join(current(), "linked")}' && rm '${join(legacy(), "linked")}'`,
-      `mv -n '${join(legacy(), "plain")}' '${current()}/'`,
-    ]);
+    try {
+      const result = await checkLegacySkillFolders(getDefaultConfig(), "linux");
+      expect(result.status).toBe("warn");
+      expect(result.message).toBe(
+        "Pi does not read ~/.pi/skills as its global folder: 4 skill folders there (both, broken, linked, plain)",
+      );
+      const commands = result.commands!;
+      expect(commands).toEqual([
+        `rm '${join(legacy(), "broken")}'`,
+        `ln -s '${join(outside, "linked")}' '${join(current(), "linked")}' && rm '${join(legacy(), "linked")}'`,
+        `mv -n '${join(legacy(), "plain")}' '${current()}/'`,
+      ]);
+      // Prose only: no entry of `notes` is a command.
+      expect(result.notes).toEqual([
+        `both: already in ${current()}; compare the two, then delete ${join(legacy(), "both")}`,
+        "broken: a broken link; only the link is removed",
+      ]);
 
-    // Run the two move commands in a real shell.
-    const run = promisify(execFile);
-    for (const cmd of details.slice(2)) await run("sh", ["-c", cmd]);
-    expect(
-      await readFile(join(current(), "plain", "SKILL.md"), "utf-8"),
-    ).toContain("name: plain");
-    expect(
-      await readFile(join(current(), "linked", "SKILL.md"), "utf-8"),
-    ).toContain("name: linked");
-    expect(await readlink(join(current(), "linked"))).toBe(
-      join(homedir(), ".agents", "skills", "linked"),
+      // Run every command in a real shell.
+      const run = promisify(execFile);
+      for (const cmd of commands) await run("sh", ["-c", cmd]);
+      expect(
+        await readFile(join(current(), "plain", "SKILL.md"), "utf-8"),
+      ).toContain("name: plain");
+      expect(
+        await readFile(join(current(), "linked", "SKILL.md"), "utf-8"),
+      ).toContain("name: linked");
+      expect(await readlink(join(current(), "linked"))).toBe(
+        join(outside, "linked"),
+      );
+      // The linked skill's source is untouched; the old entries are gone.
+      expect((await lstat(join(outside, "linked"))).isDirectory()).toBe(true);
+      await expect(lstat(join(legacy(), "plain"))).rejects.toThrow();
+      await expect(lstat(join(legacy(), "linked"))).rejects.toThrow();
+      await expect(lstat(join(legacy(), "broken"))).rejects.toThrow();
+      // The duplicate was not touched.
+      expect((await lstat(join(legacy(), "both"))).isDirectory()).toBe(true);
+    } finally {
+      await rm(join(homedir(), "R-770"), { recursive: true, force: true });
+    }
+  });
+
+  // Review B1: the same folder under both names is not a duplicate, and
+  // "delete the old one" would delete the only copy.
+  describe("the two Pi folders linked together", () => {
+    test("~/.pi/agent/skills -> ../skills: nothing to move", async () => {
+      await skill(legacy(), "only-copy");
+      await mkdir(join(homedir(), ".pi", "agent"), { recursive: true });
+      await symlink(join("..", "skills"), current());
+
+      const result = await checkLegacySkillFolders(getDefaultConfig(), "linux");
+      expect(result).toEqual({
+        name: "Legacy skill folders",
+        status: "pass",
+        message: "OK",
+      });
+    });
+
+    test("~/.pi/skills -> agent/skills: nothing to move", async () => {
+      await skill(current(), "only-copy");
+      await symlink(join("agent", "skills"), legacy());
+
+      const result = await checkLegacySkillFolders(getDefaultConfig(), "linux");
+      expect(result.status).toBe("pass");
+      expect(result.commands).toBeUndefined();
+      expect(result.notes).toBeUndefined();
+    });
+
+    test("one skill linked from Pi's folder to the old one is left alone, a real duplicate is still reported", async () => {
+      await skill(legacy(), "one");
+      await mkdir(current(), { recursive: true });
+      await symlink(join("..", "..", "skills", "one"), join(current(), "one"));
+      expect(
+        (await checkLegacySkillFolders(getDefaultConfig(), "linux")).status,
+      ).toBe("pass");
+
+      // Two separate folders with one name are still a duplicate.
+      await skill(legacy(), "dup");
+      await skill(current(), "dup");
+      const result = await checkLegacySkillFolders(getDefaultConfig(), "linux");
+      expect(result.status).toBe("warn");
+      expect(result.message).toBe(
+        "Pi does not read ~/.pi/skills as its global folder: 1 skill folder there (dup)",
+      );
+      expect(result.fix).toBe("Nothing to move; see the notes below");
+      expect(result.commands).toBeUndefined();
+      expect(result.notes).toEqual([
+        `dup: already in ${current()}; compare the two, then delete ${join(legacy(), "dup")}`,
+      ]);
+    });
+  });
+
+  // Review N3: Pi reads ~/.agents/skills too, so a link into it (as
+  // `-p all` makes) is not made again in Pi's folder.
+  test("a link whose target is in ~/.agents/skills is only removed", async () => {
+    const agents = join(homedir(), ".agents", "skills");
+    await skill(agents, "shared");
+    await mkdir(legacy(), { recursive: true });
+    await symlink(
+      join("..", "..", ".agents", "skills", "shared"),
+      join(legacy(), "shared"),
     );
-    // The linked skill's source is untouched; the old entries are gone.
-    expect(
-      (
-        await lstat(join(homedir(), ".agents", "skills", "linked"))
-      ).isDirectory(),
-    ).toBe(true);
-    await expect(lstat(join(legacy(), "plain"))).rejects.toThrow();
-    await expect(lstat(join(legacy(), "linked"))).rejects.toThrow();
-    // The duplicate was not touched.
-    expect((await lstat(join(legacy(), "both"))).isDirectory()).toBe(true);
+
+    const result = await checkLegacySkillFolders(getDefaultConfig(), "linux");
+    expect(result.commands).toEqual([`rm '${join(legacy(), "shared")}'`]);
+    expect(result.notes).toEqual([
+      `shared: links to ${join(agents, "shared")}, which Pi already reads from ~/.agents/skills; only the old link is removed`,
+    ]);
+    // No folder is made for a removal alone.
+    expect(result.commands!.join("\n")).not.toContain("mkdir");
+
+    await promisify(execFile)("sh", ["-c", result.commands![0]]);
+    await expect(lstat(join(legacy(), "shared"))).rejects.toThrow();
+    expect((await lstat(join(agents, "shared"))).isDirectory()).toBe(true);
+
+    await symlink(join(agents, "shared"), join(legacy(), "shared"));
+    const win = await checkLegacySkillFolders(getDefaultConfig(), "win32");
+    expect(win.commands).toEqual([
+      `(Get-Item -LiteralPath '${join(legacy(), "shared")}').Delete()`,
+    ]);
   });
 
   test("creates Pi's folder first when it does not exist", async () => {
     await skill(legacy(), "plain");
     const result = await checkLegacySkillFolders(getDefaultConfig(), "darwin");
-    expect(result.details).toEqual([
+    expect(result.commands).toEqual([
       `mkdir -p '${current()}'`,
       `mv -n '${join(legacy(), "plain")}' '${current()}/'`,
     ]);
@@ -784,7 +870,7 @@ describe("checkLegacySkillFolders (#770)", () => {
     const name = "it's; touch pwned";
     await skill(legacy(), name);
     const result = await checkLegacySkillFolders(getDefaultConfig(), "linux");
-    const [cmd] = result.details!;
+    const [cmd] = result.commands!;
     const run = promisify(execFile);
     const cwd = await mkdtemp(join(homedir(), "q-770-"));
     try {
@@ -800,9 +886,28 @@ describe("checkLegacySkillFolders (#770)", () => {
     await mkdir(current(), { recursive: true });
     await skill(legacy(), "o'k");
     const result = await checkLegacySkillFolders(getDefaultConfig(), "win32");
-    expect(result.details).toEqual([
+    expect(result.commands).toEqual([
       `Move-Item -LiteralPath '${join(legacy(), "o''k")}' -Destination '${join(current(), "o''k")}'`,
     ]);
+  });
+
+  // Review S4: a junction (what asm itself makes on Windows, no admin
+  // rights needed), and the old link goes only if the new one was made.
+  test("on Windows a link is made again as a junction before the old one is removed", async () => {
+    await mkdir(current(), { recursive: true });
+    const outside = join(homedir(), "R-770", "skills");
+    await skill(outside, "linked");
+    await mkdir(legacy(), { recursive: true });
+    await symlink(join(outside, "linked"), join(legacy(), "linked"));
+    try {
+      const result = await checkLegacySkillFolders(getDefaultConfig(), "win32");
+      expect(result.commands).toEqual([
+        `New-Item -ItemType Junction -Path '${join(current(), "linked")}' -Target '${join(outside, "linked")}'; ` +
+          `if ($?) { (Get-Item -LiteralPath '${join(legacy(), "linked")}').Delete() }`,
+      ]);
+    } finally {
+      await rm(join(homedir(), "R-770"), { recursive: true, force: true });
+    }
   });
 
   test("renders the commands under the fix and in JSON", async () => {
@@ -817,9 +922,56 @@ describe("checkLegacySkillFolders (#770)", () => {
     const text = formatDoctorReport(report);
     expect(text).toContain("Fix: Move them where the agent reads them");
     expect(text).toContain(`        mv -n '${join(legacy(), "plain")}'`);
-    expect(JSON.parse(formatDoctorJSON(report)).checks[0].details).toEqual(
-      check.details,
+    expect(JSON.parse(formatDoctorJSON(report)).checks[0].commands).toEqual(
+      check.commands,
     );
+  });
+
+  test("text, --json and the machine envelope carry commands and notes apart", async () => {
+    await skill(legacy(), "plain");
+    await skill(legacy(), "both");
+    await skill(current(), "both");
+    const check = await checkLegacySkillFolders(getDefaultConfig(), "linux");
+    const report: DoctorReport = {
+      checks: [check],
+      passed: 0,
+      warnings: 1,
+      failures: 0,
+    };
+    const commands = [`mv -n '${join(legacy(), "plain")}' '${current()}/'`];
+    const notes = [
+      `both: already in ${current()}; compare the two, then delete ${join(legacy(), "both")}`,
+    ];
+    expect(check.commands).toEqual(commands);
+    expect(check.notes).toEqual(notes);
+
+    const json = JSON.parse(formatDoctorJSON(report)).checks[0];
+    expect(json.commands).toEqual(commands);
+    expect(json.notes).toEqual(notes);
+    expect(json.details).toBeUndefined();
+
+    const machine = JSON.parse(formatDoctorMachine(report)).data.checks[0];
+    expect(machine.commands).toEqual(commands);
+    expect(machine.notes).toEqual(notes);
+
+    // Text: the commands, then the notes, under the fix.
+    const lines = formatDoctorReport(report).split("\n");
+    const at = lines.findIndex((l) => l.includes("Fix: Move them"));
+    expect(lines.slice(at + 1, at + 3)).toEqual([
+      `        ${commands[0]}`,
+      `        ${notes[0]}`,
+    ]);
+
+    // A check without advice prints neither key.
+    const plain = makeReport();
+    for (const c of JSON.parse(formatDoctorJSON(plain)).checks) {
+      expect(c).not.toHaveProperty("commands");
+      expect(c).not.toHaveProperty("notes");
+    }
+    for (const c of JSON.parse(formatDoctorMachine(plain)).data.checks) {
+      expect(c).not.toHaveProperty("commands");
+      expect(c).not.toHaveProperty("notes");
+    }
   });
 
   test("a locked skill still in the legacy folder counts as installed", async () => {

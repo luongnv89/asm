@@ -54,7 +54,7 @@ export function formatLegacyPathNotes(skills: SkillInfo[]): string[] {
   return [...groups.values()].map(({ label, dir, n }) =>
     stripControlBytesLine(
       `${n} ${label} skill${n === 1 ? " is" : "s are"} in ${shortenPath(dir)}, ` +
-        `which ${label} does not read. Run asm doctor to see how to move ` +
+        `which ${label} does not read as its global folder. Run asm doctor to see how to move ` +
         `${n === 1 ? "it" : "them"}.`,
     ),
   );
