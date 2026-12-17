@@ -17,7 +17,7 @@ import {
   rm,
   stat,
 } from "fs/promises";
-import { dirname, join, resolve } from "path";
+import { basename, dirname, join, resolve } from "path";
 import { homedir } from "os";
 import { constants as fsConstants } from "fs";
 import {
@@ -695,13 +695,24 @@ type LegacyEntry =
   | { name: string; kind: "link"; target: string }
   | { name: string; kind: "covered-link"; target: string; via: string }
   | { name: string; kind: "broken-link" }
-  | { name: string; kind: "duplicate" };
+  | { name: string; kind: "duplicate" }
+  | { name: string; kind: "behind-broken-link" };
 
+/** The code of a filesystem error that is not "there is nothing here". */
+function unreadableCode(err: unknown): string | null {
+  const code = (err as NodeJS.ErrnoException | null)?.code ?? "unknown error";
+  return code === "ENOENT" || code === "ENOTDIR" ? null : code;
+}
+
+/**
+ * The entries of `legacy` that the agent does not read, or the error code
+ * when the folder exists and cannot be read.
+ */
 async function readLegacyEntries(
   legacy: string,
   current: string,
   alsoRead: readonly string[],
-): Promise<LegacyEntry[]> {
+): Promise<LegacyEntry[] | { unreadable: string }> {
   const covered = new Map<string, string>();
   for (const template of alsoRead) {
     const real = await realpath(resolveProviderPath(template)).catch(
@@ -712,8 +723,9 @@ async function readLegacyEntries(
   let names: string[];
   try {
     names = (await readdir(legacy)).filter((n) => !n.startsWith(".")).sort();
-  } catch {
-    return [];
+  } catch (err) {
+    const code = unreadableCode(err);
+    return code ? { unreadable: code } : [];
   }
   const entries: LegacyEntry[] = [];
   for (const name of names) {
@@ -721,7 +733,9 @@ async function readLegacyEntries(
     let info;
     try {
       info = await lstat(from);
-    } catch {
+    } catch (err) {
+      const code = unreadableCode(err);
+      if (code) return { unreadable: code };
       continue;
     }
     if (!info.isDirectory() && !info.isSymbolicLink()) continue;
@@ -739,7 +753,12 @@ async function readLegacyEntries(
         [from, to].map((p) => realpath(p).catch(() => null)),
       );
       if (a !== null && a === b) continue;
-      entries.push({ name, kind: "duplicate" });
+      // The agent's entry is a link that leads nowhere: this may be the only
+      // copy, so it is never called a duplicate to delete.
+      entries.push({
+        name,
+        kind: a !== null && b === null ? "behind-broken-link" : "duplicate",
+      });
     } else if (!info.isSymbolicLink()) {
       entries.push({ name, kind: "folder" });
     } else {
@@ -754,7 +773,22 @@ async function readLegacyEntries(
       );
     }
   }
-  return entries;
+  // A link to a folder that is itself moved must follow it: made last, to
+  // where its target will be.
+  const legacyReal = await realpath(legacy).catch(() => null);
+  const moved = new Set(
+    entries.filter((e) => e.kind === "folder").map((e) => e.name),
+  );
+  const follows = (e: LegacyEntry): e is LegacyEntry & { kind: "link" } =>
+    e.kind === "link" &&
+    dirname(e.target) === legacyReal &&
+    moved.has(basename(e.target));
+  return [
+    ...entries.filter((e) => !follows(e)),
+    ...entries
+      .filter(follows)
+      .map((e) => ({ ...e, target: join(current, basename(e.target)) })),
+  ];
 }
 
 /**
@@ -818,6 +852,11 @@ function legacyMoveAdvice(
         lines.push(removeLink(from));
         notes.push(`${e.name}: a broken link; only the link is removed`);
         break;
+      case "behind-broken-link":
+        notes.push(
+          `${e.name}: ${to} is a broken link, so ${label} does not load it; remove that link, then run asm doctor again`,
+        );
+        break;
       case "duplicate":
         notes.push(
           `${e.name}: already in ${current}; compare the two, then delete ${from}`,
@@ -841,6 +880,7 @@ export async function checkLegacySkillFolders(
   const messages: string[] = [];
   const commands: string[] = [];
   const notes: string[] = [];
+  let unreadable = false;
   for (const provider of config.providers.filter((p) => p.enabled)) {
     const legacy = legacyGlobalDir(provider);
     if (!legacy) continue;
@@ -850,6 +890,14 @@ export async function checkLegacySkillFolders(
       current,
       ALSO_READ_GLOBAL[provider.name] ?? [],
     );
+    if (!Array.isArray(entries)) {
+      messages.push(
+        `${legacyGlobalTemplate(provider)} cannot be read (${entries.unreadable}), ` +
+          `so asm cannot tell whether ${provider.label} skills are left there`,
+      );
+      unreadable = true;
+      continue;
+    }
     if (entries.length === 0) continue;
     const currentExists = await stat(current).then(
       (s) => s.isDirectory(),
@@ -879,7 +927,9 @@ export async function checkLegacySkillFolders(
     fix:
       commands.length > 0
         ? "Move them where the agent reads them with the commands below (nothing is overwritten)"
-        : "Nothing to move; see the notes below",
+        : notes.length > 0 || !unreadable
+          ? "Nothing to move; see the notes below"
+          : "Make the folder readable, then run asm doctor again",
     ...(commands.length > 0 ? { commands } : {}),
     ...(notes.length > 0 ? { notes } : {}),
   };

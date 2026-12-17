@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { homedir } from "os";
 import { join } from "path";
 import {
+  chmod,
   lstat,
   mkdir,
   mkdtemp,
@@ -824,6 +825,109 @@ describe("checkLegacySkillFolders (#770)", () => {
         `dup: already in ${current()}; compare the two, then delete ${join(legacy(), "dup")}`,
       ]);
     });
+  });
+
+  // Review S6: Pi's entry is a link that leads nowhere, so the old folder
+  // may hold the only copy and is never called a duplicate to delete.
+  test("a name behind a broken link in Pi's folder is not a duplicate to delete", async () => {
+    await skill(legacy(), "x");
+    await mkdir(current(), { recursive: true });
+    await symlink(join(homedir(), "gone-770", "x"), join(current(), "x"));
+
+    const result = await checkLegacySkillFolders(getDefaultConfig(), "linux");
+    expect(result.status).toBe("warn");
+    expect(result.fix).toBe("Nothing to move; see the notes below");
+    expect(result.commands).toBeUndefined();
+    expect(result.notes).toEqual([
+      `x: ${join(current(), "x")} is a broken link, so Pi does not load it; remove that link, then run asm doctor again`,
+    ]);
+    expect(result.notes!.join("\n")).not.toContain("delete");
+
+    // Following the note leads to the plain move.
+    await rm(join(current(), "x"));
+    expect(
+      (await checkLegacySkillFolders(getDefaultConfig(), "linux")).commands,
+    ).toEqual([`mv -n '${join(legacy(), "x")}' '${current()}/'`]);
+  });
+
+  // Review N8: a link to a sibling that is itself moved must follow it.
+  test("a link to a sibling in the old folder still resolves after the commands run", async () => {
+    await skill(legacy(), "real");
+    await symlink("real", join(legacy(), "alias"));
+    // A link listed before its target, and one to a sibling that stays.
+    await symlink("zreal", join(legacy(), "early"));
+    await skill(legacy(), "zreal");
+    await skill(legacy(), "both");
+    await skill(current(), "both");
+    await symlink("both", join(legacy(), "to-both"));
+
+    const result = await checkLegacySkillFolders(getDefaultConfig(), "linux");
+    expect(result.commands).toEqual([
+      `mv -n '${join(legacy(), "real")}' '${current()}/'`,
+      `ln -s '${join(legacy(), "both")}' '${join(current(), "to-both")}' && rm '${join(legacy(), "to-both")}'`,
+      `mv -n '${join(legacy(), "zreal")}' '${current()}/'`,
+      `ln -s '${join(current(), "real")}' '${join(current(), "alias")}' && rm '${join(legacy(), "alias")}'`,
+      `ln -s '${join(current(), "zreal")}' '${join(current(), "early")}' && rm '${join(legacy(), "early")}'`,
+    ]);
+
+    const run = promisify(execFile);
+    for (const cmd of result.commands!) await run("sh", ["-c", cmd]);
+    for (const [link, name] of [
+      ["alias", "real"],
+      ["early", "zreal"],
+      ["to-both", "both"],
+    ]) {
+      expect(
+        await readFile(join(current(), link, "SKILL.md"), "utf-8"),
+      ).toContain(`name: ${name}`);
+      await expect(lstat(join(legacy(), link))).rejects.toThrow();
+    }
+    // Only the duplicate is left to compare.
+    const after = await checkLegacySkillFolders(getDefaultConfig(), "linux");
+    expect(after.commands).toBeUndefined();
+    expect(after.message).toContain("1 skill folder there (both)");
+  });
+
+  // Review N11: a folder that exists and cannot be read is not "nothing
+  // left there".
+  test("warns, naming the folder and the error code, when the old folder cannot be read", async (ctx) => {
+    if (process.platform === "win32" || process.getuid?.() === 0) {
+      const why =
+        "chmod 000 does not block reads on Windows or as root; test skipped";
+      console.log(why);
+      ctx.skip(why);
+    }
+    await skill(legacy(), "hidden");
+    await chmod(legacy(), 0o000);
+    try {
+      const result = await checkLegacySkillFolders(getDefaultConfig(), "linux");
+      expect(result).toEqual({
+        name: "Legacy skill folders",
+        status: "warn",
+        message:
+          "~/.pi/skills cannot be read (EACCES), so asm cannot tell whether Pi skills are left there",
+        fix: "Make the folder readable, then run asm doctor again",
+      });
+
+      // Listable, but its entries cannot be examined.
+      await chmod(legacy(), 0o444);
+      const noSearch = await checkLegacySkillFolders(
+        getDefaultConfig(),
+        "linux",
+      );
+      expect(noSearch.status).toBe("warn");
+      expect(noSearch.message).toContain(
+        "~/.pi/skills cannot be read (EACCES)",
+      );
+    } finally {
+      await chmod(legacy(), 0o755);
+    }
+    // An old "folder" that is a file is still nothing to report.
+    await rm(legacy(), { recursive: true, force: true });
+    await writeFile(legacy(), "");
+    expect(
+      (await checkLegacySkillFolders(getDefaultConfig(), "linux")).status,
+    ).toBe("pass");
   });
 
   // Review N3: Pi reads ~/.agents/skills too, so a link into it (as
