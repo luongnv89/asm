@@ -1,0 +1,159 @@
+{
+  "repoUrl": "https://github.com/acme/widgets.git",
+  "owner": "acme",
+  "repo": "widgets",
+  "updatedAt": "2026-10-02T00:00:00.000Z",
+  "skillCount": 5,
+  "skills": [
+    {
+      "description": "Set up a CI/CD pipeline with GitHub Actions and deploy to Kubernetes. Use when shipping a service.",
+      "version": "1.0.0",
+      "license": "MIT",
+      "creator": "acme",
+      "compatibility": "",
+      "allowedTools": ["Bash", "Read"],
+      "tags": ["CI", "Deploy", "ci"],
+      "name": "deploy-pipeline",
+      "installUrl": "github:acme/widgets:skills/deploy-pipeline",
+      "relPath": "skills/deploy-pipeline",
+      "verified": true,
+      "featured": true,
+      "tokenCount": 1200,
+      "evalSummary": {
+        "overallScore": 91,
+        "grade": "A",
+        "categories": [
+          {
+            "id": "structure",
+            "name": "Structure & completeness",
+            "score": 7,
+            "max": 10
+          },
+          {
+            "id": "safety",
+            "name": "Safety & guardrails",
+            "score": 9,
+            "max": 10
+          }
+        ],
+        "evaluatedAt": "2026-10-01T00:00:00.000Z",
+        "evaluatedVersion": "1.0.0"
+      }
+    },
+    {
+      "description": "Review a pull request for bugs and security issues. Plugin A variant.",
+      "version": "1.0.0",
+      "license": "MIT",
+      "creator": "acme",
+      "compatibility": "",
+      "allowedTools": [],
+      "tags": [],
+      "name": "code-review",
+      "installUrl": "github:acme/widgets:plugins/a/skills/code-review",
+      "relPath": "plugins/a/skills/code-review",
+      "verified": true,
+      "tokenCount": 800,
+      "evalSummary": {
+        "overallScore": 77,
+        "grade": "C",
+        "categories": [
+          {
+            "id": "structure",
+            "name": "Structure & completeness",
+            "score": 7,
+            "max": 10
+          },
+          {
+            "id": "safety",
+            "name": "Safety & guardrails",
+            "score": 9,
+            "max": 10
+          }
+        ],
+        "evaluatedAt": "2026-10-01T00:00:00.000Z",
+        "evaluatedVersion": "1.0.0"
+      }
+    },
+    {
+      "description": "Review a pull request for bugs and security issues. Plugin B variant.",
+      "version": "1.0.0",
+      "license": "MIT",
+      "creator": "acme",
+      "compatibility": "",
+      "allowedTools": [],
+      "tags": [],
+      "name": "code-review",
+      "installUrl": "github:acme/widgets:plugins/b/skills/code-review",
+      "relPath": "plugins/b/skills/code-review",
+      "tokenCount": 650,
+      "evalSummary": {
+        "overallScore": 84,
+        "grade": "B",
+        "categories": [
+          {
+            "id": "structure",
+            "name": "Structure & completeness",
+            "score": 7,
+            "max": 10
+          },
+          {
+            "id": "safety",
+            "name": "Safety & guardrails",
+            "score": 9,
+            "max": 10
+          }
+        ],
+        "evaluatedAt": "2026-10-01T00:00:00.000Z",
+        "evaluatedVersion": "1.0.0"
+      }
+    },
+    {
+      "description": "A true duplicate of the plugin B variant; the build must skip it.",
+      "version": "1.0.0",
+      "license": "MIT",
+      "creator": "acme",
+      "compatibility": "",
+      "allowedTools": [],
+      "tags": [],
+      "name": "code-review",
+      "installUrl": "github:acme/widgets:plugins/b/skills/code-review",
+      "relPath": "plugins/b/skills/code-review",
+      "tokenCount": 1
+    },
+    {
+      "description": "Write unit tests with a legacy test runner.",
+      "version": "1.0.0",
+      "license": "MIT",
+      "creator": "acme",
+      "compatibility": "",
+      "allowedTools": [],
+      "tags": [],
+      "name": "old-thing",
+      "installUrl": "github:acme/widgets:skills/old-thing",
+      "relPath": "legacy/old-thing",
+      "deprecated": true,
+      "supersededBy": "github:acme/widgets:skills/deploy-pipeline"
+    }
+  ],
+  "bundles": [
+    {
+      "version": 1,
+      "name": "acme-widgets-review",
+      "description": "Review skills from acme/widgets.",
+      "author": "acme",
+      "createdAt": "2026-10-02T00:00:00.000Z",
+      "tags": ["review"],
+      "skills": [
+        {
+          "name": "code-review",
+          "installUrl": "github:acme/widgets:plugins/a/skills/code-review",
+          "description": "Plugin A review"
+        },
+        {
+          "name": "deploy-pipeline",
+          "installUrl": "github:acme/widgets:skills/deploy-pipeline"
+        }
+      ]
+    }
+  ]
+}

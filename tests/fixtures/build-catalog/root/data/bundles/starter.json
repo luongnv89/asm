@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "name": "starter",
+  "description": "A starter bundle.",
+  "author": "ASM",
+  "createdAt": "2025-01-01T00:00:00.000Z",
+  "tags": ["starter"],
+  "skills": [
+    {
+      "name": "deploy-pipeline",
+      "installUrl": "github:acme/widgets:skills/deploy-pipeline",
+      "description": "Deploy"
+    },
+    {
+      "name": "not-indexed",
+      "installUrl": "github:else/where:skills/not-indexed",
+      "description": "Not in the fixture index"
+    }
+  ]
+}

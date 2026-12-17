@@ -1,0 +1,2885 @@
+{
+  "title": "Documentation",
+  "sections": [
+    {
+      "id": "getting-started",
+      "heading": "Getting Started",
+      "blocks": [
+        {
+          "type": "h3",
+          "text": "Install via npm (recommended)"
+        },
+        {
+          "type": "code",
+          "text": "npm install -g agent-skill-manager"
+        },
+        {
+          "type": "p",
+          "content": [
+            "Requires ",
+            {
+              "link": {
+                "href": "https://nodejs.org",
+                "content": "Node.js"
+              }
+            },
+            " ≥ 22 and npm ≥ 9. Verify your versions:"
+          ]
+        },
+        {
+          "type": "code",
+          "text": "node --version && npm --version"
+        },
+        {
+          "type": "h3",
+          "text": "One-liner install"
+        },
+        {
+          "type": "code",
+          "text": "curl -sSL https://raw.githubusercontent.com/luongnv89/asm/main/install.sh | bash"
+        },
+        {
+          "type": "p",
+          "content": "Then launch the interactive TUI:"
+        },
+        {
+          "type": "code",
+          "text": "asm"
+        },
+        {
+          "type": "h3",
+          "text": "Skill catalog"
+        },
+        {
+          "type": "p",
+          "content": [
+            "Browse indexed skills at ",
+            {
+              "link": {
+                "href": "#/skills",
+                "content": "/skills"
+              }
+            },
+            ". Use ",
+            {
+              "strong": "Tags"
+            },
+            " (",
+            {
+              "code": "TagFilter"
+            },
+            ") to require every selected tag (AND). Selections persist in the ",
+            {
+              "code": "?tag="
+            },
+            " query string. The CLI equivalent is ",
+            {
+              "code": "asm list --tag"
+            },
+            " / ",
+            {
+              "code": "asm search --tag"
+            },
+            "."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cli-reference",
+      "heading": "CLI Command Reference",
+      "blocks": [
+        {
+          "type": "p",
+          "content": [
+            "Run ",
+            {
+              "code": "asm <command> --help"
+            },
+            " on any command for full per-command usage, options, and examples."
+          ]
+        },
+        {
+          "type": "command-table",
+          "head": ["Command", "Description"],
+          "rows": [
+            {
+              "cmd": "asm",
+              "desc": "Launch interactive TUI"
+            },
+            {
+              "cmd": "asm list",
+              "desc": "List all discovered skills"
+            },
+            {
+              "cmd": "asm search <query>",
+              "desc": "Search installed skills and the skill index"
+            },
+            {
+              "cmd": "asm tag add|remove",
+              "desc": "Edit local tags for an installed skill (does not rewrite SKILL.md)"
+            },
+            {
+              "cmd": "asm inspect <skill-name>",
+              "desc": "Show detailed info for a skill"
+            },
+            {
+              "cmd": "asm get <skill>",
+              "desc": "Print a skill's SKILL.md body without installing it"
+            },
+            {
+              "cmd": "asm install <source>",
+              "desc": "Install a skill from GitHub, the registry, or a local path"
+            },
+            {
+              "cmd": "asm activate <skill>",
+              "desc": "Link a library skill into a provider"
+            },
+            {
+              "cmd": "asm deactivate <skill>",
+              "desc": "Remove a library activation from a provider"
+            },
+            {
+              "cmd": "asm library",
+              "desc": "Manage centrally installed library skills (list, update)"
+            },
+            {
+              "cmd": "asm uninstall <skill-name>",
+              "desc": "Remove a skill (with confirmation)"
+            },
+            {
+              "cmd": "asm disable <target>",
+              "desc": "Disable skills without uninstalling (renames SKILL.md → SKILL.md.disabled)"
+            },
+            {
+              "cmd": "asm enable <target>",
+              "desc": "Re-enable previously disabled skills"
+            },
+            {
+              "cmd": "asm init <name>",
+              "desc": "Scaffold a new skill with SKILL.md template"
+            },
+            {
+              "cmd": "asm link <path> [<path2> ...]",
+              "desc": "Symlink a local skill (or many) for live development"
+            },
+            {
+              "cmd": "asm export",
+              "desc": "Export skill inventory as a JSON manifest"
+            },
+            {
+              "cmd": "asm import <file>",
+              "desc": "Import skills from a previously exported manifest"
+            },
+            {
+              "cmd": "asm outdated",
+              "desc": "Show which installed skills have newer versions"
+            },
+            {
+              "cmd": "asm update [name...]",
+              "desc": "Update outdated skills (with security re-audit)"
+            },
+            {
+              "cmd": "asm audit",
+              "desc": "Detect duplicate skills across tools"
+            },
+            {
+              "cmd": "asm audit overlap",
+              "desc": "Find installed skills that do the same job under different names"
+            },
+            {
+              "cmd": "asm audit security <name|path|source>",
+              "desc": "Run a security audit on an installed, local, or remote skill"
+            },
+            {
+              "cmd": "asm audit residency",
+              "desc": "Rank skills that do not earn their resident context"
+            },
+            {
+              "cmd": "asm publish [path]",
+              "desc": "Validate, audit, and submit a skill to the ASM Registry"
+            },
+            {
+              "cmd": "asm eval <skill-path>",
+              "desc": "Score a skill against best practices (quality lint)"
+            },
+            {
+              "cmd": "asm eval trace <file.jsonl>",
+              "desc": "Skill routing and tool use from an agent transcript"
+            },
+            {
+              "cmd": "asm eval-providers list",
+              "desc": "List registered eval providers and versions"
+            },
+            {
+              "cmd": "asm deps discover|acquire|release|cleanup",
+              "desc": "Manage caller-owned temporary dependency leases"
+            },
+            {
+              "cmd": "asm bundle <subcommand>",
+              "desc": "Manage skill bundles (create, install, list, show, modify, export, remove)"
+            },
+            {
+              "cmd": "asm index <subcommand>",
+              "desc": "Manage the skill index (ingest, search, list, remove, overlap)"
+            },
+            {
+              "cmd": "asm stats",
+              "desc": "Show aggregate skill metrics dashboard"
+            },
+            {
+              "cmd": "asm stats --tokens",
+              "desc": "Resident vs body token cost per tool and scope"
+            },
+            {
+              "cmd": "asm stats repo <repo>",
+              "desc": "Per-repo indexed skill stats"
+            },
+            {
+              "cmd": "asm stats author <owner>",
+              "desc": "Per-author indexed skill stats"
+            },
+            {
+              "cmd": "asm stats index",
+              "desc": "Indexed catalog stats summary"
+            },
+            {
+              "cmd": "asm doctor",
+              "desc": "Run environment health checks and diagnostics"
+            },
+            {
+              "cmd": "asm config <subcommand>",
+              "desc": "Manage configuration (show, path, reset, edit)"
+            }
+          ]
+        },
+        {
+          "type": "h3",
+          "text": "Global Options"
+        },
+        {
+          "type": "p",
+          "content": "These flags are accepted by most commands. Per-command flags are listed in their own sections below."
+        },
+        {
+          "type": "flag-table",
+          "head": ["Flag", "Description"],
+          "rows": [
+            {
+              "flag": "-h, --help",
+              "desc": "Show help for any command"
+            },
+            {
+              "flag": "-v, --version",
+              "desc": "Print version and exit"
+            },
+            {
+              "flag": "--json",
+              "desc": "Output as JSON (where supported)"
+            },
+            {
+              "flag": "--machine",
+              "desc": "Stable machine-readable JSON envelope (v1)"
+            },
+            {
+              "flag": "-s, --scope <scope>",
+              "desc": [
+                "Filter: ",
+                {
+                  "code": "global"
+                },
+                ", ",
+                {
+                  "code": "project"
+                },
+                ", or ",
+                {
+                  "code": "both"
+                },
+                " (default: both)"
+              ]
+            },
+            {
+              "flag": "-p, --tool <name>",
+              "desc": "Target tool / provider (claude, codex, openclaw, agents, …)"
+            },
+            {
+              "flag": "--tag <tag[,tag]>",
+              "desc": "Require every tag; repeatable (list, search)"
+            },
+            {
+              "flag": "--sort <field>",
+              "desc": [
+                "Sort by: ",
+                {
+                  "code": "name"
+                },
+                ", ",
+                {
+                  "code": "version"
+                },
+                ", or ",
+                {
+                  "code": "location"
+                }
+              ]
+            },
+            {
+              "flag": "--flat",
+              "desc": "Show one row per tool instance (list, search)"
+            },
+            {
+              "flag": "--model-invocable",
+              "desc": "Only skills the model can invoke (list, search)"
+            },
+            {
+              "flag": "--user-invocable",
+              "desc": "Only skills the user can invoke (list, search)"
+            },
+            {
+              "flag": "-y, --yes",
+              "desc": "Skip confirmation prompts"
+            },
+            {
+              "flag": "--no-color",
+              "desc": "Disable ANSI colors"
+            },
+            {
+              "flag": "-V, --verbose",
+              "desc": "Show debug output"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "discovery",
+      "heading": "Discovery Commands",
+      "blocks": [
+        {
+          "type": "h3",
+          "text": [
+            {
+              "code": "asm list"
+            },
+            " — List installed skills"
+          ]
+        },
+        {
+          "type": "p",
+          "content": "By default, skills installed across multiple tools are grouped into a single row with tool badges."
+        },
+        {
+          "type": "flag-table",
+          "head": ["Flag", "Description"],
+          "rows": [
+            {
+              "flag": "--sort <field>",
+              "desc": [
+                "Sort by: ",
+                {
+                  "code": "name"
+                },
+                ", ",
+                {
+                  "code": "version"
+                },
+                ", or ",
+                {
+                  "code": "location"
+                },
+                " (default: name)"
+              ]
+            },
+            {
+              "flag": "-s, --scope <s>",
+              "desc": [
+                "Filter: ",
+                {
+                  "code": "global"
+                },
+                ", ",
+                {
+                  "code": "project"
+                },
+                ", or ",
+                {
+                  "code": "both"
+                }
+              ]
+            },
+            {
+              "flag": "-p, --tool <p>",
+              "desc": "Filter by tool (claude, codex, openclaw, agents, …)"
+            },
+            {
+              "flag": "--flat",
+              "desc": "Show one row per tool instance (ungrouped)"
+            },
+            {
+              "flag": "--compact",
+              "desc": "One-line-per-skill dense view"
+            },
+            {
+              "flag": "--summary",
+              "desc": "Print only the summary (counts by tool/scope/effort)"
+            },
+            {
+              "flag": "--group-by <axis>",
+              "desc": [
+                "Group rows under headers: ",
+                {
+                  "code": "tool"
+                },
+                ", ",
+                {
+                  "code": "scope"
+                },
+                ", or ",
+                {
+                  "code": "effort"
+                }
+              ]
+            },
+            {
+              "flag": "--limit <N>",
+              "desc": "Limit rendered rows (0 = no limit)"
+            },
+            {
+              "flag": "--model-invocable",
+              "desc": "Only skills the model can invoke"
+            },
+            {
+              "flag": "--user-invocable",
+              "desc": "Only skills the user can invoke (slash command)"
+            },
+            {
+              "flag": "--tag <tag[,tag]>",
+              "desc": "Require every tag (AND); repeatable or comma-separated"
+            },
+            {
+              "flag": "--json",
+              "desc": "Output as JSON array"
+            },
+            {
+              "flag": "--machine",
+              "desc": "Output in stable machine-readable v1 envelope format"
+            }
+          ]
+        },
+        {
+          "type": "code",
+          "text": "asm list                          # List all skills (grouped)\nasm list --flat                   # One row per tool instance\nasm list --compact                # One line per skill (dense)\nasm list --summary                # Counts by tool/scope/effort only\nasm list --group-by tool --limit 20\nasm list -p claude                # Only Claude Code skills\nasm list -s project               # Only project-scoped skills\nasm list --sort version           # Sort by version\nasm list --tag cli,testing        # Require both tags\nasm list --model-invocable --user-invocable\nasm list --json                   # Output as JSON"
+        },
+        {
+          "type": "h3",
+          "text": [
+            {
+              "code": "asm search"
+            },
+            " — Search installed and indexed skills"
+          ]
+        },
+        {
+          "type": "p",
+          "content": "Searches both installed skills and the skill index. Available skills include copy-paste install commands."
+        },
+        {
+          "type": "flag-table",
+          "head": ["Flag", "Description"],
+          "rows": [
+            {
+              "flag": "--sort <field>",
+              "desc": [
+                "Sort by: ",
+                {
+                  "code": "name"
+                },
+                ", ",
+                {
+                  "code": "version"
+                },
+                ", or ",
+                {
+                  "code": "location"
+                }
+              ]
+            },
+            {
+              "flag": "-s, --scope <s>",
+              "desc": [
+                "Filter: ",
+                {
+                  "code": "global"
+                },
+                ", ",
+                {
+                  "code": "project"
+                },
+                ", or ",
+                {
+                  "code": "both"
+                }
+              ]
+            },
+            {
+              "flag": "-p, --tool <p>",
+              "desc": "Filter by tool"
+            },
+            {
+              "flag": "--tag <tag[,tag]>",
+              "desc": "Require every tag (AND); repeatable or comma-separated"
+            },
+            {
+              "flag": "--installed",
+              "desc": "Show only installed skills"
+            },
+            {
+              "flag": "--available",
+              "desc": "Show only available (not installed) skills"
+            },
+            {
+              "flag": "--model-invocable",
+              "desc": "Only skills the model can invoke"
+            },
+            {
+              "flag": "--user-invocable",
+              "desc": "Only skills the user can invoke (slash command)"
+            },
+            {
+              "flag": "--flat",
+              "desc": "Show one row per tool instance"
+            },
+            {
+              "flag": "--json",
+              "desc": "Output as JSON array"
+            },
+            {
+              "flag": "--machine",
+              "desc": "Machine-readable v1 envelope output"
+            },
+            {
+              "flag": "--fuzzy",
+              "desc": "Fuzzy-rank installed skills in every tool's global skill dir by name and description, best match first, with tool and location"
+            },
+            {
+              "flag": "--root <dir>",
+              "desc": [
+                "Implies ",
+                {
+                  "code": "--fuzzy"
+                },
+                "; also search project-local installs in projects up to 5 levels under ",
+                {
+                  "code": "<dir>"
+                },
+                ". Only ",
+                {
+                  "code": "<dir>"
+                },
+                " is walked"
+              ]
+            }
+          ]
+        },
+        {
+          "type": "code",
+          "text": "asm search code                   # Search installed and available\nasm search review -p claude       # Within Claude Code only\nasm search \"test\" --installed     # Installed skills only\nasm search \"test\" --available     # Available skills only\nasm search code --tag cli,testing # Require both tags\nasm search openspec --json        # Matches as JSON\nasm search revew --fuzzy          # Fuzzy-find a global skill by a typo\nasm search \"review pull requests\" --root ~/work  # Also projects under ~/work"
+        },
+        {
+          "type": "h3",
+          "text": [
+            {
+              "code": "asm tag"
+            },
+            " — Edit local tags"
+          ]
+        },
+        {
+          "type": "p",
+          "content": [
+            "Add or remove tags on installed skills without rewriting ",
+            {
+              "code": "SKILL.md"
+            },
+            ". Values are 1–32 lowercase letters, numbers, hyphens, or underscores; arguments may be space- or comma-separated. ",
+            {
+              "code": "tag remove"
+            },
+            " prints the applied delta, ",
+            {
+              "code": "Removed tags from <skill>: <removed> — now: <remaining>"
+            },
+            ", so the result reads as what changed."
+          ]
+        },
+        {
+          "type": "flag-table",
+          "head": ["Flag", "Description"],
+          "rows": [
+            {
+              "flag": "-s, --scope <s>",
+              "desc": [
+                "Limit matches to ",
+                {
+                  "code": "global"
+                },
+                ", ",
+                {
+                  "code": "project"
+                },
+                ", or ",
+                {
+                  "code": "both"
+                }
+              ]
+            },
+            {
+              "flag": "-p, --tool <p>",
+              "desc": "Limit matches to one tool/provider"
+            },
+            {
+              "flag": "--json",
+              "desc": "Output updated skills as JSON"
+            },
+            {
+              "flag": "--machine",
+              "desc": "Stable machine-readable v1 envelope"
+            }
+          ]
+        },
+        {
+          "type": "code",
+          "text": "asm tag add code-review testing cli\nasm tag add code-review testing,automation\nasm tag remove code-review automation\nasm list --tag cli --tag testing"
+        },
+        {
+          "type": "h3",
+          "text": [
+            {
+              "code": "asm inspect"
+            },
+            " — Show details for a skill"
+          ]
+        },
+        {
+          "type": "p",
+          "content": [
+            "Shows version, description, file count, invocability (",
+            {
+              "code": "model"
+            },
+            ", ",
+            {
+              "code": "user"
+            },
+            ", or ",
+            {
+              "code": "both"
+            },
+            "), local tags, and all provider installations. The ",
+            {
+              "code": "<skill-name>"
+            },
+            " argument is the directory name."
+          ]
+        },
+        {
+          "type": "flag-table",
+          "head": ["Flag", "Description"],
+          "rows": [
+            {
+              "flag": "-s, --scope <s>",
+              "desc": [
+                "Filter: ",
+                {
+                  "code": "global"
+                },
+                ", ",
+                {
+                  "code": "project"
+                },
+                ", or ",
+                {
+                  "code": "both"
+                }
+              ]
+            },
+            {
+              "flag": "--json",
+              "desc": "Output as JSON object"
+            }
+          ]
+        },
+        {
+          "type": "code",
+          "text": "asm inspect code-review           # Show details for code-review\nasm inspect code-review --json    # Output as JSON\nasm inspect code-review -s global # Global installations only"
+        },
+        {
+          "type": "h3",
+          "text": [
+            {
+              "code": "asm get"
+            },
+            " — Print a skill body without installing"
+          ]
+        },
+        {
+          "type": "p",
+          "content": [
+            "Resolves a skill and writes its ",
+            {
+              "code": "SKILL.md"
+            },
+            " body to stdout. Nothing is installed: no provider directory, no library entry, and no residency in any system prompt. Use it to pull a skill in for a single task."
+          ]
+        },
+        {
+          "type": "p",
+          "content": [
+            "Resolution order: installed → library (including deactivated) → indexed catalog (exact name) → ASM registry. An explicit ",
+            {
+              "code": "github:owner/repo"
+            },
+            " shorthand, GitHub URL, or local path skips the ladder and is fetched directly."
+          ]
+        },
+        {
+          "type": "flag-table",
+          "head": ["Flag", "Description"],
+          "rows": [
+            {
+              "flag": "--json",
+              "desc": "Output {name, description, tier, source, tokenCount, security, content}"
+            },
+            {
+              "flag": "--machine",
+              "desc": "Stable machine-readable v1 envelope"
+            },
+            {
+              "flag": "--audit",
+              "desc": "Also print the full security audit report (stderr)"
+            },
+            {
+              "flag": "-s, --scope <s>",
+              "desc": [
+                "Filter installed lookup: ",
+                {
+                  "code": "global"
+                },
+                ", ",
+                {
+                  "code": "project"
+                },
+                ", or ",
+                {
+                  "code": "both"
+                }
+              ]
+            },
+            {
+              "flag": "--transport <t>",
+              "desc": "Clone transport for remote sources: auto, https, ssh"
+            },
+            {
+              "flag": "--no-cache",
+              "desc": "Bypass the registry cache when resolving a name"
+            }
+          ]
+        },
+        {
+          "type": "code",
+          "text": "asm get code-review                       # Body to stdout\nasm get code-review > /tmp/SKILL.md       # Save without installing\nasm get github:owner/repo:skills/review   # Fetch a remote skill\nasm get code-review --audit               # Include the security report\nasm get code-review --json                # Structured output"
+        }
+      ]
+    },
+    {
+      "id": "install-github",
+      "heading": "Installing Skills from GitHub",
+      "blocks": [
+        {
+          "type": "p",
+          "content": "Install skills directly from GitHub repositories:"
+        },
+        {
+          "type": "code",
+          "text": "asm install github:user/my-skill\nasm install github:user/my-skill#v1.0.0 -p claude\nasm install github:user/skills --path skills/code-review\nasm install github:user/skills --all -p claude -y\nasm install github:user/skills --library --all -y\nasm install https://github.com/user/skills/tree/main/skills/code-review"
+        },
+        {
+          "type": "h3",
+          "text": "Source Formats"
+        },
+        {
+          "type": "command-table",
+          "head": ["Format", "Description"],
+          "rows": [
+            {
+              "cmd": "code-review",
+              "desc": "Install by name from the curated registry"
+            },
+            {
+              "cmd": "author/code-review",
+              "desc": "Scoped registry name (no ambiguity)"
+            },
+            {
+              "cmd": "github:owner/repo",
+              "desc": "Install from default branch"
+            },
+            {
+              "cmd": "github:owner/repo#ref",
+              "desc": "Specific branch or tag"
+            },
+            {
+              "cmd": "github:owner/repo#ref:path",
+              "desc": "Subfolder on a specific branch"
+            },
+            {
+              "cmd": "https://github.com/owner/repo",
+              "desc": "HTTPS URL"
+            },
+            {
+              "cmd": "https://github.com/owner/repo/tree/branch/path",
+              "desc": "Subfolder URL (auto-detects branch)"
+            },
+            {
+              "cmd": "/abs/path/to/skill or ./relative or ~/path",
+              "desc": "Local folder"
+            }
+          ]
+        },
+        {
+          "type": "h3",
+          "text": "Install Flags"
+        },
+        {
+          "type": "flag-table",
+          "head": ["Flag", "Description"],
+          "rows": [
+            {
+              "flag": "-p, --tool <name>",
+              "desc": [
+                "Target tool (claude, codex, openclaw, agents, …, or ",
+                {
+                  "code": "all"
+                },
+                " for every tool)"
+              ]
+            },
+            {
+              "flag": "-s, --scope <scope>",
+              "desc": [
+                "Installation scope: ",
+                {
+                  "code": "global"
+                },
+                " or ",
+                {
+                  "code": "project"
+                },
+                " (default: prompt)"
+              ]
+            },
+            {
+              "flag": "--name <name>",
+              "desc": "Override skill directory name"
+            },
+            {
+              "flag": "--path <subdir>",
+              "desc": "Install a specific skill from a subdirectory"
+            },
+            {
+              "flag": "--skill <name>",
+              "desc": [
+                "Alias for ",
+                {
+                  "code": "--path"
+                },
+                " (Vercel skills CLI compatibility)"
+              ]
+            },
+            {
+              "flag": "--all",
+              "desc": "Install all skills found in the repo"
+            },
+            {
+              "flag": "--library",
+              "desc": "Install into asm's neutral local library (no provider residency until activate)"
+            },
+            {
+              "flag": "-m, --method <method>",
+              "desc": [
+                "Install method: ",
+                {
+                  "code": "default"
+                },
+                " or ",
+                {
+                  "code": "vercel"
+                },
+                " (delegates to ",
+                {
+                  "code": "npx skills add"
+                },
+                ")"
+              ]
+            },
+            {
+              "flag": "-t, --transport <mode>",
+              "desc": [
+                "Transport: ",
+                {
+                  "code": "https"
+                },
+                ", ",
+                {
+                  "code": "ssh"
+                },
+                ", or ",
+                {
+                  "code": "auto"
+                },
+                " (default: auto)"
+              ]
+            },
+            {
+              "flag": "--no-cache",
+              "desc": "Force fresh registry fetch (bypass 1-hour TTL cache)"
+            },
+            {
+              "flag": "-f, --force",
+              "desc": "Overwrite if skill already exists (never a real folder reached through a linked folder)"
+            },
+            {
+              "flag": "-y, --yes",
+              "desc": "Skip confirmation prompt"
+            },
+            {
+              "flag": "--json",
+              "desc": "Output result as JSON"
+            },
+            {
+              "flag": "--machine",
+              "desc": "Machine-readable output (includes resolution source)"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "install-local",
+      "heading": "Installing Skills from Local Files",
+      "blocks": [
+        {
+          "type": "p",
+          "content": [
+            "You can install skills from a local directory on your machine. The directory must contain a valid ",
+            {
+              "code": "SKILL.md"
+            },
+            " file."
+          ]
+        },
+        {
+          "type": "h3",
+          "text": "Install from a local path"
+        },
+        {
+          "type": "code",
+          "text": "asm install ./path/to/my-skill"
+        },
+        {
+          "type": "p",
+          "content": "Absolute and home-relative paths are also supported:"
+        },
+        {
+          "type": "code",
+          "text": "asm install /absolute/path/to/skill\nasm install ~/my-skills/awesome-skill"
+        },
+        {
+          "type": "h3",
+          "text": "Install to a specific agent"
+        },
+        {
+          "type": "code",
+          "text": "asm install ./my-skill -p claude"
+        },
+        {
+          "type": "h3",
+          "text": "Symlink for live development"
+        },
+        {
+          "type": "p",
+          "content": [
+            "Instead of copying, use ",
+            {
+              "code": "asm link"
+            },
+            " to create a symlink. Changes to the source files are reflected immediately in the agent — no reinstall needed:"
+          ]
+        },
+        {
+          "type": "code",
+          "text": "asm link ./my-skill -p claude"
+        },
+        {
+          "type": "p",
+          "content": [
+            "This is the fastest iteration loop for skill development. Edit your ",
+            {
+              "code": "SKILL.md"
+            },
+            ", and the agent picks up changes on the next run."
+          ]
+        },
+        {
+          "type": "h3",
+          "text": "Local install vs link"
+        },
+        {
+          "type": "table",
+          "head": [
+            "",
+            [
+              {
+                "code": "install"
+              }
+            ],
+            [
+              {
+                "code": "link"
+              }
+            ]
+          ],
+          "rows": [
+            ["Method", "Copies files to agent directory", "Creates a symlink"],
+            [
+              "Live updates",
+              "No — must reinstall",
+              "Yes — changes reflected immediately"
+            ],
+            ["Best for", "Final deployment", "Active development"]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "library",
+      "heading": [
+        "Local library (",
+        {
+          "code": "asm library"
+        },
+        ", ",
+        {
+          "code": "asm activate"
+        },
+        ")"
+      ],
+      "blocks": [
+        {
+          "type": "p",
+          "content": "Install a skill once into asm's neutral library, then activate it into a provider only when you want it resident. Deactivating removes the provider symlink and leaves the library copy."
+        },
+        {
+          "type": "command-table",
+          "head": ["Command", "Description"],
+          "rows": [
+            {
+              "cmd": "asm install <source> --library",
+              "desc": "Install into the local library instead of a provider"
+            },
+            {
+              "cmd": "asm library list",
+              "desc": "List skills installed in the local library"
+            },
+            {
+              "cmd": "asm library update <skill>",
+              "desc": "Update one local library skill"
+            },
+            {
+              "cmd": "asm library update --all",
+              "desc": "Update all local library skills"
+            },
+            {
+              "cmd": "asm activate <skill> -p <tool> -s <scope>",
+              "desc": "Link a library skill into a provider"
+            },
+            {
+              "cmd": "asm deactivate <skill> -p <tool> -s <scope>",
+              "desc": "Remove a library activation from a provider"
+            }
+          ]
+        },
+        {
+          "type": "h3",
+          "text": [
+            {
+              "code": "asm activate"
+            },
+            " / ",
+            {
+              "code": "asm deactivate"
+            },
+            " flags"
+          ]
+        },
+        {
+          "type": "flag-table",
+          "head": ["Flag", "Description"],
+          "rows": [
+            {
+              "flag": "-p, --tool <name>",
+              "desc": "Provider to activate into / deactivate from — a TTY shows the tool picker; outside a terminal it is required unless exactly one tool is enabled"
+            },
+            {
+              "flag": "-s, --scope <scope>",
+              "desc": [
+                {
+                  "code": "global"
+                },
+                " or ",
+                {
+                  "code": "project"
+                },
+                " (not ",
+                {
+                  "code": "both"
+                },
+                ") — a TTY shows the scope picker; non-TTY or ",
+                {
+                  "code": "-y"
+                },
+                " defaults to ",
+                {
+                  "code": "global"
+                }
+              ]
+            },
+            {
+              "flag": "--name <name>",
+              "desc": "(activate) Link name to create; default is the library directory name"
+            },
+            {
+              "flag": "-f, --force",
+              "desc": "(activate) Replace an existing target"
+            },
+            {
+              "flag": "--json",
+              "desc": "Output as JSON object"
+            }
+          ]
+        },
+        {
+          "type": "code",
+          "text": "asm install github:user/my-skill --library -y\nasm library list\nasm activate brainstorming -p claude -s global\nasm deactivate brainstorming -p claude -s global\nasm library update --all --json"
+        }
+      ]
+    },
+    {
+      "id": "skill-md",
+      "heading": "SKILL.md Specification",
+      "blocks": [
+        {
+          "type": "p",
+          "content": [
+            "Every skill is a directory containing a ",
+            {
+              "code": "SKILL.md"
+            },
+            " file with YAML frontmatter:"
+          ]
+        },
+        {
+          "type": "code",
+          "text": "---\nname: my-skill\ndescription: \"A short description of what this skill does\"\nlicense: \"MIT\"\ncompatibility: \"Claude Code, Codex\"\nallowed-tools: Bash Read Grep Glob WebFetch\neffort: medium\ntags: cli, testing\nuser-invocable: true\nmetadata:\n  version: 1.0.0\n  author: \"Your Name\"\n---"
+        },
+        {
+          "type": "h3",
+          "text": "Frontmatter Fields"
+        },
+        {
+          "type": "field-table",
+          "head": ["Field", "Required", "Description"],
+          "rows": [
+            {
+              "name": "name",
+              "req": "yes",
+              "desc": "Unique skill identifier"
+            },
+            {
+              "name": "description",
+              "req": "yes",
+              "desc": "One-line summary shown in listings"
+            },
+            {
+              "name": "license",
+              "req": "no",
+              "desc": "SPDX license identifier or expression"
+            },
+            {
+              "name": "compatibility",
+              "req": "no",
+              "desc": "Comma-separated compatible AI agents"
+            },
+            {
+              "name": "allowed-tools",
+              "req": "no",
+              "desc": "Space-delimited tool names the skill uses"
+            },
+            {
+              "name": "effort",
+              "req": "no",
+              "desc": "Effort level: low, medium, high, or max"
+            },
+            {
+              "name": "tags",
+              "req": "no",
+              "desc": "Comma-separated or YAML list of tags (also overlaid locally via asm tag)"
+            },
+            {
+              "name": "user-invocable",
+              "req": "no",
+              "desc": "false turns off slash/user invocation (default: true)"
+            },
+            {
+              "name": "disable-model-invocation",
+              "req": "no",
+              "desc": "true turns off model invocation (default: false)"
+            },
+            {
+              "name": "metadata.version",
+              "req": "no",
+              "desc": "Semver version (defaults to 0.0.0)"
+            },
+            {
+              "name": "metadata.author",
+              "req": "no",
+              "desc": [
+                "Author name and optional email (canonical; ",
+                {
+                  "code": "creator"
+                },
+                " accepted as a legacy alias)"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tools",
+      "heading": "Supported Agent Tools",
+      "blocks": [
+        {
+          "type": "p",
+          "content": [
+            {
+              "code": "asm"
+            },
+            " ships with 21 built-in providers, all enabled by default:"
+          ]
+        },
+        {
+          "type": "tool-table",
+          "head": ["Tool", "Global Path", "Project Path"],
+          "rows": [
+            {
+              "tool": "Agents",
+              "note": "most harnesses except Claude Code",
+              "g": "~/.agents/skills/",
+              "p": ".agents/skills/"
+            },
+            {
+              "tool": "Claude Code",
+              "g": "~/.claude/skills/",
+              "p": ".claude/skills/"
+            },
+            {
+              "tool": "Pi",
+              "g": "~/.pi/agent/skills/",
+              "p": ".pi/skills/"
+            },
+            {
+              "tool": "OpenCode",
+              "g": "~/.config/opencode/skills/",
+              "p": ".opencode/skills/"
+            },
+            {
+              "tool": "Codex",
+              "g": "~/.codex/skills/",
+              "p": ".codex/skills/"
+            },
+            {
+              "tool": "Oh My Pi",
+              "g": "~/.omp/agent/skills/",
+              "p": ".omp/skills/"
+            },
+            {
+              "tool": "Grok CLI",
+              "g": "~/.grok/skills/",
+              "p": ".grok/skills/"
+            },
+            {
+              "tool": "Hermes",
+              "g": "~/.hermes/skills/",
+              "p": ".hermes/skills/"
+            },
+            {
+              "tool": "OpenClaw",
+              "g": "~/.openclaw/skills/",
+              "p": ".openclaw/skills/"
+            },
+            {
+              "tool": "Cursor",
+              "g": "~/.cursor/rules/",
+              "p": ".cursor/rules/"
+            },
+            {
+              "tool": "GitHub Copilot",
+              "g": "~/.github/instructions/",
+              "p": ".github/instructions/"
+            },
+            {
+              "tool": "Windsurf",
+              "g": "~/.windsurf/rules/",
+              "p": ".windsurf/rules/"
+            },
+            {
+              "tool": "Google Antigravity",
+              "g": "~/.antigravity/skills/",
+              "p": ".antigravity/skills/"
+            },
+            {
+              "tool": "Gemini CLI",
+              "g": "~/.gemini/skills/",
+              "p": ".gemini/skills/"
+            },
+            {
+              "tool": "Cline",
+              "g": "~/Documents/Cline/Rules/",
+              "p": ".clinerules/"
+            },
+            {
+              "tool": "Roo Code",
+              "g": "~/.roo/rules/",
+              "p": ".roo/rules/"
+            },
+            {
+              "tool": "Continue",
+              "g": "~/.continue/rules/",
+              "p": ".continue/rules/"
+            },
+            {
+              "tool": "Aider",
+              "g": "~/.aider/skills/",
+              "p": ".aider/skills/"
+            },
+            {
+              "tool": "Zed",
+              "g": "~/.config/zed/prompt_overrides/",
+              "p": ".zed/rules/"
+            },
+            {
+              "tool": "Augment",
+              "g": "~/.augment/rules/",
+              "p": ".augment/rules/"
+            },
+            {
+              "tool": "Amp",
+              "g": "~/.amp/skills/",
+              "p": ".amp/skills/"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "config",
+      "heading": [
+        "Configuration (",
+        {
+          "code": "asm config"
+        },
+        ")"
+      ],
+      "blocks": [
+        {
+          "type": "p",
+          "content": [
+            "Config file is created at ",
+            {
+              "code": "~/.config/agent-skill-manager/config.json"
+            },
+            " on first run with 21 default providers."
+          ]
+        },
+        {
+          "type": "command-table",
+          "head": ["Subcommand", "Description"],
+          "rows": [
+            {
+              "cmd": "config show",
+              "desc": "Print current config as JSON"
+            },
+            {
+              "cmd": "config path",
+              "desc": "Print the config file path"
+            },
+            {
+              "cmd": "config edit",
+              "desc": [
+                "Open the config in ",
+                {
+                  "code": "$EDITOR"
+                }
+              ]
+            },
+            {
+              "cmd": "config reset",
+              "desc": [
+                "Reset config to defaults (with confirmation; ",
+                {
+                  "code": "-y"
+                },
+                " to skip)"
+              ]
+            }
+          ]
+        },
+        {
+          "type": "code",
+          "text": "asm config show     # View current config\nasm config path     # Print config file path\nasm config edit     # Edit in $EDITOR\nasm config reset -y # Reset without confirmation"
+        },
+        {
+          "type": "p",
+          "content": [
+            "Disable a provider by setting ",
+            {
+              "code": "\"enabled\": false"
+            },
+            " in the config. Add custom skill directories via ",
+            {
+              "code": "customPaths"
+            },
+            "."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "creating",
+      "heading": "Creating Your Own Skills",
+      "blocks": [
+        {
+          "type": "h3",
+          "text": "Typical workflow"
+        },
+        {
+          "type": "ol",
+          "items": [
+            [
+              {
+                "strong": "Scaffold"
+              },
+              " — ",
+              {
+                "code": "asm init my-skill -p claude"
+              }
+            ],
+            [
+              "Edit your ",
+              {
+                "code": "SKILL.md"
+              }
+            ],
+            [
+              {
+                "strong": "Link for live testing"
+              },
+              " — ",
+              {
+                "code": "asm link ./my-skill -p claude"
+              }
+            ],
+            "Test with your AI agent",
+            [
+              {
+                "strong": "Security audit"
+              },
+              " — ",
+              {
+                "code": "asm audit security my-skill"
+              }
+            ],
+            [
+              {
+                "strong": "Verify metadata"
+              },
+              " — ",
+              {
+                "code": "asm inspect my-skill"
+              }
+            ],
+            [
+              {
+                "strong": "Score quality"
+              },
+              " — ",
+              {
+                "code": "asm eval ./my-skill"
+              }
+            ],
+            [
+              {
+                "strong": "Read without installing"
+              },
+              " — ",
+              {
+                "code": "asm get ./my-skill"
+              }
+            ],
+            "Push to GitHub",
+            [
+              {
+                "strong": "Verify install flow"
+              },
+              " — ",
+              {
+                "code": "asm install github:you/my-skill"
+              }
+            ],
+            [
+              {
+                "strong": "Publish to registry"
+              },
+              " — ",
+              {
+                "code": "asm publish ./my-skill"
+              }
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "eval",
+      "heading": [
+        "Evaluating Skills (",
+        {
+          "code": "asm eval"
+        },
+        ")"
+      ],
+      "blocks": [
+        {
+          "type": "p",
+          "content": [
+            {
+              "code": "asm eval <skill>"
+            },
+            " is zero-config: no external binary, no API key, no Docker, no ",
+            {
+              "code": "eval.yaml"
+            },
+            ". The built-in ",
+            {
+              "code": "quality@1.0.0"
+            },
+            " provider runs a scored rubric over structure, frontmatter, clarity, and safety, and prints improvement suggestions."
+          ]
+        },
+        {
+          "type": "h3",
+          "text": "Core commands"
+        },
+        {
+          "type": "code",
+          "text": "# Score a skill on disk\nasm eval ./my-skill\n\n# Batch-score every child skill in a directory\nasm eval ./skills/\n\n# Fetch a remote skill and score it\nasm eval github:mattpocock/skills:grill-me\n\n# Apply deterministic auto-fixes (creates .bak)\nasm eval ./my-skill --fix\nasm eval ./my-skill --fix --dry-run\n\n# Structured output\nasm eval ./my-skill --json\nasm eval ./my-skill --machine\n\n# Quality gate: exit 1 if any skill misses Gate 2 (overall > 85, categories >= 8)\nasm eval ./skills/ --min-score 86 --min-category 8\n\n# Routing from an agent transcript, graded against an eval case\nasm eval trace session.jsonl --case my-skill/evals/evals.json#3\n\n# List registered eval providers\nasm eval-providers list"
+        },
+        {
+          "type": "flag-table",
+          "head": ["Flag", "Description"],
+          "rows": [
+            {
+              "flag": "--fix",
+              "desc": "Apply deterministic auto-fixes to SKILL.md (creates .bak)"
+            },
+            {
+              "flag": "--dry-run",
+              "desc": "With --fix, preview the diff without writing"
+            },
+            {
+              "flag": "--json",
+              "desc": "Output report as JSON"
+            },
+            {
+              "flag": "--machine",
+              "desc": "Stable machine-readable v1 envelope"
+            },
+            {
+              "flag": "--concurrency N",
+              "desc": "Cap parallel per-skill evals in batch mode (default: 4)"
+            },
+            {
+              "flag": "--min-score N",
+              "desc": "Fail a skill whose overall score is below N (0-100); exit 1 if any fails"
+            },
+            {
+              "flag": "--min-category N",
+              "desc": "Fail a skill with any category below N (0-10); exit 1 if any fails"
+            },
+            {
+              "flag": "--keep",
+              "desc": "Preserve the temp dir used for remote clones"
+            },
+            {
+              "flag": "-t, --transport M",
+              "desc": "Git transport (auto|https|ssh) for remote targets"
+            }
+          ]
+        },
+        {
+          "type": "h3",
+          "text": "Eval cases"
+        },
+        {
+          "type": "p",
+          "content": [
+            {
+              "code": "asm eval"
+            },
+            " counts the cases in a skill's ",
+            {
+              "code": "evals.json"
+            },
+            " without changing the score. It looks in ",
+            {
+              "code": "<skill>/evals/evals.json"
+            },
+            ", then in the skill's docs folder as skill-creator picks it: ",
+            {
+              "code": "meta/<name>/"
+            },
+            " beside its parent folder when that is a folder (a linked one is chosen, reported as a link and not read), otherwise ",
+            {
+              "code": "<name>-docs/"
+            },
+            " beside the skill folder. Only that one outside folder is read; an ",
+            {
+              "code": "evals.json"
+            },
+            " in the other is named, never read. The report says which file it used, or the paths it looked at. The outside path is read only through real folders, never through a link, and paths in ",
+            {
+              "code": "expected_loads.files"
+            },
+            " still resolve against the skill folder."
+          ]
+        },
+        {
+          "type": "h3",
+          "text": "Pluggable provider framework"
+        },
+        {
+          "type": "p",
+          "content": [
+            "Every evaluator implements a common ",
+            {
+              "code": "EvalProvider"
+            },
+            " contract and resolves via a semver range, so new providers can be added without touching the CLI."
+          ]
+        },
+        {
+          "type": "p",
+          "content": [
+            "See the full guide: ",
+            {
+              "link": {
+                "href": "https://github.com/luongnv89/asm/blob/main/docs/eval-providers.md",
+                "content": "Eval Providers",
+                "external": true
+              }
+            },
+            "."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "updating",
+      "heading": [
+        "Updating Skills (",
+        {
+          "code": "asm outdated"
+        },
+        ", ",
+        {
+          "code": "asm update"
+        },
+        ")"
+      ],
+      "blocks": [
+        {
+          "type": "h3",
+          "text": [
+            {
+              "code": "asm outdated"
+            }
+          ]
+        },
+        {
+          "type": "p",
+          "content": [
+            "Show which installed skills have newer versions available. For GitHub-sourced skills it also shows ",
+            {
+              "code": "metadata.version"
+            },
+            " (installed → latest), and a newer commit that changes nothing in the skill's own folder leaves the skill up to date."
+          ]
+        },
+        {
+          "type": "flag-table",
+          "head": ["Flag", "Description"],
+          "rows": [
+            {
+              "flag": "--json",
+              "desc": "Output as JSON"
+            },
+            {
+              "flag": "--machine",
+              "desc": "Stable machine-readable output"
+            }
+          ]
+        },
+        {
+          "type": "code",
+          "text": "asm outdated                       # Show outdated skills\nasm outdated --json                # Output as JSON"
+        },
+        {
+          "type": "h3",
+          "text": [
+            {
+              "code": "asm update [name...]"
+            }
+          ]
+        },
+        {
+          "type": "p",
+          "content": "Update outdated skills to their latest version with security re-audit. Pass one or more skill names to update only those, or omit to update all outdated skills."
+        },
+        {
+          "type": "flag-table",
+          "head": ["Flag", "Description"],
+          "rows": [
+            {
+              "flag": "-y, --yes",
+              "desc": "Skip confirmation prompts"
+            },
+            {
+              "flag": "--json",
+              "desc": "Output as JSON"
+            },
+            {
+              "flag": "--machine",
+              "desc": "Stable machine-readable output"
+            }
+          ]
+        },
+        {
+          "type": "code",
+          "text": "asm update                         # Update all outdated skills\nasm update code-review             # Update a specific skill\nasm update --yes                   # Skip confirmation prompts"
+        }
+      ]
+    },
+    {
+      "id": "backup",
+      "heading": [
+        "Backup and Restore (",
+        {
+          "code": "asm export"
+        },
+        ", ",
+        {
+          "code": "asm import"
+        },
+        ")"
+      ],
+      "blocks": [
+        {
+          "type": "h3",
+          "text": [
+            {
+              "code": "asm export"
+            }
+          ]
+        },
+        {
+          "type": "p",
+          "content": "Export skill inventory as a portable JSON manifest. Useful for backup, sharing, or scripting."
+        },
+        {
+          "type": "flag-table",
+          "head": ["Flag", "Description"],
+          "rows": [
+            {
+              "flag": "-s, --scope <s>",
+              "desc": [
+                "Filter: ",
+                {
+                  "code": "global"
+                },
+                ", ",
+                {
+                  "code": "project"
+                },
+                ", or ",
+                {
+                  "code": "both"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "code",
+          "text": "asm export                        # Export all skills (stdout)\nasm export -s global              # Export global skills only\nasm export > skills.json          # Save to a file"
+        },
+        {
+          "type": "h3",
+          "text": [
+            {
+              "code": "asm import <file>"
+            }
+          ]
+        },
+        {
+          "type": "p",
+          "content": [
+            "Import skills from a previously exported JSON manifest. Recreates skill installations based on the manifest. Identical existing skills are skipped. Differing skills prompt for keep/import/skip unless ",
+            {
+              "code": "--force"
+            },
+            " overwrites them (never a real folder reached through a linked folder). Skills whose source files cannot be found locally are reported as failed."
+          ]
+        },
+        {
+          "type": "flag-table",
+          "head": ["Flag", "Description"],
+          "rows": [
+            {
+              "flag": "-s, --scope <s>",
+              "desc": [
+                "Filter: ",
+                {
+                  "code": "global"
+                },
+                ", ",
+                {
+                  "code": "project"
+                },
+                ", or ",
+                {
+                  "code": "both"
+                }
+              ]
+            },
+            {
+              "flag": "-f, --force",
+              "desc": "Overwrite existing skills without conflict prompts (never a real folder reached through a linked folder)"
+            },
+            {
+              "flag": "--diff",
+              "desc": "Show unified diffs (cannot be combined with --force)"
+            },
+            {
+              "flag": "-y, --yes",
+              "desc": "Skip prompts (conflicts are skipped and reported)"
+            },
+            {
+              "flag": "--json",
+              "desc": "Output results as JSON"
+            }
+          ]
+        },
+        {
+          "type": "code",
+          "text": "asm import skills.json              # Import from manifest\nasm import skills.json --diff       # Show diffs for conflicting skills\nasm import skills.json --force      # Overwrite existing skills\nasm import skills.json -s global    # Import only global skills"
+        }
+      ]
+    },
+    {
+      "id": "bundles",
+      "heading": [
+        "Skill Bundles (",
+        {
+          "code": "asm bundle"
+        },
+        ")"
+      ],
+      "blocks": [
+        {
+          "type": "p",
+          "content": "A bundle is a reusable recipe of skills for a particular workflow, domain, or project setup. Create one from your installed skills, share it, and install it later in another environment."
+        },
+        {
+          "type": "command-table",
+          "head": ["Subcommand", "Description"],
+          "rows": [
+            {
+              "cmd": "bundle create <name>",
+              "desc": "Create a new bundle from installed skills (interactive)"
+            },
+            {
+              "cmd": "bundle install <name|file>",
+              "desc": "Install all skills from a saved bundle, pre-defined name, or bundle file (interactive tool/scope pickers)"
+            },
+            {
+              "cmd": "bundle list",
+              "desc": "List all saved bundles"
+            },
+            {
+              "cmd": "bundle list --predefined",
+              "desc": "List pre-defined bundles shipped with ASM"
+            },
+            {
+              "cmd": "bundle show <name|file>",
+              "desc": "Show bundle details"
+            },
+            {
+              "cmd": "bundle modify <name>",
+              "desc": "Add/remove skills or update bundle metadata"
+            },
+            {
+              "cmd": "bundle export <name> [file]",
+              "desc": "Export a bundle to a JSON file"
+            },
+            {
+              "cmd": "bundle remove <name>",
+              "desc": "Remove a saved bundle"
+            }
+          ]
+        },
+        {
+          "type": "p",
+          "content": [
+            "ASM ships with eight pre-defined bundles — ",
+            {
+              "code": "frontend-dev"
+            },
+            ", ",
+            {
+              "code": "devops"
+            },
+            ", ",
+            {
+              "code": "content-writing"
+            },
+            ", ",
+            {
+              "code": "ios-release"
+            },
+            ", ",
+            {
+              "code": "marketing"
+            },
+            ", ",
+            {
+              "code": "software-dev"
+            },
+            ", ",
+            {
+              "code": "game-dev"
+            },
+            ", and ",
+            {
+              "code": "content-team"
+            },
+            " — installed by name with ",
+            {
+              "code": "asm bundle install <name>"
+            },
+            ". In a terminal, ",
+            {
+              "code": "bundle install"
+            },
+            " prompts for the target tool(s), the bundle skills to install, and the scope; pass the prompt's own flag to skip it (",
+            {
+              "code": "-p/--tool"
+            },
+            ", ",
+            {
+              "code": "-s/--scope"
+            },
+            ", ",
+            {
+              "code": "-y/--yes"
+            },
+            "). Outside a terminal, ",
+            {
+              "code": "-p/--tool"
+            },
+            " is required unless exactly one tool is enabled."
+          ]
+        },
+        {
+          "type": "h3",
+          "text": "Flags"
+        },
+        {
+          "type": "flag-table",
+          "head": ["Flag", "Description"],
+          "rows": [
+            {
+              "flag": "-p, --tool <name>",
+              "desc": [
+                "(install) Target tool: claude, codex, openclaw, agents, or ",
+                {
+                  "code": "all"
+                }
+              ]
+            },
+            {
+              "flag": "-s, --scope <s>",
+              "desc": [
+                "(install) Install scope: ",
+                {
+                  "code": "global"
+                },
+                " or ",
+                {
+                  "code": "project"
+                },
+                "; otherwise filter ",
+                {
+                  "code": "global"
+                },
+                ", ",
+                {
+                  "code": "project"
+                },
+                ", or ",
+                {
+                  "code": "both"
+                }
+              ]
+            },
+            {
+              "flag": "-y, --yes",
+              "desc": "Skip confirmations and the skill/scope pickers"
+            },
+            {
+              "flag": "--json",
+              "desc": "Output as JSON"
+            },
+            {
+              "flag": "--predefined",
+              "desc": "Show pre-defined bundles shipped with ASM (for list)"
+            },
+            {
+              "flag": "--add <source>",
+              "desc": "(modify) Add a skill to the bundle"
+            },
+            {
+              "flag": "--remove <name>",
+              "desc": "(modify) Remove a skill from the bundle"
+            },
+            {
+              "flag": "--description <text>",
+              "desc": "(modify) Update the bundle description"
+            },
+            {
+              "flag": "--author <name>",
+              "desc": "(modify) Update the bundle author"
+            },
+            {
+              "flag": "--tags <tags>",
+              "desc": "(modify) Update bundle tags"
+            }
+          ]
+        },
+        {
+          "type": "code",
+          "text": "asm bundle create my-workflow       # Create from installed skills\nasm bundle install my-workflow      # Install a saved bundle\nasm bundle install frontend-dev     # Install a pre-defined bundle\nasm bundle install ./bundle.json    # Install from a file\nasm bundle list                     # Show all saved bundles\nasm bundle list --predefined        # List pre-defined bundles\nasm bundle show my-workflow         # Show bundle details\nasm bundle modify my-workflow --add github:u/r\nasm bundle modify my-workflow --remove skill\nasm bundle export my-workflow       # Export to ./my-workflow.json\nasm bundle remove my-workflow       # Remove a saved bundle"
+        }
+      ]
+    },
+    {
+      "id": "index",
+      "heading": [
+        "Skill Index (",
+        {
+          "code": "asm index"
+        },
+        ")"
+      ],
+      "blocks": [
+        {
+          "type": "p",
+          "content": [
+            "Manage the local skill index used by ",
+            {
+              "code": "asm search"
+            },
+            " for available (not-yet-installed) skills."
+          ]
+        },
+        {
+          "type": "command-table",
+          "head": ["Subcommand", "Description"],
+          "rows": [
+            {
+              "cmd": "index ingest <repo>",
+              "desc": "Ingest a skill repository into the index"
+            },
+            {
+              "cmd": "index search <query>",
+              "desc": "Search indexed skills by name or description"
+            },
+            {
+              "cmd": "index list",
+              "desc": "List all indexed repositories"
+            },
+            {
+              "cmd": "index remove <owner/repo>",
+              "desc": "Remove a repo from the index"
+            },
+            {
+              "cmd": "index overlap",
+              "desc": "Find semantically overlapping skills in the index"
+            }
+          ]
+        },
+        {
+          "type": "h3",
+          "text": "Flags"
+        },
+        {
+          "type": "flag-table",
+          "head": ["Flag", "Description"],
+          "rows": [
+            {
+              "flag": "--json",
+              "desc": "Output as JSON"
+            },
+            {
+              "flag": "--has <field>",
+              "desc": [
+                "Only show skills that have ",
+                {
+                  "code": "<field>"
+                },
+                " (license, creator, version)"
+              ]
+            },
+            {
+              "flag": "--missing <field>",
+              "desc": [
+                "Only show skills missing ",
+                {
+                  "code": "<field>"
+                }
+              ]
+            },
+            {
+              "flag": "-y, --yes",
+              "desc": "Skip confirmation prompts"
+            },
+            {
+              "flag": "--model-invocable",
+              "desc": "Only skills the model can invoke"
+            },
+            {
+              "flag": "--user-invocable",
+              "desc": "Only skills the user can invoke"
+            },
+            {
+              "flag": "--threshold <n>",
+              "desc": "(overlap) Similarity cutoff between 0 and 1"
+            },
+            {
+              "flag": "--exclude <name>",
+              "desc": "(ingest) Leave the named skill out; repeat or comma-separate. Names that match no skill are listed"
+            }
+          ]
+        },
+        {
+          "type": "code",
+          "text": "asm index ingest github:obra/superpowers          # Index a repo\nasm index ingest github:o/r --exclude a,b          # Index without skills a and b\nasm index search code review                       # Search indexed skills\nasm index search marketing --has license           # Only with license\nasm index search \"\" --missing creator              # Skills missing creator\nasm index overlap                                  # Find overlapping skills\nasm index overlap --threshold 0.6                  # Custom threshold\nasm index list                                    # List indexed repos\nasm index remove obra/superpowers                 # Remove from index"
+        }
+      ]
+    },
+    {
+      "id": "audit",
+      "heading": [
+        "Auditing (",
+        {
+          "code": "asm audit"
+        },
+        ")"
+      ],
+      "blocks": [
+        {
+          "type": "p",
+          "content": "Detect duplicate skills across tools or run security audits on installed and remote skills."
+        },
+        {
+          "type": "table",
+          "head": ["Subcommand", "Description"],
+          "rows": [
+            [
+              [
+                {
+                  "code": "audit"
+                },
+                " (or ",
+                {
+                  "code": "audit duplicates"
+                },
+                ")"
+              ],
+              "Find duplicate skills (default)"
+            ],
+            [
+              [
+                {
+                  "code": "audit overlap"
+                }
+              ],
+              "Find installed skills that do the same job under different names"
+            ],
+            [
+              [
+                {
+                  "code": "audit security <name|path|source>"
+                }
+              ],
+              "Run security audit on an installed skill, local folder, or GitHub source"
+            ],
+            [
+              [
+                {
+                  "code": "audit residency"
+                }
+              ],
+              "Rank installed skills that do not earn their resident context"
+            ]
+          ]
+        },
+        {
+          "type": "h3",
+          "text": "Flags"
+        },
+        {
+          "type": "flag-table",
+          "head": ["Flag", "Description"],
+          "rows": [
+            {
+              "flag": "--json",
+              "desc": "Output as JSON"
+            },
+            {
+              "flag": "--machine",
+              "desc": "Stable machine-readable v1 envelope output"
+            },
+            {
+              "flag": "-y, --yes",
+              "desc": "Auto-remove duplicates, keeping one instance per group"
+            },
+            {
+              "flag": "-f, --force",
+              "desc": "With -y: remove even diverged (content-differing) copies"
+            },
+            {
+              "flag": "-s, --scope <s>",
+              "desc": [
+                "Filter: ",
+                {
+                  "code": "global"
+                },
+                ", ",
+                {
+                  "code": "project"
+                },
+                ", or ",
+                {
+                  "code": "both"
+                }
+              ]
+            },
+            {
+              "flag": "--all",
+              "desc": "(security) Audit all installed skills"
+            }
+          ]
+        },
+        {
+          "type": "code",
+          "text": "asm audit                                     # Find duplicates\nasm audit -y                                  # Auto-remove duplicates\nasm audit overlap                             # Same-job skills, different names\nasm audit residency                           # Rank demotion candidates\nasm audit residency --json\nasm audit security code-review                # Audit an installed skill\nasm audit security ./my-skill                 # Audit a local folder before install\nasm audit security github:user/repo           # Audit a remote skill before install\nasm audit security --all                      # Audit all installed skills"
+        }
+      ]
+    },
+    {
+      "id": "uninstall",
+      "heading": [
+        "Uninstalling (",
+        {
+          "code": "asm uninstall"
+        },
+        ")"
+      ],
+      "blocks": [
+        {
+          "type": "p",
+          "content": "Remove a skill and its associated rule files. Shows a removal plan before proceeding and asks for confirmation."
+        },
+        {
+          "type": "flag-table",
+          "head": ["Flag", "Description"],
+          "rows": [
+            {
+              "flag": "-y, --yes",
+              "desc": "Skip confirmation prompt"
+            },
+            {
+              "flag": "-s, --scope <s>",
+              "desc": [
+                "Filter: ",
+                {
+                  "code": "global"
+                },
+                ", ",
+                {
+                  "code": "project"
+                },
+                ", or ",
+                {
+                  "code": "both"
+                }
+              ]
+            },
+            {
+              "flag": "-p, --tool <name>",
+              "desc": "Filter by tool/provider (e.g. claude, codex)"
+            }
+          ]
+        },
+        {
+          "type": "code",
+          "text": "asm uninstall code-review             # Remove with confirmation\nasm uninstall code-review -y          # Remove without confirmation\nasm uninstall code-review -s project  # Remove project copy only\nasm uninstall code-review -p claude   # Remove from Claude only"
+        }
+      ]
+    },
+    {
+      "id": "disable",
+      "heading": [
+        "Disabling Skills (",
+        {
+          "code": "asm disable"
+        },
+        ", ",
+        {
+          "code": "asm enable"
+        },
+        ")"
+      ],
+      "blocks": [
+        {
+          "type": "p",
+          "content": [
+            "Curate the active skill set without uninstalling, so your agent stops invoking unintended or conflicting skills (e.g. two competing code-review skills, or the word \"workflow\" triggering a workflow skill). Disabling renames a skill's ",
+            {
+              "code": "SKILL.md"
+            },
+            " to ",
+            {
+              "code": "SKILL.md.disabled"
+            },
+            " so neither ",
+            {
+              "code": "asm"
+            },
+            " nor your agent discovers it; the directory stays intact and ",
+            {
+              "code": "asm enable"
+            },
+            " reverses it. Disabled instances still appear in ",
+            {
+              "code": "asm list"
+            },
+            ", rendered dimmed with a ",
+            {
+              "code": "[disabled]"
+            },
+            " tag."
+          ]
+        },
+        {
+          "type": "p",
+          "content": [
+            "Skills installed to several tools at once share one ",
+            {
+              "code": "SKILL.md"
+            },
+            " (siblings are symlinks), so disabling one affects all of them — ",
+            {
+              "code": "asm"
+            },
+            " warns and records every sibling. Separately-installed copies stay independent."
+          ]
+        },
+        {
+          "type": "h3",
+          "text": "Targets"
+        },
+        {
+          "type": "command-table",
+          "head": ["Target", "Matches"],
+          "rows": [
+            {
+              "cmd": "<name>",
+              "desc": "Exact skill name or directory name"
+            },
+            {
+              "cmd": "'<glob>*'",
+              "desc": "Glob match (* matches any characters)"
+            },
+            {
+              "cmd": "<prefix>: or <prefix>-",
+              "desc": "Prefix match (e.g. openspec:, asc-)"
+            },
+            {
+              "cmd": "--all",
+              "desc": "Every matching skill"
+            }
+          ]
+        },
+        {
+          "type": "h3",
+          "text": "Flags"
+        },
+        {
+          "type": "flag-table",
+          "head": ["Flag", "Description"],
+          "rows": [
+            {
+              "flag": "--all, -a",
+              "desc": "Disable / enable every matching skill"
+            },
+            {
+              "flag": "-p, --tool <name>",
+              "desc": "Limit to one tool/provider (e.g. claude, codex)"
+            },
+            {
+              "flag": "-s, --scope <s>",
+              "desc": [
+                "Filter: ",
+                {
+                  "code": "global"
+                },
+                ", ",
+                {
+                  "code": "local"
+                },
+                ", ",
+                {
+                  "code": "project"
+                },
+                ", or ",
+                {
+                  "code": "both"
+                },
+                " (default: both)"
+              ]
+            },
+            {
+              "flag": "-y, --yes",
+              "desc": "Skip confirmation prompt"
+            },
+            {
+              "flag": "--json",
+              "desc": "Output result as JSON"
+            },
+            {
+              "flag": "--machine",
+              "desc": "Tab-separated output"
+            }
+          ]
+        },
+        {
+          "type": "code",
+          "text": "asm disable code-review              # Disable one skill\nasm disable 'workflow*'              # Glob match\nasm disable '*-review'               # Glob suffix\nasm disable openspec:                # Prefix match (colon)\nasm disable asc-                     # Prefix match (hyphen)\nasm disable --all                    # Disable everything\nasm disable code-review -p claude    # Only the Claude Code instance\nasm enable code-review               # Re-enable a skill\nasm enable --all                     # Re-enable everything"
+        }
+      ]
+    },
+    {
+      "id": "stats",
+      "heading": [
+        "Stats (",
+        {
+          "code": "asm stats"
+        },
+        ")"
+      ],
+      "blocks": [
+        {
+          "type": "p",
+          "content": "Show aggregate skill metrics with provider distribution charts, scope breakdown, disk usage, resident context cost, and duplicate summary."
+        },
+        {
+          "type": "command-table",
+          "head": ["Subcommand", "Description"],
+          "rows": [
+            {
+              "cmd": "stats",
+              "desc": "Installed-skills dashboard (default)"
+            },
+            {
+              "cmd": "stats --tokens",
+              "desc": "Attention budget: resident vs body tokens per tool/scope"
+            },
+            {
+              "cmd": "stats repo <owner/repo>",
+              "desc": "Per-repo stats from the skill index"
+            },
+            {
+              "cmd": "stats author <owner>",
+              "desc": "Per-author stats from the skill index"
+            },
+            {
+              "cmd": "stats index",
+              "desc": "Index-wide statistics"
+            }
+          ]
+        },
+        {
+          "type": "flag-table",
+          "head": ["Flag", "Description"],
+          "rows": [
+            {
+              "flag": "--tokens",
+              "desc": "Attention budget: resident vs body tokens per tool/scope"
+            },
+            {
+              "flag": "--json",
+              "desc": "Output as JSON"
+            },
+            {
+              "flag": "--machine",
+              "desc": "Stable machine-readable v1 envelope"
+            },
+            {
+              "flag": "-s, --scope <s>",
+              "desc": [
+                "Filter: ",
+                {
+                  "code": "global"
+                },
+                ", ",
+                {
+                  "code": "project"
+                },
+                ", or ",
+                {
+                  "code": "both"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "code",
+          "text": "asm stats                         # Full dashboard\nasm stats --tokens                # Resident context cost per tool\nasm stats --tokens --json         # Attention budget as JSON\nasm stats -s global               # Global skills only\nasm stats --json                  # Output as JSON\nasm stats repo anthropics/skills  # Indexed repo stats\nasm stats author luongnv89        # Indexed author stats\nasm stats index                   # Index-wide stats"
+        },
+        {
+          "type": "p",
+          "content": [
+            "Resident cost is the frontmatter ",
+            {
+              "code": "description"
+            },
+            ", paid on every message. Body cost is the full ",
+            {
+              "code": "SKILL.md"
+            },
+            ", paid only when a skill fires. Token counts are estimates and render with a leading ",
+            {
+              "code": "~"
+            },
+            ". ",
+            {
+              "code": "asm audit residency"
+            },
+            " ranks skills that are not earning that resident cost and suggests ",
+            {
+              "code": "asm deactivate"
+            },
+            ", ",
+            {
+              "code": "asm disable"
+            },
+            ", or ",
+            {
+              "code": "asm get"
+            },
+            " depending on how the skill is installed."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "doctor",
+      "heading": [
+        "Doctor (",
+        {
+          "code": "asm doctor"
+        },
+        ")"
+      ],
+      "blocks": [
+        {
+          "type": "p",
+          "content": [
+            "Run environment health checks and diagnostics. Validates prerequisites for using ",
+            {
+              "code": "asm"
+            },
+            " — git, GitHub CLI, Node.js, config, lock file, registry, installed skills, and disk space."
+          ]
+        },
+        {
+          "type": "flag-table",
+          "head": ["Flag", "Description"],
+          "rows": [
+            {
+              "flag": "--json",
+              "desc": "Output as JSON"
+            },
+            {
+              "flag": "--machine",
+              "desc": "Stable machine-readable v1 envelope output"
+            }
+          ]
+        },
+        {
+          "type": "code",
+          "text": "asm doctor                        # Run all health checks\nasm doctor --json                 # Output as JSON\nasm doctor --machine              # Machine-readable output"
+        }
+      ]
+    },
+    {
+      "id": "registry",
+      "heading": "ASM Registry — Install and Publish by Name",
+      "blocks": [
+        {
+          "type": "p",
+          "content": [
+            "The ",
+            {
+              "link": {
+                "href": "https://github.com/luongnv89/asm-registry",
+                "content": "ASM Registry",
+                "external": true
+              }
+            },
+            " is the curated index of community-published skills. Once listed, anyone can install by name — no GitHub URL needed."
+          ]
+        },
+        {
+          "type": "h3",
+          "text": "Install from the registry"
+        },
+        {
+          "type": "code",
+          "text": "asm install code-review\nasm install luongnv89/code-review\nasm install code-review --no-cache"
+        },
+        {
+          "type": "p",
+          "content": [
+            {
+              "code": "asm install"
+            },
+            " resolves the name against the registry index, downloads the manifest, clones the pinned commit, and installs the skill."
+          ]
+        },
+        {
+          "type": "h3",
+          "text": "Publish your skill"
+        },
+        {
+          "type": "code",
+          "text": "asm publish ./my-skill"
+        },
+        {
+          "type": "p",
+          "content": [
+            "The publish pipeline validates your ",
+            {
+              "code": "SKILL.md"
+            },
+            ", runs a security audit, generates a signed manifest with the current commit SHA, and automatically opens a pull request against the registry via the ",
+            {
+              "link": {
+                "href": "https://cli.github.com",
+                "content": [
+                  {
+                    "code": "gh"
+                  },
+                  " CLI"
+                ],
+                "external": true
+              }
+            },
+            "."
+          ]
+        },
+        {
+          "type": "code",
+          "text": "asm publish --dry-run ./my-skill   # preview manifest, no PR\nasm publish --force ./my-skill    # override security warnings\nasm publish --yes ./my-skill      # skip confirmation (CI)"
+        },
+        {
+          "type": "h3",
+          "text": "Publish flags"
+        },
+        {
+          "type": "flag-table",
+          "head": ["Flag", "Description"],
+          "rows": [
+            {
+              "flag": "--dry-run",
+              "desc": "Preview the manifest without creating a PR"
+            },
+            {
+              "flag": "--force",
+              "desc": "Override warning-level security findings"
+            },
+            {
+              "flag": "--yes",
+              "desc": "Skip the confirmation prompt"
+            },
+            {
+              "flag": "--json",
+              "desc": "Output result as JSON"
+            },
+            {
+              "flag": "--machine",
+              "desc": "Output as a machine-readable JSON envelope"
+            }
+          ]
+        },
+        {
+          "type": "h3",
+          "text": "How registry resolution works"
+        },
+        {
+          "type": "ol",
+          "items": [
+            [
+              {
+                "code": "asm install code-review"
+              },
+              " fetches the registry index (cached 1 hour)"
+            ],
+            [
+              "Finds the manifest for ",
+              {
+                "code": "code-review"
+              },
+              " — including pinned ",
+              {
+                "code": "commit"
+              },
+              " and ",
+              {
+                "code": "skill_path"
+              }
+            ],
+            "Clones the repo at that exact commit and navigates to the skill subdirectory",
+            [
+              "Installs as if you ran ",
+              {
+                "code": "asm install github:author/repo#commit:path"
+              }
+            ]
+          ]
+        },
+        {
+          "type": "p",
+          "content": [
+            "If multiple authors publish the same name, ",
+            {
+              "code": "asm"
+            },
+            " shows a disambiguation prompt. Use a scoped name (",
+            {
+              "code": "author/skill"
+            },
+            ") to skip it."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tui",
+      "heading": "TUI Keyboard Shortcuts",
+      "blocks": [
+        {
+          "type": "key-table",
+          "head": ["Key", "Action"],
+          "rows": [
+            {
+              "k": "↑/↓ or j/k",
+              "a": "Navigate skill list"
+            },
+            {
+              "k": "Enter",
+              "a": "View skill details"
+            },
+            {
+              "k": "d",
+              "a": "Uninstall selected skill"
+            },
+            {
+              "k": "l",
+              "a": "Link a dimmed library skill into a tool"
+            },
+            {
+              "k": "/",
+              "a": "Search / filter skills"
+            },
+            {
+              "k": "Esc",
+              "a": "Back / clear filter / close dialog"
+            },
+            {
+              "k": "Tab",
+              "a": "Cycle scope: Global → Project → Both"
+            },
+            {
+              "k": "s",
+              "a": "Cycle sort: Name → Version → Location"
+            },
+            {
+              "k": "r",
+              "a": "Refresh / rescan skills"
+            },
+            {
+              "k": "c",
+              "a": "Open configuration"
+            },
+            {
+              "k": "a",
+              "a": "Audit duplicates"
+            },
+            {
+              "k": "?",
+              "a": "Toggle help"
+            },
+            {
+              "k": "q",
+              "a": "Quit"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -53,15 +53,22 @@ website/assets/og-image.png
 # dev tools — per-developer AI agent sidecars, intentionally not tracked.
 # Each may contain its own package-lock.json / config; reproducibility is
 # the contributor's responsibility, not the repo's.
-.claude
-.claude/
+# The repo's verify skill is the exception: .claude/skills/verify/ and
+# .agents/skills/verify/ are tracked (AGENTS.md → Done when points at it).
+.claude/*
+!.claude/skills/
+.claude/skills/*
+!.claude/skills/verify/
 .codex
 .codex/
 .gemini
 .gemini/
 .opencode
 .opencode/
-.agents/
+.agents/*
+!.agents/skills/
+.agents/skills/*
+!.agents/skills/verify/
 .cursor/
 .aider*
 .continue/
@@ -131,3 +138,5 @@ security/security-report.md
 # Backups created by /security-setup
 .pre-commit-config.yaml.bak
 SECURITY.md.bak
+.idd
+.idd/cache/

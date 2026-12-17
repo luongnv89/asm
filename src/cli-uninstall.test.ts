@@ -810,3 +810,115 @@ describe.skipIf(process.platform === "win32")(
     }
   },
 );
+
+// ─── CLI integration: uninstall -p keeps other tools' real copies (#1049) ───
+//
+// `asm uninstall x -p claude` listed every surviving instance for a repoint,
+// real folders included, so another tool's own copy was replaced by a link.
+
+describe.skipIf(process.platform === "win32")(
+  "CLI integration: uninstall -p never replaces another tool's real copy (#1049)",
+  () => {
+    let base: string;
+    let home: string;
+    let proj: string;
+
+    const copyOf = (tool: string) => join(home, tool, "skills", "x");
+
+    const writeCopy = async (tool: string) => {
+      await mkdir(copyOf(tool), { recursive: true });
+      await writeFile(
+        join(copyOf(tool), "SKILL.md"),
+        `---\nname: x\ndescription: demo\nversion: 1.0.0\n---\n# x\n`,
+      );
+      await writeFile(
+        join(copyOf(tool), "notes.md"),
+        `own content of ${tool}\n`,
+      );
+    };
+
+    const expectOwnCopy = async (tool: string) => {
+      expect((await lstat(copyOf(tool))).isSymbolicLink()).toBe(false);
+      expect((await lstat(copyOf(tool))).isDirectory()).toBe(true);
+      expect(await readFile(join(copyOf(tool), "notes.md"), "utf-8")).toBe(
+        `own content of ${tool}\n`,
+      );
+    };
+
+    beforeEach(async () => {
+      base = await realpath(await mkdtemp(join(tmpdir(), "asm-1049-un-")));
+      home = join(base, "home");
+      proj = join(base, "proj");
+      await mkdir(home);
+      await mkdir(proj);
+    });
+
+    afterEach(async () => {
+      await rm(base, { recursive: true, force: true });
+    });
+
+    const asm = (...args: string[]) =>
+      runCliInProcess(args, { cwd: proj, env: { HOME: home } });
+
+    test("three independent real copies: only the claude copy is removed", async () => {
+      for (const tool of [".claude", ".codex", ".agents"])
+        await writeCopy(tool);
+
+      const res = await asm("uninstall", "x", "-p", "claude", "-y");
+
+      expect(res.exitCode).toBe(0);
+      expect(res.stderr).toContain("Done.");
+      expect(res.stderr).not.toContain("Repointed symlink");
+      expect(res.stderr).not.toContain("Real folder relocation");
+      await expect(lstat(copyOf(".claude"))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      await expectOwnCopy(".codex");
+      await expectOwnCopy(".agents");
+    });
+
+    test("a link to the removed copy is still repointed; the other real copy is kept", async () => {
+      await writeCopy(".claude");
+      await writeCopy(".codex");
+      await mkdir(dirname(copyOf(".agents")), { recursive: true });
+      await symlink(copyOf(".claude"), copyOf(".agents"));
+
+      const res = await asm("uninstall", "x", "-p", "claude", "-y");
+
+      expect(res.exitCode).toBe(0);
+      expect(res.stderr).toContain("Repointed symlink");
+      await expect(lstat(copyOf(".claude"))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      await expectOwnCopy(".codex");
+      expect((await lstat(copyOf(".agents"))).isSymbolicLink()).toBe(true);
+      expect(await realpath(copyOf(".agents"))).toBe(copyOf(".codex"));
+    });
+
+    test("links only: the real folder still moves to a surviving link's slot", async () => {
+      await writeCopy(".claude");
+      for (const tool of [".codex", ".agents"]) {
+        await mkdir(dirname(copyOf(tool)), { recursive: true });
+        await symlink(copyOf(".claude"), copyOf(tool));
+      }
+
+      const res = await asm("uninstall", "x", "-p", "claude", "-y");
+
+      expect(res.exitCode).toBe(0);
+      await expect(lstat(copyOf(".claude"))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      const kinds = await Promise.all(
+        [".codex", ".agents"].map(async (tool) =>
+          (await lstat(copyOf(tool))).isSymbolicLink() ? "link" : "real",
+        ),
+      );
+      expect(kinds.sort()).toEqual(["link", "real"]);
+      for (const tool of [".codex", ".agents"]) {
+        expect(await readFile(join(copyOf(tool), "notes.md"), "utf-8")).toBe(
+          "own content of .claude\n",
+        );
+      }
+    });
+  },
+);

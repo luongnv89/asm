@@ -537,9 +537,9 @@ export interface RelocationInfo {
   toProvider: string;
   toPath: string;
   /**
-   * Other surviving instances (not at toPath) whose symlinks must be
-   * repointed to toPath after the real folder is renamed there. May be
-   * empty when only one other provider remains.
+   * Surviving symlinks (not at toPath) to repoint at toPath. Never a real
+   * folder: that is another tool's own copy (#1049). May be empty when
+   * only one other provider remains.
    */
   repointPaths?: string[];
   /**
