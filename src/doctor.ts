@@ -17,7 +17,7 @@ import {
   rm,
   stat,
 } from "fs/promises";
-import { basename, dirname, join, resolve } from "path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "path";
 import { homedir } from "os";
 import { constants as fsConstants } from "fs";
 import {
@@ -696,7 +696,7 @@ type LegacyEntry =
   | { name: string; kind: "covered-link"; target: string; via: string }
   | { name: string; kind: "broken-link" }
   | { name: string; kind: "duplicate" }
-  | { name: string; kind: "behind-broken-link" };
+  | { name: string; kind: "behind-broken-link"; file?: true };
 
 /** The code of a filesystem error that is not "there is nothing here". */
 function unreadableCode(err: unknown): string | null {
@@ -755,10 +755,18 @@ async function readLegacyEntries(
       if (a !== null && a === b) continue;
       // The agent's entry is a link that leads nowhere: this may be the only
       // copy, so it is never called a duplicate to delete.
-      entries.push({
-        name,
-        kind: a !== null && b === null ? "behind-broken-link" : "duplicate",
-      });
+      // The same holds when the agent's entry is a file, not a folder.
+      const file =
+        b !== null &&
+        !(await stat(to).then(
+          (s) => s.isDirectory(),
+          () => true,
+        ));
+      entries.push(
+        a !== null && (b === null || file)
+          ? { name, kind: "behind-broken-link", ...(file ? { file } : {}) }
+          : { name, kind: "duplicate" },
+      );
     } else if (!info.isSymbolicLink()) {
       entries.push({ name, kind: "folder" });
     } else {
@@ -779,15 +787,20 @@ async function readLegacyEntries(
   const moved = new Set(
     entries.filter((e) => e.kind === "folder").map((e) => e.name),
   );
+  // The target's path below `legacy`, when it is (or is inside) a moved folder.
+  const inMoved = (target: string): string | null => {
+    if (legacyReal === null) return null;
+    const rel = relative(legacyReal, target);
+    if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) return null;
+    return moved.has(rel.split(sep)[0]) ? rel : null;
+  };
   const follows = (e: LegacyEntry): e is LegacyEntry & { kind: "link" } =>
-    e.kind === "link" &&
-    dirname(e.target) === legacyReal &&
-    moved.has(basename(e.target));
+    e.kind === "link" && inMoved(e.target) !== null;
   return [
     ...entries.filter((e) => !follows(e)),
     ...entries
       .filter(follows)
-      .map((e) => ({ ...e, target: join(current, basename(e.target)) })),
+      .map((e) => ({ ...e, target: join(current, inMoved(e.target)!) })),
   ];
 }
 
@@ -854,7 +867,7 @@ function legacyMoveAdvice(
         break;
       case "behind-broken-link":
         notes.push(
-          `${e.name}: ${to} is a broken link, so ${label} does not load it; remove that link, then run asm doctor again`,
+          `${e.name}: ${to} is ${e.file ? "a file, not a skill folder" : "a broken link"}, so ${label} does not load it; remove that ${e.file ? "file" : "link"}, then run asm doctor again`,
         );
         break;
       case "duplicate":

@@ -706,6 +706,13 @@ describe("checkLegacySkillFolders (#770)", () => {
     await rm(join(homedir(), ".pi"), { recursive: true, force: true });
     await rm(join(homedir(), ".agents"), { recursive: true, force: true });
   });
+  // Review N14: the printed POSIX commands need `sh`, which Windows lacks.
+  const skipWithoutSh = (ctx: { skip: (note?: string) => void }) => {
+    if (process.platform !== "win32") return;
+    const why = "the POSIX commands need sh, which Windows lacks; test skipped";
+    console.log(why);
+    ctx.skip(why);
+  };
 
   test("passes when the legacy folder is absent or empty", async () => {
     const config = getDefaultConfig();
@@ -851,7 +858,8 @@ describe("checkLegacySkillFolders (#770)", () => {
   });
 
   // Review N8: a link to a sibling that is itself moved must follow it.
-  test("a link to a sibling in the old folder still resolves after the commands run", async () => {
+  test("a link to a sibling in the old folder still resolves after the commands run", async (ctx) => {
+    skipWithoutSh(ctx);
     await skill(legacy(), "real");
     await symlink("real", join(legacy(), "alias"));
     // A link listed before its target, and one to a sibling that stays.
@@ -886,6 +894,64 @@ describe("checkLegacySkillFolders (#770)", () => {
     const after = await checkLegacySkillFolders(getDefaultConfig(), "linux");
     expect(after.commands).toBeUndefined();
     expect(after.message).toContain("1 skill folder there (both)");
+  });
+
+  // Review N12: the same for a link to a folder inside a moved sibling; it
+  // keeps its path below that sibling.
+  test("a link into a moved sibling's subfolder still resolves after the commands run", async (ctx) => {
+    skipWithoutSh(ctx);
+    await skill(legacy(), "real");
+    await skill(join(legacy(), "real"), "sub");
+    await symlink(join("real", "sub"), join(legacy(), "alias"));
+
+    // PowerShell: the same order, the move before the link.
+    const win = await checkLegacySkillFolders(getDefaultConfig(), "win32");
+    expect(win.commands).toEqual([
+      `New-Item -ItemType Directory -Force -Path '${current()}'`,
+      `Move-Item -LiteralPath '${join(legacy(), "real")}' -Destination '${join(current(), "real")}'`,
+      `New-Item -ItemType Junction -Path '${join(current(), "alias")}' -Target '${join(current(), "real", "sub")}'; ` +
+        `if ($?) { (Get-Item -LiteralPath '${join(legacy(), "alias")}').Delete() }`,
+    ]);
+
+    const result = await checkLegacySkillFolders(getDefaultConfig(), "linux");
+    expect(result.commands).toEqual([
+      `mkdir -p '${current()}'`,
+      `mv -n '${join(legacy(), "real")}' '${current()}/'`,
+      `ln -s '${join(current(), "real", "sub")}' '${join(current(), "alias")}' && rm '${join(legacy(), "alias")}'`,
+    ]);
+
+    const run = promisify(execFile);
+    for (const cmd of result.commands!) await run("sh", ["-c", cmd]);
+    expect(
+      await readFile(join(current(), "alias", "SKILL.md"), "utf-8"),
+    ).toContain("name: sub");
+    await expect(lstat(join(legacy(), "alias"))).rejects.toThrow();
+    expect(
+      (await checkLegacySkillFolders(getDefaultConfig(), "linux")).status,
+    ).toBe("pass");
+  });
+
+  // Review N13: Pi's entry of the name is a plain file, so the old folder
+  // may hold the only copy and is never called a duplicate to delete.
+  test("a name behind a plain file in Pi's folder is not a duplicate to delete", async () => {
+    await skill(legacy(), "x");
+    await mkdir(current(), { recursive: true });
+    await writeFile(join(current(), "x"), "");
+
+    const result = await checkLegacySkillFolders(getDefaultConfig(), "linux");
+    expect(result.status).toBe("warn");
+    expect(result.fix).toBe("Nothing to move; see the notes below");
+    expect(result.commands).toBeUndefined();
+    expect(result.notes).toEqual([
+      `x: ${join(current(), "x")} is a file, not a skill folder, so Pi does not load it; remove that file, then run asm doctor again`,
+    ]);
+    expect(result.notes!.join("\n")).not.toContain("delete");
+
+    // Following the note leads to the plain move.
+    await rm(join(current(), "x"));
+    expect(
+      (await checkLegacySkillFolders(getDefaultConfig(), "linux")).commands,
+    ).toEqual([`mv -n '${join(legacy(), "x")}' '${current()}/'`]);
   });
 
   // Review N11: a folder that exists and cannot be read is not "nothing
