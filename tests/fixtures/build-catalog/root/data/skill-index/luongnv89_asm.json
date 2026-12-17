@@ -1,0 +1,43 @@
+{
+  "repoUrl": "https://github.com/luongnv89/asm.git",
+  "owner": "luongnv89",
+  "repo": "asm",
+  "updatedAt": "2026-10-03T00:00:00.000Z",
+  "skillCount": 1,
+  "skills": [
+    {
+      "description": "Create an agent skill and write its documentation.",
+      "version": "1.0.0",
+      "license": "MIT",
+      "creator": "luongnv89",
+      "compatibility": "",
+      "allowedTools": [],
+      "tags": [],
+      "name": "skill-creator",
+      "installUrl": "github:luongnv89/asm",
+      "relPath": "",
+      "verified": true,
+      "tokenCount": 3000,
+      "evalSummary": {
+        "overallScore": 91,
+        "grade": "A",
+        "categories": [
+          {
+            "id": "structure",
+            "name": "Structure & completeness",
+            "score": 7,
+            "max": 10
+          },
+          {
+            "id": "safety",
+            "name": "Safety & guardrails",
+            "score": 9,
+            "max": 10
+          }
+        ],
+        "evaluatedAt": "2026-10-01T00:00:00.000Z",
+        "evaluatedVersion": "1.0.0"
+      }
+    }
+  ]
+}

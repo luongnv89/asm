@@ -6,7 +6,7 @@ compatibility: Claude Code
 allowed-tools: Bash Read Write Edit Grep Glob WebFetch Agent
 effort: high
 metadata:
-  version: 2.4.4
+  version: 2.4.5
   author: luongnv89
 ---
 
@@ -214,7 +214,7 @@ Check each item. If one fails, fix it before Step 10:
 1. `jq empty data/skill-index-resources.json` exits 0 and the file contains every NEW repo.
 2. Each added or updated `data/skill-index/{owner}_{repo}.json` passes `jq empty`.
 3. Every skill entry in those files has a numeric `tokenCount` and an `evalSummary` with `overallScore`, `grade`, and `categories`. Evaluation is best-effort in the ingester: list any skill missing `evalSummary` under Uncertainty instead of failing the run.
-4. `git status --porcelain --untracked-files=no | cut -c4-` and `git status --porcelain -- data/ | cut -c4-` together list only `data/skill-index-resources.json`, `data/repo-stars.json` (NEW repos only), and the index files of the repos in this run. Untracked files outside `data/` are not part of this check; other sessions may own them, and staging by name keeps them out of the commit.
+4. `git status --porcelain --untracked-files=no | cut -c4-` and `git status --porcelain -- data/ | cut -c4-` together list only `data/skill-index-resources.json`, `data/skill-search-index.json`, `data/repo-stars.json` (NEW repos only), and the index files of the repos in this run. Untracked files outside `data/` are not part of this check; other sessions may own them, and staging by name keeps them out of the commit.
 5. The _Verify_ checks in `references/star-baseline.md` pass, including `CI=true npx vitest run src/repo-stars.test.ts` (exit 0).
 
 Print the pre-PR summary:

@@ -241,6 +241,11 @@ export function getBundledIndexDir(): string {
   return resolve(__dirname, "..", "data", "skill-index");
 }
 
+/** The slim search index `npm run preindex` builds from the bundled index. */
+export function getBundledSearchIndexPath(): string {
+  return resolve(__dirname, "..", "data", "skill-search-index.json");
+}
+
 export function getSkillIndexResourcesPath(): string {
   return resolve(__dirname, "..", "data", "skill-index-resources.json");
 }

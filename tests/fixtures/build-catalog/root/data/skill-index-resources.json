@@ -1,0 +1,17 @@
+{
+  "updatedAt": "2026-10-01T00:00:00Z",
+  "repos": [
+    {
+      "owner": "acme",
+      "repo": "widgets",
+      "description": "Widgets for agents",
+      "maintainer": "@acme"
+    },
+    {
+      "owner": "luongnv89",
+      "repo": "asm",
+      "description": "Built-in ASM skills",
+      "maintainer": "@luongnv89"
+    }
+  ]
+}

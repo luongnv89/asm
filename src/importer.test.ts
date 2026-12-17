@@ -206,7 +206,19 @@ describe.skipIf(process.platform === "win32")(
     const git = (...args: string[]) => {
       const r = spawnSync(
         "git",
-        ["-c", "user.name=t", "-c", "user.email=t@t", ...args],
+        [
+          "-c",
+          "user.name=t",
+          "-c",
+          "user.email=t@t",
+          // No background maintenance: its maintenance.lock would come and go
+          // between the tree snapshots these tests compare.
+          "-c",
+          "maintenance.auto=false",
+          "-c",
+          "gc.auto=0",
+          ...args,
+        ],
         { cwd: mine, encoding: "utf8" },
       );
       if (r.status !== 0) throw new Error(r.stderr);

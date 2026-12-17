@@ -1,0 +1,5 @@
+# fixture
+
+> {{SKILL_COUNT}} skills from {{REPO_COUNT}} repositories across {{CATEGORY_COUNT}} categories.
+
+{{CATEGORY_LINKS}}
