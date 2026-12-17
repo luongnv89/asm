@@ -95,7 +95,8 @@ ${ansi.bold("Options:")}
   -V, --verbose          Show debug output
 
 ${ansi.bold("Exit status:")}
-  0  every selected skill installed
+  0  every selected skill installed, or you answered no at the prompt
+     and nothing was installed
   1  an error, or any skill failed to install: the summary names each one
      and the others stay installed. --json prints { "success": false,
      "error", "installed", "failed" }; --machine an INSTALL_FAILED error

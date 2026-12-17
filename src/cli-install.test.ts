@@ -51,6 +51,7 @@ describe("CLI integration: install", () => {
     expect(stdout).toContain("--method");
     expect(stdout).toContain("Vercel");
     expect(stdout).toContain("Exit status:");
+    expect(stdout).toContain("or you answered no at the prompt");
     expect(stdout).toContain("1  an error, or any skill failed to install");
   });
 
