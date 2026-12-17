@@ -1,5 +1,9 @@
 ## Unreleased
 
+### Security
+
+- Bump the locked vite from 8.3.5 to 8.3.8 and raise the dev dependency range to `^8.3.8`, so no install resolves a vite in the range of the critical advisory [GHSA-p4f5-76q4-ffq7](https://github.com/advisories/GHSA-p4f5-76q4-ffq7) (vite 8.3.0 – 8.3.6: a development server exposed to the network permits remote code execution). vite is a dev dependency used to build and test the website, so the published `agent-skill-manager` package was not affected; `npm audit --audit-level=high` passes again ([#1081](https://github.com/luongnv89/asm/issues/1081)) — @luongnv89
+
 ### Performance
 
 - Stop `asm search` and `asm index search` reading and parsing the whole bundled index (about 40 MB in 88 files) on every search. `npm run preindex` now also writes `data/skill-search-index.json` (about 3 MB), which holds for each bundled skill only the fields that filter, score and order results, and where the skill's record is in its index file. A search ranks over that file, then reads only the records of its hits. Results are the same as before for the same query. Measured on one machine with an empty user index, the index search inside one process went from 135–160 ms to 30–50 ms, and `asm index search pdf --json` takes about 0.13 s in all. The slim file is used only when it lists exactly the bundled index files at their current sizes and every hit's record still has the name, path and description it was ranked by; otherwise the search reads the full index as before. Repos in the user's own index (`asm index ingest`) are still read in full on each search, so a user index that holds every bundled repo saves nothing. `npm run preindex -- --search-only` rebuilds the slim file without cloning anything ([#1051](https://github.com/luongnv89/asm/issues/1051)) — @luongnv89
