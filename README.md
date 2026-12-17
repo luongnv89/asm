@@ -727,7 +727,7 @@ asm install github:anthropics/skills --all
 
 Add custom providers in config.
 
-Pi reads `~/.pi/agent/skills/` (and `~/.agents/skills/`). asm versions before this fix installed Pi skills to `~/.pi/skills/`, which Pi never read; `asm list` still shows them there with a note, `asm uninstall` still removes them, and `asm doctor` prints the commands that move them (nothing is moved for you). A saved `~/.pi/skills` in your config is read as the new default; any other path you set is kept. If you start Pi with `PI_CODING_AGENT_DIR`, set the `pi` provider's global path to `$PI_CODING_AGENT_DIR/skills` with `asm config edit`; `asm doctor` warns when they differ.
+Pi reads `~/.pi/agent/skills/` (and `~/.agents/skills/`). asm versions before this fix installed Pi skills to `~/.pi/skills/`, which Pi does not read as its global folder; `asm list` still shows them there with a note, `asm uninstall` still removes them, `asm enable` and `asm search --fuzzy` still find them, and `asm doctor` prints the commands that move them (nothing is moved for you). In `asm doctor --json` and `--machine`, a check with such advice has a `commands` array (each entry one shell command, runnable as printed; PowerShell on Windows) and a `notes` array (prose only, such as a name already in both folders, which is left for you to compare). A link whose target is already in `~/.agents/skills` is only removed, not made again, since Pi reads that folder too. A saved `~/.pi/skills` in your config is read as the new default; any other path you set is kept. If you start Pi with `PI_CODING_AGENT_DIR`, set the `pi` provider's global path to `$PI_CODING_AGENT_DIR/skills` with `asm config edit`; `asm doctor` warns when they differ.
 
 </details>
 
