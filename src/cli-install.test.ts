@@ -1122,7 +1122,11 @@ describe.skipIf(
       const res = await asm("install", join(batch, "w-bad"), ...global);
       expect(res.exitCode).toBe(1);
       expect(res.stderr).toContain("1 skill(s) failed to install:");
-      expect(res.stderr).toMatch(/✗ w-bad: Failed to install: .*EACCES/);
+      expect(
+        res.stderr
+          .split("\n")
+          .find((l) => l.includes("✗ w-bad: Failed to install: ")),
+      ).toContain("EACCES");
       expect(res.stderr).not.toContain("Done!");
     });
 
@@ -1210,7 +1214,9 @@ describe.skipIf(
         ...global,
       );
       expect(human.exitCode).toBe(1);
-      expect(human.stderr).toMatch(/!!! w-bad: .*EACCES/);
+      expect(
+        human.stderr.split("\n").find((l) => l.includes("!!! w-bad: ")),
+      ).toContain("EACCES");
       expect(human.stderr).toContain("1 installed");
       expect(human.stderr).toContain("1 failed");
       expect(await okInstalled()).toContain("# w-ok");
