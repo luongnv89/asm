@@ -1,5 +1,6 @@
 import { loadConfig } from "../config";
 import { scanAllSkills } from "../scanner";
+import { loadLibrarySkills, partitionLibrarySkills } from "../library-skills";
 import { formatSkillInspect, formatJSON, ansi } from "../formatter";
 import { applySkillTagState, loadSkillTagState } from "../skill-tags";
 import type { GetResult } from "../utils/types";
@@ -18,9 +19,10 @@ function printInspectHelp() {
 
 Show detailed information for a skill. The <skill-name> is the directory name.
 Shows version, description, file count, and all provider installations.
+Without --scope, includes library-only skills too.
 
 ${ansi.bold("Options:")}
-  -s, --scope <s>    Filter: global, project, or both (default: both)
+  -s, --scope <s>    Search provider installations only: global, project, or both
   --json             Output as JSON object
   --no-color         Disable ANSI colors
   -V, --verbose      Show debug output
@@ -66,7 +68,54 @@ export async function cmdInspect(args: ParsedArgs) {
 
   const config = await loadConfig();
   const allSkills = await scanAllSkills(config, args.flags.scope);
-  const matches = allSkills.filter((s) => s.dirName === skillName);
+  const scannedMatches = allSkills.filter((s) => s.dirName === skillName);
+  let matches = scannedMatches;
+  let textMatches = matches;
+
+  if (!args.flags.scopeExplicit) {
+    // The library is a fallback, not a dependency: a scanned match must work
+    // even when the lock is unreadable, and `--json` never uses a library row
+    // when a provider installation matched, so it never reads the lock at all.
+    const needsLibrary = scannedMatches.length === 0 || !args.flags.json;
+    if (needsLibrary) {
+      try {
+        const library = await loadLibrarySkills();
+        const libraryMatch = library.find((s) => s.dirName === skillName);
+        if (scannedMatches.length === 0) {
+          const { libraryOnly } = partitionLibrarySkills(
+            library,
+            new Set(allSkills.map((s) => s.realPath)),
+          );
+          matches = libraryOnly.filter((s) => s.dirName === skillName);
+          textMatches = matches;
+        } else if (libraryMatch) {
+          // The library copy supplies text context without changing scanned JSON.
+          textMatches = [...scannedMatches, libraryMatch];
+        }
+      } catch (err) {
+        if (scannedMatches.length === 0) {
+          // A dot-named argument may still be a folder in cwd: the path
+          // fallback (#832) outranks a library we could not read.
+          if (isInspectPathFallback(skillName)) {
+            await cmdInspectPath(args, skillName);
+            return;
+          }
+          // Library-only fallback: a broken lock means the skill cannot be
+          // resolved, so say so instead of reporting a misleading "not found".
+          const message = err instanceof Error ? err.message : String(err);
+          error(`Cannot read the library: ${message}`);
+          console.error(
+            ansi.dim(
+              `Skill "${stripControlBytes(skillName)}" is not installed in any provider. Fix the library lock or run ${ansi.bold("asm library list")}.`,
+            ),
+          );
+          process.exit(1);
+        }
+        // Text output for an installed skill only loses the Library section.
+        // Stderr stays clean: the installation itself is fine.
+      }
+    }
+  }
 
   if (matches.length === 0) {
     if (isInspectPathFallback(skillName)) {
@@ -76,20 +125,25 @@ export async function cmdInspect(args: ParsedArgs) {
     error(`Skill "${skillName}" not found.`);
     console.error(
       ansi.dim(
-        `Try ${ansi.bold("asm list")} to see all skills or ${ansi.bold(`asm search "${stripControlBytes(skillName)}"`)} to search.`,
+        `Try ${ansi.bold("asm list")}${args.flags.scopeExplicit ? "" : ` or ${ansi.bold("asm library list")}`} to see all skills or ${ansi.bold(`asm search "${stripControlBytes(skillName)}"`)} to search.`,
       ),
     );
     process.exit(1);
   }
 
-  await enrichWithHealth(matches);
-  applySkillTagState(matches, await loadSkillTagState());
+  // The library row only ever adds text context (#769): `--json` is the
+  // scanned match set, text is the scanned rows plus the library twin.
+  const outputMatches = args.flags.json ? matches : textMatches;
+  await enrichWithHealth(outputMatches);
+  applySkillTagState(outputMatches, await loadSkillTagState());
 
-  if (args.flags.json) {
-    console.log(formatJSON(matches.length === 1 ? matches[0] : matches));
-  } else {
-    console.log(await formatSkillInspect(matches));
-  }
+  console.log(
+    args.flags.json
+      ? formatJSON(
+          outputMatches.length === 1 ? outputMatches[0] : outputMatches,
+        )
+      : await formatSkillInspect(outputMatches),
+  );
 }
 
 // ─── Get: zero-residency reference tier (issue #422) ────────────────────────

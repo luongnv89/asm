@@ -69,22 +69,23 @@ graph LR
 
 ## Features
 
-| Feature                  | What you get                                                         |
-| ------------------------ | -------------------------------------------------------------------- |
-| Cross-provider inventory | `asm list --json` — every skill, every agent, one response           |
-| Local skill tags         | `asm tag add\|remove`; `asm list --tag` / `asm search --tag` (AND)   |
-| One-command install      | `asm install github:user/repo` or `asm install skill-name`           |
-| Agent-parseable output   | `--json` on list, search, inspect, install, audit                    |
-| Duplicate audit          | `asm audit --yes` removes redundant skills non-interactively         |
-| Semantic overlap audit   | `asm audit overlap` finds different-name skills doing the same job   |
-| Attention budget         | `asm stats --tokens` shows resident vs body token cost per tool      |
-| Residency audit          | `asm audit residency` ranks skills to demote out of resident context |
-| Reference tier           | `asm get <skill>` delivers a body once, at zero residency            |
-| Security scan            | `asm audit security` before install                                  |
-| Authoring pipeline       | `asm init`, `asm link`, `asm eval`, `asm publish`                    |
-| Bundles                  | `asm bundle install` — curated sets in one pass                      |
-| Local library            | `asm install --library` — install once, `asm activate` per provider  |
-| Cross-tool linking       | Reinstall or symlink when a skill already exists in another tool     |
+| Feature                  | What you get                                                             |
+| ------------------------ | ------------------------------------------------------------------------ |
+| Cross-provider inventory | `asm list --json` — every skill, every agent, one response               |
+| Local skill tags         | `asm tag add\|remove\|list`; `asm list --tag` / `asm search --tag` (AND) |
+| Tag coverage             | Library-only skills are taggable; `asm tag list` shows the vocabulary    |
+| One-command install      | `asm install github:user/repo` or `asm install skill-name`               |
+| Agent-parseable output   | `--json` on list, search, inspect, install, audit                        |
+| Duplicate audit          | `asm audit --yes` removes redundant skills non-interactively             |
+| Semantic overlap audit   | `asm audit overlap` finds different-name skills doing the same job       |
+| Attention budget         | `asm stats --tokens` shows resident vs body token cost per tool          |
+| Residency audit          | `asm audit residency` ranks skills to demote out of resident context     |
+| Reference tier           | `asm get <skill>` delivers a body once, at zero residency                |
+| Security scan            | `asm audit security` before install                                      |
+| Authoring pipeline       | `asm init`, `asm link`, `asm eval`, `asm publish`                        |
+| Bundles                  | `asm bundle install` — curated sets in one pass                          |
+| Local library            | `asm install --library` — install once, `asm activate` per provider      |
+| Cross-tool linking       | Reinstall or symlink when a skill already exists in another tool         |
 
 ## Getting started
 
@@ -135,9 +136,10 @@ Node.js 22+ required. git 2.20+ required; git 2.28+ for folder-level `asm outdat
 | Live dev via symlink          | `asm link ./my-skill -p claude`                  |
 | Publish to registry           | `asm publish ./my-skill --yes`                   |
 | Install a bundle              | `asm bundle install frontend-dev --yes`          |
-| Tag an installed skill        | `asm tag add code-review testing`                |
+| Tag a skill                   | `asm tag add code-review testing`                |
 | Filter inventory by tags      | `asm list --tag cli,testing`                     |
 | Push skills over SSH          | `asm sync devbox`                                |
+| Browse the tag vocabulary     | `asm tag list`                                   |
 
 Full command reference, flags, and examples: [CLI Commands](#cli-commands). Catalog UI and bundles: [luongnv.com/asm](https://luongnv.com/asm/) (use **Tags** / `TagFilter`, AND match, `?tag=`).
 
@@ -533,6 +535,22 @@ asm inspect ./drafts/my-skill   # a skill folder that is not installed
 
 `asm inspect` takes its argument as a path when it contains `/` (`./x`, `../x`, `/abs/x`, `skills/x`) or is `.` or `..`. A name that starts with `.` (`.x`) is a path only when `./.x` is a folder (or a link to one) whose `SKILL.md` is a readable regular file inside it (a `SKILL.md` that is a link counts only when its final target is inside the folder; one that is a folder, a FIFO, unreadable or dangling does not count); otherwise it is looked up as the installed skill `.x`, as before, and only if no skill `.x` is installed but something exists at `./.x` does the path error show. Anything else is an installed skill name, even when a folder of that name exists in the current directory (write `./name` for the folder). The folder must hold a `SKILL.md`. It shows the same fields as an installed skill, read from the folder; the installation fields (tool, scope, location) show `not installed`, and in `--json` they are empty (`provider`, `providerLabel`, `location`) or `null` (`scope`). The folder is read under the [symlink rule](docs/security/symlink-rule.md): a path that is not a folder is `SKILL_PATH_NOT_DIR` with `--machine`, a `SKILL.md` that links outside it is refused unread (`SKILL_MD_OUTSIDE_LINK`), a `SKILL.md` that exists but cannot be read as a regular file (unreadable, a folder, a FIFO or socket) is `SKILL_MD_UNREADABLE`, a link inside it that leaves the folder adds nothing to the File Count, and a folder that is itself a link is followed and its real path shown as `Resolved:`. A hard-linked `SKILL.md` can't be told apart from a regular file, so it is read even when the same file is also linked from outside the folder.
 
+Inspect matches the exact skill directory name. Without `--scope`, it falls
+back to library-only skills when no provider installation matches. Text output
+includes a Library section with the library path whenever a library copy exists,
+including activated skills. Library-only skills show an empty `Installed in:`
+and `Installations (0)`; JSON keeps the existing installed-skill output, or
+returns the library skill when no installation matches.
+
+A path argument never falls back to the library (the path is read from disk as
+given), and an explicit `-s global`, `-s project`, or `-s both` searches provider
+installations only, never reading the library lock — so it also works when that
+lock is unreadable or corrupt:
+
+```bash
+asm inspect my-skill -s both
+```
+
 ### Test install flow
 
 ```bash
@@ -750,7 +768,7 @@ Multiple `asm` binaries on `PATH` can shadow a fresh upgrade.
 | `asm list` | List all discovered skills |
 | `asm search <query>` | Search by name/description/provider |
 | `asm search <query> --fuzzy` | Fuzzy-find installed skills in global dirs; `--root <dir>` adds projects under `<dir>` |
-| `asm tag add\|remove` | Edit local tags on an installed skill |
+| `asm tag add\|remove\|list` | Edit local tags on an installed or library skill; `list` shows the tag inventory |
 | `asm papercut add\|list\|draft` | Record friction with a skill locally and print an issue draft (see [Papercuts](#papercuts)) |
 | `asm inspect <skill-name\|path>` | Show detailed info for an installed skill or a skill folder |
 | `asm get <skill>` | Print a skill's body, install nothing — `--path` borrows the full directory |
@@ -774,7 +792,7 @@ Multiple `asm` binaries on `PATH` can shadow a fresh upgrade.
 | `asm activate <skill>` | Link a library skill into a provider |
 | `asm deactivate <skill>` | Remove a library activation symlink |
 | `asm library` | Manage centrally installed library skills |
-| `asm library list` | List local library skills |
+| `asm library list` | List local library skills (`--tag` filters by effective tags) |
 | `asm library update <skill>` | Update one local library skill |
 | `asm library update --all` | Update all local library skills |
 | `asm export` | Export inventory as JSON; `--digest` adds each skill's content digest and last edit time |
@@ -910,8 +928,8 @@ not installed.
 --json                 JSON output
 --machine              Stable machine-readable JSON envelope (v1)
 -s, --scope <scope>    global, project, or both
--p, --tool <name>      Filter by tool (list, search)
---tag <tag[,tag]>      Filter by all tags; repeatable (list, search)
+-p, --tool <name>      Filter by tool (list, search, tag list)
+--tag <tag[,tag]>      Filter by all tags; repeatable (list, search, library list)
 --sort <field>         name, version, or location
 --flat                 Show one row per tool instance (list, search)
 --model-invocable      Only skills the model can invoke
@@ -957,6 +975,28 @@ asm search code --tag cli,testing
 ```
 
 Tags are local overlays (not written into `SKILL.md`). `--tag` requires every listed tag (AND). The catalog UI `TagFilter` uses the same AND matching and stores selections in `?tag=`.
+
+`asm tag add`/`remove` also match skills that live only in the local library (`asm install --library`, i.e. not yet activated into a provider). With no `--scope`/`--tool` filter the library copy is in scope, so a skill can be tagged before it is activated. Tag records are keyed by the skill's canonical directory, so the tag still applies once the skill is activated.
+
+The library lock is read as one aggregate, never as a precondition: if `library-lock.json` cannot be read, or an entry is malformed, `library list`, `tag add`/`remove`, and `tag list` print one `Warning:` line on stderr (stdout stays clean for `--json`/`--machine`) and continue with what they can read. Read-only commands never rewrite the lock and never leave a `library-lock.json.bak`.
+
+```bash
+asm tag list                    # tag vocabulary: activated, library-only, missing
+asm tag list --activated        # only skills `asm list` can see
+asm tag list --json             # same data as --machine's data, for scripts
+asm tag list -p claude          # scope/provider filters imply --activated
+asm library list --tag docs     # library rows filtered by effective tags
+```
+
+`asm tag list` counts tagged skill **directories** (deduplicated by canonical path, so one skill linked into four tools counts once) and splits them into three classes:
+
+| Class          | Meaning                                                            |
+| -------------- | ------------------------------------------------------------------ |
+| `ACTIVATED`    | Skills `asm list` can see, including disabled ones                 |
+| `LIBRARY_ONLY` | Skills in the local library that are not activated into a provider |
+| `MISSING`      | `skill-tags.json` records whose skill directory no longer exists   |
+
+`ALL` is `ACTIVATED + LIBRARY_ONLY`; `MISSING` records are reported in their own column and are never folded into `ALL`. Passing `--activated` — or any `-s`/`-p` filter — narrows the whole report to `ACTIVATED`, since the other two classes carry no scope or provider. A `MISSING` row's tags are its local overlay only (`added − removed`), because there is no `SKILL.md` left to read frontmatter from.
 
 ```bash
 asm search "code review" --json

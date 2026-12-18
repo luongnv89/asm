@@ -193,17 +193,35 @@ export function getEvalSummaries(
 
 export async function formatSkillInspect(skills: SkillInfo[]): Promise<string> {
   if (skills.length === 0) return "No skills found.";
-  if (skills.length === 1) return formatSkillDetail(skills[0]);
-  const fileCount = skills[0].fileCount ?? (await countFiles(skills[0].path));
-  const refEvalSummaries = stripControlBytesDeep(getEvalSummaries(skills[0]));
-  const refToolWarning = toolRiskWarning(skills[0].allowedTools ?? []);
-  const refDeprecation = formatDeprecation(readDeprecation(skills[0]));
+  if (skills.length === 1 && skills[0].provider !== "library") {
+    return formatSkillDetail(skills[0]);
+  }
+
+  // The reference row is the first provider installation, or the library row
+  // when nothing is installed. Fields derived from it are computed on the
+  // originals — count files, sort eval summaries, judge tool risk, read
+  // deprecation — so they keep the real values; only rendered strings are
+  // stripped (#830, #833).
+  const refSource =
+    skills.find((skill) => skill.provider !== "library") ?? skills[0];
+  const fileCount =
+    refSource.fileCount ??
+    (refSource.provider === "library"
+      ? await countFiles(refSource.realPath, refSource.realPath)
+      : await countFiles(refSource.path));
+  const refEvalSummaries = stripControlBytesDeep(getEvalSummaries(refSource));
+  const refToolWarning = toolRiskWarning(refSource.allowedTools ?? []);
+  const refDeprecation = formatDeprecation(readDeprecation(refSource));
+
+  // Output rows are the stripped copies of the context rows (#830, #833).
   skills = stripControlBytesDeep(skills);
+  const installations = skills.filter((skill) => skill.provider !== "library");
+  const librarySkill = skills.find((skill) => skill.provider === "library");
 
   const lines: string[] = [];
   const label = (key: string, value: string) =>
     `${useColor() ? ansi.bold(key + ":") : key + ":"} ${value}`;
-  const ref = skills[0];
+  const ref = installations[0] ?? skills[0];
 
   // ── Header ──
   const title = ref.name;
@@ -250,7 +268,7 @@ export async function formatSkillInspect(skills: SkillInfo[]): Promise<string> {
   }
 
   // Provider badges
-  const badges = skills
+  const badges = installations
     .map((s) => providerBadge(s.provider, s.providerLabel))
     .join(" ");
   lines.push(label("  Installed in", badges));
@@ -318,11 +336,10 @@ export async function formatSkillInspect(skills: SkillInfo[]): Promise<string> {
 
   // ── Installations ──
   lines.push("");
-  const instHeader = `  Installations (${skills.length})`;
+  const instHeader = `  Installations (${installations.length})`;
   lines.push(useColor() ? ansi.bold(instHeader) : instHeader);
 
-  for (let i = 0; i < skills.length; i++) {
-    const s = skills[i];
+  for (const s of installations) {
     const provider = colorProvider(s.provider, s.providerLabel);
     const type = s.isSymlink ? "symlink" : "directory";
     const scope = ansi.dim(s.scope);
@@ -335,7 +352,11 @@ export async function formatSkillInspect(skills: SkillInfo[]): Promise<string> {
   }
 
   // ── Warnings (aggregate) ──
-  const allWarnings = skills.flatMap((s) => {
+  // The library row is text context for the Library section only. When an
+  // installation matches, its copy of any shared SKILL.md warning is the
+  // authoritative one; aggregating the library twin too would duplicate it.
+  const warningSources = installations.length > 0 ? installations : skills;
+  const allWarnings = warningSources.flatMap((s) => {
     if (!s.warnings || s.warnings.length === 0) return [];
     return s.warnings.map((w) => ({ ...w, provider: s.providerLabel }));
   });
@@ -348,6 +369,13 @@ export async function formatSkillInspect(skills: SkillInfo[]): Promise<string> {
       const icon = useColor() ? ansi.yellow("!") : "!";
       lines.push(`    ${icon} [${w.category}] ${w.message}`);
     }
+  }
+
+  // ── Library ──
+  if (librarySkill) {
+    lines.push("");
+    lines.push(useColor() ? ansi.bold("  Library") : "  Library");
+    lines.push(label("    Path", shortenPath(librarySkill.path)));
   }
 
   lines.push("");

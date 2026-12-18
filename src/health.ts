@@ -4,10 +4,12 @@ import { parse as parseYaml } from "yaml";
 import type { SkillInfo, SkillWarning } from "./utils/types";
 import { errorMessage } from "./utils/errors";
 import { skillMdOutside } from "./evaluator-files";
-import { skillMdOutsideWarning } from "./scanner";
+import { SKILL_MD_OUTSIDE_CATEGORY, skillMdOutsideWarning } from "./scanner";
 import { disabledFilePath } from "./skill-state";
 
 const HIGH_FILE_COUNT_THRESHOLD = 500;
+/** Location of rows loaded from the ASM library (src/library-skills.ts). */
+const LIBRARY_LOCATION = "library";
 
 function hasBody(content: string): boolean {
   const lines = content.split("\n");
@@ -58,10 +60,25 @@ function validateYamlFrontmatter(content: string): string | null {
 }
 
 export async function checkHealth(skill: SkillInfo): Promise<SkillWarning[]> {
+  // Library rows were already read by src/library-skills.ts through
+  // `readSkillMd`, anchored on the canonical directory it resolved inside the
+  // library. Re-deriving it here from `skill.path` would walk back into a
+  // retargetable lock value and could raw-open a refused marker — a FIFO
+  // would block. So the loader's verdict is reused, never recomputed: a
+  // refused link reports its warning, and a marker it could not read leaves
+  // the cache undefined, which skips the content checks.
+  const isLibraryRow = skill.location === LIBRARY_LOCATION;
+  if (isLibraryRow) {
+    const outsideWarning = skill.warnings?.find(
+      (warning) => warning.category === SKILL_MD_OUTSIDE_CATEGORY,
+    );
+    if (outsideWarning) return [outsideWarning];
+  }
+
   // A SKILL.md that leaves the skill folder is never read (#795): report it
   // alone, since every other check would describe content asm refused.
   // A disabled skill's marker is the renamed SKILL.md.disabled (#869).
-  if (skill._skillMdContent === undefined) {
+  if (!isLibraryRow && skill._skillMdContent === undefined) {
     const outside =
       (await skillMdOutside(join(skill.path, "SKILL.md"))) ??
       (skill.disabled
@@ -88,11 +105,20 @@ export async function checkHealth(skill: SkillInfo): Promise<SkillWarning[]> {
   }
 
   // Check SKILL.md content, reusing the scanner's read when available.
+  // Library rows never fall back to the disk: an unreadable or refused marker
+  // stays uncached on purpose (see src/library-skills.ts).
+  let content: string | null = null;
   try {
-    const content =
-      skill._skillMdContent !== undefined
-        ? skill._skillMdContent
-        : await readFile(join(skill.path, "SKILL.md"), "utf-8");
+    if (skill._skillMdContent !== undefined) {
+      content = skill._skillMdContent;
+    } else if (!isLibraryRow) {
+      content = await readFile(join(skill.path, "SKILL.md"), "utf-8");
+    }
+  } catch {
+    // Can't read SKILL.md — skip content checks
+  }
+
+  if (content !== null) {
     if (!hasBody(content)) {
       warnings.push({
         category: "empty-body",
@@ -107,8 +133,6 @@ export async function checkHealth(skill: SkillInfo): Promise<SkillWarning[]> {
         message: `SKILL.md has invalid YAML frontmatter: ${yamlError}`,
       });
     }
-  } catch {
-    // Can't read SKILL.md — skip content checks
   }
 
   const fileCount = skill.fileCount;

@@ -321,4 +321,76 @@ name: test-skill
       },
     ]);
   });
+
+  it("reuses the library loader's outside-link verdict without reopening the marker", async () => {
+    // The loader refused the link and recorded why; `skill.path` is the lock's
+    // (retargetable) value, so re-deriving it here would be a second, unsafe
+    // decision. A sentinel SKILL.md on disk proves nothing is opened.
+    const skillDir = join(tempDir, "skill");
+    await mkdir(skillDir);
+    await writeFile(
+      join(skillDir, "SKILL.md"),
+      "---\nname: [LIBRARY-SENTINEL\n---\n",
+    );
+    const warnings = await checkHealth(
+      makeSkill({
+        path: skillDir,
+        location: "library",
+        description: "",
+        version: "0.0.0",
+        warnings: [
+          {
+            category: "skill-md-outside-folder",
+            message: "SKILL.md -> /elsewhere/secret.md (file, NOT read)",
+          },
+        ],
+      }),
+    );
+    expect(warnings).toEqual([
+      {
+        category: "skill-md-outside-folder",
+        message: "SKILL.md -> /elsewhere/secret.md (file, NOT read)",
+      },
+    ]);
+    expect(JSON.stringify(warnings)).not.toContain("LIBRARY-SENTINEL");
+  });
+
+  it("never falls back to disk for a library row the loader could not cache", async () => {
+    // An uncached library marker may be a refused link, a FIFO or an
+    // unreadable file: the loader cached nothing on purpose, so content
+    // checks stay skipped rather than raw-opening `skill.path`.
+    const skillDir = join(tempDir, "skill");
+    await mkdir(skillDir);
+    await writeFile(
+      join(skillDir, "SKILL.md"),
+      "---\nname: [LIBRARY-SENTINEL\n---\n",
+    );
+    const warnings = await checkHealth(
+      makeSkill({ path: skillDir, location: "library" }),
+    );
+    expect(warnings).toEqual([]);
+    expect(JSON.stringify(warnings)).not.toContain("LIBRARY-SENTINEL");
+  });
+
+  it("still runs content checks on a library row with cached content", async () => {
+    const warnings = await checkHealth(
+      makeSkill({
+        path: join(tempDir, "missing-skill"),
+        location: "library",
+        description: "",
+        version: "0.0.0",
+        _skillMdContent: `---
+name: test-skill
+description: Invalid: unquoted value
+---
+`,
+      }),
+    );
+    expect(warnings.map((warning) => warning.category)).toEqual([
+      "missing-description",
+      "missing-version",
+      "empty-body",
+      "invalid-yaml",
+    ]);
+  });
 });

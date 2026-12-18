@@ -324,14 +324,19 @@ async function dropProjectAliasesOfGlobal(
  * adds 1, a folder is walked, each real folder once), while a link that leaves
  * the folder, dangles or loops is never followed and adds 0. A skill folder
  * that is itself a symlink is counted at its target. Unreadable paths add 0.
+ * Callers with a previously resolved boundary can pass it as `expectedRoot`.
  */
-export async function countFiles(dir: string): Promise<number> {
+export async function countFiles(
+  dir: string,
+  expectedRoot?: string,
+): Promise<number> {
   let root: string;
   try {
     root = await realpath(dir);
   } catch {
     return 0;
   }
+  if (expectedRoot !== undefined && root !== expectedRoot) return 0;
   const walked = new Set<string>([root]);
 
   async function walk(current: string): Promise<number> {
