@@ -133,6 +133,36 @@ export async function cmdUninstall(args: ParsedArgs) {
   }
 
   const config = await loadConfig();
+
+  // Validate --tool/--provider before scanning so an unknown or disabled
+  // provider reports a usage error instead of falsely claiming the skill was
+  // not found.
+  if (args.flags.provider) {
+    const providerName = args.flags.provider;
+    const isCustom = providerName === "custom" && config.customPaths.length > 0;
+    if (!isCustom) {
+      const matched = config.providers.find((p) => p.name === providerName);
+      if (!matched) {
+        const validNames = [
+          ...new Set([
+            ...config.providers.map((p) => p.name),
+            ...(config.customPaths.length > 0 ? ["custom"] : []),
+          ]),
+        ].join(", ");
+        error(
+          `Unknown provider: "${providerName}". Valid providers: ${validNames}`,
+        );
+        process.exit(2);
+      }
+      if (!matched.enabled) {
+        error(
+          `Provider "${providerName}" is disabled. Enable it in your config or choose another provider.`,
+        );
+        process.exit(2);
+      }
+    }
+  }
+
   const allSkills = await scanAllSkills(config, args.flags.scope);
 
   // Apply provider filter if --tool flag is provided
