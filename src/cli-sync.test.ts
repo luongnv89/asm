@@ -470,7 +470,7 @@ describe.skipIf(!onPosix)("asm sync: selection without a terminal", () => {
     expect(await readdir(dbl.remoteTmp)).toEqual([]);
   });
 
-  test("a remote install that exits 0 with [] (the skill failed) is a failure", async () => {
+  test("an older remote whose install exits 0 with [] (the skill failed) is a failure", async () => {
     await writeSkill("alpha", {});
     const r = await run(["devbox", "--all", "-y"], {
       FAKE_ASM_INSTALL_EMPTY: "1",

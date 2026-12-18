@@ -463,7 +463,8 @@ describe("SshRemote", () => {
       "last line",
     );
     expect(await run({ exitCode: 9 })).toBe("remote asm install exited 9");
-    // asm exits 0 with [] when the one skill failed: not an install.
+    // An older remote asm (before #1027) exits 0 with [] when the one skill
+    // failed: not an install.
     expect(
       await run({
         exitCode: 0,
@@ -474,6 +475,20 @@ describe("SshRemote", () => {
     expect(await run({ exitCode: 0, stdout: "[]" })).toBe(
       "remote asm install reported no installed skill",
     );
+    // Since #1027 the remote exits 1 with the cause in `failed`: the reason
+    // is that cause, not the count in `error`.
+    expect(
+      await run({
+        exitCode: 1,
+        stdout: JSON.stringify({
+          success: false,
+          error: "1 skill(s) failed to install: a",
+          installed: [],
+          failed: [{ name: "a", error: "Failed to install: EACCES" }],
+        }),
+        stderr: "  ✗ a: Failed to install: EACCES\n",
+      }),
+    ).toBe("Failed to install: EACCES");
     expect(await run({ exitCode: 0, stdout: "Installed!" })).toBe(
       "remote asm install reported no installed skill",
     );
