@@ -95,6 +95,25 @@ export function emptyLibraryLock(): LibraryLockFile {
   return { version: 1, skills: {} };
 }
 
+/**
+ * A library lock that is unreadable as JSON or has the wrong schema.
+ *
+ * Read-only paths (`tag add/remove/list`, `library list`) must not touch the
+ * lock: no `.bak` copy and no console output from the reader. They call
+ * {@link listLibrarySkillsForScan}, catch this and print one warning.
+ */
+export class LibraryLockCorruptError extends Error {
+  readonly path: string;
+  readonly reason: string;
+
+  constructor(path: string, reason: string) {
+    super(`Library lock file ${path} is corrupt: ${reason}`);
+    this.name = "LibraryLockCorruptError";
+    this.path = path;
+    this.reason = reason;
+  }
+}
+
 export async function readLibraryLock(
   path: string = getLibraryLockPath(),
 ): Promise<LibraryLockFile> {
@@ -110,6 +129,32 @@ export async function writeLibraryLock(
   });
 }
 
+/**
+ * True when a lock value is enough to build a row: a plain object with a
+ * non-empty string `name` and `libraryPath`.
+ *
+ * Only these two fields are validated. A hand-edited or truncated lock can
+ * hold `null`, a string, or an entry whose `name` is a number; spreading one
+ * blindly used to crash the listing sort (`.localeCompare` on `undefined`)
+ * and could aim `libraryPath` at `""` (which resolves `SKILL.md` in the
+ * process's working directory). Every other field keeps the lock's historical
+ * passthrough.
+ */
+export function isUsableLibrarySkillEntry(
+  entry: unknown,
+): entry is LibrarySkillEntry {
+  if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
+    return false;
+  }
+  const candidate = entry as Record<string, unknown>;
+  return (
+    typeof candidate.name === "string" &&
+    candidate.name.length > 0 &&
+    typeof candidate.libraryPath === "string" &&
+    candidate.libraryPath.length > 0
+  );
+}
+
 export async function listLibrarySkills(
   path: string = getLibraryLockPath(),
 ): Promise<LibrarySkillInfo[]> {
@@ -117,6 +162,7 @@ export async function listLibrarySkills(
   const rows: LibrarySkillInfo[] = [];
 
   for (const [dirName, entry] of Object.entries(lock.skills)) {
+    if (!isUsableLibrarySkillEntry(entry)) continue;
     let missing = false;
     try {
       await access(join(entry.libraryPath, "SKILL.md"));
@@ -125,6 +171,106 @@ export async function listLibrarySkills(
     }
     rows.push({ dirName, ...entry, missing });
   }
+
+  rows.sort((a, b) => a.name.localeCompare(b.name));
+  return rows;
+}
+
+/**
+ * Read the lock for read-only, scan-side callers, without side effects.
+ *
+ * Unlike {@link readLibraryLockFile}, a corrupt lock is rejected (as
+ * {@link LibraryLockCorruptError}) instead of copied to `.bak` and replaced
+ * with an empty lock: `asm tag add`, `asm tag list` and `asm library list`
+ * only read, so they must not write a backup or print a warning. A missing
+ * lock is still the empty lock, and any other filesystem error (e.g. `EACCES`
+ * on an unreadable lock) is re-thrown unchanged so the caller keeps its code.
+ */
+export async function readLibraryLockStrict(
+  path: string = getLibraryLockPath(),
+): Promise<LibraryLockFile> {
+  let raw: string;
+  try {
+    raw = await readFile(path, "utf-8");
+  } catch (err: unknown) {
+    if (err instanceof Error && "code" in err && err.code === "ENOENT") {
+      debug("library: lock file not found, returning empty lock");
+      return emptyLibraryLock();
+    }
+    throw err;
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new LibraryLockCorruptError(path, "invalid JSON");
+  }
+  if (
+    !parsed ||
+    typeof parsed !== "object" ||
+    Array.isArray(parsed) ||
+    (parsed as { version?: unknown }).version !== 1 ||
+    typeof (parsed as { skills?: unknown }).skills !== "object" ||
+    (parsed as { skills?: unknown }).skills === null ||
+    Array.isArray((parsed as { skills?: unknown }).skills)
+  ) {
+    throw new LibraryLockCorruptError(
+      path,
+      "invalid schema (expected version 1 and a skills object)",
+    );
+  }
+  return parsed as LibraryLockFile;
+}
+
+/**
+ * Lock rows for the scan side (`library list`, `tag add/remove`, `tag list`).
+ *
+ * A best-effort, containment-checked listing built on
+ * {@link readLibraryLockStrict}:
+ *  - entries whose `name` or `libraryPath` is not a non-empty string are
+ *    skipped, and `onMalformedEntries` is called once if any were skipped
+ *    (never per entry);
+ *  - a row whose `libraryPath` does not resolve inside
+ *    `getLibrarySkillsDir()` (`libraryPathRealpathIsContained`) is reported
+ *    `missing: true` and its `SKILL.md` is not probed — the legacy status is
+ *    kept for a row that is merely inaccessible, but nothing outside the
+ *    library is touched;
+ *  - every other row is marked `missing` exactly as before, by whether its
+ *    `SKILL.md` can be accessed;
+ *  - rows keep the legacy stable name sort (`name.localeCompare`).
+ *
+ * The callback does not fire for a corrupt/unreadable lock: those reject,
+ * with no `.bak` and no console output, so the caller prints one warning.
+ */
+export async function listLibrarySkillsForScan(
+  onMalformedEntries?: () => void,
+  path: string = getLibraryLockPath(),
+): Promise<LibrarySkillInfo[]> {
+  const lock = await readLibraryLockStrict(path);
+  const skillsDir = getLibrarySkillsDir();
+  const rows: LibrarySkillInfo[] = [];
+  let malformed = 0;
+
+  for (const [dirName, entry] of Object.entries(lock.skills)) {
+    if (!isUsableLibrarySkillEntry(entry)) {
+      malformed++;
+      continue;
+    }
+    let missing = false;
+    if (!(await libraryPathRealpathIsContained(skillsDir, entry.libraryPath))) {
+      missing = true;
+    } else {
+      try {
+        await access(join(entry.libraryPath, "SKILL.md"));
+      } catch {
+        missing = true;
+      }
+    }
+    rows.push({ dirName, ...entry, missing });
+  }
+
+  if (malformed > 0) onMalformedEntries?.();
 
   rows.sort((a, b) => a.name.localeCompare(b.name));
   return rows;
@@ -351,6 +497,38 @@ export async function libraryPathRealpathIsContained(
     return isContainedPath(realSkillsDir, realLibraryAncestor);
   } catch {
     return false;
+  }
+}
+
+/**
+ * The real path of an existing library skill directory, or null when its
+ * `libraryPath` does not resolve inside `skillsDir`.
+ *
+ * One resolution answers both questions, so the returned path is the one a
+ * caller must then read through: resolving the recorded path again after a
+ * separate containment check would reopen the gap between the check and the
+ * use (#767). Reads anchored on the returned real path are re-asserted by
+ * `readSkillMd` (`anchor.root`), which refuses a folder swapped for a link
+ * in the meantime (#831).
+ *
+ * Unlike {@link libraryPathRealpathIsContained}, this requires the directory
+ * itself to exist; it is for rows that are about to be read, not for a
+ * not-yet-created install target.
+ */
+export async function canonicalContainedLibraryPath(
+  skillsDir: string,
+  libraryPath: string,
+): Promise<string | null> {
+  try {
+    const [realSkillsDir, realLibraryPath] = await Promise.all([
+      realpath(skillsDir),
+      realpath(libraryPath),
+    ]);
+    return isContainedPath(realSkillsDir, realLibraryPath)
+      ? realLibraryPath
+      : null;
+  } catch {
+    return null;
   }
 }
 
