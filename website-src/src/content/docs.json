@@ -1136,15 +1136,19 @@
                 {
                   "code": "global"
                 },
-                " or ",
+                ", ",
                 {
                   "code": "project"
                 },
-                " (not ",
+                ", or ",
                 {
                   "code": "both"
                 },
-                ") — a TTY shows the scope picker; non-TTY or ",
+                " — an explicit ",
+                {
+                  "code": "both"
+                },
+                " activates in both scopes. Without the flag a TTY shows the scope picker and non-TTY or ",
                 {
                   "code": "-y"
                 },
