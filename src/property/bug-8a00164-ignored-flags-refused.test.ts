@@ -124,7 +124,7 @@ const FLAG_KEYS = Object.keys(FLAGS) as FlagKey[];
 // #990); every other narrowing flag must be refused.
 const READS: Record<string, readonly FlagKey[]> = {
   install: ["provider", "scope", "name", "path", "library"],
-  uninstall: ["provider", "scope"],
+  uninstall: ["provider", "scope", "library"],
   update: [],
   import: ["scope"],
   link: ["provider", "name"],
