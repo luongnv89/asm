@@ -7,14 +7,25 @@
 
 import { execFile } from "child_process";
 import { promisify } from "util";
-import { access, readFile, readdir, writeFile, rm, stat } from "fs/promises";
-import { join } from "path";
+import {
+  access,
+  lstat,
+  readFile,
+  readdir,
+  realpath,
+  writeFile,
+  rm,
+  stat,
+} from "fs/promises";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "path";
 import { homedir } from "os";
 import { constants as fsConstants } from "fs";
 import {
   loadConfig,
   getConfigPath,
   getLockPath,
+  legacyGlobalDir,
+  legacyGlobalTemplate,
   partitionByAgentHome,
   resolveProviderPath,
 } from "./config";
@@ -22,7 +33,7 @@ import { readLock } from "./utils/lock";
 import { absolutePathEnv } from "./utils/spawn";
 import { REGISTRY_INDEX_URL } from "./registry";
 import { buildShadowingReport } from "./utils/path-shadowing";
-import type { AppConfig, LockFile } from "./utils/types";
+import type { AppConfig, LockFile, ProviderConfig } from "./utils/types";
 import { errorMessage } from "./utils/errors";
 import { stringifyForOutput, stripControlBytes } from "./utils/control-chars";
 
@@ -37,6 +48,14 @@ export interface CheckResult {
   status: CheckStatus;
   message: string;
   fix?: string;
+  /**
+   * Shell commands for the fix, one per entry, each runnable as printed
+   * (POSIX sh; PowerShell on Windows). Never prose: that goes in `notes`.
+   * `--json` and `--machine` print both arrays under these names.
+   */
+  commands?: string[];
+  /** Prose lines about the fix, shown after the commands. Never a command. */
+  notes?: string[];
 }
 
 export interface DoctorReport {
@@ -469,17 +488,23 @@ export async function checkInstalledSkillsIntact(
       continue;
     }
 
-    const dir = resolveProviderPath(provider.global);
-    const skillDir = join(dir, name);
-
-    try {
-      const s = await stat(skillDir);
-      if (!s.isDirectory()) {
-        missing.push(name);
+    // A skill still in the provider's legacy folder (#770) is installed;
+    // the "Legacy skill folders" check reports where it is.
+    const dirs = [
+      resolveProviderPath(provider.global),
+      legacyGlobalDir(provider),
+    ];
+    let found = false;
+    for (const dir of dirs) {
+      if (!dir) continue;
+      try {
+        if ((await stat(join(dir, name))).isDirectory()) found = true;
+      } catch {
+        // not here
       }
-    } catch {
-      missing.push(name);
+      if (found) break;
     }
+    if (!found) missing.push(name);
   }
 
   if (missing.length === 0) {
@@ -644,6 +669,320 @@ export async function checkNoPathShadowing(): Promise<CheckResult> {
   }
 }
 
+// ─── Legacy provider folders (#770) ────────────────────────────────────────
+
+/** `text` as one POSIX shell word. */
+function shQuote(text: string): string {
+  return `'${text.replace(/'/g, "'\\''")}'`;
+}
+
+/** `text` as one PowerShell single-quoted string. */
+function psQuote(text: string): string {
+  return `'${text.replace(/'/g, "''")}'`;
+}
+
+/**
+ * Global folders an agent reads besides its own, keyed by provider name
+ * (Pi also loads `~/.agents/skills`). A legacy link into one of them needs
+ * no new link: the agent already reads its target.
+ */
+const ALSO_READ_GLOBAL: Readonly<Record<string, readonly string[]>> = {
+  pi: ["~/.agents/skills"],
+};
+
+type LegacyEntry =
+  | { name: string; kind: "folder" }
+  | { name: string; kind: "link"; target: string }
+  | { name: string; kind: "covered-link"; target: string; via: string }
+  | { name: string; kind: "broken-link" }
+  | { name: string; kind: "duplicate" }
+  | { name: string; kind: "behind-broken-link"; file?: true };
+
+/** The code of a filesystem error that is not "there is nothing here". */
+function unreadableCode(err: unknown): string | null {
+  const code = (err as NodeJS.ErrnoException | null)?.code ?? "unknown error";
+  return code === "ENOENT" || code === "ENOTDIR" ? null : code;
+}
+
+/**
+ * The entries of `legacy` that the agent does not read, or the error code
+ * when the folder exists and cannot be read.
+ */
+async function readLegacyEntries(
+  legacy: string,
+  current: string,
+  alsoRead: readonly string[],
+): Promise<LegacyEntry[] | { unreadable: string }> {
+  const covered = new Map<string, string>();
+  for (const template of alsoRead) {
+    const real = await realpath(resolveProviderPath(template)).catch(
+      () => null,
+    );
+    if (real) covered.set(real, template);
+  }
+  let names: string[];
+  try {
+    names = (await readdir(legacy)).filter((n) => !n.startsWith(".")).sort();
+  } catch (err) {
+    const code = unreadableCode(err);
+    return code ? { unreadable: code } : [];
+  }
+  const entries: LegacyEntry[] = [];
+  for (const name of names) {
+    const from = join(legacy, name);
+    let info;
+    try {
+      info = await lstat(from);
+    } catch (err) {
+      const code = unreadableCode(err);
+      if (code) return { unreadable: code };
+      continue;
+    }
+    if (!info.isDirectory() && !info.isSymbolicLink()) continue;
+    const to = join(current, name);
+    if (
+      await lstat(to).then(
+        () => true,
+        () => false,
+      )
+    ) {
+      // The same entry under both names (one folder links to the other, or
+      // the agent's entry links here): the agent reads it, and deleting it
+      // here would delete the only copy.
+      const [a, b] = await Promise.all(
+        [from, to].map((p) => realpath(p).catch(() => null)),
+      );
+      if (a !== null && a === b) continue;
+      // The agent's entry is a link that leads nowhere: this may be the only
+      // copy, so it is never called a duplicate to delete.
+      // The same holds when the agent's entry is a file, not a folder.
+      const file =
+        b !== null &&
+        !(await stat(to).then(
+          (s) => s.isDirectory(),
+          () => true,
+        ));
+      entries.push(
+        a !== null && (b === null || file)
+          ? { name, kind: "behind-broken-link", ...(file ? { file } : {}) }
+          : { name, kind: "duplicate" },
+      );
+    } else if (!info.isSymbolicLink()) {
+      entries.push({ name, kind: "folder" });
+    } else {
+      const target = await realpath(from).catch(() => null);
+      const via = target ? covered.get(dirname(target)) : undefined;
+      entries.push(
+        !target
+          ? { name, kind: "broken-link" }
+          : via
+            ? { name, kind: "covered-link", target, via }
+            : { name, kind: "link", target },
+      );
+    }
+  }
+  // A link to a folder that is itself moved must follow it: made last, to
+  // where its target will be.
+  const legacyReal = await realpath(legacy).catch(() => null);
+  const moved = new Set(
+    entries.filter((e) => e.kind === "folder").map((e) => e.name),
+  );
+  // The target's path below `legacy`, when it is (or is inside) a moved folder.
+  const inMoved = (target: string): string | null => {
+    if (legacyReal === null) return null;
+    const rel = relative(legacyReal, target);
+    if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) return null;
+    return moved.has(rel.split(sep)[0]) ? rel : null;
+  };
+  const follows = (e: LegacyEntry): e is LegacyEntry & { kind: "link" } =>
+    e.kind === "link" && inMoved(e.target) !== null;
+  return [
+    ...entries.filter((e) => !follows(e)),
+    ...entries
+      .filter(follows)
+      .map((e) => ({ ...e, target: join(current, inMoved(e.target)!) })),
+  ];
+}
+
+/**
+ * The commands that move the entries to `current` without overwriting
+ * anything, and the notes about entries that are not moved. A link is made
+ * again with its absolute target, since a relative link (as `-p all` makes)
+ * would break one folder deeper; on Windows it is a junction, the link type
+ * asm itself creates there, and the old link goes only once the new one
+ * exists. A link the agent already reads through another folder is only
+ * removed (re-linking it would show the skill twice).
+ */
+function legacyMoveAdvice(
+  label: string,
+  legacy: string,
+  current: string,
+  entries: LegacyEntry[],
+  currentExists: boolean,
+  platform: NodeJS.Platform,
+): { commands: string[]; notes: string[] } {
+  const win = platform === "win32";
+  const q = win ? psQuote : shQuote;
+  const lines: string[] = [];
+  const notes: string[] = [];
+  const removeLink = (from: string) =>
+    win ? `(Get-Item -LiteralPath ${q(from)}).Delete()` : `rm ${q(from)}`;
+  if (
+    !currentExists &&
+    entries.some((e) => e.kind === "folder" || e.kind === "link")
+  ) {
+    lines.push(
+      win
+        ? `New-Item -ItemType Directory -Force -Path ${q(current)}`
+        : `mkdir -p ${q(current)}`,
+    );
+  }
+  for (const e of entries) {
+    const from = join(legacy, e.name);
+    const to = join(current, e.name);
+    switch (e.kind) {
+      case "folder":
+        lines.push(
+          win
+            ? `Move-Item -LiteralPath ${q(from)} -Destination ${q(to)}`
+            : `mv -n ${q(from)} ${q(current + "/")}`,
+        );
+        break;
+      case "link":
+        lines.push(
+          win
+            ? `New-Item -ItemType Junction -Path ${q(to)} -Target ${q(e.target)}; if ($?) { ${removeLink(from)} }`
+            : `ln -s ${q(e.target)} ${q(to)} && rm ${q(from)}`,
+        );
+        break;
+      case "covered-link":
+        lines.push(removeLink(from));
+        notes.push(
+          `${e.name}: links to ${e.target}, which ${label} already reads from ${e.via}; only the old link is removed`,
+        );
+        break;
+      case "broken-link":
+        lines.push(removeLink(from));
+        notes.push(`${e.name}: a broken link; only the link is removed`);
+        break;
+      case "behind-broken-link":
+        notes.push(
+          `${e.name}: ${to} is ${e.file ? "a file, not a skill folder" : "a broken link"}, so ${label} does not load it; remove that ${e.file ? "file" : "link"}, then run asm doctor again`,
+        );
+        break;
+      case "duplicate":
+        notes.push(
+          `${e.name}: already in ${current}; compare the two, then delete ${from}`,
+        );
+        break;
+    }
+  }
+  return { commands: lines, notes };
+}
+
+/**
+ * Skills left in a provider's legacy global folder, which the agent does
+ * not read (#770: Pi reads ~/.pi/agent/skills, not ~/.pi/skills), with the
+ * commands that move them. Nothing is moved here.
+ */
+export async function checkLegacySkillFolders(
+  config: AppConfig,
+  platform: NodeJS.Platform = process.platform,
+): Promise<CheckResult> {
+  const name = "Legacy skill folders";
+  const messages: string[] = [];
+  const commands: string[] = [];
+  const notes: string[] = [];
+  let unreadable = false;
+  for (const provider of config.providers.filter((p) => p.enabled)) {
+    const legacy = legacyGlobalDir(provider);
+    if (!legacy) continue;
+    const current = resolveProviderPath(provider.global);
+    const entries = await readLegacyEntries(
+      legacy,
+      current,
+      ALSO_READ_GLOBAL[provider.name] ?? [],
+    );
+    if (!Array.isArray(entries)) {
+      messages.push(
+        `${legacyGlobalTemplate(provider)} cannot be read (${entries.unreadable}), ` +
+          `so asm cannot tell whether ${provider.label} skills are left there`,
+      );
+      unreadable = true;
+      continue;
+    }
+    if (entries.length === 0) continue;
+    const currentExists = await stat(current).then(
+      (s) => s.isDirectory(),
+      () => false,
+    );
+    messages.push(
+      `${provider.label} does not read ${legacyGlobalTemplate(provider)} as its global folder: ` +
+        `${entries.length} skill folder${entries.length === 1 ? "" : "s"} there ` +
+        `(${entries.map((e) => e.name).join(", ")})`,
+    );
+    const advice = legacyMoveAdvice(
+      provider.label,
+      legacy,
+      current,
+      entries,
+      currentExists,
+      platform,
+    );
+    commands.push(...advice.commands);
+    notes.push(...advice.notes);
+  }
+  if (messages.length === 0) return { name, status: "pass", message: "OK" };
+  return {
+    name,
+    status: "warn",
+    message: messages.join("; "),
+    fix:
+      commands.length > 0
+        ? "Move them where the agent reads them with the commands below (nothing is overwritten)"
+        : notes.length > 0 || !unreadable
+          ? "Nothing to move; see the notes below"
+          : "Make the folder readable, then run asm doctor again",
+    ...(commands.length > 0 ? { commands } : {}),
+    ...(notes.length > 0 ? { notes } : {}),
+  };
+}
+
+/**
+ * Pi reads its skills from `$PI_CODING_AGENT_DIR/skills` when that variable
+ * is set (pi `getAgentDir()`). asm keeps its configured path, the same for
+ * every shell, and warns when the two differ (#770).
+ */
+export async function checkPiAgentDir(
+  config: AppConfig,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<CheckResult> {
+  const name = "Pi agent folder";
+  const pi: ProviderConfig | undefined = config.providers.find(
+    (p) => p.name === "pi" && p.enabled,
+  );
+  const envDir = env.PI_CODING_AGENT_DIR;
+  if (!pi || !envDir) {
+    return { name, status: "pass", message: "PI_CODING_AGENT_DIR not set" };
+  }
+  const expanded =
+    envDir === "~"
+      ? homedir()
+      : envDir.startsWith("~/") || envDir.startsWith("~\\")
+        ? join(homedir(), envDir.slice(2))
+        : resolve(envDir);
+  const piReads = join(expanded, "skills");
+  if (resolve(resolveProviderPath(pi.global)) === resolve(piReads)) {
+    return { name, status: "pass", message: piReads };
+  }
+  return {
+    name,
+    status: "warn",
+    message: `PI_CODING_AGENT_DIR is set: Pi reads ${piReads}, asm uses ${pi.global}`,
+    fix: `Run: asm config edit and set the pi provider's global to ${piReads}`,
+  };
+}
+
 // ─── Run All Checks ─────────────────────────────────────────────────────────
 
 export async function runAllChecks(): Promise<DoctorReport> {
@@ -664,6 +1003,8 @@ export async function runAllChecks(): Promise<DoctorReport> {
     checkRegistryReachable(),
     checkInstalledSkillsIntact(config, lock),
     checkNoOrphanedSkills(config, lock),
+    checkLegacySkillFolders(config),
+    checkPiAgentDir(config),
     checkDiskSpace(),
     checkNoPathShadowing(),
   ]);
@@ -684,6 +1025,8 @@ export async function runAllChecks(): Promise<DoctorReport> {
       "Registry reachable",
       "Installed skills intact",
       "No orphaned skills",
+      "Legacy skill folders",
+      "Pi agent folder",
       "Disk space",
       "No PATH shadowing",
     ];
@@ -727,6 +1070,12 @@ export function formatDoctorReport(report: DoctorReport): string {
         fixText = `Fix: ${check.fix}`;
       }
       lines.push(`      \u2192 ${stripControlBytes(fixText)}`);
+      for (const detail of [
+        ...(check.commands ?? []),
+        ...(check.notes ?? []),
+      ]) {
+        lines.push(`        ${stripControlBytes(detail)}`);
+      }
     }
   }
 
@@ -746,6 +1095,8 @@ export function formatDoctorJSON(report: DoctorReport): string {
         status: c.status,
         message: c.message,
         ...(c.fix ? { fix: c.fix } : {}),
+        ...(c.commands ? { commands: c.commands } : {}),
+        ...(c.notes ? { notes: c.notes } : {}),
       })),
       summary: {
         passed: report.passed,
@@ -772,6 +1123,8 @@ export function formatDoctorMachine(report: DoctorReport): string {
         status: c.status,
         message: c.message,
         ...(c.fix ? { fix: c.fix } : {}),
+        ...(c.commands ? { commands: c.commands } : {}),
+        ...(c.notes ? { notes: c.notes } : {}),
       })),
       passed: report.passed,
       warnings: report.warnings,

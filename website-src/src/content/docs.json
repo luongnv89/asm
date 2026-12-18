@@ -1295,7 +1295,7 @@
             },
             {
               "tool": "Pi",
-              "g": "~/.pi/skills/",
+              "g": "~/.pi/agent/skills/",
               "p": ".pi/skills/"
             },
             {
