@@ -81,6 +81,7 @@ export const UNREAD_REASON: Record<string, string> = {
   other: "not a regular file",
   unreadable: "could not be read",
   limit: "folder reached through too many in-folder links",
+  depth: "folder nested past the maximum depth",
 };
 
 const ABSOLUTE_LINK = "absolute link";

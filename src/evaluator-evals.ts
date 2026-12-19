@@ -603,10 +603,14 @@ export async function evalCasesReport(
   const linked = files.externalSymlinks.map((link) => link.path);
   const viaLink = (rel: string) =>
     linked.some((l) => rel === l || rel.startsWith(`${l}/`));
+  const depthLimited = files.depthLimited ?? [];
+  const viaDepthLimit = (rel: string) =>
+    depthLimited.some((d) => rel === d || rel.startsWith(`${d}/`));
 
   const covered = new Set<string>();
   const missing: string[] = [];
   const outside: string[] = [];
+  const depthSkipped: string[] = [];
   const seen = new Set<string>();
   for (const load of loads) {
     for (const raw of (load.files as string[] | undefined) ?? []) {
@@ -616,6 +620,7 @@ export async function evalCasesReport(
       if (seen.has(key)) continue;
       seen.add(key);
       if (rel === OUTSIDE || viaLink(rel)) outside.push(raw);
+      else if (rel !== "" && viaDepthLimit(rel)) depthSkipped.push(raw);
       else if (rel === "" || !present.has(rel)) missing.push(raw);
       else if (fileSet.has(rel) && isOnDemandFile(rel)) covered.add(rel);
     }
@@ -646,6 +651,21 @@ export async function evalCasesReport(
     warnings.push({
       code: MISSING_EXPECTED_LOAD,
       message: `${found.file}: ${rest} more expected_loads path(s) missing from or outside this folder, not listed`,
+      file: found.file,
+    });
+  }
+  for (const p of depthSkipped.slice(0, MAX_EXPECTED_LOAD_WARNINGS)) {
+    warnings.push({
+      code: "incomplete-scan",
+      message: `${found.file}: expected_loads names "${shown(p)}", which could not be checked because the folder exceeds the maximum walk depth`,
+      file: found.file,
+    });
+  }
+  const depthRest = depthSkipped.length - MAX_EXPECTED_LOAD_WARNINGS;
+  if (depthRest > 0) {
+    warnings.push({
+      code: "incomplete-scan",
+      message: `${found.file}: ${depthRest} more expected_loads path(s) below the maximum walk depth, not listed`,
       file: found.file,
     });
   }

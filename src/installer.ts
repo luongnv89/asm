@@ -36,6 +36,7 @@ export {
   classifyWarningRisk,
   HIGH_RISK_WARNING_CATEGORIES,
   OUTSIDE_SYMLINK_CATEGORY,
+  DEPTH_LIMIT_CATEGORY,
   executeInstall,
   executeInstallAllProviders,
   cleanupTemp,
