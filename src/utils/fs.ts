@@ -174,6 +174,8 @@ export async function copySkillTree(
   const srcReal = await realpath(src);
   const destReal = await realpath(dest);
   const dropped: DroppedLink[] = [];
+  // linksLeavingFolder walks the same way, over `src` where this walks
+  // `dest`; kept apart: one line saved is not worth coupling them (#1019).
   const walk = async (rel: string): Promise<void> => {
     const entries = await readdir(join(dest, rel), { withFileTypes: true });
     for (const entry of entries) {

@@ -78,10 +78,6 @@ function severityIcon(severity: "critical" | "warning" | "info"): string {
   }
 }
 
-function truncate(s: string, max: number): string {
-  return clipText(s, max);
-}
-
 function formatNumber(n: number): string {
   return n.toLocaleString("en-US");
 }
@@ -333,9 +329,9 @@ export function formatSecurityReport(report: SecurityAuditReport): string {
       // and its command line, so each gets its own line, clipped here.
       if (category.category === AGENT_CONFIG_CATEGORY) {
         for (const m of dedupedMatches.slice(0, AGENT_CONFIG_SHOWN)) {
-          const text = truncate(m.match, AGENT_CONFIG_WIDTH);
+          const text = clipText(m.match, AGENT_CONFIG_WIDTH);
           lines.push(
-            `     ${color.dim(`${truncate(m.file, 40)}:${m.line}`)} ${color.dim("--")} ${m.severity === "critical" ? text : color.dim(text)}`,
+            `     ${color.dim(`${clipText(m.file, 40)}:${m.line}`)} ${color.dim("--")} ${m.severity === "critical" ? text : color.dim(text)}`,
           );
         }
         if (dedupedMatches.length > AGENT_CONFIG_SHOWN) {
@@ -361,13 +357,13 @@ export function formatSecurityReport(report: SecurityAuditReport): string {
       for (const group of fileGroups) {
         if (shownEntries >= maxEntries) break;
 
-        const fileName = truncate(group.file, 24);
+        const fileName = clipText(group.file, 24);
         const paddedFile = color.dim(fileName.padEnd(maxFileLen));
 
         if (group.entries.length === 1) {
           // Single line from this file — show with match text
           const e = group.entries[0];
-          const matchText = truncate(e.match, 50);
+          const matchText = clipText(e.match, 50);
           lines.push(
             `     ${paddedFile}  :${e.line} ${color.dim("--")} ${e.severity === "critical" ? matchText : color.dim(matchText)}`,
           );
@@ -375,7 +371,7 @@ export function formatSecurityReport(report: SecurityAuditReport): string {
         } else if (group.entries.length <= 3) {
           // Few lines — show line numbers inline with first match
           const lineNums = group.entries.map((e) => `:${e.line}`).join(", ");
-          const firstMatch = truncate(group.entries[0].match, 40);
+          const firstMatch = clipText(group.entries[0].match, 40);
           lines.push(
             `     ${paddedFile}  ${lineNums} ${color.dim("--")} ${color.dim(firstMatch)}`,
           );

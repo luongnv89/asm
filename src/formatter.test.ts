@@ -1925,3 +1925,43 @@ describe("formatLinksDropped (#1019)", () => {
     expect(control).toEqual([]);
   });
 });
+
+// Issue #1055: pins the whole counts line of the summary and the table.
+describe("skill counts line (#1055)", () => {
+  beforeEach(() => {
+    (globalThis as any).__CLI_NO_COLOR = true;
+  });
+  afterEach(() => {
+    delete (globalThis as any).__CLI_NO_COLOR;
+  });
+
+  const skills = [
+    makeSkill({ dirName: "code-review", name: "code-review" }),
+    makeSkill({
+      dirName: "code-review",
+      name: "code-review",
+      provider: "codex",
+      providerLabel: "Codex",
+      path: "/home/user/.codex/skills/code-review",
+    }),
+    makeSkill({ dirName: "other", name: "other", scope: "project" }),
+  ];
+  const counts = "3 skills (2 unique) across 2 tools | 2 global, 1 project";
+
+  test("heads the list summary", () => {
+    expect(formatListSummary(skills).split("\n")[0]).toBe(counts);
+  });
+
+  test("ends the grouped table", () => {
+    expect(formatGroupedTable(skills).split("\n").slice(-2)).toEqual([
+      "",
+      counts,
+    ]);
+  });
+
+  test("counts one skill", () => {
+    const one = "1 skills (1 unique) across 1 tools | 1 global, 0 project";
+    expect(formatListSummary([makeSkill()]).split("\n")[0]).toBe(one);
+    expect(formatGroupedTable([makeSkill()]).split("\n").at(-1)).toBe(one);
+  });
+});

@@ -1351,3 +1351,54 @@ describe("readSkillVersion", () => {
     expect(readSkillVersion("no frontmatter")).toBeNull();
   });
 });
+
+// Issue #1055: pins the whole entry of a skill whose remote cannot be checked.
+describe("checkOutdated error entries (#1055)", () => {
+  const entry = (source: string) => ({
+    source,
+    commitHash: "a".repeat(40),
+    ref: null,
+    installedAt: "2026-01-01T00:00:00.000Z",
+    provider: "claude",
+  });
+  const lock = {
+    version: 1 as const,
+    skills: {
+      "no-url": entry("unknown:foo"),
+      "no-commit": entry("github:fake/repo:skills/s1"),
+    },
+  } as unknown as import("./utils/types").LockFile;
+
+  it("names a source with no remote URL and a remote that gave no commit", async () => {
+    const summary = await checkOutdated({
+      lock,
+      getLatestRemoteCommitFn: async () => null,
+      fetchRegistryIndexFn: async () => null,
+    });
+    expect(summary.entries).toEqual([
+      {
+        name: "no-url",
+        installedCommit: "aaaaaaa",
+        installedVersion: null,
+        latestCommit: "unknown",
+        latestVersion: null,
+        source: "unknown:foo",
+        sourceType: "github",
+        status: "error",
+        error: "Cannot determine remote URL",
+      },
+      {
+        name: "no-commit",
+        installedCommit: "aaaaaaa",
+        installedVersion: null,
+        latestCommit: "unknown",
+        latestVersion: null,
+        source: "github:fake/repo:skills/s1",
+        sourceType: "github",
+        status: "error",
+        error: "Failed to fetch remote commit",
+      },
+    ]);
+    expect(summary.errorCount).toBe(2);
+  });
+});

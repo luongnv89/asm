@@ -64,6 +64,10 @@ ${ansi.bold("Examples:")}
   asm outdated --machine             ${ansi.dim("Machine-readable output")}`);
 }
 
+// cmdUpdate repeats three pieces of this command: the last four help options,
+// the preamble below (as publish.ts and search.ts do) and the head of the
+// catch; its `--json` error tail repeats in cmdDeactivate (activate.ts). Kept
+// apart: each is under ten lines and a helper for it is no shorter.
 export async function cmdOutdated(args: ParsedArgs) {
   if (args.flags.help) {
     printOutdatedHelp();
