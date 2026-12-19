@@ -26,7 +26,9 @@
  *   `FAKE_ASM_INSTALL_SLEEP=<s>` makes `install` sleep first (a push to
  *   interrupt); `FAKE_ASM_EXPORT_FLOOD=<bytes>` makes `export` print that
  *   many bytes instead of the inventory; `FAKE_REMOTE_EXPORT_NEXT` is
- *   printed by every `export` after the first (a remote that changed).
+ *   printed by every `export` after the first (a remote that changed);
+ *   `FAKE_REMOTE_EXPORT_AFTER_INSTALL` is printed by every `export` after a
+ *   successful `install` (a remote that changed mid-push).
  *   `FAKE_REMOTE_TMPDIR` replaces the remote `TMPDIR`.
  *   `remoteAsm: { script }` writes a custom `asm` instead.
  */
@@ -77,6 +79,10 @@ case "$1" in
       head -c "$FAKE_ASM_EXPORT_FLOOD" /dev/zero | tr '\\0' x
       exit 0
     fi
+    if [ -n "$FAKE_REMOTE_EXPORT_AFTER_INSTALL" ] && [ -f "$FAKE_SSH_ROOT/installed" ]; then
+      cat "$FAKE_REMOTE_EXPORT_AFTER_INSTALL"
+      exit 0
+    fi
     if [ -n "$FAKE_REMOTE_EXPORT_NEXT" ] && [ -f "$FAKE_SSH_ROOT/exported" ]; then
       cat "$FAKE_REMOTE_EXPORT_NEXT"
       exit 0
@@ -96,6 +102,7 @@ case "$1" in
       printf '[]\\n'
       exit 0
     fi
+    : > "$FAKE_SSH_ROOT/installed"
     if [ -n "$FAKE_ASM_INSTALL_ACK" ]; then
       printf '%s\\n' "$FAKE_ASM_INSTALL_ACK"
       exit 0
