@@ -12,6 +12,7 @@ import {
   clipText,
   stringifyForOutput,
   stripControlBytesDeep,
+  stripControlBytesLine,
 } from "./utils/control-chars";
 // Split from security-auditor.ts (issue #677).
 
@@ -89,6 +90,118 @@ function formatNumber(n: number): string {
 function stripAnsi(s: string): string {
   // eslint-disable-next-line no-control-regex -- ANSI CSI
   return s.replace(/\x1b\[[0-9;]*m/g, "");
+}
+
+const GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, {
+  granularity: "grapheme",
+});
+
+const ZERO_WIDTH_CLUSTER_RE =
+  /^[\p{Control}\p{Default_Ignorable_Code_Point}\p{Nonspacing_Mark}\p{Enclosing_Mark}]+$/u;
+const EMOJI_WIDE_RE = /\p{Emoji_Presentation}/u;
+const EXTENDED_PICTOGRAPHIC_RE = /\p{Extended_Pictographic}/u;
+const REGIONAL_INDICATOR_RE = /\p{Regional_Indicator}/u;
+
+function isFullwidthCodePoint(cp: number): boolean {
+  return (
+    cp >= 0x1100 &&
+    (cp <= 0x115f ||
+      cp === 0x2329 ||
+      cp === 0x232a ||
+      (cp >= 0x2e80 && cp <= 0x303e) ||
+      (cp >= 0x3040 && cp <= 0xa4cf) ||
+      (cp >= 0xa960 && cp <= 0xa97f) ||
+      (cp >= 0xac00 && cp <= 0xd7a3) ||
+      (cp >= 0xf900 && cp <= 0xfaff) ||
+      (cp >= 0xfe10 && cp <= 0xfe19) ||
+      (cp >= 0xfe30 && cp <= 0xfe6f) ||
+      (cp >= 0xff01 && cp <= 0xff60) ||
+      (cp >= 0xffe0 && cp <= 0xffe6) ||
+      (cp >= 0x16fe0 && cp <= 0x16fe4) ||
+      (cp >= 0x16ff0 && cp <= 0x16ff1) ||
+      (cp >= 0x17000 && cp <= 0x187f7) ||
+      (cp >= 0x18800 && cp <= 0x18cd5) ||
+      (cp >= 0x18d00 && cp <= 0x18d08) ||
+      (cp >= 0x1aff0 && cp <= 0x1b2ff) ||
+      (cp >= 0x1f200 && cp <= 0x1f2ff) ||
+      (cp >= 0x20000 && cp <= 0x2fffd) ||
+      (cp >= 0x30000 && cp <= 0x3fffd))
+  );
+}
+
+function graphemeWidth(segment: string): number {
+  if (ZERO_WIDTH_CLUSTER_RE.test(segment)) return 0;
+  // U+FE0E (VS15) suppresses emoji presentation without narrowing wide bases
+  // such as CJK ideographs; fall through to the base code point's width.
+  const textPresentation =
+    segment.lastIndexOf("\uFE0E") > segment.lastIndexOf("\uFE0F");
+  if (
+    !textPresentation &&
+    (segment.includes("\u20E3") ||
+      EMOJI_WIDE_RE.test(segment) ||
+      (segment.includes("\uFE0F") && EXTENDED_PICTOGRAPHIC_RE.test(segment)))
+  ) {
+    return 2;
+  }
+  if (REGIONAL_INDICATOR_RE.test(segment)) {
+    let count = 0;
+    for (const ch of segment) {
+      if (REGIONAL_INDICATOR_RE.test(ch)) count++;
+    }
+    return count >= 2 ? 2 : 1;
+  }
+  for (const ch of segment) {
+    if (ZERO_WIDTH_CLUSTER_RE.test(ch)) continue;
+    const cp = ch.codePointAt(0);
+    if (cp === undefined) continue;
+    return isFullwidthCodePoint(cp) ? 2 : 1;
+  }
+  return 0;
+}
+
+/** Terminal cell width of `s` after stripping ANSI SGR sequences. */
+export function displayWidth(s: string): number {
+  const plain = stripAnsi(s);
+  let width = 0;
+  for (const { segment } of GRAPHEME_SEGMENTER.segment(plain)) {
+    width += graphemeWidth(segment);
+  }
+  return width;
+}
+
+/**
+ * Truncate plain text to at most `maxWidth` terminal columns without
+ * splitting grapheme clusters (combining marks, CJK, or emoji sequences).
+ */
+export function clipToDisplayWidth(
+  text: string,
+  maxWidth: number,
+  marker = "...",
+): string {
+  if (maxWidth <= 0) return "";
+  if (displayWidth(text) <= maxWidth) return text;
+  const markerWidth = displayWidth(marker);
+  if (markerWidth >= maxWidth) {
+    let out = "";
+    let width = 0;
+    for (const { segment } of GRAPHEME_SEGMENTER.segment(marker)) {
+      const w = graphemeWidth(segment);
+      if (width + w > maxWidth) break;
+      out += segment;
+      width += w;
+    }
+    return out;
+  }
+  const budget = maxWidth - markerWidth;
+  let out = "";
+  let width = 0;
+  for (const { segment } of GRAPHEME_SEGMENTER.segment(text)) {
+    const w = graphemeWidth(segment);
+    if (width + w > budget) break;
+    out += segment;
+    width += w;
+  }
+  return out + marker;
 }
 
 function visibleLength(s: string): number {
@@ -169,38 +282,62 @@ export function formatSecurityReport(report: SecurityAuditReport): string {
   const lines: string[] = [];
 
   // ── Zone A: Header Box ──
+  // Total rendered width is BOX_WIDTH (56): 2-space indent + 54-char box
+  // (matching the 54-char `=` dividers below), leaving 52 columns between `|`.
+  const boxInnerWidth = BOX_WIDTH - 4;
+  const leftPad = "  ";
+  const rightPad = " ";
+  const contentWidth = boxInnerWidth - leftPad.length - rightPad.length;
+
+  const boxTitle = "Security Audit";
+  const topPrefix = "-- ";
+  const topDashes = Math.max(
+    1,
+    boxInnerWidth - topPrefix.length - boxTitle.length - 1,
+  );
+
   const badgeText = verdictBadge(report.verdict);
-  const badgePlain = stripAnsi(badgeText);
-  const namePart = `  ${color.bold(report.skillName)}`;
-  const namePlain = `  ${report.skillName}`;
-  const innerWidth = BOX_WIDTH - 4; // minus │ + space on each side
-  const gap = Math.max(1, innerWidth - namePlain.length - badgePlain.length);
+  const badgeWidth = displayWidth(badgeText);
+  const cleanName = stripControlBytesLine(report.skillName);
+  const maxNameWidth = Math.max(1, contentWidth - badgeWidth - 1);
+  const displayName = clipToDisplayWidth(cleanName, maxNameWidth);
+  const nameGap = Math.max(
+    1,
+    contentWidth - displayWidth(displayName) - badgeWidth,
+  );
+
+  const fileLabel = report.totalFiles === 1 ? "file" : "files";
+  const lineLabel = report.totalLines === 1 ? "line" : "lines";
+  const statsPlain = clipToDisplayWidth(
+    `${formatNumber(report.totalFiles)} ${fileLabel} | ${formatNumber(report.totalLines)} ${lineLabel}`,
+    contentWidth,
+  );
+  const statsPad = Math.max(0, contentWidth - displayWidth(statsPlain));
 
   lines.push("");
   lines.push(
-    color.dim("  +-- ") +
-      color.bold("Security Audit") +
-      color.dim(" " + "-".repeat(BOX_WIDTH - 19) + "+"),
-  );
-  lines.push(
-    color.dim("  |") + namePart + " ".repeat(gap) + badgeText + color.dim("|"),
+    color.dim(`  +${topPrefix}`) +
+      color.bold(boxTitle) +
+      color.dim(` ${"-".repeat(topDashes)}+`),
   );
   lines.push(
     color.dim("  |") +
-      color.dim(
-        `  ${formatNumber(report.totalFiles)} files | ${formatNumber(report.totalLines)} lines`,
-      ) +
-      " ".repeat(
-        Math.max(
-          1,
-          innerWidth -
-            `  ${formatNumber(report.totalFiles)} files | ${formatNumber(report.totalLines)} lines`
-              .length,
-        ),
-      ) +
+      leftPad +
+      color.bold(displayName) +
+      " ".repeat(nameGap) +
+      badgeText +
+      rightPad +
       color.dim("|"),
   );
-  lines.push(color.dim("  +" + "-".repeat(BOX_WIDTH - 2) + "+"));
+  lines.push(
+    color.dim("  |") +
+      leftPad +
+      color.dim(statsPlain) +
+      " ".repeat(statsPad) +
+      rightPad +
+      color.dim("|"),
+  );
+  lines.push(color.dim(`  +${"-".repeat(boxInnerWidth)}+`));
   if (report.resolvedPath) {
     lines.push(
       `  ${color.dim("Resolved:")} ${report.resolvedPath} ${color.dim("(target is a symlink; followed)")}`,

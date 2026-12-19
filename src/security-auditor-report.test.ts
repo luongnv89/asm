@@ -4,11 +4,75 @@ import { join } from "path";
 import { tmpdir } from "os";
 import { auditSkillSecurity } from "./security-auditor";
 import {
+  clipToDisplayWidth,
   describeSecurityHold,
+  displayWidth,
   formatSecurityReport,
   formatSecurityReportJSON,
 } from "./security-auditor-report";
 import { externalLink } from "./utils/fs";
+import type { SecurityAuditReport, SecurityVerdict } from "./utils/types";
+
+function stripAnsi(str: string): string {
+  // eslint-disable-next-line no-control-regex -- strip ANSI CSI color codes
+  return str.replace(/\x1b\[[0-9;]*m/g, "");
+}
+
+function makeReport(
+  overrides: Partial<SecurityAuditReport> = {},
+): SecurityAuditReport {
+  return {
+    skillName: "weather-brief",
+    skillPath: "/tmp/weather-brief",
+    source: null,
+    verdict: "warning",
+    verdictReason: "Skill makes network requests.",
+    totalFiles: 1,
+    totalLines: 4,
+    codeScans: [],
+    permissions: [],
+    scannedAt: "2026-12-13T11:37:00.000Z",
+    ...overrides,
+  };
+}
+
+function withColorMode<T>(enabled: boolean, fn: () => T): T {
+  const prevNoColor = process.env.NO_COLOR;
+  const prevCliNoColor = globalThis.__CLI_NO_COLOR;
+  const prevIsTTY = Object.getOwnPropertyDescriptor(process.stdout, "isTTY");
+  try {
+    if (enabled) {
+      delete process.env.NO_COLOR;
+      globalThis.__CLI_NO_COLOR = false;
+      Object.defineProperty(process.stdout, "isTTY", {
+        value: true,
+        configurable: true,
+      });
+    } else {
+      process.env.NO_COLOR = "1";
+      globalThis.__CLI_NO_COLOR = true;
+    }
+    return fn();
+  } finally {
+    if (prevNoColor === undefined) delete process.env.NO_COLOR;
+    else process.env.NO_COLOR = prevNoColor;
+    globalThis.__CLI_NO_COLOR = prevCliNoColor;
+    if (prevIsTTY) {
+      Object.defineProperty(process.stdout, "isTTY", prevIsTTY);
+    } else {
+      delete (process.stdout as { isTTY?: boolean }).isTTY;
+    }
+  }
+}
+
+function extractHeaderBox(output: string): string[] {
+  const lines = output.split("\n");
+  const topIdx = lines.findIndex((l) =>
+    stripAnsi(l).startsWith("  +-- Security Audit"),
+  );
+  expect(topIdx).toBeGreaterThanOrEqual(0);
+  return lines.slice(topIdx, topIdx + 4);
+}
 describe("formatSecurityReport", () => {
   let tempDir: string;
 
@@ -98,6 +162,273 @@ describe("formatSecurityReport", () => {
     expect(output).not.toContain("e\x1b[31mvil");
     expect(output).not.toContain("t\x1b[31marget");
     expect(output).not.toContain("l\x1bnk");
+  });
+
+  test("aligns all header box lines to equal width across verdicts and colour modes (#1031)", () => {
+    const verdicts: SecurityVerdict[] = [
+      "safe",
+      "caution",
+      "warning",
+      "dangerous",
+    ];
+    for (const verdict of verdicts) {
+      const report = makeReport({ skillName: "weather-brief", verdict });
+      const plainOutput = withColorMode(false, () =>
+        formatSecurityReport(report),
+      );
+      const coloredOutput = withColorMode(true, () =>
+        formatSecurityReport(report),
+      );
+
+      expect(plainOutput).not.toContain("\x1b[");
+      expect(coloredOutput).toContain("\x1b[");
+
+      const plainBox = extractHeaderBox(plainOutput);
+      const coloredBoxStripped = extractHeaderBox(coloredOutput).map(stripAnsi);
+
+      expect(coloredBoxStripped).toEqual(plainBox);
+      const widths = plainBox.map((line) => line.length);
+      expect(new Set(widths).size).toBe(1);
+      expect(widths[0]).toBe(56);
+      // Both interior lines keep breathing space before the closing border.
+      expect(plainBox[1]).toMatch(/ \|$/);
+      expect(plainBox[2]).toMatch(/ \|$/);
+    }
+  });
+
+  test("truncates long, tabbed, CJK, combining-mark, and emoji skill names by terminal display width (#1031)", () => {
+    const verdicts: Array<{ verdict: SecurityVerdict; badge: string }> = [
+      { verdict: "safe", badge: " SAFE " },
+      { verdict: "caution", badge: " CAUTION " },
+      { verdict: "warning", badge: " WARNING " },
+      { verdict: "dangerous", badge: " DANGEROUS " },
+    ];
+    // Independent expected-width cases (never calling displayWidth under test):
+    // each input consists of known-width units or an exact expected rendered name.
+    const cases: Array<{
+      skillName: string;
+      /** Known terminal cell width of each unit when unclipped. */
+      unit: string;
+      unitWidth: number;
+      count: number;
+      expectEllipsis?: boolean;
+    }> = [
+      {
+        skillName: "a".repeat(80),
+        unit: "a",
+        unitWidth: 1,
+        count: 80,
+        expectEllipsis: true,
+      },
+      {
+        skillName:
+          "very-long-skill-name-with-tabs\tand-extra-segments-that-exceeds-box-width",
+        unit: "x",
+        unitWidth: 1,
+        count: 72,
+        expectEllipsis: true,
+      },
+      // Wide CJK: 20 x 2 = 40 cols (fits SAFE=42, clips WARNING=39/DANGEROUS=37)
+      { skillName: "界".repeat(20), unit: "界", unitWidth: 2, count: 20 },
+      // Wide CJK + U+FE0E (VS15): VS15 must not narrow a wide CJK base (20 cols / 40 cols)
+      {
+        skillName: "界\uFE0E".repeat(10),
+        unit: "界\uFE0E",
+        unitWidth: 2,
+        count: 10,
+        expectEllipsis: false,
+      },
+      {
+        skillName: "界\uFE0E".repeat(20),
+        unit: "界\uFE0E",
+        unitWidth: 2,
+        count: 20,
+      },
+      // Narrow text-presentation heart (U+2764 + U+FE0E): 1 col each
+      {
+        skillName: "❤\uFE0E".repeat(10),
+        unit: "❤\uFE0E",
+        unitWidth: 1,
+        count: 10,
+        expectEllipsis: false,
+      },
+      // Emoji-presentation heart (U+2764 + U+FE0F): 2 cols each
+      {
+        skillName: "❤\uFE0F".repeat(10),
+        unit: "❤\uFE0F",
+        unitWidth: 2,
+        count: 10,
+        expectEllipsis: false,
+      },
+      // Longer CJK: 30 x 2 = 60 cols
+      {
+        skillName: "中".repeat(30),
+        unit: "中",
+        unitWidth: 2,
+        count: 30,
+        expectEllipsis: true,
+      },
+      // Combining marks: 10 x 1 = 10 cols (unclipped); 50 x 1 = 50 cols (clipped on grapheme boundary)
+      {
+        skillName: "e\u0301".repeat(10),
+        unit: "e\u0301",
+        unitWidth: 1,
+        count: 10,
+        expectEllipsis: false,
+      },
+      {
+        skillName: "e\u0301".repeat(50),
+        unit: "e\u0301",
+        unitWidth: 1,
+        count: 50,
+        expectEllipsis: true,
+      },
+      // ZWJ emoji sequence: 2 cols per family grapheme
+      {
+        skillName: "👨‍👩‍👧‍👦".repeat(25),
+        unit: "👨‍👩‍👧‍👦",
+        unitWidth: 2,
+        count: 25,
+        expectEllipsis: true,
+      },
+    ];
+
+    const expectedTop =
+      "  +-- Security Audit ----------------------------------+";
+    const expectedStats =
+      "  |  1 file | 4 lines                                  |";
+    const expectedBottom =
+      "  +----------------------------------------------------+";
+
+    for (const { verdict, badge } of verdicts) {
+      const contentWidth = 49; // 56 total - 2 indent - 2 borders - 2 leftPad - 1 rightPad
+      const maxNameWidth = contentWidth - badge.length - 1;
+      for (const c of cases) {
+        const totalNameCols = c.count * c.unitWidth;
+        const shouldClip = totalNameCols > maxNameWidth;
+        let expectedNameRow: string | null = null;
+        if (c.skillName === c.unit.repeat(c.count)) {
+          const keptUnits = shouldClip
+            ? Math.floor((maxNameWidth - 3) / c.unitWidth)
+            : c.count;
+          const renderedName = shouldClip
+            ? `${c.unit.repeat(keptUnits)}...`
+            : c.skillName;
+          const renderedCols = shouldClip
+            ? keptUnits * c.unitWidth + 3
+            : totalNameCols;
+          const gap = contentWidth - renderedCols - badge.length;
+          expectedNameRow = `  |  ${renderedName}${" ".repeat(gap)}${badge} |`;
+        }
+
+        for (const colorEnabled of [false, true]) {
+          const output = withColorMode(colorEnabled, () =>
+            formatSecurityReport(
+              makeReport({ skillName: c.skillName, verdict }),
+            ),
+          );
+          const box = extractHeaderBox(output).map(stripAnsi);
+          expect(box[0]).toBe(expectedTop);
+          expect(box[2]).toBe(expectedStats);
+          expect(box[3]).toBe(expectedBottom);
+          if (expectedNameRow !== null) {
+            expect(box[1]).toBe(expectedNameRow);
+          } else {
+            // Non-uniform ASCII+TAB case: every remaining char is 1 col.
+            expect(box[1].length).toBe(56);
+          }
+          if (c.expectEllipsis === true) expect(box[1]).toContain("...");
+          if (c.expectEllipsis === false) expect(box[1]).not.toContain("...");
+          expect(box[1]).not.toContain("\t");
+          expect(box[1]).not.toMatch(
+            /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/,
+          );
+        }
+      }
+    }
+
+    // Explicit odd-column-boundary & emoji-edge exact-row checks (no displayWidth call):
+    // `a` (1 col) + 25 x `界` (50 cols) under WARNING (maxNameWidth=39, budget=36):
+    // keeps `a` (1) + 17 x `界` (34) = 35 cols + `...` (3) = 38 cols -> 2 gap spaces.
+    const oddBox = extractHeaderBox(
+      withColorMode(false, () =>
+        formatSecurityReport(
+          makeReport({ skillName: `a${"界".repeat(25)}`, verdict: "warning" }),
+        ),
+      ),
+    );
+    expect(oddBox[1]).toBe(`  |  a${"界".repeat(17)}...   WARNING  |`);
+
+    // Emoji at clip edge (`a` x 33 + 10 x 😀) under WARNING (budget=36):
+    // keeps 33 x `a` (33) + 1 x 😀 (2) = 35 cols + `...` (3) = 38 cols -> 2 gap spaces.
+    const emojiEdgeBox = extractHeaderBox(
+      withColorMode(false, () =>
+        formatSecurityReport(
+          makeReport({
+            skillName: `${"a".repeat(33)}${"\u{1F600}".repeat(10)}`,
+            verdict: "warning",
+          }),
+        ),
+      ),
+    );
+    expect(emojiEdgeBox[1]).toBe(
+      `  |  ${"a".repeat(33)}\u{1F600}...   WARNING  |`,
+    );
+  });
+
+  test("displayWidth and clipToDisplayWidth handle ASCII, ANSI, CJK, combining marks, VS15/VS16, and emoji (#1031)", () => {
+    expect(displayWidth("weather-brief")).toBe(13);
+    expect(displayWidth("\x1b[1mweather-brief\x1b[0m")).toBe(13);
+    expect(displayWidth("界".repeat(20))).toBe(40);
+    expect(displayWidth("界\uFE0E")).toBe(2);
+    expect(displayWidth("界\uFE0E".repeat(10))).toBe(20);
+    expect(displayWidth("日本語テスト")).toBe(12);
+    expect(displayWidth("한국어")).toBe(6);
+    expect(displayWidth("ｱｲｳ")).toBe(3);
+    expect(displayWidth("ＡＢ")).toBe(4);
+    expect(displayWidth("e\u0301".repeat(10))).toBe(10);
+    expect(displayWidth("界\u0301")).toBe(2);
+    expect(displayWidth("\u0301")).toBe(0);
+    expect(displayWidth("😀")).toBe(2);
+    expect(displayWidth("👨‍👩‍👧‍👦")).toBe(2);
+    expect(displayWidth("❤️")).toBe(2);
+    expect(displayWidth("❤\uFE0E")).toBe(1);
+    expect(displayWidth("❤\uFE0E".repeat(10))).toBe(10);
+    expect(displayWidth("🇫🇷")).toBe(2);
+
+    // Clipping preserves grapheme boundaries and respects exact column budget.
+    expect(clipToDisplayWidth("界".repeat(20), 39)).toBe(
+      `${"界".repeat(18)}...`,
+    );
+    expect(clipToDisplayWidth("界\uFE0E".repeat(20), 39)).toBe(
+      `${"界\uFE0E".repeat(18)}...`,
+    );
+    expect(clipToDisplayWidth(`a${"界".repeat(20)}`, 39)).toBe(
+      `a${"界".repeat(17)}...`,
+    );
+    expect(clipToDisplayWidth("e\u0301".repeat(50), 10)).toBe(
+      `${"e\u0301".repeat(7)}...`,
+    );
+  });
+
+  test("pluralises file and line counts in the header box (#1031)", () => {
+    const cases: Array<[number, number, string]> = [
+      [0, 0, "0 files | 0 lines"],
+      [1, 1, "1 file | 1 line"],
+      [1, 4, "1 file | 4 lines"],
+      [2, 1, "2 files | 1 line"],
+      [1234, 5678, "1,234 files | 5,678 lines"],
+    ];
+
+    for (const [totalFiles, totalLines, expected] of cases) {
+      const output = withColorMode(false, () =>
+        formatSecurityReport(makeReport({ totalFiles, totalLines })),
+      );
+      const box = extractHeaderBox(output);
+      expect(box[2]).toContain(`  ${expected} `);
+      expect(new Set(box.map((l) => l.length)).size).toBe(1);
+      expect(box[0].length).toBe(56);
+    }
   });
 });
 
