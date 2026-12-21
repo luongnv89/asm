@@ -7,9 +7,11 @@ import {
   afterEach,
   vi,
 } from "vitest";
+import { spawnSync } from "child_process";
 import { join, dirname } from "path";
 import {
   chmod,
+  cp,
   mkdtemp,
   rm,
   writeFile,
@@ -1065,15 +1067,130 @@ describe.skipIf(process.platform === "win32")(
       },
     );
 
-    test("partial uninstall removing a dangling link at the lock's provider repoints the lock to a surviving real install (#1025)", async () => {
+    test("partial uninstall removing the lock's provider copy drops the lock entry so asm update never overwrites a hand-written copy in another tool (#1025)", async () => {
+      // Offline bare git repo standing in for github:acme/skills.
+      const work = join(base, "upstream-work");
+      const bare = join(base, "skills.git");
+      const runGit = (...args: string[]) => {
+        const r = spawnSync(
+          "git",
+          [
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "maintenance.auto=false",
+            "-c",
+            "gc.auto=0",
+            ...args,
+          ],
+          { cwd: work, encoding: "utf8" },
+        );
+        if (r.status !== 0) throw new Error(r.stderr);
+        return r.stdout.trim();
+      };
+      await mkdir(join(work, "skills", "w4"), { recursive: true });
+      await writeFile(
+        join(work, "skills", "w4", "SKILL.md"),
+        `---\nname: w4\ndescription: "Upstream skill w4."\nmetadata:\n  version: 1.0.0\n---\n# upstream v1\n`,
+      );
+      runGit("init", "-q", "-b", "main");
       expect(
-        (await asm("install", "./skills/w4", "-p", "codex", "-y")).exitCode,
+        spawnSync("git", ["init", "-q", "--bare", bare], { encoding: "utf8" })
+          .status,
       ).toBe(0);
+      runGit("add", "-A");
+      runGit("commit", "-qm", "v1");
+      runGit("push", "-q", bare, "HEAD:refs/heads/main");
+      const v1 = runGit("rev-parse", "HEAD");
+
+      await writeFile(
+        join(home, ".gitconfig"),
+        `[url "file://${bare}"]\n\tinsteadOf = https://github.com/acme/skills.git\n\tinsteadOf = https://github.com/acme/skills\n`,
+      );
+
+      // Install v1 in claude and record its lock entry.
+      await mkdir(dirname(globalCopy()), { recursive: true });
+      await cp(join(work, "skills", "w4"), globalCopy(), { recursive: true });
+      const file = await lockFile();
+      await mkdir(dirname(file), { recursive: true });
+      await writeFile(
+        file,
+        JSON.stringify(
+          {
+            version: 1,
+            skills: {
+              w4: {
+                source: "github:acme/skills",
+                commitHash: v1,
+                ref: "main",
+                installedAt: "2026-11-01T00:00:00.000Z",
+                provider: "claude",
+                scope: "global",
+                skillPath: "skills/w4",
+                targetDir: globalCopy(),
+                sourceType: "github",
+              },
+            },
+          },
+          null,
+          2,
+        ),
+      );
+
+      // Hand-written codex copy with the same name but different content.
+      const codexGlobal = join(home, ".codex", "skills", "w4");
+      await mkdir(codexGlobal, { recursive: true });
+      await writeFile(
+        join(codexGlobal, "SKILL.md"),
+        `---\nname: w4\ndescription: "Hand-written codex skill."\nmetadata:\n  version: 9.9.9\n---\n# hand-written codex\n`,
+      );
+      await writeFile(
+        join(codexGlobal, "handwritten.md"),
+        "hand-written notes\n",
+      );
+      const codexBefore = await snapshotTree(codexGlobal);
+
+      // Publish v2 upstream so a repointed lock entry would overwrite codex.
+      await writeFile(
+        join(work, "skills", "w4", "SKILL.md"),
+        `---\nname: w4\ndescription: "Upstream skill w4."\nmetadata:\n  version: 2.0.0\n---\n# upstream v2\n`,
+      );
+      runGit("add", "-A");
+      runGit("commit", "-qm", "v2");
+      runGit("push", "-q", bare, "HEAD:refs/heads/main");
+
+      // Uninstall claude's copy: lock must drop, not repoint to codex.
+      const res = await asm("uninstall", "w4", "-p", "claude", "-y");
+      expect(res.exitCode).toBe(0);
+      expect(res.stderr).toContain("Done.");
+      await expect(lstat(globalCopy())).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      expect(await lockSkills()).not.toHaveProperty("w4");
+      expect(await snapshotTree(codexGlobal)).toEqual(codexBefore);
+
+      // Subsequent `asm update w4` must leave the hand-written codex copy untouched.
+      await asm("update", "w4", "--yes");
+      expect(await snapshotTree(codexGlobal)).toEqual(codexBefore);
+    });
+
+    test("partial uninstall removing a dangling link at the lock's provider drops the lock entry and leaves a different-content copy in another tool untouched (#1025)", async () => {
       expect(
         (await asm("install", "./skills/w4", "-p", "claude", "-y")).exitCode,
       ).toBe(0);
-      const before = (await lockSkills()).w4;
-      expect(before.provider).toBe("claude");
+      expect((await lockSkills()).w4.provider).toBe("claude");
+
+      // Hand-written codex copy with different content.
+      const codexGlobal = join(home, ".codex", "skills", "w4");
+      await mkdir(codexGlobal, { recursive: true });
+      await writeFile(
+        join(codexGlobal, "SKILL.md"),
+        `---\nname: w4\ndescription: "Hand-written codex skill."\nmetadata:\n  version: 9.9.9\n---\n# hand-written codex\n`,
+      );
+      await writeFile(join(codexGlobal, "custom.md"), "own codex content\n");
+      const codexBefore = await snapshotTree(codexGlobal);
 
       // Replace the lock's claude copy with a dangling symlink while codex stays live.
       await rm(globalCopy(), { recursive: true, force: true });
@@ -1085,15 +1202,8 @@ describe.skipIf(process.platform === "win32")(
       await expect(lstat(globalCopy())).rejects.toMatchObject({
         code: "ENOENT",
       });
-      const codexGlobal = join(home, ".codex", "skills", "w4");
-      expect((await lstat(codexGlobal)).isDirectory()).toBe(true);
-
-      const after = (await lockSkills()).w4;
-      expect(after).toBeDefined();
-      expect(after.provider).toBe("codex");
-      expect(after.targetDir).toBe(codexGlobal);
-      expect(after.source).toBe(before.source);
-      expect(after.installedAt).toBe(before.installedAt);
+      expect(await lockSkills()).not.toHaveProperty("w4");
+      expect(await snapshotTree(codexGlobal)).toEqual(codexBefore);
     });
 
     test("global relocation preserves an unrelated project lock entry and lets later project uninstall drop it (#1025)", async () => {

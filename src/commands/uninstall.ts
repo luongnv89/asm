@@ -574,18 +574,11 @@ export async function cmdUninstall(args: ParsedArgs) {
               (s) => s.provider === lockEntry.provider && s.scope === lockScope,
             );
             if (!lockProviderSurvives) {
-              const realSurvivor = survivingInstances.find(
-                (s) => !s.isSymlink && s.scope === lockScope,
-              );
-              if (realSurvivor) {
-                await setLockEntryProvider(
-                  skillName,
-                  realSurvivor.provider,
-                  realSurvivor.originalPath,
-                );
-              } else {
-                await removeLockEntry(skillName);
-              }
+              // Drop the lock entry instead of repointing it onto an
+              // independent copy in another tool, which may be hand-written
+              // or from a different source and would be overwritten by
+              // `asm update`.
+              await removeLockEntry(skillName);
             }
           }
           // Otherwise keep the lock entry as-is: relocation updated it above,
