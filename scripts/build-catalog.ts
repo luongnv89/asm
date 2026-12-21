@@ -36,6 +36,7 @@ import {
   type RepoBundleManifest,
 } from "../src/repo-bundles";
 import { normalizeTags, readDeprecation } from "../src/utils/frontmatter";
+import type { RepoStatsReport } from "../src/utils/types";
 import {
   BASE_SKILL_CATEGORIES,
   categorizeSkill as categorizeSkillWith,
@@ -258,17 +259,10 @@ interface BundlesData {
   bundles: Bundle[];
 }
 
-interface RepoStatsEntry {
-  owner: string;
-  repo: string;
-  repoUrl: string;
-  skillCount: number;
-  categories: Record<string, number>;
-  verifiedCount: number;
-  totalTokens: number;
-  avgEvalScore?: number;
-}
-
+// The interfaces above and below repeat parts of src/utils/types.ts and of
+// each other (IndexedSkill, RepoIndex, CatalogSkill and SkillDetail, Catalog
+// and SkillsMin). Kept: each is the shape of one file this script reads or
+// writes, with fields the src type lacks or types differently (topSkills id).
 interface AuthorStatsEntry {
   owner: string;
   totalSkills: number;
@@ -983,7 +977,7 @@ export async function buildCatalog({
   // ─── Per-Repo and Per-Author Stats (issue #344) ─────────────────────────────
 
   // Compute per-repo stats
-  const repoStats: RepoStatsEntry[] = repos
+  const repoStats: RepoStatsReport[] = repos
     .map((r) => {
       const repoSkills = skills.filter(
         (s) => s.owner === r.owner && s.repo === r.repo,

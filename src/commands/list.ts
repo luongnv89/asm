@@ -17,6 +17,7 @@ import {
   formatGroupByTable,
   applyListLimit,
   LARGE_LIST_THRESHOLD,
+  formatLegacyPathNotes,
   ansi,
 } from "../formatter";
 import { formatMachineOutput } from "../utils/machine";
@@ -25,6 +26,8 @@ import { enrichWithHealth, error } from "./shared";
 import { reconstructDisabledSkills } from "./toggle";
 import type { ParsedArgs } from "../cli";
 
+// printSearchHelp (search.ts) repeats several of these option lines; kept
+// apart: each help lists its own options in its own order and wording.
 function printListHelp() {
   console.log(`${ansi.bold("Usage:")} asm list [options]
 
@@ -73,6 +76,9 @@ export async function cmdList(args: ParsedArgs) {
     return;
   }
 
+  // search.ts repeats this check and the provider and invocability filters
+  // below; kept apart: it restores the console first, its provider filter has
+  // no command guard, and neither command module imports the other.
   const parsedTags = parseTagInputs(args.flags.tagFilters);
   if (parsedTags.invalid.length > 0) {
     error(
@@ -143,7 +149,10 @@ export async function cmdList(args: ParsedArgs) {
 
   if (args.flags.json) {
     console.log(formatJSON(sorted));
-  } else if (args.flags.flat) {
+    return;
+  }
+
+  if (args.flags.flat) {
     let output = formatSkillTable(sorted);
     const withWarnings = sorted.filter(
       (s) => s.warnings && s.warnings.length > 0,
@@ -177,5 +186,9 @@ export async function cmdList(args: ParsedArgs) {
     lines.push(formatGroupedTable(limited));
     if (hint) lines.push(hint);
     console.log(lines.join("\n"));
+  }
+  // Legacy provider folders (#770), counted over every listed skill.
+  for (const note of formatLegacyPathNotes(sorted)) {
+    console.log(ansi.yellow(note));
   }
 }

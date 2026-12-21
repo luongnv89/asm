@@ -175,3 +175,36 @@ describe("locateSkills (issue #735)", () => {
     expect(results[0].skill.path).toBe(join(home, ".claude", "skills", "g1"));
   });
 });
+
+// A provider's legacy global folder (#770: Pi's ~/.pi/skills) is still
+// searched, once.
+describe("locateSkills: legacy provider folders (#770)", () => {
+  test("finds a skill left in ~/.pi/skills", async () => {
+    await writeSkill(join(home, ".pi", "skills", "old"), "old");
+    await writeSkill(join(home, ".pi", "agent", "skills", "new"), "new");
+
+    const results = await locateSkills(getDefaultConfig());
+
+    expect(names(results)).toEqual(["new", "old"]);
+    const old = results.find((r) => r.skill.name === "old")!;
+    expect(old.skill.path).toBe(join(home, ".pi", "skills", "old"));
+    expect(old.skill.provider).toBe("pi");
+    expect(old.skill.scope).toBe("global");
+    expect(old.projectRoot).toBeNull();
+  });
+
+  test("lists a skill once when one Pi folder links to the other", async () => {
+    await writeSkill(join(home, ".pi", "skills", "one"), "one");
+    await mkdir(join(home, ".pi", "agent"), { recursive: true });
+    await createDirSymlink(
+      join(home, ".pi", "skills"),
+      join(home, ".pi", "agent", "skills"),
+    );
+
+    const results = await locateSkills(getDefaultConfig());
+
+    expect(results.map((r) => r.skill.path)).toEqual([
+      join(home, ".pi", "agent", "skills", "one"),
+    ]);
+  });
+});

@@ -94,6 +94,15 @@ ${ansi.bold("Options:")}
   --no-color             Disable ANSI colors
   -V, --verbose          Show debug output
 
+${ansi.bold("Exit status:")}
+  0  every selected skill installed, or you answered no at the prompt
+     and nothing was installed
+  1  an error, or any skill failed to install: the summary names each one
+     and the others stay installed. --json prints { "success": false,
+     "error", "installed", "failed" }; --machine an INSTALL_FAILED error
+     with installed and failed in error.details
+  2  a usage error, or a prompt needed without --yes
+
 ${ansi.bold("Registry (bare name):")}
   asm install code-review                  ${ansi.dim("(resolve from registry)")}
   asm install luongnv89/code-review        ${ansi.dim("(scoped name, no ambiguity)")}
@@ -417,6 +426,8 @@ export async function installSelectedLibrarySkill(input: {
     scanBaseDir,
     force,
   } = input;
+  // install-run.ts builds the same two lock values for its own lock entry;
+  // kept apart: an exported helper with its two call sites is longer.
   const sourceStr = isLocal
     ? `local:${source.localPath}`
     : `github:${source.owner}/${source.repo}`;

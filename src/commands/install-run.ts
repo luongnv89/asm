@@ -1026,6 +1026,12 @@ export async function cmdInstall(args: ParsedArgs) {
     process.removeListener("SIGINT", cleanup);
     process.removeListener("SIGTERM", cleanup);
 
+    // Any skill that failed here fails the command, in every output mode
+    // (#1027); the others stay installed.
+    const failedSummary =
+      failures.length > 0
+        ? `${failures.length} skill(s) failed to install: ${failures.map((f) => f.name).join(", ")}`
+        : null;
     if (failures.length > 0) {
       console.error(
         `\n${ansi.yellow(`${failures.length} skill(s) failed to install:`)}`,
@@ -1035,9 +1041,7 @@ export async function cmdInstall(args: ParsedArgs) {
           `  ${ansi.red("✗")} ${stripControlBytes(f.name)}: ${stripControlBytes(f.error)}`,
         );
       }
-      if (args.flags.library) {
-        process.exitCode = 1;
-      }
+      process.exitCode = 1;
     }
 
     if (args.flags.machine) {
@@ -1055,11 +1059,19 @@ export async function cmdInstall(args: ParsedArgs) {
         providers_skipped: r.providersSkipped ?? null,
       }));
       console.log(
-        formatMachineOutput(
-          "install",
-          enriched.length === 1 ? enriched[0] : enriched,
-          startTime,
-        ),
+        failedSummary
+          ? formatMachineError(
+              "install",
+              ErrorCodes.INSTALL_FAILED,
+              failedSummary,
+              startTime,
+              { installed: enriched, failed: failures },
+            )
+          : formatMachineOutput(
+              "install",
+              enriched.length === 1 ? enriched[0] : enriched,
+              startTime,
+            ),
       );
     } else if (args.flags.json) {
       restoreConsole?.();
@@ -1069,11 +1081,23 @@ export async function cmdInstall(args: ParsedArgs) {
       }));
       console.log(
         stringifyForOutput(
-          enriched.length === 1 ? enriched[0] : enriched,
+          failedSummary
+            ? {
+                success: false,
+                error: failedSummary,
+                installed: enriched,
+                failed: failures,
+              }
+            : enriched.length === 1
+              ? enriched[0]
+              : enriched,
           null,
           2,
         ),
       );
+    } else if (failedSummary) {
+      if (results.length > 0)
+        console.error(`\nInstalled ${results.length} skill(s).`);
     } else if (results.length === 1) {
       console.error(
         ansi.green(

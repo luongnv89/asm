@@ -1,4 +1,6 @@
+import { dirname } from "path";
 import type { SkillInfo } from "./utils/types";
+import { LEGACY_PROVIDER_PATH_CATEGORY } from "./scanner";
 import { formatTokenCount } from "./utils/token-count";
 import { formatInvocability } from "./utils/frontmatter";
 import {
@@ -30,6 +32,32 @@ export function shortenPath(fullPath: string): string {
     return "~" + fullPath.slice(home.length);
   }
   return fullPath;
+}
+
+// ─── Legacy provider folders (#770) ─────────────────────────────────────────
+
+/**
+ * One line per legacy provider folder that holds listed skills: the agent
+ * does not read it, and `asm doctor` shows how to move them.
+ */
+export function formatLegacyPathNotes(skills: SkillInfo[]): string[] {
+  const groups = new Map<string, { label: string; dir: string; n: number }>();
+  for (const s of skills) {
+    if (!s.warnings?.some((w) => w.category === LEGACY_PROVIDER_PATH_CATEGORY))
+      continue;
+    const dir = dirname(s.originalPath);
+    const key = `${s.provider}\0${dir}`;
+    const group = groups.get(key) ?? { label: s.providerLabel, dir, n: 0 };
+    group.n++;
+    groups.set(key, group);
+  }
+  return [...groups.values()].map(({ label, dir, n }) =>
+    stripControlBytesLine(
+      `${n} ${label} skill${n === 1 ? " is" : "s are"} in ${shortenPath(dir)}, ` +
+        `which ${label} does not read as its global folder. Run asm doctor to see how to move ` +
+        `${n === 1 ? "it" : "them"}.`,
+    ),
+  );
 }
 
 // ─── Table formatter ────────────────────────────────────────────────────────
@@ -200,6 +228,8 @@ export function formatListSummary(
 
   const lines: string[] = [];
   const grouped = groupSkills(skills);
+  // formatGroupedTable counts the same for its footer; kept apart: the scope
+  // counts are used again below, so a shared line would add lines here.
   const uniqueCount = grouped.length;
   const totalCount = skills.length;
   const providerSet = new Set(skills.map((s) => s.provider));
@@ -282,6 +312,9 @@ export function formatListSummary(
  * without sacrificing readability. Each row is `name  version  [tools]  scope`
  * with aligned columns and colorized provider badges.
  */
+// The empty guard, the stripped groups and the provider columns below are
+// repeated in formatGroupedTable (and formatter-search.ts); kept apart: an
+// early return and two arrays per caller leave a helper no shorter.
 export function formatCompactTable(skills: SkillInfo[]): string {
   if (skills.length === 0) {
     return "No skills found.";

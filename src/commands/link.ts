@@ -110,6 +110,62 @@ async function linkSingleSkill(
   return { name: linkName, symlinkPath: targetPath, targetPath: absSourcePath };
 }
 
+type LinkResult = Awaited<ReturnType<typeof linkSingleSkill>>;
+
+/** Link one skill and record it, printing the outcome unless --json is set. */
+async function linkAndReport(
+  args: ParsedArgs,
+  providerDir: string,
+  absSourcePath: string,
+  linkName: string,
+  failureName: string,
+  results: LinkResult[],
+  failures: Array<{ name: string; error: string }>,
+): Promise<void> {
+  try {
+    const result = await linkSingleSkill(
+      absSourcePath,
+      providerDir,
+      linkName,
+      !!args.flags.force,
+    );
+    results.push(result);
+    if (!args.flags.json) {
+      console.error(
+        ansi.green(
+          `  Linked "${stripControlBytes(result.name)}" -> ${stripControlBytes(result.targetPath)}`,
+        ),
+      );
+    }
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    failures.push({ name: failureName, error: msg });
+    if (!args.flags.json) {
+      console.error(
+        ansi.red(
+          `  Failed to link "${stripControlBytes(failureName)}": ${stripControlBytes(msg)}`,
+        ),
+      );
+    }
+  }
+}
+
+/** The global skills folder of the tool the link goes to (-p or the default). */
+async function resolveLinkDir(args: ParsedArgs): Promise<string> {
+  const config = await loadConfig();
+  const { provider } = await resolveProvider(
+    config,
+    args.flags.provider,
+    !!process.stdin.isTTY,
+    { detectAgents: false },
+  );
+
+  const { resolveProviderPath } = await import("../config");
+  return resolveProviderPath(
+    config.providers.find((p) => p.name === provider.name)!.global,
+  );
+}
+
 export async function cmdLink(args: ParsedArgs) {
   if (args.flags.help) {
     printLinkHelp();
@@ -139,18 +195,7 @@ export async function cmdLink(args: ParsedArgs) {
     }
 
     // Resolve provider once for all paths
-    const config = await loadConfig();
-    const { provider } = await resolveProvider(
-      config,
-      args.flags.provider,
-      !!process.stdin.isTTY,
-      { detectAgents: false },
-    );
-
-    const { resolveProviderPath } = await import("../config");
-    const providerDir = resolveProviderPath(
-      config.providers.find((p) => p.name === provider.name)!.global,
-    );
+    const providerDir = await resolveLinkDir(args);
 
     const { resolve: resolvePath, basename } = await import("path");
 
@@ -198,32 +243,15 @@ export async function cmdLink(args: ParsedArgs) {
 
       if (isSingleSkill) {
         const linkName = basename(absSourcePath);
-        try {
-          const result = await linkSingleSkill(
-            absSourcePath,
-            providerDir,
-            linkName,
-            !!args.flags.force,
-          );
-          allResults.push(result);
-          if (!args.flags.json) {
-            console.error(
-              ansi.green(
-                `  Linked "${stripControlBytes(result.name)}" -> ${stripControlBytes(result.targetPath)}`,
-              ),
-            );
-          }
-        } catch (err: unknown) {
-          const msg = err instanceof Error ? err.message : String(err);
-          allFailures.push({ name: linkName, error: msg });
-          if (!args.flags.json) {
-            console.error(
-              ansi.red(
-                `  Failed to link "${stripControlBytes(linkName)}": ${stripControlBytes(msg)}`,
-              ),
-            );
-          }
-        }
+        await linkAndReport(
+          args,
+          providerDir,
+          absSourcePath,
+          linkName,
+          linkName,
+          allResults,
+          allFailures,
+        );
       } else {
         // Discover skills in the directory
         let discovered: Awaited<ReturnType<typeof discoverLinkableSkills>>;
@@ -259,32 +287,15 @@ export async function cmdLink(args: ParsedArgs) {
         }
 
         for (const skill of discovered) {
-          try {
-            const result = await linkSingleSkill(
-              skill.absPath,
-              providerDir,
-              skill.dirName,
-              !!args.flags.force,
-            );
-            allResults.push(result);
-            if (!args.flags.json) {
-              console.error(
-                ansi.green(
-                  `  Linked "${stripControlBytes(result.name)}" -> ${stripControlBytes(result.targetPath)}`,
-                ),
-              );
-            }
-          } catch (err: unknown) {
-            const msg = err instanceof Error ? err.message : String(err);
-            allFailures.push({ name: skill.name, error: msg });
-            if (!args.flags.json) {
-              console.error(
-                ansi.red(
-                  `  Failed to link "${stripControlBytes(skill.name)}": ${stripControlBytes(msg)}`,
-                ),
-              );
-            }
-          }
+          await linkAndReport(
+            args,
+            providerDir,
+            skill.absPath,
+            skill.dirName,
+            skill.name,
+            allResults,
+            allFailures,
+          );
         }
       }
     }
@@ -397,18 +408,7 @@ export async function cmdLink(args: ParsedArgs) {
   }
 
   // Resolve provider (shared for single and multi)
-  const config = await loadConfig();
-  const { provider } = await resolveProvider(
-    config,
-    args.flags.provider,
-    !!process.stdin.isTTY,
-    { detectAgents: false },
-  );
-
-  const { resolveProviderPath } = await import("../config");
-  const providerDir = resolveProviderPath(
-    config.providers.find((p) => p.name === provider.name)!.global,
-  );
+  const providerDir = await resolveLinkDir(args);
 
   if (isSingleSkill) {
     // ── Single-skill mode (existing behavior) ──
@@ -490,32 +490,15 @@ export async function cmdLink(args: ParsedArgs) {
         ? sanitizeName(args.flags.name)
         : skill.dirName;
 
-    try {
-      const result = await linkSingleSkill(
-        skill.absPath,
-        providerDir,
-        linkName,
-        !!args.flags.force,
-      );
-      results.push(result);
-      if (!args.flags.json) {
-        console.error(
-          ansi.green(
-            `  Linked "${stripControlBytes(result.name)}" -> ${stripControlBytes(result.targetPath)}`,
-          ),
-        );
-      }
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      failures.push({ name: skill.name, error: msg });
-      if (!args.flags.json) {
-        console.error(
-          ansi.red(
-            `  Failed to link "${stripControlBytes(skill.name)}": ${stripControlBytes(msg)}`,
-          ),
-        );
-      }
-    }
+    await linkAndReport(
+      args,
+      providerDir,
+      skill.absPath,
+      linkName,
+      skill.name,
+      results,
+      failures,
+    );
   }
 
   if (args.flags.json) {

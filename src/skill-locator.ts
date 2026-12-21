@@ -15,7 +15,7 @@ import { readdir, realpath, stat } from "fs/promises";
 import type { Dirent } from "fs";
 import { homedir } from "os";
 import { isAbsolute, join, resolve } from "path";
-import { resolveProviderPath } from "./config";
+import { legacyGlobalDir, resolveProviderPath } from "./config";
 import { debug } from "./logger";
 import {
   createScanEntryScheduler,
@@ -167,6 +167,17 @@ function globalScanLocations(config: AppConfig): ScanLocation[] {
       providerName: provider.name,
       providerLabel: provider.label,
     });
+    // Skills left in the provider's legacy global folder (#770).
+    const legacy = legacyGlobalDir(provider);
+    if (legacy) {
+      locations.push({
+        dir: legacy,
+        location: `global-${provider.name}-legacy`,
+        scope: "global",
+        providerName: provider.name,
+        providerLabel: provider.label,
+      });
+    }
   }
   for (const custom of config.customPaths) {
     if (custom.scope !== "global") continue;
@@ -192,8 +203,16 @@ export async function locateSkills(
   const targets: Array<{ loc: ScanLocation; projectRoot: string | null }> = [];
   const seenDirs = new Set<string>();
 
+  let previousReal: string | null = null;
   for (const loc of globalScanLocations(config)) {
-    seenDirs.add(await realpathOrResolved(loc.dir));
+    const real = await realpathOrResolved(loc.dir);
+    // A legacy location follows its provider's global one: when one folder
+    // links to the other they are the same folder, scanned once.
+    const sameAsGlobal =
+      loc.location.endsWith("-legacy") && real === previousReal;
+    previousReal = real;
+    if (sameAsGlobal) continue;
+    seenDirs.add(real);
     targets.push({ loc, projectRoot: null });
   }
 

@@ -736,3 +736,117 @@ describe.skipIf(process.platform === "win32")(
     });
   },
 );
+
+// Issue #1055: pins what each of the three link loops prints and returns. A
+// skill's frontmatter name differs from its folder name throughout, and one
+// link per run is refused because its target exists.
+describe("CLI integration: link results per call site (#1055)", () => {
+  let tempDir: string;
+  const providerDir = join(homedir(), ".claude", "skills");
+  const refusal = (dirName: string) =>
+    `Target already exists: ${join(providerDir, dirName)}. Use --force to overwrite.`;
+
+  async function makeSkill(parent: string, dirName: string, name: string) {
+    await mkdir(join(parent, dirName), { recursive: true });
+    await writeFile(
+      join(parent, dirName, "SKILL.md"),
+      `---\nname: ${name}\nversion: 1.0.0\n---\n# ${name}\n`,
+    );
+    return join(parent, dirName);
+  }
+
+  beforeEach(async () => {
+    tempDir = await mkdtemp(join(tmpdir(), "asm-test-link-1055-"));
+  });
+
+  afterEach(async () => {
+    await rm(tempDir, { recursive: true, force: true });
+    for (const dirName of ["d1055-ok", "d1055-taken"]) {
+      await rm(join(providerDir, dirName), { recursive: true, force: true });
+    }
+  });
+
+  // [title, the paths to link, the name a refused link is reported under]
+  const sites: Array<[string, (dir: string) => string[], string]> = [
+    [
+      "several paths, each a skill",
+      (dir) => [join(dir, "d1055-ok"), join(dir, "d1055-taken")],
+      "d1055-taken",
+    ],
+    [
+      "several paths, one a folder of skills",
+      (dir) => [dir, join(dir, "missing")],
+      "fm-taken",
+    ],
+    ["one path, a folder of skills", (dir) => [dir], "fm-taken"],
+  ];
+
+  describe.each(sites)("%s", (_title, pathsOf, failedName) => {
+    let ok: string;
+    let paths: string[];
+
+    beforeEach(async () => {
+      const collection = join(tempDir, "collection");
+      ok = await makeSkill(collection, "d1055-ok", "fm-ok");
+      await makeSkill(collection, "d1055-taken", "fm-taken");
+      await mkdir(join(providerDir, "d1055-taken"), { recursive: true });
+      paths = pathsOf(collection);
+    });
+
+    test("prints one line per link made and per link refused", async () => {
+      const res = await runCliInProcess(["link", ...paths, "--tool", "claude"]);
+      expect(res.exitCode).toBe(1);
+      const lines = res.stderr.split("\n");
+      expect(lines).toContain(`  Linked "d1055-ok" -> ${ok}`);
+      expect(lines).toContain(
+        `  Failed to link "${failedName}": ${refusal("d1055-taken")}`,
+      );
+      expect(await readlink(join(providerDir, "d1055-ok"))).toBe(ok);
+    });
+
+    test("--json names each link made and each link refused", async () => {
+      const res = await runCliInProcess([
+        "link",
+        ...paths,
+        "--tool",
+        "claude",
+        "--json",
+      ]);
+      expect(res.exitCode).toBe(1);
+      expect(res.stderr).not.toContain("Linked");
+      expect(res.stderr).not.toContain("Failed to link");
+      const result = JSON.parse(res.stdout);
+      expect(result.success).toBe(false);
+      expect(result.linked).toEqual([
+        {
+          name: "d1055-ok",
+          symlinkPath: join(providerDir, "d1055-ok"),
+          targetPath: ok,
+        },
+      ]);
+      expect(
+        result.failures.filter(
+          (f: { name: string }) => !f.name.endsWith("missing"),
+        ),
+      ).toEqual([{ name: failedName, error: refusal("d1055-taken") }]);
+    });
+
+    test("--force replaces the target that refused the link", async () => {
+      const res = await runCliInProcess([
+        "link",
+        ...paths,
+        "--tool",
+        "claude",
+        "--force",
+        "--json",
+      ]);
+      const result = JSON.parse(res.stdout);
+      expect(result.linked.map((l: { name: string }) => l.name).sort()).toEqual(
+        ["d1055-ok", "d1055-taken"],
+      );
+      expect(await readlink(join(providerDir, "d1055-taken"))).toBe(
+        join(tempDir, "collection", "d1055-taken"),
+      );
+    });
+  });
+});
