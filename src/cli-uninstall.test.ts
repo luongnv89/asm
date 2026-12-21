@@ -1095,6 +1095,76 @@ describe.skipIf(process.platform === "win32")(
       expect(after.source).toBe(before.source);
       expect(after.installedAt).toBe(before.installedAt);
     });
+
+    test("global relocation preserves an unrelated project lock entry and lets later project uninstall drop it (#1025)", async () => {
+      // Global claude install + global codex symlink pointing to it.
+      expect(
+        (
+          await asm(
+            "install",
+            "./skills/w4",
+            "-p",
+            "claude",
+            "-s",
+            "global",
+            "-y",
+          )
+        ).exitCode,
+      ).toBe(0);
+      const claudeGlobal = join(home, ".claude", "skills", "w4");
+      const codexGlobal = join(home, ".codex", "skills", "w4");
+      await mkdir(dirname(codexGlobal), { recursive: true });
+      await symlink(claudeGlobal, codexGlobal);
+
+      // Project codex install overwrites the lock entry to track the project install.
+      expect(
+        (
+          await asm(
+            "install",
+            "./skills/w4",
+            "-p",
+            "codex",
+            "-s",
+            "project",
+            "-y",
+          )
+        ).exitCode,
+      ).toBe(0);
+      const projectCodex = join(repo, ".codex", "skills", "w4");
+      const projectLockBefore = (await lockSkills()).w4;
+      expect(projectLockBefore.scope).toBe("project");
+      expect(projectLockBefore.provider).toBe("codex");
+      expect(projectLockBefore.targetDir).toBe(projectCodex);
+
+      // Uninstalling global claude relocates global claude -> global codex,
+      // and must NOT overwrite the unrelated project lock entry.
+      const globalRes = await asm(
+        "uninstall",
+        "w4",
+        "-p",
+        "claude",
+        "-s",
+        "global",
+        "-y",
+      );
+      expect(globalRes.exitCode).toBe(0);
+      expect(globalRes.stderr).toContain("Relocated real folder");
+      await expect(lstat(claudeGlobal)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      expect((await lstat(codexGlobal)).isDirectory()).toBe(true);
+      expect((await lockSkills()).w4).toEqual(projectLockBefore);
+
+      // A later project-only uninstall removes the project copy AND drops its lock entry.
+      const projectRes = await asm("uninstall", "w4", "-s", "project", "-y");
+      expect(projectRes.exitCode).toBe(0);
+      await expect(lstat(projectCodex)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      expect(await lockSkills()).not.toHaveProperty("w4");
+      // Relocated global codex install stays intact.
+      expect((await lstat(codexGlobal)).isDirectory()).toBe(true);
+    });
   },
 );
 

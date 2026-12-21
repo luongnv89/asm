@@ -483,28 +483,55 @@ export async function cmdUninstall(args: ParsedArgs) {
     survivingInstances.length > 0,
   );
   try {
-    if (relocationCompleted && relocationInfo) {
-      // Record a completed real-folder relocation even if a separate planned
-      // target remains on disk (keeping the lock entry and non-zero exit).
-      await setLockEntryProvider(
-        skillName,
-        relocationInfo.toProvider,
-        relocationInfo.toPath,
-      );
-    }
-    if (remainingDirs.length > 0) {
-      // Retain lock metadata when any planned target could not be removed.
-    } else {
-      const lockSkills = (await readLockReadOnly()).skills;
-      const lockEntry = Object.hasOwn(lockSkills, skillName)
-        ? lockSkills[skillName]
-        : undefined;
-      if (lockEntry) {
-        const lockScope = lockEntry.scope ?? "global";
-        const lockTarget = resolveLockEntryTarget(skillName, lockEntry, config);
-        const lockTargetCanonical = lockTarget
-          ? await canonicalEntryPath(lockTarget)
-          : null;
+    const lockSkills = (await readLockReadOnly()).skills;
+    const lockEntry = Object.hasOwn(lockSkills, skillName)
+      ? lockSkills[skillName]
+      : undefined;
+    if (lockEntry) {
+      const lockScope = lockEntry.scope ?? "global";
+      const lockTarget = resolveLockEntryTarget(skillName, lockEntry, config);
+      const lockTargetCanonical = lockTarget
+        ? await canonicalEntryPath(lockTarget)
+        : null;
+
+      let relocationUpdatedLock = false;
+      if (relocationCompleted && relocationInfo) {
+        const relocatedFromDir = plan.directories.find(
+          (d) => resolve(d.path) === resolve(relocationInfo.fromPath),
+        );
+        const relocatedFromScope = relocatedFromDir?.scope;
+        const relocatedToScope = survivingInstances.find(
+          (s) => resolve(s.originalPath) === resolve(relocationInfo.toPath),
+        )?.scope;
+        const relocatedFromCanonical =
+          (relocatedFromDir
+            ? plannedCanonical.get(relocatedFromDir.path)
+            : undefined) ?? (await canonicalEntryPath(relocationInfo.fromPath));
+        const lockTracksRelocated =
+          lockEntry.provider === relocationInfo.fromProvider &&
+          (!relocatedFromScope || lockScope === relocatedFromScope) &&
+          (!relocatedToScope || lockScope === relocatedToScope) &&
+          lockTarget !== null &&
+          (resolve(lockTarget) === resolve(relocationInfo.fromPath) ||
+            (lockTargetCanonical !== null &&
+              lockTargetCanonical === relocatedFromCanonical));
+        if (lockTracksRelocated) {
+          // Record a completed real-folder relocation even if a separate
+          // planned target remains on disk (keeping the lock entry and
+          // non-zero exit).
+          await setLockEntryProvider(
+            skillName,
+            relocationInfo.toProvider,
+            relocationInfo.toPath,
+          );
+          relocationUpdatedLock = true;
+        }
+      }
+
+      if (relocationUpdatedLock || remainingDirs.length > 0) {
+        // Lock already reflects completed relocation, or retain lock metadata
+        // when any planned target could not be removed.
+      } else {
         const lockTargetRemoved =
           lockTarget !== null &&
           (removedDirSet.has(resolve(lockTarget)) ||
