@@ -26,6 +26,8 @@ import { enrichWithHealth, error } from "./shared";
 import { reconstructDisabledSkills } from "./toggle";
 import type { ParsedArgs } from "../cli";
 
+// printSearchHelp (search.ts) repeats several of these option lines; kept
+// apart: each help lists its own options in its own order and wording.
 function printListHelp() {
   console.log(`${ansi.bold("Usage:")} asm list [options]
 
@@ -74,6 +76,9 @@ export async function cmdList(args: ParsedArgs) {
     return;
   }
 
+  // search.ts repeats this check and the provider and invocability filters
+  // below; kept apart: it restores the console first, its provider filter has
+  // no command guard, and neither command module imports the other.
   const parsedTags = parseTagInputs(args.flags.tagFilters);
   if (parsedTags.invalid.length > 0) {
     error(

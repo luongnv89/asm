@@ -695,6 +695,8 @@ export async function findSkillFoldersByName(
       { cwd: repoDir, env, timeout: 10_000, maxBuffer: GIT_MAX_BUFFER },
     );
     const dirsByOid = new Map<string, string[]>();
+    // inspectSkillFolders splits `ls-tree -z` records the same way; kept apart:
+    // the two loops filter differently and a shared parser would be no shorter.
     for (const record of stdout.split("\0")) {
       const tab = record.indexOf("\t");
       if (tab === -1) continue;
@@ -861,6 +863,8 @@ export async function checkOutdated(
       );
       if (manifest) {
         const isOutdated = manifest.commit !== entry.commitHash;
+        // Same entry as the git ls-remote path below, from another commit
+        // source (the manifest); kept apart: the shared part is one literal.
         return recordResolvedLatestCommit(
           {
             name,
@@ -879,32 +883,25 @@ export async function checkOutdated(
     }
 
     // GitHub skills: use git ls-remote
+    const unchecked = (error: string) => ({
+      name,
+      installedCommit: shortHash(entry.commitHash),
+      latestCommit: "unknown",
+      source: entry.source,
+      sourceType,
+      status: "error" as OutdatedStatus,
+      error,
+    });
     const cloneUrl = sourceToCloneUrl(entry.source);
-    if (!cloneUrl) {
-      return {
-        name,
-        installedCommit: shortHash(entry.commitHash),
-        latestCommit: "unknown",
-        source: entry.source,
-        sourceType,
-        status: "error" as OutdatedStatus,
-        error: "Cannot determine remote URL",
-      };
-    }
+    if (!cloneUrl) return unchecked("Cannot determine remote URL");
 
     const latestCommit = await resolveRemote(cloneUrl, entry.ref);
     if (!latestCommit) {
-      return {
-        name,
-        installedCommit: shortHash(entry.commitHash),
-        latestCommit: "unknown",
-        source: entry.source,
-        sourceType,
-        status: "error" as OutdatedStatus,
-        error: (await (gitMissing ??= isGitMissing()))
+      return unchecked(
+        (await (gitMissing ??= isGitMissing()))
           ? GIT_NOT_FOUND
           : "Failed to fetch remote commit",
-      };
+      );
     }
 
     const isOutdated = latestCommit !== entry.commitHash;

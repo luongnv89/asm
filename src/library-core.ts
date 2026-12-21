@@ -95,6 +95,8 @@ export function emptyLibraryLock(): LibraryLockFile {
   return { version: 1, skills: {} };
 }
 
+// Kept beside readLibraryLockFile: this is the public name (the library.ts
+// barrel, callers with no argument) and it supplies the default lock path.
 export async function readLibraryLock(
   path: string = getLibraryLockPath(),
 ): Promise<LibraryLockFile> {

@@ -137,6 +137,8 @@ function pruneEntry(state: SkillTagStateFile, key: string): void {
   }
 }
 
+// addSkillTags and removeSkillTags differ in the two lines of their loop only.
+// Kept apart: one shared body saves a single line and hides which set moves.
 /** Add normalized tags, clearing frontmatter-removal tombstones when needed. */
 export function addSkillTags(
   state: SkillTagStateFile,
