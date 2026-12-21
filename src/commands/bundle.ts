@@ -33,6 +33,7 @@ import {
   removeBundle,
 } from "../bundler";
 import type {
+  BundleManifest,
   BundleSkillRef,
   CarriedLicense,
   DroppedLink,
@@ -102,6 +103,34 @@ ${ansi.bold("Examples:")}
   asm bundle modify my-workflow --remove skill    ${ansi.dim("Remove a skill from bundle")}
   asm bundle export my-workflow                  ${ansi.dim("Export to ./my-workflow.json")}
   asm bundle export my-workflow out.json         ${ansi.dim("Export bundle to file")}`);
+}
+
+/** Load a bundle; on failure print the error and exit 1. */
+async function loadBundleOrExit(nameOrPath: string) {
+  try {
+    return await loadBundle(nameOrPath);
+  } catch (err) {
+    error(errorMessage(err));
+    process.exit(1);
+  }
+}
+
+/** One bundle of `bundle list`: name, skill count, tags and description. */
+function printBundleRow(listed: BundleManifest, withAuthor: boolean) {
+  const bundle = stripControlBytesDeep(listed); // render only (#830)
+  const tagsStr =
+    bundle.tags && bundle.tags.length > 0
+      ? ` ${ansi.dim(`[${bundle.tags.join(", ")}]`)}`
+      : "";
+  console.error(
+    `  ${ansi.cyan(bundle.name)} ${ansi.dim(`(${bundle.skills.length} skills)`)}${tagsStr}`,
+  );
+  if (bundle.description) {
+    console.error(`    ${ansi.dim(bundle.description)}`);
+  }
+  if (withAuthor && bundle.author) {
+    console.error(`    ${ansi.dim(`by ${bundle.author}`)}`);
+  }
 }
 
 export async function cmdBundle(args: ParsedArgs) {
@@ -221,6 +250,8 @@ export async function cmdBundle(args: ParsedArgs) {
 
       const bundle = buildBundle(bundleName, description, author, skillRefs);
 
+      // "modify" repeats this save-and-report with another message; kept
+      // apart: a helper taking the message would not be shorter.
       const savedPath = await saveBundle(bundle);
 
       if (args.flags.json) {
@@ -244,13 +275,7 @@ export async function cmdBundle(args: ParsedArgs) {
         process.exit(2);
       }
 
-      let bundle;
-      try {
-        bundle = await loadBundle(nameOrPath);
-      } catch (err) {
-        error(errorMessage(err));
-        process.exit(1);
-      }
+      const bundle = await loadBundleOrExit(nameOrPath);
 
       // Bundle files are shared: their strings are stripped at render (#830).
       const shown = stripControlBytesDeep({
@@ -331,7 +356,8 @@ export async function cmdBundle(args: ParsedArgs) {
         process.exit(1);
       }
 
-      // Confirm
+      // Confirm. "remove" and other commands repeat the y/N check; kept
+      // inline: each has its own prompt and the shared part is three lines.
       if (!args.flags.yes && process.stdin.isTTY) {
         const countLabel =
           skillsToInstall.length === bundle.skills.length
@@ -537,19 +563,7 @@ export async function cmdBundle(args: ParsedArgs) {
           console.error(
             ansi.bold(`Pre-defined Bundles (${predefinedBundles.length}):\n`),
           );
-          for (const listed of predefinedBundles) {
-            const bundle = stripControlBytesDeep(listed); // render only (#830)
-            const tagsStr =
-              bundle.tags && bundle.tags.length > 0
-                ? ` ${ansi.dim(`[${bundle.tags.join(", ")}]`)}`
-                : "";
-            console.error(
-              `  ${ansi.cyan(bundle.name)} ${ansi.dim(`(${bundle.skills.length} skills)`)}${tagsStr}`,
-            );
-            if (bundle.description) {
-              console.error(`    ${ansi.dim(bundle.description)}`);
-            }
-          }
+          for (const listed of predefinedBundles) printBundleRow(listed, false);
           console.error(
             `\n${ansi.dim("Install a bundle with: asm bundle install <name>")}`,
           );
@@ -578,22 +592,7 @@ export async function cmdBundle(args: ParsedArgs) {
         console.log(stringifyForOutput(bundles, null, 2));
       } else {
         console.error(ansi.bold(`Saved Bundles (${bundles.length}):\n`));
-        for (const listed of bundles) {
-          const bundle = stripControlBytesDeep(listed); // render only (#830)
-          const tagsStr =
-            bundle.tags && bundle.tags.length > 0
-              ? ` ${ansi.dim(`[${bundle.tags.join(", ")}]`)}`
-              : "";
-          console.error(
-            `  ${ansi.cyan(bundle.name)} ${ansi.dim(`(${bundle.skills.length} skills)`)}${tagsStr}`,
-          );
-          if (bundle.description) {
-            console.error(`    ${ansi.dim(bundle.description)}`);
-          }
-          if (bundle.author) {
-            console.error(`    ${ansi.dim(`by ${bundle.author}`)}`);
-          }
-        }
+        for (const listed of bundles) printBundleRow(listed, true);
       }
       break;
     }
@@ -606,13 +605,7 @@ export async function cmdBundle(args: ParsedArgs) {
         process.exit(2);
       }
 
-      let bundle;
-      try {
-        bundle = await loadBundle(nameOrPath);
-      } catch (err) {
-        error(errorMessage(err));
-        process.exit(1);
-      }
+      const bundle = await loadBundleOrExit(nameOrPath);
 
       if (args.flags.json) {
         console.log(stringifyForOutput(bundle, null, 2));
@@ -692,13 +685,7 @@ export async function cmdBundle(args: ParsedArgs) {
         process.exit(2);
       }
 
-      let bundle: import("../utils/types").BundleManifest;
-      try {
-        bundle = await loadBundle(bundleName);
-      } catch (err) {
-        error(errorMessage(err));
-        process.exit(1);
-      }
+      const bundle = await loadBundleOrExit(bundleName);
 
       let modified = false;
 
@@ -851,13 +838,7 @@ export async function cmdBundle(args: ParsedArgs) {
         process.exit(2);
       }
 
-      let bundle: import("../utils/types").BundleManifest;
-      try {
-        bundle = await loadBundle(bundleName);
-      } catch (err) {
-        error(errorMessage(err));
-        process.exit(1);
-      }
+      const bundle = await loadBundleOrExit(bundleName);
 
       const outputFile =
         (args.positional[1] as string | undefined) ?? `./${bundleName}.json`;

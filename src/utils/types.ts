@@ -5,7 +5,18 @@ export interface SkillWarning {
   message: string;
 }
 
-export interface SkillInfo {
+/** Author-set deprecation, shared by every skill record that carries it. */
+export interface SkillDeprecation {
+  /**
+   * Set by the author with `metadata.deprecated: true` (#907); absent
+   * otherwise. Read through `resolveDeprecation` / `readDeprecation`.
+   */
+  deprecated?: boolean;
+  /** Replacement installUrl from `metadata.superseded-by`, token-checked. */
+  supersededBy?: string;
+}
+
+export interface SkillInfo extends SkillDeprecation {
   name: string;
   version: string;
   description: string;
@@ -21,13 +32,6 @@ export interface SkillInfo {
   modelInvocable?: boolean;
   /** Agent Skills user/slash invocation. Default true when omitted. */
   userInvocable?: boolean;
-  /**
-   * Set by the author with `metadata.deprecated: true` (#907); absent
-   * otherwise. Read through `resolveDeprecation` / `readDeprecation`.
-   */
-  deprecated?: boolean;
-  /** Replacement installUrl from `metadata.superseded-by`, token-checked. */
-  supersededBy?: string;
   dirName: string;
   path: string;
   originalPath: string;
@@ -537,9 +541,9 @@ export interface RelocationInfo {
   toProvider: string;
   toPath: string;
   /**
-   * Other surviving instances (not at toPath) whose symlinks must be
-   * repointed to toPath after the real folder is renamed there. May be
-   * empty when only one other provider remains.
+   * Surviving symlinks (not at toPath) to repoint at toPath. Never a real
+   * folder: that is another tool's own copy (#1049). May be empty when
+   * only one other provider remains.
    */
   repointPaths?: string[];
   /**
@@ -751,7 +755,7 @@ export interface InstallResult {
   providersSkipped?: SkippedProvider[];
 }
 
-export interface DiscoveredSkill {
+export interface DiscoveredSkill extends SkillDeprecation {
   relPath: string;
   name: string;
   version: string;
@@ -765,13 +769,6 @@ export interface DiscoveredSkill {
   dependencies?: string[];
   modelInvocable?: boolean;
   userInvocable?: boolean;
-  /**
-   * Set by the author with `metadata.deprecated: true` (#907); absent
-   * otherwise. Read through `resolveDeprecation` / `readDeprecation`.
-   */
-  deprecated?: boolean;
-  /** Replacement installUrl from `metadata.superseded-by`, token-checked. */
-  supersededBy?: string;
   /**
    * Estimated token count for the SKILL.md content. Populated by
    * `discoverSkills` so downstream consumers (ingester) don't have to
@@ -799,7 +796,11 @@ export interface SkillIndexResources {
   repos: SkillIndexResource[];
 }
 
-export interface IndexedSkill {
+// DiscoveredSkill and IndexedSkill repeat the frontmatter fields (license to
+// userInvocable), ResidentSkillCost and OverlapSide a skill's place, and
+// UpdateResult in updater-core.ts the three copy notes of InstallResult; kept
+// as written so each record lists its own fields.
+export interface IndexedSkill extends SkillDeprecation {
   name: string;
   description: string;
   version: string;
@@ -814,13 +815,6 @@ export interface IndexedSkill {
   installUrl: string;
   relPath: string;
   verified?: boolean;
-  /**
-   * Set by the author with `metadata.deprecated: true` (#907); absent
-   * otherwise. Read through `resolveDeprecation` / `readDeprecation`.
-   */
-  deprecated?: boolean;
-  /** Replacement installUrl from `metadata.superseded-by`, token-checked. */
-  supersededBy?: string;
   /**
    * Pin to the top of the catalog list across every sort mode. Reserved for
    * first-party ASM skills that should always surface first (e.g. the

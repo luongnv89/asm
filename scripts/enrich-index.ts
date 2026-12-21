@@ -25,6 +25,7 @@ import { readFile } from "fs/promises";
 import { cloneToTemp, cleanupTemp, parseSource } from "../src/installer";
 import { estimateTokenCount } from "../src/utils/token-count";
 import { evaluateSkillContentSync } from "../src/evaluator";
+import { writeSearchIndex } from "../src/skill-index";
 import type { RepoIndex, SkillEvalSummary } from "../src/utils/types";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -152,18 +153,27 @@ async function main() {
   let totalEnriched = 0;
   let totalSkipped = 0;
 
-  for (const file of files) {
-    const base = file
-      .split("/")
-      .pop()!
-      .replace(/\.json$/, "");
-    if (onlyKey && base !== onlyKey) continue;
-    total++;
-    process.stdout.write(`  ${base} ... `);
-    const result = await enrichFile(file);
-    totalEnriched += result.enriched;
-    totalSkipped += result.skipped;
-    console.log(`${result.enriched} enriched, ${result.skipped} skipped`);
+  try {
+    for (const file of files) {
+      const base = file
+        .split("/")
+        .pop()!
+        .replace(/\.json$/, "");
+      if (onlyKey && base !== onlyKey) continue;
+      total++;
+      process.stdout.write(`  ${base} ... `);
+      const result = await enrichFile(file);
+      totalEnriched += result.enriched;
+      totalSkipped += result.skipped;
+      console.log(`${result.enriched} enriched, ${result.skipped} skipped`);
+    }
+  } finally {
+    // The slim search index names each index file's size and ranking fields;
+    // rebuild it even when a later file failed.
+    await writeSearchIndex(
+      indexDir,
+      resolve(root, "data", "skill-search-index.json"),
+    );
   }
 
   console.log(

@@ -4501,3 +4501,57 @@ describe("rollbackSkill reinstalls the lock's previous commit (#906)", () => {
     },
   );
 });
+
+// Issue #1055: pins the whole result of an update into a folder that is absent.
+describe("updateSkill result for an absent target (#1055)", () => {
+  let tempDir: string;
+
+  beforeEach(async () => {
+    tempDir = await mkdtemp(join(tmpdir(), "asm-update-1055-"));
+  });
+
+  afterEach(async () => {
+    await rm(tempDir, { recursive: true, force: true });
+  });
+
+  test("copies the skill in and reports both commits", async () => {
+    const { bareRepoPath, commitHash } = await createBareGitRepo(
+      tempDir,
+      "absent-skill",
+      "# New version\nNew content",
+    );
+    const skillsDir = join(tempDir, "absent-skills");
+    const entry: LockEntry = {
+      source: `file://${bareRepoPath}`,
+      commitHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      ref: null,
+      installedAt: "2026-01-01T00:00:00.000Z",
+      provider: "claude",
+      sourceType: "github",
+    };
+
+    let writtenCommit: string | undefined;
+    const { updateSkill } = await import("./updater");
+    const result = await updateSkill("absent-skill", entry, false, {
+      auditFn: async () => ({ verdict: "safe" }),
+      loadConfigFn: async () =>
+        ({ providers: [{ name: "claude", global: skillsDir }] }) as any,
+      resolveProviderPathFn: (p: string) => p,
+      writeLockEntryFn: async (_name: string, lockEntry: LockEntry) => {
+        writtenCommit = lockEntry.commitHash;
+      },
+    });
+
+    expect(result).toEqual({
+      name: "absent-skill",
+      status: "updated",
+      oldCommit: "aaaaaaa",
+      newCommit: shortHash(commitHash),
+      securityVerdict: "safe",
+    });
+    expect(writtenCommit).toBe(commitHash);
+    expect(
+      await readFile(join(skillsDir, "absent-skill", "SKILL.md"), "utf-8"),
+    ).toBe("# New version\nNew content");
+  });
+});

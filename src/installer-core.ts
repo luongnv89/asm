@@ -1457,6 +1457,16 @@ export async function findInstallBlocker(
   return null;
 }
 
+/** Whether `path` is a link whose destination cannot be reached. */
+async function isDanglingLink(path: string): Promise<boolean> {
+  const entry = await lstat(path).catch(() => null);
+  if (!entry?.isSymbolicLink()) return false;
+  return stat(path).then(
+    () => false,
+    () => true,
+  );
+}
+
 export async function executeInstall(
   plan: InstallPlan,
 ): Promise<InstallResult> {
@@ -1470,6 +1480,9 @@ export async function executeInstall(
   // And a real folder reached through a linked folder, -f or not (#1024).
   const linked = await linkedTargetRefusal(plan.targetDir, plan.scope);
   if (linked) throw new Error(linked);
+  // A link there that leads nowhere is unlinked, never followed, -f or not,
+  // as a live one is. Taken for a missing target, it met the copy (#1027).
+  if (await isDanglingLink(plan.targetDir)) await rm(plan.targetDir);
 
   const sourceStr = plan.source.isLocal
     ? `local:${plan.source.localPath}`

@@ -2,6 +2,7 @@ import { ansi } from "../formatter";
 import { stripControlBytes } from "../utils/control-chars";
 import type { SkillInfo } from "../utils/types";
 import { checkHealth } from "../health";
+import { LEGACY_PROVIDER_PATH_CATEGORY } from "../scanner";
 import type { SecurityAuditReport } from "../utils/types";
 
 // ─── Shared helpers ─────────────────────────────────────────────────────────
@@ -62,7 +63,12 @@ export function error(msg: string) {
 export async function enrichWithHealth(skills: SkillInfo[]): Promise<void> {
   await Promise.all(
     skills.map(async (skill) => {
-      skill.warnings = await checkHealth(skill);
+      // The scanner's note on a legacy provider folder (#770) is about where
+      // the skill is, not its content: kept ahead of the health findings.
+      const kept = (skill.warnings ?? []).filter(
+        (w) => w.category === LEGACY_PROVIDER_PATH_CATEGORY,
+      );
+      skill.warnings = [...kept, ...(await checkHealth(skill))];
     }),
   );
 }

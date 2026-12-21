@@ -71,6 +71,8 @@ export interface ImportCopyPlan {
   notCopied: NotCopied[];
 }
 
+// UNREAD_KIND in sync.ts is the same table with "the folder" for "the skill
+// folder" in three entries; kept apart: each wording is what its command prints.
 /** Reason words for each kind of entry `walkSkillTree` names but does not read. */
 export const UNREAD_REASON: Record<string, string> = {
   file: "link to a file outside the skill folder",

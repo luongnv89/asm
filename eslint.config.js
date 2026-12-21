@@ -51,6 +51,14 @@ export default tseslint.config(
     },
   },
   {
+    // console.log draws over the ink TUI (docs/DEVELOPMENT.md → Debugging).
+    files: ["src/index.tsx", "src/views/**/*.{ts,tsx}"],
+    ignores: ["src/**/*.test.{ts,tsx}"],
+    rules: {
+      "no-console": ["error", { allow: ["error", "warn"] }],
+    },
+  },
+  {
     files: ["scripts/**/*.{ts,js,cjs}", "tests/**/*.ts", "bin/**/*.{ts,js}"],
     languageOptions: {
       ecmaVersion: "latest",

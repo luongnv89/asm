@@ -9,16 +9,39 @@ on:
 permissions:
   contents: read
 
+# A new push to a PR cancels its superseded run. Other events have no PR number,
+# fall back to their unique run ID, and are never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 # Pre-commit runs format, lint, typecheck, unit tests, build, and e2e
-# locally before every push. CI is a thin safety net for things that need
-# a clean VM or a version matrix.
+# locally before every push. CI re-runs those hooks over each PR's diff (the
+# hooks job), tests a clean VM, and runs the full version matrix on main.
 
 jobs:
-  lint:
+  # PRs are where bypassed commits enter. Both hook stages run over the PR's
+  # diff; security-check is skipped here because security.yml runs it.
+  hooks:
+    name: Verify hooks were not bypassed
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # Public repo: one parallel leg per stage; anything else: one leg.
+        stages: ${{ fromJSON(github.event.repository.visibility == 'public' && '["pre-commit", "pre-push"]' || '["pre-commit pre-push"]') }}
+    env:
+      SKIP: security-check
+      # Word-split on purpose: one leg may run both stages.
+      STAGES: ${{ matrix.stages || 'pre-commit pre-push' }}
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          # --from-ref needs the base SHA; blobless keeps the fetch small.
+          fetch-depth: 0
+          filter: blob:none
 
       - name: Setup Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -35,8 +58,36 @@ jobs:
       - name: Verify TS 6 patch applied
         run: node scripts/patch-ts6.cjs --check
 
-      - name: Lint src/
-        run: npm run lint
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - name: Cache pre-commit environments
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/pre-commit
+          key: pre-commit-${{ runner.os }}-${{ env.pythonLocation }}-${{ hashFiles('.pre-commit-config.yaml') }}
+
+      # A PR must not loosen the rules that judge it: when it changes hook
+      # config, a workflow or a hook script, the base branch's hooks run first.
+      - name: Re-run the base branch's hooks if the PR changes them
+        run: |
+          export GIT_NO_REPLACE_OBJECTS=1
+          pip install pre-commit
+          base="${{ github.event.pull_request.base.sha }}"
+          gate="$RUNNER_TEMP/base-hook-gate.py"
+          git show "$base:scripts/base-hook-gate.py" > "$gate" 2>/dev/null || cp scripts/base-hook-gate.py "$gate"
+          read -ra stages <<< "$STAGES"
+          python "$gate" --base "$base" "${stages[@]}"
+
+      - name: Run the hook stage(s) over the PR diff
+        run: |
+          pip install pre-commit
+          base="${{ github.event.pull_request.base.sha }}"
+          for stage in $STAGES; do
+            pre-commit run --hook-stage "$stage" --from-ref "$base" --to-ref HEAD
+          done
 
   unit-tests:
     runs-on: ubuntu-latest
@@ -45,7 +96,8 @@ jobs:
       fail-fast: false
       matrix:
         # Node 18/20 are EOL; floor is >=22 (see package.json engines / #444).
-        node-version: [22, 24, 26]
+        # PRs test the floor only; pushes to main run the full matrix.
+        node-version: ${{ fromJSON(github.event_name == 'pull_request' && '[22]' || '[22, 24, 26]') }}
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
 
@@ -155,7 +207,8 @@ jobs:
     strategy:
       matrix:
         # Node 18/20 are EOL; floor is >=22 (see package.json engines / #444).
-        node-version: [22, 24, 26]
+        # PRs test the floor only; pushes to main run the full matrix.
+        node-version: ${{ fromJSON(github.event_name == 'pull_request' && '[22]' || '[22, 24, 26]') }}
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
 
@@ -199,7 +252,8 @@ jobs:
     strategy:
       matrix:
         # Node 18/20 are EOL; floor is >=22 (see package.json engines / #444).
-        node-version: [22, 24, 26]
+        # PRs test the floor only; pushes to main run the full matrix.
+        node-version: ${{ fromJSON(github.event_name == 'pull_request' && '[22]' || '[22, 24, 26]') }}
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
 

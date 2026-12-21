@@ -1,0 +1,3133 @@
+{
+  "changelog": {
+    "text": "Release Log · agent-skill-managerWhat's new, what's next.A running record of every meaningful change shipped to asm — curated in the spirit of Keep a Changelog, versioned with SemVer.Latest · v2.28.0DEC 13, 202663 releasesFull log on GitHub ↗Index2.28.0DEC '262.27.0DEC '262.26.0NOV '262.25.0NOV '262.24.0OCT '262.23.0OCT '262.22.0OCT '262.21.0OCT '262.20.1SEP '262.20.0SEP '262.19.0SEP '262.18.0AUG '262.17.0AUG '262.16.0AUG '262.14.0JUL '262.13.0JUN '262.12.0JUN '262.11.0JUN '262.10.0JUN '262.9.0MAY '262.8.0MAY '262.7.0MAY '262.6.2MAY '262.6.1MAY '262.6.0MAY '262.5.0APR '262.4.0APR '262.3.0APR '262.2.0APR '262.1.0APR '262.0.0APR '261.22.0APR '261.21.0APR '261.20.0APR '261.19.0MAR '261.18.0MAR '261.17.0MAR '261.16.0MAR '261.15.1MAR '261.15.0MAR '261.14.0MAR '261.13.1MAR '261.13.0MAR '261.12.0MAR '261.11.0MAR '261.10.0MAR '261.9.0MAR '261.8.3MAR '261.8.2MAR '261.8.1MAR '261.8.0MAR '261.7.0MAR '261.6.2MAR '261.6.1MAR '261.6.0MAR '261.5.1MAR '261.5.0MAR '261.4.1MAR '261.4.0MAR '261.3.0MAR '261.2.0MAR '261.1.0MAR '261.0.0MAR '26VERSION2.28.0DEC 13, 2026Added02 entries01asm install and asm update copy the source repository's licence file into an installed skill whose folder has none, byte for byte: the file asm eval credits on the source, or nothing. --json names it in licenseCarried, or says why not in licenseNotCarried. --library installs and a skill folder that is a link carry nothing. #101602The install preview flags dangerous instructions in every file: a download piped into a shell, process substitution, a downloaded file that is then run, base64 -d | sh, reverse shells, and curl or wget uploads. asm audit security checks them in code files and in SKILL.md, so a skill's verdict can become WARNING, or DANGEROUS when it also has network access, and DANGEROUS blocks asm update and asm publish. Plain-language instructions and several other shapes are not flagged in SKILL.md; the changelog lists them. #1002Changed04 entries01v2.25.0, v2.26.0 and v2.27.0 were never published to npm, so on npm this is the first update since 2.24.0 and also brings everything in 2.27.0, 2.26.0 and 2.25.0 below. It also includes #752, which the npm 2.24.0 package missed because it was packed from an old build. #916, in 2.26.0, makes npm publish from the repo folder refuse a build of another version. A plain npm pack, npm publish --ignore-scripts and publishing a .tgz file skip that check, and it compares versions only.02asm eval's context-efficiency length points fall on a slope from 4 at 1,500 words to 0 at 4,500 words, instead of dropping at 1,500 and 3,000. Length points for bodies from 1,501 to 4,499 words go up (except at exactly 3,000), and no score is lower on context-efficiency than in 2.27.0. #1007 #101703A copy asm installed into a linked provider folder (a dotfiles or stow ~/.claude) can no longer be reinstalled, updated or uninstalled by asm: delete it by hand, then install it again, or run asm uninstall to forget its lock entry. #1022 #102604asm eval lints a skill's scripts in parallel, and the CLI loads each command only when it runs. #1009Fixed05 entries01With a provider's skills folder linked to your own skills (.claude/skills -> ../skills), asm install no longer deletes the source when it is the install target, and asm install -f, asm update, asm import, asm uninstall and asm link -f refuse to delete or replace a real folder reached through that link, say where it really lives, and report it as an error (the TUI removes nothing but does not say so). Not covered: a folder swapped for a link while asm runs, and npx skills add under --method vercel, which runs before asm's check. Windows is not tested in CI; the changelog lists every limit. This is the fix pinned issue #1023 waits for. #1020 #1022 #102602A link that leads out of a skill folder, such as LICENSE -> /etc/passwd, is no longer copied into the installed skill; the preview and --json name it as dropped. #102003The install preview no longer rates a documentation-only skill High Risk for a ```bash fence line. #100204Fifteen edge-case bugs found while checking the code's invariants are fixed, among them a skill named __proto__ or constructor mishandled in the disable state, which is now written atomically, and a PII check that skipped the text between two --- lines. #101005The CI dependency audit no longer allowlists any advisory. #1018VERSION2.27.0DEC 4, 2026Added04 entries01asm sync <host> compares your skills with another machine's over your own SSH setup and installs the ones you pick there, through that machine's asm, so its security audit runs and its lockfile records the source; that install proceeds past audit warnings, high-risk ones included, and asm sync does not show its verdict. --dry-run changes nothing on either machine.02asm eval finds a skill's eval cases in its docs folder, <skill>-docs/evals/evals.json or meta/<skill>/evals/evals.json, and says which file it used. That one file outside the skill folder is read through checked, real folders only. Off Linux, or where /proc is denied or its fd entries are not links, only two path checks guard the read, so a writer racing the scan in the folder above can make asm count an outside evals.json (its case counts, never its text). See docs/security/symlink-rule.md.03asm eval trace reads an agent transcript and shows the skills and files that loaded, and eval cases can list what should load (expected_loads) so asm eval reports routing coverage. New advisory checks flag on-demand files SKILL.md never cites, weak procedures and non-portable paths. None of these change a score.04asm update <name> --rollback goes back to the commit a skill had before its last update, asm papercut keeps local notes about friction with a skill, and a skill can mark itself deprecated or replaced by another.Changed05 entries01v2.25.0 and v2.26.0 were never published to npm, so on npm this is the first update since 2.24.0 and also brings everything in 2.26.0 and 2.25.0 below. It also includes #752, which the npm 2.24.0 package missed because it was packed from an old build; #916, in 2.26.0, stops npm publish from publishing a build of another version.02--dry-run now works only with asm sync, asm publish, asm eval --fix and asm deps cleanup. Any other command stops with an error and changes nothing; before, install, uninstall, update and import ran for real. A flag such as -p or -s that a command changing skills would ignore is refused the same way.03-p all installs only to the agents asm detects on this machine; --all-enabled keeps the old behaviour.04skill-creator 2.5.0 keeps only what the agent needs in a skill folder: docs and evals move to a <skill>-docs/ folder beside it, which asm's discovery skips instead of listing it as a skill. asm's own skills moved theirs.05The \"verified\" badge is now \"basic checks\", which is what it always meant. Some scores move: a collection's LICENSE counts when there is no .git, and very long skill bodies or missing cited files lower the skill-best-practice check.Fixed04 entries01asm import installs only folders, regular files and in-folder relative links, refuses a skill holding anything else, and its diff no longer reads or prints files outside the folder. asm import --force no longer loses the new install when the old one holds a read-only folder. See docs/security/symlink-rule.md for the limits that remain.02asm eval's PII, uncited-file and Python-error checks, and asm papercut's home scrub, now run in linear time, so the crafted inputs that stalled them for minutes finish in seconds.03asm eval <skill>/SKILL.md scores the skill's folder, asm update --json prints an error when it fails, and init, link and activate work with -p all again.04Dependency advisories in ws and the website's react-router are fixed.VERSION2.26.0NOV 30, 2026Added04 entries01asm audit security now flags the MCP servers and hooks a skill ships, and more hidden ways to run code: indirect eval, code passed to timers as a string, curl … | sh, and invisible Unicode that reorders text. More skills get a warning, and asm update and asm publish hold the riskiest ones.02asm inspect ./folder reads a skill folder that is not installed, and asm outdated shows skill versions and no longer reports a skill as outdated when only other parts of its repository changed.03asm doctor warns when git is older than 2.28, and asm index ingest gains --exclude.04Two new catalog sources: 32 marketing skills from boringmarketer/boring-marketing-skills, and the ui-sdk skill from vercel-labs/ui.Changed04 entries01v2.25.0 was never published to npm, so on npm this is the first update since 2.24.0 and also brings everything in 2.25.0 below. It also includes #752, which the npm 2.24.0 package missed because it was packed from an old build; #916 now stops a package being packed or published from a build of another version.02The skill catalog now lists 7,298 skills from 88 repositories.03asm update now exits with an error when a skill's source cannot be reached, in every output mode, including --json and --machine, and keeps a skill whose SKILL.md is gone upstream instead of replacing it.04Skill scores no longer drop when a script linter such as shellcheck is not installed: that check is skipped.Fixed04 entries01Hooks a cloned repository ships no longer run, whatever your core.hooksPath, and, on every platform but Windows, asm starts git, gh, npm and linters only from absolute PATH entries. Hook commands defined in your own git config can still run in a clone in two cases: on git 2.54, which lacks the switch asm uses to turn them off, and when your config names a hook after a git event (such as hook.post-checkout.command), because git then uses that event's switch for that one hook and your other config hooks for the event still run. See docs/security/symlink-rule.md.02A skill whose SKILL.md links to a file outside its folder is refused at install and never read, and asm eval no longer reads files a skill links to outside its folder.03Hidden control characters and text-reordering Unicode in skill names and descriptions are shown as ? instead of changing what your terminal displays.04Disabling a skill in one project no longer affects the same skill in another project, internal links inside a skill keep working after install and update, and every predefined bundle installs again.VERSION2.25.0NOV 6, 2026Added03 entries01Check a skill for security risks before you install it: point asm audit security at a local skill folder, or a folder of skills, and it checks each one in place without installing or running anything.02Turn skill quality into a pass or fail check for CI: asm eval --min-score and --min-category mark each skill PASS or FAIL and exit with an error when any skill falls short.03A new skill-changelog skill writes a skill's own changelog each time its version goes up, and skills made with skill-creator now include a Self-Improve section that can suggest one change to fit how you work, applied only if you say yes.Changed02 entries01The skill catalog now lists 7,267 skills from 86 repositories, with the latest updates from every indexed source.02Skill scores give fair credit for licences: a skill that relies on its repository's licence file, declares a private licence, or uses a combined licence such as MIT OR Apache-2.0 no longer fails the licence check, and placeholder addresses such as you@example.com no longer count as personal data.Fixed03 entries01Security checks no longer read files that a skill links to outside its own folder (for a skill fetched from GitHub, outside its repository), closing a way for a skill to make asm show your private files, such as ~/.env, or hang. A skill with such a link now gets a warning: asm update skips it unless you add --yes (implied by --machine), and asm publish needs --force.02Skills that name their author under metadata.author now show a creator, and creators show names only, never email addresses.03asm index overlap runs about eight times faster.VERSION2.24.0OCT 20, 2026Added01 entry01Browse 10 SEO and marketing skills from a new catalog source, for running SEO on a daily schedule, ranking a key page fast, rewriting page titles, refreshing blog posts, writing sales copy, understanding your customers, and transcribing videos.Changed01 entry01The skill catalog now lists nearly 7,000 skills from 86 repositories, with the latest updates from every indexed source.Fixed01 entry01Installing a skill no longer runs the setup scripts that come with it, closing a way for an untrusted skill to run its own code on your computer the moment you install it. If a skill you trust has helper packages that need a build step during setup, run npm rebuild in that skill's scripts folder after installing it.VERSION2.23.0OCT 13, 2026Added03 entries01See every skill in your ASM library from the interactive terminal app (run asm with no arguments). Skills you have not installed in the current scope appear as dimmed rows in the Global and Project tabs, and pressing l on one links it into the tool you choose.02Set up a content workflow in one step with asm bundle install content-team, which installs 23 skills for topic research, writing, visuals, video, sound, and social publishing. Set approval rules in your agent before you let it schedule or post.03Browse 36 more skills from four new catalog sources, covering article illustrations, cover images, and infographics, editing videos with your coding agent, ElevenLabs speech, sound effects, and music, and scheduling social posts with Postiz.Changed01 entry01The skill catalog now lists more than 6,900 skills from 85 repositories, with the latest updates from every indexed source.Fixed01 entry01Skill pages on the website retry automatically when their details fail to load. If loading still fails, they explain what went wrong and offer a Try again button instead of showing \"Failed to fetch\".VERSION2.22.0OCT 11, 2026Added01 entry01Find installed skills by partial names or words describing their purpose with asm search <query> --fuzzy. See the best matches and where they are installed. Add --root <dir> to include projects up to five levels below a folder you choose.Fixed02 entries01Website pages and catalog data refresh after updates instead of staying stuck on stale cached versions. Cached content remains available when offline.02Shared website links have an updated preview image showing 6,700+ skills, 80+ repositories, and 16 categories once the social platform refreshes its cached preview.VERSION2.21.0OCT 6, 2026Added04 entries01The landing page features the bundled find-me-skills and skill-creator skills, each with a copyable asm install command, a catalog link, and its live asm eval score (#733, #732)02The skill-creator eval viewer records the four human understanding checks per run in feedback.json, and the grader checks understanding assertions instead of surface compliance (#724, #723)03skill-creator requires clear instructions and reviewable outputs: result, evidence, uncertainty, and decision contracts (#720)04Four new curated sources: google/mantis (21 skills), anthropics/financial-services (64 skills), Tencent/BrowserSkill, and typesafe-ai/skills (#718, #714, #709, #708)Fixed01 entry01refresh-index, skill-index-updater, skill-install-improved, and find-me-skills meet the skill standard, and refresh-index no longer stops on a missing disabled repo and runs preindex under a sandboxed ASM_CONFIG_DIR (#725, #726)Added01 entry01skill-auto-improver is merged into skill-creator 2.0.0, so created and updated skills clear one standard; skills/skill-auto-improver/ is removed (#721, #722)Changed01 entry01Six index refreshes grow the catalog from 77 repos / 6,115 skills to 81 repos / 6,790 skills (#711, #712, #715, #716, #719, #730)VERSION2.20.1SEP 13, 2026Fixed04 entries01asm tag remove reports the applied delta — the Removed tags from message printed the post-state tag list, which looked like the wrong tag was removed; it now reads Removed tags from x: a — now: b, and TagUpdateResult gains an applied field for --json/--machine output (#706, #705)02asm activate/deactivate no longer hard-require --scope — scope now resolves like install/link: an explicit flag wins, non-TTY or -y defaults to global, and a TTY shows the picker (#706, #705)03Bare asm on a non-TTY exits 1 with a friendly message before any escape codes are emitted — no more raw ink error dumped after entering the alternate screen (#706, #705)04asm inspect honors local asm tag edits like list/search do, and both detail formatters now render tags (#706, #705)Changed01 entry01Refresh indexed skill sources — re-ingested all enabled repos in data/skill-index-resources.json (77 updated, 0 unchanged, 0 failed, 0 skipped) (#707)VERSION2.20.0SEP 12, 2026Added02 entries01Persistent full-directory borrowing on asm get --path — ephemeral callers now receive the whole skill directory (supporting scripts, templates, references, and binary assets) instead of just the SKILL.md body, with explicit cleanup via the new asm cleanup <borrowed-path> command that only removes ASM-owned borrows (#654, #655)02TUI message-honesty pass — a search-emptied list now says no matches for \"<query>\" instead of the misleading (no skills found), the ? help panel gains a legend explaining the ~ / →link / dir and invoke glyphs, q in the config view now discards unsaved toggles (Esc still saves and closes), and the editor key is labeled honestly as Edit file & exit (#679, #701)Performance01 entry01O(1) realPath dedupe in the auditor and four-way concurrent asm library update --all (#680, #704)Fixed04 entries01Parse shellcheck's json1 report from stdout in the evaluator — findings were read from stderr, so every shell-script lint result collapsed into a generic exit-code warning and file/line/severity never surfaced (#663, #688)02Verify security-workflow tool downloads — gitleaks and trivy tarballs now pass a pinned SHA256 check before extraction and semgrep is pinned with a Renovate bump path (#665, #689)03Turn the load-bearing patch-ts6.cjs workaround's silent skip into a loud failure via a new --check tripwire across all CI call sites — its eventual removal is tracked in #699 (#676, #700)04Run the three orphaned e2e files — registry plus both TUI suites — in the e2e-node CI leg so they no longer only run locally (#660, #684)Changed04 entries01Eliminate every any from product source — 53 sites across 26 files, mostly catch bindings now narrowed through a shared errorMessage(err: unknown) helper (#675, #698)02Split the six >900-line modules into focused units behind behavior-preserving facades, and split the 7,567-line cli.test.ts into per-command groups (#677, #703, #678, #702)03Make the CLI commands layer coverage-visible and re-baseline, and cover evaluator batch-fix and detail-failure paths (#673, #695, #674, #697)04Add Node 26 to all CI test matrices and bump dependencies — vitest 4→5 (clearing GHSA-82fw-gwwq-j7x9), @vitejs/plugin-react 4→6, globals v17, lucide-react v1, jsdom v30, tailwind-merge v3 (#666, #691, #662, #687, #664, #690)Docs01 entry01Sync docs with shipped code — ARCHITECTURE.md aligned to the commands/ layout, stale agent-docs and recorded environment facts corrected, CI moderate-advisory policy documented (#682, #683, #685, #686)VERSION2.19.0SEP 9, 2026Added09 entries01Catalog storefront redesign — skills and bundles list as a browsable shop with card-led layout (#596), popularity sort diversified across repos (#599, #627), and a per-repo detail page listing every indexed skill (#624)02Site analytics — Google Analytics (#646) and GoatCounter (#647) page-view tracking03SEO — indexable static category pages wired into sitemap and llms.txt (#615)04One-click bundle download with defaults from the catalog (#628)05Three new predefined bundles: marketing (#640), software-dev (#639), and game-dev (#636), plus expanded iOS-release bundle matching and a repaired frontend-dev bundle path (#637, #638)06Interactive tool and scope pickers on asm bundle install (#613)07Just-in-time skill dependency install — asm deps discover|acquire|release|cleanup ( #651)08Reordered install provider picker with two new providers: Oh My Pi and Grok CLI (#618)09Index additions: openai/skills and affaan-m/ECC (#650), majidmanzarpour/threejs-game-skills (#620), DietrichGebert/ponytail (#606)Fixed03 entries01Resolve the target provider before asm bundle install confirmation (#603)02Stop publishing 0 GitHub stars when star fetch fails (#601)03Make bundle install tool/scope pickers discoverable ( #641)VERSION2.18.0AUG 28, 2026Added05 entries01Skill tag assignment and catalog tag filtering — asm tag add|remove, --tag on list/search, and an AND-match TagFilter on the catalog (#584, #585)02Eleven anti-slop skills from the Charlie Hills rank, with tag descriptions in the index (#583)03Four curated sources: ComposioHQ/awesome-claude-skills, JuliusBrussee/caveman, multica-ai/andrej-karpathy-skills, ayghri/i-have-adhd (#578)04Per-step context delegation in skill-creator and skill-auto-improver (#574, #575)05Skill-dependency gating and run-stats output on create/improve paths (#571, #573)Fixed02 entries01Quote find-me-skills metadata.author so YAML frontmatter stays valid02Deflake App container view-transition assertions in testsVERSION2.17.0AUG 25, 2026Added03 entries01Semantic overlap detection for installed skills — extend token-based similarity matching to skills already installed across agents (#570)02Content fingerprints and guarded auto-remove in asm audit — detect unchanged duplicates reliably and clean them up safely (#569)03Add antithesishq/antithesis-skills to the curated skill index (#560)Fixed04 entries01Resolve all Phase 1 and Phase 2 blockers from the website epic (#549, #550)02Doctor PATH-shadowing recommendation now names the specific shadowed binaries (#515)03Exclude documentation files from the security scan (#513)04Use evaluateSkillContentSync in enrich-index so index enrichment runs correctly (#512)Performance01 entry01Phase 3 performance optimizations (#527–#532, #551)Changed03 entries01Phase 6 architecture improvements and duplicate-group normalization in audit output with version-divergence flags (#554, #568)02Phase 4 UX polish and Phase 5 accessibility & code quality (#552, #553)03List top authors when stats encounters an unknown author (#514)Docs01 entry01Update epic 516 status — all phases complete (#555)VERSION2.16.0AUG 21, 2026Added06 entries01Semantic overlap detection for indexed skills — find skills that do substantially the same job using token-based similarity (#506)02PII detection and script linting in the skill evaluator — flag sensitive data and unsafe shell patterns (#505)03License verification for indexed skills — ensure valid, compatible licenses (#504)04Zero-residency skill delivery via asm get — resolve a skill through the installed / library / index / registry ladder and write its SKILL.md body to stdout without installing (#425)05Invocability status and filters — --model-invocable and--user-invocable on list/search commands (#430)06Resident context cost reporting — understand the token footprint of installed skills with asm stats --tokens and residency audits (#424)Fixed04 entries01TUI loading, error, and refresh feedback states — no more silent hangs on slow operations (#501)02Close two entry-point consistency gaps in CLI command routing (#489)03Sandbox the unit test suite away from the host config directory (#472)04Reject parent segments (../) in remote skill references (#428)Performance02 entries01Parallelize skill updates, ingest pipeline, scanning, and search index parsing for faster operations (#412, #413, #406, #411)02Lazy git commit resolution and memoized index loading (#408, #498)Added03 entries01Split src/cli.ts into per-command modules (#488)02Eliminate all any types from untrusted-input handling (#490)03Narrow gitleaks allowlist to specific patterns (#499)Docs02 entries01Add AGENTS.md and CLAUDE.md subagent definitions for coding agents (#470, #468)02Realign README and CONTRIBUTING with shipped code (#502)VERSION2.14.0JUL 7, 2026Added05 entries01Cross-tool skill linking on install — when a skill already exists in another agent, asm install detects it and offers Link (symlink into the target provider) or Reinstall (fresh copy) instead of silently duplicating (#322, #323)02Local library activation lifecycle — asm activate, asm deactivate, and asm library update manage symlinks from your central library into provider skill folders without deleting source copies (#320)03Website Stats dashboard — per-repo and per-author skill rankings, category pie charts, and drill-down author profile pages (#344, #351)04skill-creator v1.13 — exemplar-driven authoring, adversarial review pass, eval floor gates, misfire log, and a predictability rubric for publish-ready skills (#339, #332)05Add davidondrej/skills and luongnv89/idd to the curated skill index; publish find-me-skills and skill-creator from asm/skills (#345, #325)Fixed04 entries01Resolve crossToolLink ReferenceError in inspectSkillForInstall that broke the install prompt (#326)02Harden library activate --force and skip unchanged updates (#327, #328, #329)03Fix skill-creator stale validator pointer and drop SKILL.md.bak artifacts (#341)04Run npx via node + npx-cli.js so Vercel install works on Windows (#343)Changed01 entry01Refresh indexed skill sources — re-ingested all enabled repos in data/skill-index-resources.json (#350)VERSION2.13.0JUN 18, 2026Added02 entries01Marketing landing page at / with hero, problem/solution narrative, and install CTAs — skill catalog moves to /skills (#313)02iOS Swift skill packs and five top-starred agent skill repositories added to the curated index (#315, #316)Fixed01 entry01Raster OG image, trimmed meta description, and noscript hero fallback for the marketing site (#314)VERSION2.12.0JUN 17, 2026Added02 entries01Inject live catalog counts into SEO surfaces at build time — skill, repo, and category counts were hardcoded and drifted stale across the SEO files (index.html meta, llms.txt, og-image.svg). They are now derived from catalog.json at build time via website-src/ templates carrying {{SKILL_COUNT}}/{{REPO_COUNT}} placeholders, a Vite transformIndexHtml plugin injects the counts into index.html, the sitemap lastmod is stamped from the build date, and WebApplication JSON-LD was added. The build fails loud on any unresolved placeholder (#309)02Fetch the live GitHub star count in the catalog header — the header previously showed the build-time star count, which could drift between releases. It now fetches the live count from the GitHub API on mount and falls back to the static catalog value on error or rate-limit; the fetch is non-blocking with AbortController cleanup (#308)Fixed01 entry01Index both root-level and nested skills — the skill index now correctly picks up skills declared at the repo root as well as those nested under supported install paths. Also fixes asm install --all duplicate detection to key on the install-dir basename instead of the frontmatter name, which previously both missed real collisions and raised false collisions that blocked valid installs (#305)Changed02 entries01Bump the transitive ws dependency 8.20.0 → 8.21.0 to clear the high-severity GHSA-58qx-3vcg-4xpx / CVE-2026-45736 advisory (#305)02Refresh indexed skill sources — re-ingested all enabled repos in data/skill-index-resources.json (34 updated, 0 unchanged, 0 failed, 1 skipped) (#312)VERSION2.11.0JUN 9, 2026Added03 entries01Support root-level SKILL.md files in skill index entries02Add cybersecurity-skills source to the curated skill index03Add badlogic/pi-skills source to the curated skill indexChanged01 entry01Refresh indexed skill sources — re-ingested all enabled repos indata/skill-index-resources.jsonVERSION2.10.0JUN 3, 2026Added01 entry01New find-me-skills skill — a conversational skill for users who have a goal but don't know which Agent Skills they need. It collects intent, confirms the user's situation, queries the live asm catalog (asm search --available --json), dedupes and explains the matches, lays out a step-by-step path with per-step inputs/outputs, and on approval emits an installable BundleManifest the user runs with asm bundle install ./file.json. Uses the CLI as the runtime discovery surface, so it works on any machine — not just the asm repo (#281)Docs02 entries01Fix the stale landing docs page — correct the Node/npm prerequisite, add the pi provider (19), document asm disable/asm enable, and align on the canonical author field02Backfill v2.7.0–v2.9.0 in docs/CHANGELOG.md and refresh the README maintained lineChanged01 entry01Refresh indexed skill sources — re-ingested all enabled repos in data/skill-index-resources.json (31 updated, 0 unchanged, 0 failed, 1 skipped) (#299)VERSION2.9.0MAY 29, 2026Added01 entry01asm disable <target> / asm enable <target> — curate the active skill set without uninstalling, so agents stop accidentally invoking unintended or conflicting skills (e.g. two code-review skills, or the word \"workflow\" triggering a workflow skill). Disabling renames an instance's SKILL.md → SKILL.md.disabled so both asm's scanner and external agents stop discovering it; enabling reverses it. Targeting supports individual names, wildcards (workflow*, *-review), prefixes (openspec:, asc-), bulk (--all), and --tool / --scope filters. State persists in ~/.config/agent-skill-manager/skill-state.json. asm list shows disabled instances dimmed with a [disabled] tag (#91)Docs01 entry01Bump landing-page skill count to 3,400+ in the page, og, and twitter meta descriptions (catalog now holds 3,493 skills)Changed01 entry01Remove residual Bun references across the project — install.sh rewritten from Bun to npm; docs (DEPLOYMENT.md, DEVELOPMENT.md, CONTRIBUTING.md, prd.md) and the bug-report template corrected to Node/npm; skill/agent docs point bun run preindex → npm run preindex; vestigial Bun-absence test guards removed. The Bun.spawn/Bun.env patterns in src/security-auditor.ts and src/installer.ts are intentionally kept as detection vocabulary for auditing third-party skills. Also corrected stale @opentui/core references left by the ink migration (#293)VERSION2.8.0MAY 20, 2026Added04 entries01asm uninstall <name> — new command with full reverse-installation logic. Supports -s <scope> and -t, --tool <provider> filters, automatically relocates the real folder to another surviving provider when the canonical host is being removed, cleans up empty parent dirs, and shows scope/tool/relocation info in the confirmation prompt (#279)02New refresh-index skill — re-ingests every already- enabled repo in data/skill-index-resources.json in one guided workflow (sync, classify, verify catalog, then a confirmation-gated commit + PR). Inverse of skill-index-updater (#290)03Reorder install tool list by user preference — DEFAULT_PROVIDERS now leads with claude, codex, opencode, pi, hermes, openclaw; added the pi provider; mergeWithDefaults inserts new defaults in their canonical priority slot on upgrade (#291)04Repo-derived bundles — repo indexing now emits zero/one/multiple bundle records per repository, merging explicit metadata with best-effort inference. Exposed via CLI bundle load/list and the website bundle catalog; 196 inferred bundles refreshed across 28 repos (#275)Fixed05 entries01asm uninstall <name> -t <provider> preserves the .skill-lock.json entry when other providers still have the skill installed, so subsequent asm list/asm update keep working on the survivors. Full-uninstall (no -t) still drops the entry as before (#284)02Uninstaller cleans up partial state on EXDEV cp fallback failure — half-written destinations are removed instead of being left behind (#283)03Uninstaller surfaces relocation failures via non-zero exit code, so CI and scripted callers see the failure (#282)04fix(test): Bundle modify/export tests no longer leak installed skill copies into the user's real ~/.claude/skills/ (#288)05fix(ci): Replace apt-based trivy install with a binary download to avoid Azure mirror timeoutsDocs01 entry01Document asm bundle command and the predefined bundles in the README (#202)Changed02 entries01Supply-chain hardening across npm and GitHub Actions — pinned versions, ignore-scripts hardening, lockfile checks, dependency cooldown declaration (#277)02Refresh indexed skill sources across all 30 curated repos — net skill count updated across the catalog (#295)VERSION2.7.0MAY 10, 2026Added03 entries01Quick Start section on the catalog skill detail page — guided three-step workflow (Security Check, Quality Evaluation, Install) with copy-to-clipboard buttons (#273)02romainsimon/paperasse added to the curated skill index — 6 French bureaucracy skills (commissaire-aux-comptes, comptable, controleur-fiscal, fiscaliste, notaire, syndic) (#271)03Re-synced coreyhaines31/marketingskills — 1 new co-marketing skill added (#268)Fixed02 entries01fix(test): Update skill-detail tests for UI changes02fix(test-spawn): Kill children on parent disconnectDocs01 entry01Skill audit for issue #269 — security scan of 284 installed skills against prompt injection and credential theft risks, zero strict-risk hits found (#270)Changed02 entries01Re-synced all 30 curated skill sources — catalog updated across the board02Clean up repository and expand .gitignore — removed backup files, added dev tool directoriesVERSION2.6.2MAY 7, 2026Changed02 entries01Re-index 2 new curated skill sources — warpdotdev/oz-skills (15 skills) and entireio/skills (5 cross-agent skills); catalog now reaches 7,036 skills across 31 repos (#264)02Same-name skill dedup within a single repo by directory priority — keeps exactly one entry when one repo ships a skill at multiple install paths; cross-repo duplicates remain independent (#265, #266)VERSION2.6.1MAY 3, 2026Fixed01 entry01asm link handles non-existent paths and directory symlinks gracefully — bare registry-style names (e.g. asm link code-review) and missing paths exit 1 with a polished error and an asm install <name> suggestion instead of crashing with a Node stack trace; the top-level path probe now uses stat instead of lstat so directory symlinks are followed (re-linking an already-linked skill works), while inner-loop entry classification still uses lstat to avoid traversing nested symlinks (#262)VERSION2.6.0MAY 1, 2026Added05 entries01skill-upstream-pr built-in skill — automates opening upstream pull requests with the improvements applied locally so edits flow back to the source repo (#244)02asm eval accepts author as the canonical frontmatter field, with creator kept as a backwards compatible alias (#243)03skill-best-practice aligned with skill-creator v1.7.1 so eval guidance and authoring guidance stay in lockstep (#246, #248)04skill-auto-improver adapted to the skill-creator standard — same frontmatter shape, section ordering, and prose conventions as the rest of the built-ins (#253, #254)05Paramchoudhary/ResumeSkills source added to the curated skill index (#256, #259)Fixed03 entries01Website install-path label now disambiguates skills with colliding names so users see which provider/path each card maps to (#241, #242)02asm install treats path-shaped inputs that exist on disk as local paths instead of trying to resolve them as registry slugs (#249, #250)03asm install respects --path and --all when scoping subpath installs and duplicate discovery — previously these flags were ignored during the duplicate scan (#251, #252, #255)Changed04 entries01Local-first security baseline plus a CI mirror — pre-commit and pre-push checks run locally and the same suite runs in CI so regressions are caught before review (#257)02skill-index-updater brought up to the skill-creator standard (#258)03skill-creator bundled skill content refreshed to the latest upstream (commit 222b387)04Re-synced all 27 enabled skill sources in the curated index so stale revisions are cleared out (#260)VERSION2.5.0APR 24, 2026Added03 entries01Bundle builder UI on the catalog website — interactive cart flow with localStorage persistence across routes, bundle metadata form (name / description / author / tags), and either BundleManifest JSON export or a pre-filled GitHub feature-request issue to publish the bundle (#238, #240)02google/skills and antonbabenko/terraform-skill sources in the skill-index — 13 Google product/technology skills plus a Terraform/OpenTofu skill for AI agents (#237)03asm eval warning when README.md sits at the skill root — flags a common packaging mistake that previously slipped through scoring (#227, #234)Changed02 entries01Redesign the website /changelog page with an editorial release-log aesthetic — two-column layout with a Fraunces + Instrument Serif masthead, JetBrains Mono sticky version index, outlined tag pills, and numbered receipt-style entries; existing ENTRIES data preserved verbatim02Remove the eu-project-ops predefined website bundle and update bundle tests and the website changelog bundle count to match the reduced setFixed01 entry01deploy-website.yml workflow now also triggers on website-src/** and package.json changes — previously release commits that bumped only those paths would not fire the workflow, leaving the live site staleVERSION2.4.0APR 23, 2026Added07 entries01skill-auto-improver built-in skill — eval-driven improvement loop that runs asm eval, applies deterministic --fix, then iterates per-category playbook edits until a skill clears the 85/8 quality floor (overallScore > 85 AND every category ≥ 8) or stops with a blocker report (#209, #218)02asm bundle modify and asm bundle export subcommands — non-interactive editing via --add, --remove, --description, --author, --tags, plus an interactive prompt mode and JSON export with --force / --json (#204, #205, #208)03Ship 4 curated pre-defined bundles for popular workflows (frontend-dev, devops, ios-release, content-writing) — new --predefined flag on asm bundle list (#206, #211)04Full React + Vite + Tailwind + shadcn/ui rewrite of the ASM catalog website — replaces the 4.4k-line single-file index.html with a sidebar + detail two-pane layout for catalog and bundles, plus /bundles, /docs, and /changelog SPA pages (#228, #229, #230, #231, #207, #215)05react-window virtualization of the catalog sidebar — click latency on the 6,783-skill catalog drops from ~10s to instant (#232)06Mobile burger menu consolidating theme toggle, GitHub link, and nav items at ≤768px with aria-expanded, aria-controls, Escape-to-close, and outside-click dismissal (#216, #217)07Real ASM nexus logo in the website headerChanged03 entries01Drop Bun from the toolchain — replace @opentui/core with ink for the TUI so CLI and TUI both run on Node ≥18 alone, removing the bun:ffi native dependency (#224, #226)02Make bun optional at install time — CLI runs on Node; Bun is only required for interactive TUI mode (#221, #223)03Rename eval provider ID skill-creator → skill-best-practice to avoid collision with the Anthropic skill-creator skill; include warning-severity checks in the score denominator; add per-check √/×/⚠ breakdown under each extra provider's score linePerformance01 entry01Split catalog.json into a compact list + a MiniSearch index — faster initial load and smaller per-request payloads on the website (#214, #220)Fixed03 entries01Include relPath in the catalog dedup key so plugin-bundle variants aren't dropped — recovers ~3k installable targets that the owner/repo::name key had silently collapsed; regression tests assert totalSkills === skills.length and unique installUrl per entry (#201, #203)02Opt into React Router v7 future flags (v7_startTransition, v7_relativeSplatPath) to silence v6 deprecation warnings03Import test accounts for missing providers so the test suite runs cleanly when optional providers aren't installedVERSION2.3.0APR 21, 2026Added04 entries01Add skill-best-practice deterministic eval provider — complements the quality provider with rule-based checks that validate SKILL.md frontmatter, naming, and description shape (#197, #198)02asm eval accepts GitHub refs and batch-evaluates collections — point at a repo or collection and score every skill in one command (#196)03Scannable asm list output for large inventories — denser, easier-to-scan rows optimised for users with hundreds of installed skills (#192, #195)04Multi-axis filtering and search highlighting on the catalog page — filter skills by multiple criteria simultaneously with matched terms highlighted in results (#186)Fixed02 entries01Preserve escaped HTML entities in search highlights so angle brackets and ampersands render correctly in highlighted matches02Keyboard activation on the install CTA and sort safety on unknown grades (#186)VERSION2.2.0APR 20, 2026Added02 entries01Show estimated token count and asm eval scores on every consumer surface — website cards/modal, TUI list/detail, and CLI inspect. Token count uses a words + spaces heuristic labelled with ~; eval scores include overall score, letter grade, per-category breakdown, and an explicit empty state pointing to asm eval <skill> when data is missing. Catalog payload is the single source of truth, so all 3,140 indexed skills carry both signals (#191, closes #187, #188)02Refreshed Documentation page with the full asm command reference — adds 6 missing commands (import, outdated, update, doctor, bundle, config path), expands global-options and install-flags tables, and adds per-command sections with flags and runnable examples for list, search, inspect, audit, uninstall, stats, doctor, bundle, index, outdated/update, export/import, and config (#190, closes #189)VERSION2.1.0APR 20, 2026Added02 entries01heygen-com/hyperframes curated-index entry — 5 new skills (hyperframes, hyperframes-cli, hyperframes-registry, website-to-hyperframes, gsap) for HTML-based video composition (#184)02Re-indexed mattpocock/skills (18 → 21 skills) (#183)Fixed01 entry01Skill discovery now scans 5 levels deep (was 3), catching skills nested under plugins/<group>/skills/<skill>/SKILL.md. All curated repos re-indexed — catalog grew from ~1,700 to 3,135 skills across 24 repos (#185)VERSION2.0.0APR 19, 2026Breaking03 entries01Drop the skillgrade runtime provider and its bundled binary — asm eval <skill> is now zero-config (no external binary, API key, Docker, or eval.yaml). The built-in quality provider scores every skill out of the box (#180, #182)02Remove CLI flags --runtime, --runtime init, --preset, --provider, --compare, --threshold, and the ASM_SKILLGRADE_BIN env var. CI pipelines using these flags will fail on upgrade03Remove docs/skillgrade-integration.mdChanged01 entry01Cut ~5–10 MB from the npm tarball by dropping skillgrade from dependencies and bundledDependenciesVERSION1.22.0APR 19, 2026Added02 entries01PATH shadowing detection — asm --version warns when multiple asm binaries are found on PATH; asm doctor gains a new checkNoPathShadowing check; npm postinstall warns at install time; install.sh adds a bash-side warning02Expanded skillgrade-missing error in asm eval with a manual fallback — guides users through installing Skillgrade by hand when automatic install failsFixed02 entries01Bundle skillgrade via bundledDependencies — ships inside the asm package, always available without a separate install step02asm eval --runtime init auto-initialises eval.yaml when missing; corrected misleading init hint in CLI outputVERSION1.21.0APR 19, 2026Added10 entries01asm eval <skill> scored-rubric static quality lint through a new pluggable provider framework (quality@1.0.0)02asm eval --runtime runtime evaluation via skillgrade — LLM-judge + deterministic graders in a Docker sandbox (skillgrade now ships bundled with asm — zero extra install)03ASM_SKILLGRADE_BIN env override to point at a specific skillgrade binary (custom builds, PATH-installed versions, CI pinning)04asm eval --runtime init scaffolds an eval.yaml for the active skill05asm eval --preset smoke|reliable|regression, --threshold, --provider docker|local flags06asm eval --compare <id>@<v1>,<id>@<v2> diffs two provider versions on the same skill before promoting an upgrade07asm eval-providers list shows registered providers, versions, schema version, and required externals08Pluggable EvalProvider contract with semver-range resolution and versioned EvalResult schema (new src/eval/ module)09Config section eval.providers.* in ~/.asm/config.yml for pinning provider versions and runtime options10Add Hermes as a built-in provider (18 providers total) — supports ~/.hermes/skills/ and .hermes/skills/Fixed01 entry01Recognize Windows drive paths (e.g. C:\\) as local sources in asm installDocs03 entries01Add docs/eval-providers.md — provider model, version pinning, --compare workflow, 5-step guide to add a new provider02Add docs/skillgrade-integration.md — install, first eval.yaml, presets, CI usage, troubleshooting03Document the src/eval/ module in docs/ARCHITECTURE.mdVERSION1.20.0APR 12, 2026Added09 entries01Add asm publish command for publishing skills to the ASM Registry02Add registry-based skill resolution — install by bare name without GitHub URLs03Add asm outdated and asm update commands for skill version management04Add asm doctor environment health check command05Add --machine flag to all commands with stable v1 JSON envelope06Add plugin marketplace skill discovery and Codex marketplace support07Add dedicated Registry page to the website with publish/install guides08Support multiple skill paths in asm link09Add skill_path to registry manifest for multi-skill reposFixed03 entries01Support commit SHA refs in skill clone for pinned installs02Create provider directory before symlinking in asm link03Separate unit-tests CI job to avoid config file race conditionDocs02 entries01Add ASM Registry publish/install section to README and website02Improve asm link usage examples for local skill developmentVERSION1.19.0MAR 28, 2026Added04 entries01Add asm bundle command with five subcommands (create, install, list, show, remove) for reusable skill collections02Remember user tool selection across runs — pre-checked defaults on subsequent interactive prompts03Support linking multiple skills from the same folder via asm link04Add Imbad0202/academic-research-skills to curated skill index — 4 new academic workflow skillsDocs01 entry01Add Best Practices page to website with curated resources for skill authorsVERSION1.18.0MAR 28, 2026Added01 entry01Add alirezarezvani/claude-skills to curated skill index — 451 new skills across engineering, marketing, product, compliance, C-level advisory, and moreDocs02 entries01Update skill count from 2,600+ to 2,800+ across README, website, and OG image02Update Open-Source Skill Collections table with refreshed skill countsVERSION1.17.0MAR 26, 2026Added01 entry01Acknowledgements section to README and landing page with contributor cards, avatars, PR counts, and dependency cardsFixed03 entries01Handle Windows backslash path separators in skill name extraction02Load acknowledgements from JSON source of truth03Fix PR count mismatch and improve data syncChanged01 entry01Expand E2E coverage — 87 to 139 tests across Node and Bun runnersVERSION1.16.0MAR 25, 2026Added02 entries01asm import command for restoring skills from exported JSON manifests with --force, --scope, and --json flags02Match count and install hints to asm search available skills outputFixed01 entry01Handle --json flag on empty manifest importChanged01 entry01Reorder provider list by priority and default-check agentsVERSION1.15.1MAR 25, 2026Added01 entry01Gemini CLI and Google Antigravity as built-in providersDocs01 entry01Update skill count from 1,700+ to 2,600+VERSION1.15.0MAR 24, 2026Added07 entries014 new skill sources added to curated index02Verified badge to skills during ingestion03Light/dark theme toggle to skill catalog04Docs page, changelog page, and version display on website05Copy buttons to docs page code blocks06Installing Skills from Local Files documentation section07Master-cai/Research-Paper-Writing-Skills to curated skill indexFixed12 entries01Website: enforce 44px touch targets and 12px min font sizes02Website: improve touch targets, font sizes, and overflow handling03Website: make catalog page fully responsive on mobile04Website: theme remaining hardcoded colors and improve contrast05Website: address theme review feedback06Verified-badge: address review feedback07Add trailing newline to .gitignore08Remove hardcoded path and fix maxdepth in skill-index-updater09Website: rebuild changelog from GitHub releases as source of truth10Website: add missing versions to changelog page11Website: address review feedback for docs/changelog pages12Installer: update picker test for deselected defaultsVERSION1.14.0MAR 24, 2026Added09 entries01Skill catalog website with search, category filters, and one-click install commands02SEO optimization, AI bot indexing (llms.txt, robots.txt), and Google Analytics03Redesign logo as The Nexus — hub-and-spoke skill graph brand identity04GitHub star count and SKILL.md link on catalog website05Usability review improvements and Nexus logo update for catalog06.skill-lock.json to track installed skills with integrity hashes07Re-index existing repos with compatibility and allowedTools fields086 new skill sources added to index09Scope selection step for global/project installFixed03 entries01Null-skills validation bug in lock module02Git identity in getCommitHash test for CI compatibility03Correct step counter in install flowVERSION1.13.1MAR 23, 2026Fixed04 entries01Node.js v25 compatibility: resolve ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING02Cross-runtime TUI support: bun:ffi shim with real FFI on Bun, no-op stubs on Node.js03Auto re-exec with Bun for interactive TUI mode when running on Node.js04Clean dist/ before build to prevent stale chunksVERSION1.13.0MAR 23, 2026Added04 entries01Parse and display all 6 SKILL.md frontmatter fields: name, description, license, compatibility, allowed-tools, metadata02allowed-tools risk coloring in CLI and TUI (red for Bash/Write/Edit, yellow for WebFetch/WebSearch)03Warning line for skills with high-risk tools04license, compatibility, and allowedTools in --json outputFixed02 entries01asm index search --json now includes compatibility and allowedTools fields02TUI detail overlay height accounts for warning rowVERSION1.12.0MAR 23, 2026Added05 entries01MiniMax-AI/skills repo to curated skill index — 10 new skills02Enrich skill-index with license/creator metadata and filter flags03Extract curated skill repos into data/skill-index-resources.json04effort field in SKILL.md frontmatter05E2E tests and multi-job CI pipeline for Node 18/20/22Fixed02 entries01Stub bun:ffi at build time for Node.js compatibility02Scope unit-tests CI job to src/ to exclude E2E testsVERSION1.11.0MAR 21, 2026Added07 entries01Interactive checkbox picker for multi-skill install (navigate with ↑/↓, toggle with Space, select all with a)02Search/filter in checkbox picker for long lists03Interactive checkbox picker for provider selection during config04Support Vercel skills CLI install format05Support installing skills from local folder paths06Wave 1 provider expansion — 8 new providers, $EDITOR config fix, creator column07Rename user-facing \"Provider\" to \"Tool\" in CLI and TUIFixed04 entries01Change shebang to node for npm global install compatibility02Skill detail TUI description overflow03Guard ingester/audit against local paths and restrict tilde expansion04Checkbox picker re-render cursor positioningVERSION1.10.0MAR 18, 2026Added04 entries01asm index command with bundled pre-indexed skill data for fast offline discovery02Support nested metadata blocks in SKILL.md frontmatter (dot notation: metadata.version)03resolveVersion() helper for consistent version resolution04Updated asm init scaffold template with metadata block formatFixed03 entries01Duplicate install names in multi-skill installs02Valid JSON for asm audit security --all --json when no skills found03Upgrade actions/checkout to v5 for Node.js 20 deprecationVERSION1.9.0MAR 14, 2026Added03 entries01Support GitHub subfolder URLs for asm install and asm audit security02github:owner/repo#ref:path shorthand syntax for subfolder installs03resolveSubpath() using git ls-remote to disambiguate branches from pathsVERSION1.8.3MAR 14, 2026Fixed01 entry01Replace Unicode box-drawing characters with ASCII equivalents for terminal compatibilityVERSION1.8.2MAR 14, 2026Added04 entries01Redesigned security audit report with compact 4-zone layout02Deduplicate matches so same file:line appears once per category03Group matches by file for compact rendering04Aggregate critical/warning/info counts in threat summaryVERSION1.8.1MAR 14, 2026Fixed01 entry01Duplicate skill removal now creates symlinks to the kept instance instead of just deletingVERSION1.8.0MAR 14, 2026Added04 entries01--transport <https|ssh|auto> flag for private GitHub repos via SSH02asm audit security subcommand for scanning dangerous patterns03--all flag for asm audit security to audit all installed skills04Audit remote GitHub skills before installingVERSION1.7.0MAR 13, 2026Added02 entries01YAML frontmatter validation for SKILL.md files using the yaml library02Detect and report invalid-yaml warnings in asm inspect and asm listVERSION1.6.2MAR 13, 2026Fixed02 entries01Suppress \"fatal: not a git repository\" stderr noise outside git repos02Fix 7 failing tests to match new grouped CLI output format from v1.6.0VERSION1.6.1MAR 13, 2026Fixed01 entry01Replace Unicode bar chart characters with ASCII-safe chars in asm statsVERSION1.6.0MAR 13, 2026Added08 entries01Default grouped list view with colored [Provider] badges02--flat flag for list and search commands03-p/--provider filter on list and search04Stats dashboard with ASCII bar charts05Provider-specific colors throughout CLI output06Summary footer on list output07Practical examples in all subcommand --help texts08Actionable error hints and audit hintsChanged03 entries01Paths shortened with ~ prefix throughout all CLI output02Inspect output uses lighter header style with provider badges03stats --json omits perSkillDiskBytes by defaultVERSION1.5.1MAR 13, 2026Fixed03 entries01Compact batch install output with progress counter02Replace Unicode characters with ASCII-safe equivalents03Fix process hang after interactive provider selectionVERSION1.5.0MAR 13, 2026Added03 entries01asm install -p all to install across all enabled providers02Primary provider receives files; others get relative symlinks03Interactive provider picker includes \"All providers\" optionVERSION1.4.1MAR 13, 2026Added02 entries01Accept plain HTTPS GitHub URLs for install02Support for .git suffix, /tree/branch paths, and trailing slashesFixed01 entry01Type annotations to fix implicit any errorsVERSION1.4.0MAR 13, 2026Added04 entries01asm install github:user/repo command02--verbose / -V flag for debug output03Node.js compatibility layer, config backup, semver sort04export, init, stats, link commands and skill health warningsFixed01 entry01Pin @opentui/core to exact version 0.1.87 for stabilityVERSION1.3.0MAR 11, 2026Added02 entries01Symlink-aware duplicate detection02realPath field on scanned skills via fs.realpath()Changed01 entry01Audit deduplicates by resolved real path, preferring non-symlink entriesVERSION1.2.0MAR 11, 2026Added03 entries01Build step (bun run build) for npm distribution02Build script with version and commit hash injection03prepublishOnly script for auto-build before publishChanged01 entry01Bin entry points reference bundled dist/ instead of raw TypeScriptFixed01 entry01Version display works in both development and production modesVERSION1.1.0MAR 11, 2026Added05 entries01Non-interactive CLI mode with asm shorthand command02Duplicate skill audit — detect and remove duplicates across providers (asm audit)03JSON output support (--json) for CLI commands04One-command install script (curl | bash)05TUI audit overlay with two-phase workflowChanged01 entry01Rebranded project to agent-skill-managerFixed01 entry01Bun global bin PATH handling and alias creation in installerVERSION1.0.0MAR 11, 2026Added09 entries01Interactive TUI dashboard built with OpenTUI and Bun02Multi-agent support: Claude Code, Codex, OpenClaw, and generic Agents03Configurable providers via ~/.config/agent-skill-manager/config.json04Global and project scope filtering with Tab cycling05Real-time search and sort (by name, version, location)06Detailed skill view with SKILL.md frontmatter metadata07Safe uninstall with confirmation dialog and full removal plan08In-TUI config editor — toggle providers on/off09Pre-commit hooks, GitHub Actions CI, 63 unit tests— End of log —Watch releases on GitHub ↗",
+    "links": [
+      {
+        "href": "https://keepachangelog.com/",
+        "text": "Keep a Changelog",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://semver.org/",
+        "text": "SemVer",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/blob/main/CHANGELOG.md",
+        "text": "Full log on GitHub ↗",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "#v-2-28-0",
+        "text": "2.28.0DEC '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-2-27-0",
+        "text": "2.27.0DEC '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-2-26-0",
+        "text": "2.26.0NOV '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-2-25-0",
+        "text": "2.25.0NOV '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-2-24-0",
+        "text": "2.24.0OCT '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-2-23-0",
+        "text": "2.23.0OCT '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-2-22-0",
+        "text": "2.22.0OCT '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-2-21-0",
+        "text": "2.21.0OCT '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-2-20-1",
+        "text": "2.20.1SEP '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-2-20-0",
+        "text": "2.20.0SEP '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-2-19-0",
+        "text": "2.19.0SEP '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-2-18-0",
+        "text": "2.18.0AUG '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-2-17-0",
+        "text": "2.17.0AUG '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-2-16-0",
+        "text": "2.16.0AUG '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-2-14-0",
+        "text": "2.14.0JUL '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-2-13-0",
+        "text": "2.13.0JUN '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-2-12-0",
+        "text": "2.12.0JUN '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-2-11-0",
+        "text": "2.11.0JUN '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-2-10-0",
+        "text": "2.10.0JUN '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-2-9-0",
+        "text": "2.9.0MAY '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-2-8-0",
+        "text": "2.8.0MAY '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-2-7-0",
+        "text": "2.7.0MAY '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-2-6-2",
+        "text": "2.6.2MAY '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-2-6-1",
+        "text": "2.6.1MAY '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-2-6-0",
+        "text": "2.6.0MAY '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-2-5-0",
+        "text": "2.5.0APR '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-2-4-0",
+        "text": "2.4.0APR '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-2-3-0",
+        "text": "2.3.0APR '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-2-2-0",
+        "text": "2.2.0APR '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-2-1-0",
+        "text": "2.1.0APR '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-2-0-0",
+        "text": "2.0.0APR '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-1-22-0",
+        "text": "1.22.0APR '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-1-21-0",
+        "text": "1.21.0APR '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-1-20-0",
+        "text": "1.20.0APR '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-1-19-0",
+        "text": "1.19.0MAR '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-1-18-0",
+        "text": "1.18.0MAR '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-1-17-0",
+        "text": "1.17.0MAR '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-1-16-0",
+        "text": "1.16.0MAR '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-1-15-1",
+        "text": "1.15.1MAR '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-1-15-0",
+        "text": "1.15.0MAR '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-1-14-0",
+        "text": "1.14.0MAR '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-1-13-1",
+        "text": "1.13.1MAR '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-1-13-0",
+        "text": "1.13.0MAR '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-1-12-0",
+        "text": "1.12.0MAR '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-1-11-0",
+        "text": "1.11.0MAR '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-1-10-0",
+        "text": "1.10.0MAR '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-1-9-0",
+        "text": "1.9.0MAR '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-1-8-3",
+        "text": "1.8.3MAR '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-1-8-2",
+        "text": "1.8.2MAR '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-1-8-1",
+        "text": "1.8.1MAR '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-1-8-0",
+        "text": "1.8.0MAR '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-1-7-0",
+        "text": "1.7.0MAR '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-1-6-2",
+        "text": "1.6.2MAR '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-1-6-1",
+        "text": "1.6.1MAR '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-1-6-0",
+        "text": "1.6.0MAR '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-1-5-1",
+        "text": "1.5.1MAR '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-1-5-0",
+        "text": "1.5.0MAR '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-1-4-1",
+        "text": "1.4.1MAR '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-1-4-0",
+        "text": "1.4.0MAR '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-1-3-0",
+        "text": "1.3.0MAR '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-1-2-0",
+        "text": "1.2.0MAR '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-1-1-0",
+        "text": "1.1.0MAR '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#v-1-0-0",
+        "text": "1.0.0MAR '26",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/1016",
+        "text": "#1016",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/1002",
+        "text": "#1002",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/752",
+        "text": "#752",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/916",
+        "text": "#916",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/1007",
+        "text": "#1007",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/1017",
+        "text": "#1017",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/1022",
+        "text": "#1022",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/1026",
+        "text": "#1026",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/1009",
+        "text": "#1009",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/1023",
+        "text": "#1023",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/1020",
+        "text": "#1020",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/1022",
+        "text": "#1022",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/1026",
+        "text": "#1026",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/1020",
+        "text": "#1020",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/1002",
+        "text": "#1002",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/1010",
+        "text": "#1010",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/1018",
+        "text": "#1018",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/752",
+        "text": "#752",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/916",
+        "text": "#916",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/752",
+        "text": "#752",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/916",
+        "text": "#916",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/733",
+        "text": "#733",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/732",
+        "text": "#732",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/724",
+        "text": "#724",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/723",
+        "text": "#723",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/720",
+        "text": "#720",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/718",
+        "text": "#718",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/714",
+        "text": "#714",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/709",
+        "text": "#709",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/708",
+        "text": "#708",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/725",
+        "text": "#725",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/726",
+        "text": "#726",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/721",
+        "text": "#721",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/722",
+        "text": "#722",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/711",
+        "text": "#711",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/712",
+        "text": "#712",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/715",
+        "text": "#715",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/716",
+        "text": "#716",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/719",
+        "text": "#719",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/730",
+        "text": "#730",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/706",
+        "text": "#706",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/705",
+        "text": "#705",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/706",
+        "text": "#706",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/705",
+        "text": "#705",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/706",
+        "text": "#706",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/705",
+        "text": "#705",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/706",
+        "text": "#706",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/705",
+        "text": "#705",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/707",
+        "text": "#707",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/654",
+        "text": "#654",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/655",
+        "text": "#655",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/679",
+        "text": "#679",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/701",
+        "text": "#701",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/680",
+        "text": "#680",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/704",
+        "text": "#704",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/663",
+        "text": "#663",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/688",
+        "text": "#688",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/665",
+        "text": "#665",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/689",
+        "text": "#689",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/699",
+        "text": "#699",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/676",
+        "text": "#676",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/700",
+        "text": "#700",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/660",
+        "text": "#660",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/684",
+        "text": "#684",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/675",
+        "text": "#675",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/698",
+        "text": "#698",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/677",
+        "text": "#677",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/703",
+        "text": "#703",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/678",
+        "text": "#678",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/702",
+        "text": "#702",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/673",
+        "text": "#673",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/695",
+        "text": "#695",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/674",
+        "text": "#674",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/697",
+        "text": "#697",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/666",
+        "text": "#666",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/691",
+        "text": "#691",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/662",
+        "text": "#662",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/687",
+        "text": "#687",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/664",
+        "text": "#664",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/690",
+        "text": "#690",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/682",
+        "text": "#682",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/683",
+        "text": "#683",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/685",
+        "text": "#685",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/686",
+        "text": "#686",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/596",
+        "text": "#596",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/599",
+        "text": "#599",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/627",
+        "text": "#627",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/624",
+        "text": "#624",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/646",
+        "text": "#646",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/647",
+        "text": "#647",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/615",
+        "text": "#615",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/628",
+        "text": "#628",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/640",
+        "text": "#640",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/639",
+        "text": "#639",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/636",
+        "text": "#636",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/637",
+        "text": "#637",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/638",
+        "text": "#638",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/613",
+        "text": "#613",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/651",
+        "text": "#651",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/618",
+        "text": "#618",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/650",
+        "text": "#650",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/620",
+        "text": "#620",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/606",
+        "text": "#606",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/603",
+        "text": "#603",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/601",
+        "text": "#601",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/641",
+        "text": "#641",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/584",
+        "text": "#584",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/585",
+        "text": "#585",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/583",
+        "text": "#583",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/578",
+        "text": "#578",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/574",
+        "text": "#574",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/575",
+        "text": "#575",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/571",
+        "text": "#571",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/573",
+        "text": "#573",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/570",
+        "text": "#570",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/569",
+        "text": "#569",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/560",
+        "text": "#560",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/549",
+        "text": "#549",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/550",
+        "text": "#550",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/515",
+        "text": "#515",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/513",
+        "text": "#513",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/512",
+        "text": "#512",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/527",
+        "text": "#527",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/532",
+        "text": "#532",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/551",
+        "text": "#551",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/554",
+        "text": "#554",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/568",
+        "text": "#568",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/552",
+        "text": "#552",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/553",
+        "text": "#553",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/514",
+        "text": "#514",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/555",
+        "text": "#555",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/506",
+        "text": "#506",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/505",
+        "text": "#505",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/504",
+        "text": "#504",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/425",
+        "text": "#425",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/430",
+        "text": "#430",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/424",
+        "text": "#424",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/501",
+        "text": "#501",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/489",
+        "text": "#489",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/472",
+        "text": "#472",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/428",
+        "text": "#428",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/412",
+        "text": "#412",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/413",
+        "text": "#413",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/406",
+        "text": "#406",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/411",
+        "text": "#411",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/408",
+        "text": "#408",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/498",
+        "text": "#498",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/488",
+        "text": "#488",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/490",
+        "text": "#490",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/499",
+        "text": "#499",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/470",
+        "text": "#470",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/468",
+        "text": "#468",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/502",
+        "text": "#502",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/322",
+        "text": "#322",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/323",
+        "text": "#323",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/320",
+        "text": "#320",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/344",
+        "text": "#344",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/351",
+        "text": "#351",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/339",
+        "text": "#339",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/332",
+        "text": "#332",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/345",
+        "text": "#345",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/325",
+        "text": "#325",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/326",
+        "text": "#326",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/327",
+        "text": "#327",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/328",
+        "text": "#328",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/329",
+        "text": "#329",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/341",
+        "text": "#341",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/343",
+        "text": "#343",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/350",
+        "text": "#350",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/313",
+        "text": "#313",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/315",
+        "text": "#315",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/316",
+        "text": "#316",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/314",
+        "text": "#314",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/309",
+        "text": "#309",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/308",
+        "text": "#308",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/305",
+        "text": "#305",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/305",
+        "text": "#305",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/312",
+        "text": "#312",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/281",
+        "text": "#281",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/299",
+        "text": "#299",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/91",
+        "text": "#91",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/293",
+        "text": "#293",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/279",
+        "text": "#279",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/290",
+        "text": "#290",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/291",
+        "text": "#291",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/275",
+        "text": "#275",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/284",
+        "text": "#284",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/283",
+        "text": "#283",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/282",
+        "text": "#282",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/288",
+        "text": "#288",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/202",
+        "text": "#202",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/277",
+        "text": "#277",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/295",
+        "text": "#295",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/273",
+        "text": "#273",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/271",
+        "text": "#271",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/268",
+        "text": "#268",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/270",
+        "text": "#270",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/264",
+        "text": "#264",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/265",
+        "text": "#265",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/266",
+        "text": "#266",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/262",
+        "text": "#262",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/244",
+        "text": "#244",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/243",
+        "text": "#243",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/246",
+        "text": "#246",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/248",
+        "text": "#248",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/253",
+        "text": "#253",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/254",
+        "text": "#254",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/256",
+        "text": "#256",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/259",
+        "text": "#259",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/241",
+        "text": "#241",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/242",
+        "text": "#242",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/249",
+        "text": "#249",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/250",
+        "text": "#250",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/251",
+        "text": "#251",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/252",
+        "text": "#252",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/255",
+        "text": "#255",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/257",
+        "text": "#257",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/258",
+        "text": "#258",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/260",
+        "text": "#260",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/238",
+        "text": "#238",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/240",
+        "text": "#240",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/237",
+        "text": "#237",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/227",
+        "text": "#227",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/234",
+        "text": "#234",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/209",
+        "text": "#209",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/218",
+        "text": "#218",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/204",
+        "text": "#204",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/205",
+        "text": "#205",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/208",
+        "text": "#208",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/206",
+        "text": "#206",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/211",
+        "text": "#211",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/228",
+        "text": "#228",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/229",
+        "text": "#229",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/230",
+        "text": "#230",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/231",
+        "text": "#231",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/207",
+        "text": "#207",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/215",
+        "text": "#215",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/232",
+        "text": "#232",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/216",
+        "text": "#216",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/217",
+        "text": "#217",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/224",
+        "text": "#224",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/226",
+        "text": "#226",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/221",
+        "text": "#221",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/223",
+        "text": "#223",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/214",
+        "text": "#214",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/220",
+        "text": "#220",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/201",
+        "text": "#201",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/203",
+        "text": "#203",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/197",
+        "text": "#197",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/198",
+        "text": "#198",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/196",
+        "text": "#196",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/192",
+        "text": "#192",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/195",
+        "text": "#195",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/186",
+        "text": "#186",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/186",
+        "text": "#186",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/191",
+        "text": "#191",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/187",
+        "text": "#187",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/188",
+        "text": "#188",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/190",
+        "text": "#190",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/issues/189",
+        "text": "#189",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/184",
+        "text": "#184",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/183",
+        "text": "#183",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/185",
+        "text": "#185",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/180",
+        "text": "#180",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/pull/182",
+        "text": "#182",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/mgechev/skillgrade",
+        "text": "skillgrade",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/blob/main/docs/eval-providers.md",
+        "text": "docs/eval-providers.md",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/blob/main/docs/skillgrade-integration.md",
+        "text": "docs/skillgrade-integration.md",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/releases",
+        "text": "Watch releases on GitHub ↗",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      }
+    ],
+    "code": [
+      "asm",
+      "asm install",
+      "asm update",
+      "asm eval",
+      "--json",
+      "licenseCarried",
+      "licenseNotCarried",
+      "--library",
+      "base64 -d | sh",
+      "asm audit security",
+      "SKILL.md",
+      "asm update",
+      "asm publish",
+      "SKILL.md",
+      "npm publish",
+      "npm pack",
+      "npm publish --ignore-scripts",
+      ".tgz",
+      "asm eval",
+      "~/.claude",
+      "asm uninstall",
+      "asm eval",
+      ".claude/skills -> ../skills",
+      "asm install",
+      "asm install -f",
+      "asm update",
+      "asm import",
+      "asm uninstall",
+      "asm link -f",
+      "npx skills add",
+      "--method vercel",
+      "LICENSE -> /etc/passwd",
+      "--json",
+      "```bash",
+      "__proto__",
+      "constructor",
+      "---",
+      "asm sync <host>",
+      "--dry-run",
+      "asm eval",
+      "<skill>-docs/evals/evals.json",
+      "meta/<skill>/evals/evals.json",
+      "/proc",
+      "evals.json",
+      "docs/security/symlink-rule.md",
+      "asm eval trace",
+      "expected_loads",
+      "asm eval",
+      "SKILL.md",
+      "asm update <name> --rollback",
+      "asm papercut",
+      "npm publish",
+      "--dry-run",
+      "asm sync",
+      "asm publish",
+      "asm eval --fix",
+      "asm deps cleanup",
+      "install",
+      "uninstall",
+      "update",
+      "import",
+      "-p",
+      "-s",
+      "-p all",
+      "--all-enabled",
+      "<skill>-docs/",
+      ".git",
+      "asm import",
+      "asm import --force",
+      "docs/security/symlink-rule.md",
+      "asm eval",
+      "asm papercut",
+      "asm eval <skill>/SKILL.md",
+      "asm update --json",
+      "init",
+      "link",
+      "activate",
+      "-p all",
+      "ws",
+      "react-router",
+      "asm audit security",
+      "eval",
+      "curl … | sh",
+      "asm update",
+      "asm publish",
+      "asm inspect ./folder",
+      "asm outdated",
+      "asm doctor",
+      "asm index ingest",
+      "--exclude",
+      "ui-sdk",
+      "asm update",
+      "--json",
+      "--machine",
+      "SKILL.md",
+      "shellcheck",
+      "core.hooksPath",
+      "PATH",
+      "hook.post-checkout.command",
+      "docs/security/symlink-rule.md",
+      "SKILL.md",
+      "asm eval",
+      "?",
+      "asm audit security",
+      "asm eval --min-score",
+      "--min-category",
+      "skill-changelog",
+      "skill-creator",
+      "MIT OR Apache-2.0",
+      "you@example.com",
+      "~/.env",
+      "asm update",
+      "--yes",
+      "--machine",
+      "asm publish",
+      "--force",
+      "metadata.author",
+      "asm index overlap",
+      "npm rebuild",
+      "scripts",
+      "asm",
+      "l",
+      "asm bundle install content-team",
+      "asm search <query> --fuzzy",
+      "--root <dir>",
+      "find-me-skills",
+      "skill-creator",
+      "asm install",
+      "asm eval",
+      "skill-creator",
+      "feedback.json",
+      "skill-creator",
+      "google/mantis",
+      "anthropics/financial-services",
+      "Tencent/BrowserSkill",
+      "typesafe-ai/skills",
+      "refresh-index",
+      "skill-index-updater",
+      "skill-install-improved",
+      "find-me-skills",
+      "refresh-index",
+      "preindex",
+      "ASM_CONFIG_DIR",
+      "skill-auto-improver",
+      "skill-creator",
+      "skills/skill-auto-improver/",
+      "asm tag remove",
+      "Removed tags from",
+      "Removed tags from x: a — now: b",
+      "TagUpdateResult",
+      "applied",
+      "--json",
+      "--machine",
+      "asm activate",
+      "deactivate",
+      "--scope",
+      "install",
+      "link",
+      "-y",
+      "global",
+      "asm",
+      "asm inspect",
+      "asm tag",
+      "data/skill-index-resources.json",
+      "asm get --path",
+      "asm cleanup <borrowed-path>",
+      "no matches for \"<query>\"",
+      "(no skills found)",
+      "?",
+      "~",
+      "→link",
+      "dir",
+      "q",
+      "Esc",
+      "Edit file & exit",
+      "asm library update --all",
+      "json1",
+      "patch-ts6.cjs",
+      "--check",
+      "e2e-node",
+      "any",
+      "catch",
+      "errorMessage(err: unknown)",
+      "cli.test.ts",
+      "commands/",
+      "llms.txt",
+      "marketing",
+      "software-dev",
+      "game-dev",
+      "frontend-dev",
+      "asm bundle install",
+      "asm deps discover|acquire|release|cleanup",
+      "openai/skills",
+      "affaan-m/ECC",
+      "majidmanzarpour/threejs-game-skills",
+      "DietrichGebert/ponytail",
+      "asm bundle install",
+      "0",
+      "asm tag add|remove",
+      "--tag",
+      "TagFilter",
+      "ComposioHQ/awesome-claude-skills",
+      "JuliusBrussee/caveman",
+      "multica-ai/andrej-karpathy-skills",
+      "ayghri/i-have-adhd",
+      "skill-creator",
+      "skill-auto-improver",
+      "metadata.author",
+      "asm audit",
+      "antithesishq/antithesis-skills",
+      "evaluateSkillContentSync",
+      "asm get",
+      "--model-invocable",
+      "--user-invocable",
+      "asm stats --tokens",
+      "../",
+      "src/cli.ts",
+      "any",
+      "asm install",
+      "asm activate",
+      "asm deactivate",
+      "asm library update",
+      "skill-creator",
+      "davidondrej/skills",
+      "luongnv89/idd",
+      "find-me-skills",
+      "skill-creator",
+      "asm/skills",
+      "crossToolLink",
+      "inspectSkillForInstall",
+      "activate --force",
+      "skill-creator",
+      "SKILL.md.bak",
+      "npx",
+      "node + npx-cli.js",
+      "data/skill-index-resources.json",
+      "/",
+      "/skills",
+      "index.html",
+      "llms.txt",
+      "og-image.svg",
+      "catalog.json",
+      "website-src/",
+      "{{SKILL_COUNT}}",
+      "{{REPO_COUNT}}",
+      "transformIndexHtml",
+      "index.html",
+      "lastmod",
+      "WebApplication",
+      "AbortController",
+      "asm install --all",
+      "name",
+      "ws",
+      "data/skill-index-resources.json",
+      "cybersecurity-skills",
+      "badlogic/pi-skills",
+      "data/skill-index-resources.json",
+      "find-me-skills",
+      "asm",
+      "asm search --available --json",
+      "asm bundle install ./file.json",
+      "pi",
+      "asm disable",
+      "asm enable",
+      "author",
+      "docs/CHANGELOG.md",
+      "data/skill-index-resources.json",
+      "asm disable <target>",
+      "asm enable <target>",
+      "SKILL.md",
+      "SKILL.md.disabled",
+      "workflow*",
+      "*-review",
+      "openspec:",
+      "asc-",
+      "--all",
+      "--tool",
+      "--scope",
+      "~/.config/agent-skill-manager/skill-state.json",
+      "asm list",
+      "[disabled]",
+      "install.sh",
+      "DEPLOYMENT.md",
+      "DEVELOPMENT.md",
+      "CONTRIBUTING.md",
+      "prd.md",
+      "bun run preindex",
+      "npm run preindex",
+      "Bun.spawn",
+      "Bun.env",
+      "src/security-auditor.ts",
+      "src/installer.ts",
+      "@opentui/core",
+      "asm uninstall <name>",
+      "-s <scope>",
+      "-t, --tool <provider>",
+      "refresh-index",
+      "data/skill-index-resources.json",
+      "skill-index-updater",
+      "DEFAULT_PROVIDERS",
+      "pi",
+      "mergeWithDefaults",
+      "asm uninstall <name> -t <provider>",
+      ".skill-lock.json",
+      "asm list",
+      "asm update",
+      "-t",
+      "fix(test):",
+      "~/.claude/skills/",
+      "fix(ci):",
+      "asm bundle",
+      "romainsimon/paperasse",
+      "coreyhaines31/marketingskills",
+      "fix(test):",
+      "fix(test-spawn):",
+      "warpdotdev/oz-skills",
+      "entireio/skills",
+      "asm link",
+      "asm link code-review",
+      "asm install <name>",
+      "stat",
+      "lstat",
+      "lstat",
+      "skill-upstream-pr",
+      "asm eval",
+      "author",
+      "creator",
+      "skill-best-practice",
+      "skill-creator",
+      "skill-auto-improver",
+      "skill-creator",
+      "Paramchoudhary/ResumeSkills",
+      "asm install",
+      "asm install",
+      "--path",
+      "--all",
+      "skill-index-updater",
+      "skill-creator",
+      "skill-creator",
+      "222b387",
+      "BundleManifest",
+      "google/skills",
+      "antonbabenko/terraform-skill",
+      "asm eval",
+      "README.md",
+      "/changelog",
+      "ENTRIES",
+      "eu-project-ops",
+      "deploy-website.yml",
+      "website-src/**",
+      "package.json",
+      "skill-auto-improver",
+      "asm eval",
+      "--fix",
+      "asm bundle modify",
+      "asm bundle export",
+      "--add",
+      "--remove",
+      "--description",
+      "--author",
+      "--tags",
+      "--force",
+      "--json",
+      "frontend-dev",
+      "devops",
+      "ios-release",
+      "content-writing",
+      "--predefined",
+      "asm bundle list",
+      "index.html",
+      "/bundles",
+      "/docs",
+      "/changelog",
+      "react-window",
+      "≤768px",
+      "@opentui/core",
+      "ink",
+      "bun:ffi",
+      "bun",
+      "skill-creator",
+      "skill-best-practice",
+      "skill-creator",
+      "catalog.json",
+      "relPath",
+      "owner/repo::name",
+      "totalSkills === skills.length",
+      "installUrl",
+      "v7_startTransition",
+      "v7_relativeSplatPath",
+      "skill-best-practice",
+      "quality",
+      "asm eval",
+      "asm list",
+      "asm eval",
+      "inspect",
+      "words + spaces",
+      "~",
+      "asm eval <skill>",
+      "asm",
+      "import",
+      "outdated",
+      "update",
+      "doctor",
+      "bundle",
+      "config path",
+      "list",
+      "search",
+      "inspect",
+      "audit",
+      "uninstall",
+      "stats",
+      "doctor",
+      "bundle",
+      "index",
+      "outdated",
+      "update",
+      "export",
+      "import",
+      "config",
+      "heygen-com/hyperframes",
+      "mattpocock/skills",
+      "plugins/<group>/skills/<skill>/SKILL.md",
+      "skillgrade",
+      "asm eval <skill>",
+      "eval.yaml",
+      "quality",
+      "--runtime",
+      "--runtime init",
+      "--preset",
+      "--provider",
+      "--compare",
+      "--threshold",
+      "ASM_SKILLGRADE_BIN",
+      "docs/skillgrade-integration.md",
+      "skillgrade",
+      "dependencies",
+      "bundledDependencies",
+      "asm --version",
+      "asm",
+      "PATH",
+      "asm doctor",
+      "checkNoPathShadowing",
+      "install.sh",
+      "skillgrade-missing",
+      "asm eval",
+      "skillgrade",
+      "bundledDependencies",
+      "asm",
+      "asm eval --runtime init",
+      "eval.yaml",
+      "asm eval <skill>",
+      "quality@1.0.0",
+      "asm eval --runtime",
+      "ASM_SKILLGRADE_BIN",
+      "asm eval --runtime init",
+      "eval.yaml",
+      "asm eval --preset smoke|reliable|regression",
+      "--threshold",
+      "--provider docker|local",
+      "asm eval --compare <id>@<v1>,<id>@<v2>",
+      "asm eval-providers list",
+      "EvalProvider",
+      "EvalResult",
+      "src/eval/",
+      "eval.providers.*",
+      "~/.asm/config.yml",
+      "~/.hermes/skills/",
+      ".hermes/skills/",
+      "C:\\",
+      "asm install",
+      "docs/eval-providers.md",
+      "--compare",
+      "docs/skillgrade-integration.md",
+      "eval.yaml",
+      "src/eval/",
+      "docs/ARCHITECTURE.md",
+      "asm publish",
+      "asm outdated",
+      "asm update",
+      "asm doctor",
+      "--machine",
+      "asm link",
+      "skill_path",
+      "asm link",
+      "asm link",
+      "asm bundle",
+      "create",
+      "install",
+      "list",
+      "show",
+      "remove",
+      "asm link",
+      "Imbad0202/academic-research-skills",
+      "alirezarezvani/claude-skills",
+      "asm import",
+      "--force",
+      "--scope",
+      "--json",
+      "asm search",
+      "--json",
+      "llms.txt",
+      "robots.txt",
+      ".skill-lock.json",
+      "compatibility",
+      "allowedTools",
+      "getCommitHash",
+      "ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING",
+      "bun:ffi",
+      "dist/",
+      "allowed-tools",
+      "license",
+      "compatibility",
+      "allowedTools",
+      "--json",
+      "asm index search --json",
+      "data/skill-index-resources.json",
+      "effort",
+      "bun:ffi",
+      "src/",
+      "a",
+      "$EDITOR",
+      "node",
+      "asm index",
+      "metadata.version",
+      "resolveVersion()",
+      "asm init",
+      "asm audit security --all --json",
+      "actions/checkout",
+      "asm install",
+      "asm audit security",
+      "github:owner/repo#ref:path",
+      "resolveSubpath()",
+      "git ls-remote",
+      "--transport <https|ssh|auto>",
+      "asm audit security",
+      "--all",
+      "asm audit security",
+      "yaml",
+      "invalid-yaml",
+      "asm inspect",
+      "asm list",
+      "asm stats",
+      "[Provider]",
+      "--flat",
+      "-p/--provider",
+      "list",
+      "--help",
+      "~",
+      "stats --json",
+      "perSkillDiskBytes",
+      "asm install -p all",
+      ".git",
+      "/tree/branch",
+      "asm install github:user/repo",
+      "--verbose",
+      "-V",
+      "export",
+      "init",
+      "stats",
+      "link",
+      "realPath",
+      "fs.realpath()",
+      "bun run build",
+      "prepublishOnly",
+      "dist/",
+      "asm",
+      "asm audit",
+      "--json",
+      "curl | bash",
+      "~/.config/agent-skill-manager/config.json"
+    ]
+  },
+  "docs": {
+    "text": "Getting StartedCLI ReferenceDiscoveryInstall from GitHubInstall from filesLocal librarySKILL.mdAgent toolsConfigurationCreating skillsEvaluatingUpdatingBackup & restoreBundlesSkill indexAuditingUninstallingDisablingStatsDoctorRegistryTUI shortcutsOn this pageGetting StartedCLI ReferenceDiscoveryInstall from GitHubInstall from filesLocal librarySKILL.mdAgent toolsConfigurationCreating skillsEvaluatingUpdatingBackup & restoreBundlesSkill indexAuditingUninstallingDisablingStatsDoctorRegistryTUI shortcutsDocumentationGetting StartedInstall via npm (recommended)npm install -g agent-skill-managerRequires Node.js ≥ 22 and npm ≥ 9. Verify your versions:node --version && npm --versionOne-liner installcurl -sSL https://raw.githubusercontent.com/luongnv89/asm/main/install.sh | bashThen launch the interactive TUI:asmSkill catalogBrowse indexed skills at /skills. Use Tags (TagFilter) to require every selected tag (AND). Selections persist in the ?tag= query string. The CLI equivalent is asm list --tag / asm search --tag.CLI Command ReferenceRun asm <command> --help on any command for full per-command usage, options, and examples.CommandDescriptionasmLaunch interactive TUIasm listList all discovered skillsasm search <query>Search installed skills and the skill indexasm tag add|removeEdit local tags for an installed skill (does not rewrite SKILL.md)asm inspect <skill-name>Show detailed info for a skillasm get <skill>Print a skill's SKILL.md body without installing itasm install <source>Install a skill from GitHub, the registry, or a local pathasm activate <skill>Link a library skill into a providerasm deactivate <skill>Remove a library activation from a providerasm libraryManage centrally installed library skills (list, update)asm uninstall <skill-name>Remove a skill (with confirmation)asm disable <target>Disable skills without uninstalling (renames SKILL.md → SKILL.md.disabled)asm enable <target>Re-enable previously disabled skillsasm init <name>Scaffold a new skill with SKILL.md templateasm link <path> [<path2> ...]Symlink a local skill (or many) for live developmentasm exportExport skill inventory as a JSON manifestasm import <file>Import skills from a previously exported manifestasm outdatedShow which installed skills have newer versionsasm update [name...]Update outdated skills (with security re-audit)asm auditDetect duplicate skills across toolsasm audit overlapFind installed skills that do the same job under different namesasm audit security <name|path|source>Run a security audit on an installed, local, or remote skillasm audit residencyRank skills that do not earn their resident contextasm publish [path]Validate, audit, and submit a skill to the ASM Registryasm eval <skill-path>Score a skill against best practices (quality lint)asm eval trace <file.jsonl>Skill routing and tool use from an agent transcriptasm eval-providers listList registered eval providers and versionsasm deps discover|acquire|release|cleanupManage caller-owned temporary dependency leasesasm bundle <subcommand>Manage skill bundles (create, install, list, show, modify, export, remove)asm index <subcommand>Manage the skill index (ingest, search, list, remove, overlap)asm statsShow aggregate skill metrics dashboardasm stats --tokensResident vs body token cost per tool and scopeasm stats repo <repo>Per-repo indexed skill statsasm stats author <owner>Per-author indexed skill statsasm stats indexIndexed catalog stats summaryasm doctorRun environment health checks and diagnosticsasm config <subcommand>Manage configuration (show, path, reset, edit)Global OptionsThese flags are accepted by most commands. Per-command flags are listed in their own sections below.FlagDescription-h, --helpShow help for any command-v, --versionPrint version and exit--jsonOutput as JSON (where supported)--machineStable machine-readable JSON envelope (v1)-s, --scope <scope>Filter: global, project, or both (default: both)-p, --tool <name>Target tool / provider (claude, codex, openclaw, agents, …)--tag <tag[,tag]>Require every tag; repeatable (list, search)--sort <field>Sort by: name, version, or location--flatShow one row per tool instance (list, search)--model-invocableOnly skills the model can invoke (list, search)--user-invocableOnly skills the user can invoke (list, search)-y, --yesSkip confirmation prompts--no-colorDisable ANSI colors-V, --verboseShow debug outputDiscovery Commandsasm list — List installed skillsBy default, skills installed across multiple tools are grouped into a single row with tool badges.FlagDescription--sort <field>Sort by: name, version, or location (default: name)-s, --scope <s>Filter: global, project, or both-p, --tool <p>Filter by tool (claude, codex, openclaw, agents, …)--flatShow one row per tool instance (ungrouped)--compactOne-line-per-skill dense view--summaryPrint only the summary (counts by tool/scope/effort)--group-by <axis>Group rows under headers: tool, scope, or effort--limit <N>Limit rendered rows (0 = no limit)--model-invocableOnly skills the model can invoke--user-invocableOnly skills the user can invoke (slash command)--tag <tag[,tag]>Require every tag (AND); repeatable or comma-separated--jsonOutput as JSON array--machineOutput in stable machine-readable v1 envelope formatasm list # List all skills (grouped) asm list --flat # One row per tool instance asm list --compact # One line per skill (dense) asm list --summary # Counts by tool/scope/effort only asm list --group-by tool --limit 20 asm list -p claude # Only Claude Code skills asm list -s project # Only project-scoped skills asm list --sort version # Sort by version asm list --tag cli,testing # Require both tags asm list --model-invocable --user-invocable asm list --json # Output as JSONasm search — Search installed and indexed skillsSearches both installed skills and the skill index. Available skills include copy-paste install commands.FlagDescription--sort <field>Sort by: name, version, or location-s, --scope <s>Filter: global, project, or both-p, --tool <p>Filter by tool--tag <tag[,tag]>Require every tag (AND); repeatable or comma-separated--installedShow only installed skills--availableShow only available (not installed) skills--model-invocableOnly skills the model can invoke--user-invocableOnly skills the user can invoke (slash command)--flatShow one row per tool instance--jsonOutput as JSON array--machineMachine-readable v1 envelope output--fuzzyFuzzy-rank installed skills in every tool's global skill dir by name and description, best match first, with tool and location--root <dir>Implies --fuzzy; also search project-local installs in projects up to 5 levels under <dir>. Only <dir> is walkedasm search code # Search installed and available asm search review -p claude # Within Claude Code only asm search \"test\" --installed # Installed skills only asm search \"test\" --available # Available skills only asm search code --tag cli,testing # Require both tags asm search openspec --json # Matches as JSON asm search revew --fuzzy # Fuzzy-find a global skill by a typo asm search \"review pull requests\" --root ~/work # Also projects under ~/workasm tag — Edit local tagsAdd or remove tags on installed skills without rewriting SKILL.md. Values are 1–32 lowercase letters, numbers, hyphens, or underscores; arguments may be space- or comma-separated. tag remove prints the applied delta, Removed tags from <skill>: <removed> — now: <remaining>, so the result reads as what changed.FlagDescription-s, --scope <s>Limit matches to global, project, or both-p, --tool <p>Limit matches to one tool/provider--jsonOutput updated skills as JSON--machineStable machine-readable v1 envelopeasm tag add code-review testing cli asm tag add code-review testing,automation asm tag remove code-review automation asm list --tag cli --tag testingasm inspect — Show details for a skillShows version, description, file count, invocability (model, user, or both), local tags, and all provider installations. The <skill-name> argument is the directory name.FlagDescription-s, --scope <s>Filter: global, project, or both--jsonOutput as JSON objectasm inspect code-review # Show details for code-review asm inspect code-review --json # Output as JSON asm inspect code-review -s global # Global installations onlyasm get — Print a skill body without installingResolves a skill and writes its SKILL.md body to stdout. Nothing is installed: no provider directory, no library entry, and no residency in any system prompt. Use it to pull a skill in for a single task.Resolution order: installed → library (including deactivated) → indexed catalog (exact name) → ASM registry. An explicit github:owner/repo shorthand, GitHub URL, or local path skips the ladder and is fetched directly.FlagDescription--jsonOutput {name, description, tier, source, tokenCount, security, content}--machineStable machine-readable v1 envelope--auditAlso print the full security audit report (stderr)-s, --scope <s>Filter installed lookup: global, project, or both--transport <t>Clone transport for remote sources: auto, https, ssh--no-cacheBypass the registry cache when resolving a nameasm get code-review # Body to stdout asm get code-review > /tmp/SKILL.md # Save without installing asm get github:owner/repo:skills/review # Fetch a remote skill asm get code-review --audit # Include the security report asm get code-review --json # Structured outputInstalling Skills from GitHubInstall skills directly from GitHub repositories:asm install github:user/my-skill asm install github:user/my-skill#v1.0.0 -p claude asm install github:user/skills --path skills/code-review asm install github:user/skills --all -p claude -y asm install github:user/skills --library --all -y asm install https://github.com/user/skills/tree/main/skills/code-reviewSource FormatsFormatDescriptioncode-reviewInstall by name from the curated registryauthor/code-reviewScoped registry name (no ambiguity)github:owner/repoInstall from default branchgithub:owner/repo#refSpecific branch or taggithub:owner/repo#ref:pathSubfolder on a specific branchhttps://github.com/owner/repoHTTPS URLhttps://github.com/owner/repo/tree/branch/pathSubfolder URL (auto-detects branch)/abs/path/to/skill or ./relative or ~/pathLocal folderInstall FlagsFlagDescription-p, --tool <name>Target tool (claude, codex, openclaw, agents, …, or all for every tool)-s, --scope <scope>Installation scope: global or project (default: prompt)--name <name>Override skill directory name--path <subdir>Install a specific skill from a subdirectory--skill <name>Alias for --path (Vercel skills CLI compatibility)--allInstall all skills found in the repo--libraryInstall into asm's neutral local library (no provider residency until activate)-m, --method <method>Install method: default or vercel (delegates to npx skills add)-t, --transport <mode>Transport: https, ssh, or auto (default: auto)--no-cacheForce fresh registry fetch (bypass 1-hour TTL cache)-f, --forceOverwrite if skill already exists (never a real folder reached through a linked folder)-y, --yesSkip confirmation prompt--jsonOutput result as JSON--machineMachine-readable output (includes resolution source)Installing Skills from Local FilesYou can install skills from a local directory on your machine. The directory must contain a valid SKILL.md file.Install from a local pathasm install ./path/to/my-skillAbsolute and home-relative paths are also supported:asm install /absolute/path/to/skill asm install ~/my-skills/awesome-skillInstall to a specific agentasm install ./my-skill -p claudeSymlink for live developmentInstead of copying, use asm link to create a symlink. Changes to the source files are reflected immediately in the agent — no reinstall needed:asm link ./my-skill -p claudeThis is the fastest iteration loop for skill development. Edit your SKILL.md, and the agent picks up changes on the next run.Local install vs linkinstalllinkMethodCopies files to agent directoryCreates a symlinkLive updatesNo — must reinstallYes — changes reflected immediatelyBest forFinal deploymentActive developmentLocal library (asm library, asm activate)Install a skill once into asm's neutral library, then activate it into a provider only when you want it resident. Deactivating removes the provider symlink and leaves the library copy.CommandDescriptionasm install <source> --libraryInstall into the local library instead of a providerasm library listList skills installed in the local libraryasm library update <skill>Update one local library skillasm library update --allUpdate all local library skillsasm activate <skill> -p <tool> -s <scope>Link a library skill into a providerasm deactivate <skill> -p <tool> -s <scope>Remove a library activation from a providerasm activate / asm deactivate flagsFlagDescription-p, --tool <name>Provider to activate into / deactivate from — a TTY shows the tool picker; outside a terminal it is required unless exactly one tool is enabled-s, --scope <scope>global or project (not both) — a TTY shows the scope picker; non-TTY or -y defaults to global--name <name>(activate) Link name to create; default is the library directory name-f, --force(activate) Replace an existing target--jsonOutput as JSON objectasm install github:user/my-skill --library -y asm library list asm activate brainstorming -p claude -s global asm deactivate brainstorming -p claude -s global asm library update --all --jsonSKILL.md SpecificationEvery skill is a directory containing a SKILL.md file with YAML frontmatter:--- name: my-skill description: \"A short description of what this skill does\" license: \"MIT\" compatibility: \"Claude Code, Codex\" allowed-tools: Bash Read Grep Glob WebFetch effort: medium tags: cli, testing user-invocable: true metadata: version: 1.0.0 author: \"Your Name\" ---Frontmatter FieldsFieldRequiredDescriptionnameyesUnique skill identifierdescriptionyesOne-line summary shown in listingslicensenoSPDX license identifier or expressioncompatibilitynoComma-separated compatible AI agentsallowed-toolsnoSpace-delimited tool names the skill useseffortnoEffort level: low, medium, high, or maxtagsnoComma-separated or YAML list of tags (also overlaid locally via asm tag)user-invocablenofalse turns off slash/user invocation (default: true)disable-model-invocationnotrue turns off model invocation (default: false)metadata.versionnoSemver version (defaults to 0.0.0)metadata.authornoAuthor name and optional email (canonical; creator accepted as a legacy alias)Supported Agent Toolsasm ships with 21 built-in providers, all enabled by default:ToolGlobal PathProject PathAgents — most harnesses except Claude Code~/.agents/skills/.agents/skills/Claude Code~/.claude/skills/.claude/skills/Pi~/.pi/agent/skills/.pi/skills/OpenCode~/.config/opencode/skills/.opencode/skills/Codex~/.codex/skills/.codex/skills/Oh My Pi~/.omp/agent/skills/.omp/skills/Grok CLI~/.grok/skills/.grok/skills/Hermes~/.hermes/skills/.hermes/skills/OpenClaw~/.openclaw/skills/.openclaw/skills/Cursor~/.cursor/rules/.cursor/rules/GitHub Copilot~/.github/instructions/.github/instructions/Windsurf~/.windsurf/rules/.windsurf/rules/Google Antigravity~/.antigravity/skills/.antigravity/skills/Gemini CLI~/.gemini/skills/.gemini/skills/Cline~/Documents/Cline/Rules/.clinerules/Roo Code~/.roo/rules/.roo/rules/Continue~/.continue/rules/.continue/rules/Aider~/.aider/skills/.aider/skills/Zed~/.config/zed/prompt_overrides/.zed/rules/Augment~/.augment/rules/.augment/rules/Amp~/.amp/skills/.amp/skills/Configuration (asm config)Config file is created at ~/.config/agent-skill-manager/config.json on first run with 21 default providers.SubcommandDescriptionconfig showPrint current config as JSONconfig pathPrint the config file pathconfig editOpen the config in $EDITORconfig resetReset config to defaults (with confirmation; -y to skip)asm config show # View current config asm config path # Print config file path asm config edit # Edit in $EDITOR asm config reset -y # Reset without confirmationDisable a provider by setting \"enabled\": false in the config. Add custom skill directories via customPaths.Creating Your Own SkillsTypical workflowScaffold — asm init my-skill -p claudeEdit your SKILL.mdLink for live testing — asm link ./my-skill -p claudeTest with your AI agentSecurity audit — asm audit security my-skillVerify metadata — asm inspect my-skillScore quality — asm eval ./my-skillRead without installing — asm get ./my-skillPush to GitHubVerify install flow — asm install github:you/my-skillPublish to registry — asm publish ./my-skillEvaluating Skills (asm eval)asm eval <skill> is zero-config: no external binary, no API key, no Docker, no eval.yaml. The built-in quality@1.0.0 provider runs a scored rubric over structure, frontmatter, clarity, and safety, and prints improvement suggestions.Core commands# Score a skill on disk asm eval ./my-skill # Batch-score every child skill in a directory asm eval ./skills/ # Fetch a remote skill and score it asm eval github:mattpocock/skills:grill-me # Apply deterministic auto-fixes (creates .bak) asm eval ./my-skill --fix asm eval ./my-skill --fix --dry-run # Structured output asm eval ./my-skill --json asm eval ./my-skill --machine # Quality gate: exit 1 if any skill misses Gate 2 (overall > 85, categories >= 8) asm eval ./skills/ --min-score 86 --min-category 8 # Routing from an agent transcript, graded against an eval case asm eval trace session.jsonl --case my-skill/evals/evals.json#3 # List registered eval providers asm eval-providers listFlagDescription--fixApply deterministic auto-fixes to SKILL.md (creates .bak)--dry-runWith --fix, preview the diff without writing--jsonOutput report as JSON--machineStable machine-readable v1 envelope--concurrency NCap parallel per-skill evals in batch mode (default: 4)--min-score NFail a skill whose overall score is below N (0-100); exit 1 if any fails--min-category NFail a skill with any category below N (0-10); exit 1 if any fails--keepPreserve the temp dir used for remote clones-t, --transport MGit transport (auto|https|ssh) for remote targetsEval casesasm eval counts the cases in a skill's evals.json without changing the score. It looks in <skill>/evals/evals.json, then in the skill's docs folder as skill-creator picks it: meta/<name>/ beside its parent folder when that is a folder (a linked one is chosen, reported as a link and not read), otherwise <name>-docs/ beside the skill folder. Only that one outside folder is read; an evals.json in the other is named, never read. The report says which file it used, or the paths it looked at. The outside path is read only through real folders, never through a link, and paths in expected_loads.files still resolve against the skill folder.Pluggable provider frameworkEvery evaluator implements a common EvalProvider contract and resolves via a semver range, so new providers can be added without touching the CLI.See the full guide: Eval Providers.Updating Skills (asm outdated, asm update)asm outdatedShow which installed skills have newer versions available. For GitHub-sourced skills it also shows metadata.version (installed → latest), and a newer commit that changes nothing in the skill's own folder leaves the skill up to date.FlagDescription--jsonOutput as JSON--machineStable machine-readable outputasm outdated # Show outdated skills asm outdated --json # Output as JSONasm update [name...]Update outdated skills to their latest version with security re-audit. Pass one or more skill names to update only those, or omit to update all outdated skills.FlagDescription-y, --yesSkip confirmation prompts--jsonOutput as JSON--machineStable machine-readable outputasm update # Update all outdated skills asm update code-review # Update a specific skill asm update --yes # Skip confirmation promptsBackup and Restore (asm export, asm import)asm exportExport skill inventory as a portable JSON manifest. Useful for backup, sharing, or scripting.FlagDescription-s, --scope <s>Filter: global, project, or bothasm export # Export all skills (stdout) asm export -s global # Export global skills only asm export > skills.json # Save to a fileasm import <file>Import skills from a previously exported JSON manifest. Recreates skill installations based on the manifest. Identical existing skills are skipped. Differing skills prompt for keep/import/skip unless --force overwrites them (never a real folder reached through a linked folder). Skills whose source files cannot be found locally are reported as failed.FlagDescription-s, --scope <s>Filter: global, project, or both-f, --forceOverwrite existing skills without conflict prompts (never a real folder reached through a linked folder)--diffShow unified diffs (cannot be combined with --force)-y, --yesSkip prompts (conflicts are skipped and reported)--jsonOutput results as JSONasm import skills.json # Import from manifest asm import skills.json --diff # Show diffs for conflicting skills asm import skills.json --force # Overwrite existing skills asm import skills.json -s global # Import only global skillsSkill Bundles (asm bundle)A bundle is a reusable recipe of skills for a particular workflow, domain, or project setup. Create one from your installed skills, share it, and install it later in another environment.SubcommandDescriptionbundle create <name>Create a new bundle from installed skills (interactive)bundle install <name|file>Install all skills from a saved bundle, pre-defined name, or bundle file (interactive tool/scope pickers)bundle listList all saved bundlesbundle list --predefinedList pre-defined bundles shipped with ASMbundle show <name|file>Show bundle detailsbundle modify <name>Add/remove skills or update bundle metadatabundle export <name> [file]Export a bundle to a JSON filebundle remove <name>Remove a saved bundleASM ships with eight pre-defined bundles — frontend-dev, devops, content-writing, ios-release, marketing, software-dev, game-dev, and content-team — installed by name with asm bundle install <name>. In a terminal, bundle install prompts for the target tool(s), the bundle skills to install, and the scope; pass the prompt's own flag to skip it (-p/--tool, -s/--scope, -y/--yes). Outside a terminal, -p/--tool is required unless exactly one tool is enabled.FlagsFlagDescription-p, --tool <name>(install) Target tool: claude, codex, openclaw, agents, or all-s, --scope <s>(install) Install scope: global or project; otherwise filter global, project, or both-y, --yesSkip confirmations and the skill/scope pickers--jsonOutput as JSON--predefinedShow pre-defined bundles shipped with ASM (for list)--add <source>(modify) Add a skill to the bundle--remove <name>(modify) Remove a skill from the bundle--description <text>(modify) Update the bundle description--author <name>(modify) Update the bundle author--tags <tags>(modify) Update bundle tagsasm bundle create my-workflow # Create from installed skills asm bundle install my-workflow # Install a saved bundle asm bundle install frontend-dev # Install a pre-defined bundle asm bundle install ./bundle.json # Install from a file asm bundle list # Show all saved bundles asm bundle list --predefined # List pre-defined bundles asm bundle show my-workflow # Show bundle details asm bundle modify my-workflow --add github:u/r asm bundle modify my-workflow --remove skill asm bundle export my-workflow # Export to ./my-workflow.json asm bundle remove my-workflow # Remove a saved bundleSkill Index (asm index)Manage the local skill index used by asm search for available (not-yet-installed) skills.SubcommandDescriptionindex ingest <repo>Ingest a skill repository into the indexindex search <query>Search indexed skills by name or descriptionindex listList all indexed repositoriesindex remove <owner/repo>Remove a repo from the indexindex overlapFind semantically overlapping skills in the indexFlagsFlagDescription--jsonOutput as JSON--has <field>Only show skills that have <field> (license, creator, version)--missing <field>Only show skills missing <field>-y, --yesSkip confirmation prompts--model-invocableOnly skills the model can invoke--user-invocableOnly skills the user can invoke--threshold <n>(overlap) Similarity cutoff between 0 and 1--exclude <name>(ingest) Leave the named skill out; repeat or comma-separate. Names that match no skill are listedasm index ingest github:obra/superpowers # Index a repo asm index ingest github:o/r --exclude a,b # Index without skills a and b asm index search code review # Search indexed skills asm index search marketing --has license # Only with license asm index search \"\" --missing creator # Skills missing creator asm index overlap # Find overlapping skills asm index overlap --threshold 0.6 # Custom threshold asm index list # List indexed repos asm index remove obra/superpowers # Remove from indexAuditing (asm audit)Detect duplicate skills across tools or run security audits on installed and remote skills.SubcommandDescriptionaudit (or audit duplicates)Find duplicate skills (default)audit overlapFind installed skills that do the same job under different namesaudit security <name|path|source>Run security audit on an installed skill, local folder, or GitHub sourceaudit residencyRank installed skills that do not earn their resident contextFlagsFlagDescription--jsonOutput as JSON--machineStable machine-readable v1 envelope output-y, --yesAuto-remove duplicates, keeping one instance per group-f, --forceWith -y: remove even diverged (content-differing) copies-s, --scope <s>Filter: global, project, or both--all(security) Audit all installed skillsasm audit # Find duplicates asm audit -y # Auto-remove duplicates asm audit overlap # Same-job skills, different names asm audit residency # Rank demotion candidates asm audit residency --json asm audit security code-review # Audit an installed skill asm audit security ./my-skill # Audit a local folder before install asm audit security github:user/repo # Audit a remote skill before install asm audit security --all # Audit all installed skillsUninstalling (asm uninstall)Remove a skill and its associated rule files. Shows a removal plan before proceeding and asks for confirmation.FlagDescription-y, --yesSkip confirmation prompt-s, --scope <s>Filter: global, project, or both-p, --tool <name>Filter by tool/provider (e.g. claude, codex)asm uninstall code-review # Remove with confirmation asm uninstall code-review -y # Remove without confirmation asm uninstall code-review -s project # Remove project copy only asm uninstall code-review -p claude # Remove from Claude onlyDisabling Skills (asm disable, asm enable)Curate the active skill set without uninstalling, so your agent stops invoking unintended or conflicting skills (e.g. two competing code-review skills, or the word \"workflow\" triggering a workflow skill). Disabling renames a skill's SKILL.md to SKILL.md.disabled so neither asm nor your agent discovers it; the directory stays intact and asm enable reverses it. Disabled instances still appear in asm list, rendered dimmed with a [disabled] tag.Skills installed to several tools at once share one SKILL.md (siblings are symlinks), so disabling one affects all of them — asm warns and records every sibling. Separately-installed copies stay independent.TargetsTargetMatches<name>Exact skill name or directory name'<glob>*'Glob match (* matches any characters)<prefix>: or <prefix>-Prefix match (e.g. openspec:, asc-)--allEvery matching skillFlagsFlagDescription--all, -aDisable / enable every matching skill-p, --tool <name>Limit to one tool/provider (e.g. claude, codex)-s, --scope <s>Filter: global, local, project, or both (default: both)-y, --yesSkip confirmation prompt--jsonOutput result as JSON--machineTab-separated outputasm disable code-review # Disable one skill asm disable 'workflow*' # Glob match asm disable '*-review' # Glob suffix asm disable openspec: # Prefix match (colon) asm disable asc- # Prefix match (hyphen) asm disable --all # Disable everything asm disable code-review -p claude # Only the Claude Code instance asm enable code-review # Re-enable a skill asm enable --all # Re-enable everythingStats (asm stats)Show aggregate skill metrics with provider distribution charts, scope breakdown, disk usage, resident context cost, and duplicate summary.SubcommandDescriptionstatsInstalled-skills dashboard (default)stats --tokensAttention budget: resident vs body tokens per tool/scopestats repo <owner/repo>Per-repo stats from the skill indexstats author <owner>Per-author stats from the skill indexstats indexIndex-wide statisticsFlagDescription--tokensAttention budget: resident vs body tokens per tool/scope--jsonOutput as JSON--machineStable machine-readable v1 envelope-s, --scope <s>Filter: global, project, or bothasm stats # Full dashboard asm stats --tokens # Resident context cost per tool asm stats --tokens --json # Attention budget as JSON asm stats -s global # Global skills only asm stats --json # Output as JSON asm stats repo anthropics/skills # Indexed repo stats asm stats author luongnv89 # Indexed author stats asm stats index # Index-wide statsResident cost is the frontmatter description, paid on every message. Body cost is the full SKILL.md, paid only when a skill fires. Token counts are estimates and render with a leading ~. asm audit residency ranks skills that are not earning that resident cost and suggests asm deactivate, asm disable, or asm get depending on how the skill is installed.Doctor (asm doctor)Run environment health checks and diagnostics. Validates prerequisites for using asm — git, GitHub CLI, Node.js, config, lock file, registry, installed skills, and disk space.FlagDescription--jsonOutput as JSON--machineStable machine-readable v1 envelope outputasm doctor # Run all health checks asm doctor --json # Output as JSON asm doctor --machine # Machine-readable outputASM Registry — Install and Publish by NameThe ASM Registry is the curated index of community-published skills. Once listed, anyone can install by name — no GitHub URL needed.Install from the registryasm install code-review asm install luongnv89/code-review asm install code-review --no-cacheasm install resolves the name against the registry index, downloads the manifest, clones the pinned commit, and installs the skill.Publish your skillasm publish ./my-skillThe publish pipeline validates your SKILL.md, runs a security audit, generates a signed manifest with the current commit SHA, and automatically opens a pull request against the registry via the gh CLI.asm publish --dry-run ./my-skill # preview manifest, no PR asm publish --force ./my-skill # override security warnings asm publish --yes ./my-skill # skip confirmation (CI)Publish flagsFlagDescription--dry-runPreview the manifest without creating a PR--forceOverride warning-level security findings--yesSkip the confirmation prompt--jsonOutput result as JSON--machineOutput as a machine-readable JSON envelopeHow registry resolution worksasm install code-review fetches the registry index (cached 1 hour)Finds the manifest for code-review — including pinned commit and skill_pathClones the repo at that exact commit and navigates to the skill subdirectoryInstalls as if you ran asm install github:author/repo#commit:pathIf multiple authors publish the same name, asm shows a disambiguation prompt. Use a scoped name (author/skill) to skip it.TUI Keyboard ShortcutsKeyAction↑/↓ or j/kNavigate skill listEnterView skill detailsdUninstall selected skilllLink a dimmed library skill into a tool/Search / filter skillsEscBack / clear filter / close dialogTabCycle scope: Global → Project → BothsCycle sort: Name → Version → LocationrRefresh / rescan skillscOpen configurationaAudit duplicates?Toggle helpqQuit",
+    "links": [
+      {
+        "href": "https://nodejs.org",
+        "text": "Node.js",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "#/skills",
+        "text": "/skills",
+        "target": null,
+        "rel": null
+      },
+      {
+        "href": "https://github.com/luongnv89/asm/blob/main/docs/eval-providers.md",
+        "text": "Eval Providers",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://github.com/luongnv89/asm-registry",
+        "text": "ASM Registry",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      },
+      {
+        "href": "https://cli.github.com",
+        "text": "gh CLI",
+        "target": "_blank",
+        "rel": "noopener noreferrer"
+      }
+    ],
+    "code": [
+      "npm install -g agent-skill-manager",
+      "node --version && npm --version",
+      "curl -sSL https://raw.githubusercontent.com/luongnv89/asm/main/install.sh | bash",
+      "asm",
+      "TagFilter",
+      "?tag=",
+      "asm list --tag",
+      "asm search --tag",
+      "asm <command> --help",
+      "asm",
+      "asm list",
+      "asm search <query>",
+      "asm tag add|remove",
+      "asm inspect <skill-name>",
+      "asm get <skill>",
+      "asm install <source>",
+      "asm activate <skill>",
+      "asm deactivate <skill>",
+      "asm library",
+      "asm uninstall <skill-name>",
+      "asm disable <target>",
+      "asm enable <target>",
+      "asm init <name>",
+      "asm link <path> [<path2> ...]",
+      "asm export",
+      "asm import <file>",
+      "asm outdated",
+      "asm update [name...]",
+      "asm audit",
+      "asm audit overlap",
+      "asm audit security <name|path|source>",
+      "asm audit residency",
+      "asm publish [path]",
+      "asm eval <skill-path>",
+      "asm eval trace <file.jsonl>",
+      "asm eval-providers list",
+      "asm deps discover|acquire|release|cleanup",
+      "asm bundle <subcommand>",
+      "asm index <subcommand>",
+      "asm stats",
+      "asm stats --tokens",
+      "asm stats repo <repo>",
+      "asm stats author <owner>",
+      "asm stats index",
+      "asm doctor",
+      "asm config <subcommand>",
+      "-h, --help",
+      "-v, --version",
+      "--json",
+      "--machine",
+      "-s, --scope <scope>",
+      "global",
+      "project",
+      "both",
+      "-p, --tool <name>",
+      "--tag <tag[,tag]>",
+      "--sort <field>",
+      "name",
+      "version",
+      "location",
+      "--flat",
+      "--model-invocable",
+      "--user-invocable",
+      "-y, --yes",
+      "--no-color",
+      "-V, --verbose",
+      "asm list",
+      "--sort <field>",
+      "name",
+      "version",
+      "location",
+      "-s, --scope <s>",
+      "global",
+      "project",
+      "both",
+      "-p, --tool <p>",
+      "--flat",
+      "--compact",
+      "--summary",
+      "--group-by <axis>",
+      "tool",
+      "scope",
+      "effort",
+      "--limit <N>",
+      "--model-invocable",
+      "--user-invocable",
+      "--tag <tag[,tag]>",
+      "--json",
+      "--machine",
+      "asm list                          # List all skills (grouped)\nasm list --flat                   # One row per tool instance\nasm list --compact                # One line per skill (dense)\nasm list --summary                # Counts by tool/scope/effort only\nasm list --group-by tool --limit 20\nasm list -p claude                # Only Claude Code skills\nasm list -s project               # Only project-scoped skills\nasm list --sort version           # Sort by version\nasm list --tag cli,testing        # Require both tags\nasm list --model-invocable --user-invocable\nasm list --json                   # Output as JSON",
+      "asm search",
+      "--sort <field>",
+      "name",
+      "version",
+      "location",
+      "-s, --scope <s>",
+      "global",
+      "project",
+      "both",
+      "-p, --tool <p>",
+      "--tag <tag[,tag]>",
+      "--installed",
+      "--available",
+      "--model-invocable",
+      "--user-invocable",
+      "--flat",
+      "--json",
+      "--machine",
+      "--fuzzy",
+      "--root <dir>",
+      "--fuzzy",
+      "<dir>",
+      "<dir>",
+      "asm search code                   # Search installed and available\nasm search review -p claude       # Within Claude Code only\nasm search \"test\" --installed     # Installed skills only\nasm search \"test\" --available     # Available skills only\nasm search code --tag cli,testing # Require both tags\nasm search openspec --json        # Matches as JSON\nasm search revew --fuzzy          # Fuzzy-find a global skill by a typo\nasm search \"review pull requests\" --root ~/work  # Also projects under ~/work",
+      "asm tag",
+      "SKILL.md",
+      "tag remove",
+      "Removed tags from <skill>: <removed> — now: <remaining>",
+      "-s, --scope <s>",
+      "global",
+      "project",
+      "both",
+      "-p, --tool <p>",
+      "--json",
+      "--machine",
+      "asm tag add code-review testing cli\nasm tag add code-review testing,automation\nasm tag remove code-review automation\nasm list --tag cli --tag testing",
+      "asm inspect",
+      "model",
+      "user",
+      "both",
+      "<skill-name>",
+      "-s, --scope <s>",
+      "global",
+      "project",
+      "both",
+      "--json",
+      "asm inspect code-review           # Show details for code-review\nasm inspect code-review --json    # Output as JSON\nasm inspect code-review -s global # Global installations only",
+      "asm get",
+      "SKILL.md",
+      "github:owner/repo",
+      "--json",
+      "--machine",
+      "--audit",
+      "-s, --scope <s>",
+      "global",
+      "project",
+      "both",
+      "--transport <t>",
+      "--no-cache",
+      "asm get code-review                       # Body to stdout\nasm get code-review > /tmp/SKILL.md       # Save without installing\nasm get github:owner/repo:skills/review   # Fetch a remote skill\nasm get code-review --audit               # Include the security report\nasm get code-review --json                # Structured output",
+      "asm install github:user/my-skill\nasm install github:user/my-skill#v1.0.0 -p claude\nasm install github:user/skills --path skills/code-review\nasm install github:user/skills --all -p claude -y\nasm install github:user/skills --library --all -y\nasm install https://github.com/user/skills/tree/main/skills/code-review",
+      "code-review",
+      "author/code-review",
+      "github:owner/repo",
+      "github:owner/repo#ref",
+      "github:owner/repo#ref:path",
+      "https://github.com/owner/repo",
+      "https://github.com/owner/repo/tree/branch/path",
+      "/abs/path/to/skill or ./relative or ~/path",
+      "-p, --tool <name>",
+      "all",
+      "-s, --scope <scope>",
+      "global",
+      "project",
+      "--name <name>",
+      "--path <subdir>",
+      "--skill <name>",
+      "--path",
+      "--all",
+      "--library",
+      "-m, --method <method>",
+      "default",
+      "vercel",
+      "npx skills add",
+      "-t, --transport <mode>",
+      "https",
+      "ssh",
+      "auto",
+      "--no-cache",
+      "-f, --force",
+      "-y, --yes",
+      "--json",
+      "--machine",
+      "SKILL.md",
+      "asm install ./path/to/my-skill",
+      "asm install /absolute/path/to/skill\nasm install ~/my-skills/awesome-skill",
+      "asm install ./my-skill -p claude",
+      "asm link",
+      "asm link ./my-skill -p claude",
+      "SKILL.md",
+      "install",
+      "link",
+      "asm library",
+      "asm activate",
+      "asm install <source> --library",
+      "asm library list",
+      "asm library update <skill>",
+      "asm library update --all",
+      "asm activate <skill> -p <tool> -s <scope>",
+      "asm deactivate <skill> -p <tool> -s <scope>",
+      "asm activate",
+      "asm deactivate",
+      "-p, --tool <name>",
+      "-s, --scope <scope>",
+      "global",
+      "project",
+      "both",
+      "-y",
+      "global",
+      "--name <name>",
+      "-f, --force",
+      "--json",
+      "asm install github:user/my-skill --library -y\nasm library list\nasm activate brainstorming -p claude -s global\nasm deactivate brainstorming -p claude -s global\nasm library update --all --json",
+      "SKILL.md",
+      "---\nname: my-skill\ndescription: \"A short description of what this skill does\"\nlicense: \"MIT\"\ncompatibility: \"Claude Code, Codex\"\nallowed-tools: Bash Read Grep Glob WebFetch\neffort: medium\ntags: cli, testing\nuser-invocable: true\nmetadata:\n  version: 1.0.0\n  author: \"Your Name\"\n---",
+      "name",
+      "description",
+      "license",
+      "compatibility",
+      "allowed-tools",
+      "effort",
+      "tags",
+      "user-invocable",
+      "disable-model-invocation",
+      "metadata.version",
+      "metadata.author",
+      "creator",
+      "asm",
+      "~/.agents/skills/",
+      ".agents/skills/",
+      "~/.claude/skills/",
+      ".claude/skills/",
+      "~/.pi/agent/skills/",
+      ".pi/skills/",
+      "~/.config/opencode/skills/",
+      ".opencode/skills/",
+      "~/.codex/skills/",
+      ".codex/skills/",
+      "~/.omp/agent/skills/",
+      ".omp/skills/",
+      "~/.grok/skills/",
+      ".grok/skills/",
+      "~/.hermes/skills/",
+      ".hermes/skills/",
+      "~/.openclaw/skills/",
+      ".openclaw/skills/",
+      "~/.cursor/rules/",
+      ".cursor/rules/",
+      "~/.github/instructions/",
+      ".github/instructions/",
+      "~/.windsurf/rules/",
+      ".windsurf/rules/",
+      "~/.antigravity/skills/",
+      ".antigravity/skills/",
+      "~/.gemini/skills/",
+      ".gemini/skills/",
+      "~/Documents/Cline/Rules/",
+      ".clinerules/",
+      "~/.roo/rules/",
+      ".roo/rules/",
+      "~/.continue/rules/",
+      ".continue/rules/",
+      "~/.aider/skills/",
+      ".aider/skills/",
+      "~/.config/zed/prompt_overrides/",
+      ".zed/rules/",
+      "~/.augment/rules/",
+      ".augment/rules/",
+      "~/.amp/skills/",
+      ".amp/skills/",
+      "asm config",
+      "~/.config/agent-skill-manager/config.json",
+      "config show",
+      "config path",
+      "config edit",
+      "$EDITOR",
+      "config reset",
+      "-y",
+      "asm config show     # View current config\nasm config path     # Print config file path\nasm config edit     # Edit in $EDITOR\nasm config reset -y # Reset without confirmation",
+      "\"enabled\": false",
+      "customPaths",
+      "asm init my-skill -p claude",
+      "SKILL.md",
+      "asm link ./my-skill -p claude",
+      "asm audit security my-skill",
+      "asm inspect my-skill",
+      "asm eval ./my-skill",
+      "asm get ./my-skill",
+      "asm install github:you/my-skill",
+      "asm publish ./my-skill",
+      "asm eval",
+      "asm eval <skill>",
+      "eval.yaml",
+      "quality@1.0.0",
+      "# Score a skill on disk\nasm eval ./my-skill\n\n# Batch-score every child skill in a directory\nasm eval ./skills/\n\n# Fetch a remote skill and score it\nasm eval github:mattpocock/skills:grill-me\n\n# Apply deterministic auto-fixes (creates .bak)\nasm eval ./my-skill --fix\nasm eval ./my-skill --fix --dry-run\n\n# Structured output\nasm eval ./my-skill --json\nasm eval ./my-skill --machine\n\n# Quality gate: exit 1 if any skill misses Gate 2 (overall > 85, categories >= 8)\nasm eval ./skills/ --min-score 86 --min-category 8\n\n# Routing from an agent transcript, graded against an eval case\nasm eval trace session.jsonl --case my-skill/evals/evals.json#3\n\n# List registered eval providers\nasm eval-providers list",
+      "--fix",
+      "--dry-run",
+      "--json",
+      "--machine",
+      "--concurrency N",
+      "--min-score N",
+      "--min-category N",
+      "--keep",
+      "-t, --transport M",
+      "asm eval",
+      "evals.json",
+      "<skill>/evals/evals.json",
+      "meta/<name>/",
+      "<name>-docs/",
+      "evals.json",
+      "expected_loads.files",
+      "EvalProvider",
+      "asm outdated",
+      "asm update",
+      "asm outdated",
+      "metadata.version",
+      "--json",
+      "--machine",
+      "asm outdated                       # Show outdated skills\nasm outdated --json                # Output as JSON",
+      "asm update [name...]",
+      "-y, --yes",
+      "--json",
+      "--machine",
+      "asm update                         # Update all outdated skills\nasm update code-review             # Update a specific skill\nasm update --yes                   # Skip confirmation prompts",
+      "asm export",
+      "asm import",
+      "asm export",
+      "-s, --scope <s>",
+      "global",
+      "project",
+      "both",
+      "asm export                        # Export all skills (stdout)\nasm export -s global              # Export global skills only\nasm export > skills.json          # Save to a file",
+      "asm import <file>",
+      "--force",
+      "-s, --scope <s>",
+      "global",
+      "project",
+      "both",
+      "-f, --force",
+      "--diff",
+      "-y, --yes",
+      "--json",
+      "asm import skills.json              # Import from manifest\nasm import skills.json --diff       # Show diffs for conflicting skills\nasm import skills.json --force      # Overwrite existing skills\nasm import skills.json -s global    # Import only global skills",
+      "asm bundle",
+      "bundle create <name>",
+      "bundle install <name|file>",
+      "bundle list",
+      "bundle list --predefined",
+      "bundle show <name|file>",
+      "bundle modify <name>",
+      "bundle export <name> [file]",
+      "bundle remove <name>",
+      "frontend-dev",
+      "devops",
+      "content-writing",
+      "ios-release",
+      "marketing",
+      "software-dev",
+      "game-dev",
+      "content-team",
+      "asm bundle install <name>",
+      "bundle install",
+      "-p/--tool",
+      "-s/--scope",
+      "-y/--yes",
+      "-p/--tool",
+      "-p, --tool <name>",
+      "all",
+      "-s, --scope <s>",
+      "global",
+      "project",
+      "global",
+      "project",
+      "both",
+      "-y, --yes",
+      "--json",
+      "--predefined",
+      "--add <source>",
+      "--remove <name>",
+      "--description <text>",
+      "--author <name>",
+      "--tags <tags>",
+      "asm bundle create my-workflow       # Create from installed skills\nasm bundle install my-workflow      # Install a saved bundle\nasm bundle install frontend-dev     # Install a pre-defined bundle\nasm bundle install ./bundle.json    # Install from a file\nasm bundle list                     # Show all saved bundles\nasm bundle list --predefined        # List pre-defined bundles\nasm bundle show my-workflow         # Show bundle details\nasm bundle modify my-workflow --add github:u/r\nasm bundle modify my-workflow --remove skill\nasm bundle export my-workflow       # Export to ./my-workflow.json\nasm bundle remove my-workflow       # Remove a saved bundle",
+      "asm index",
+      "asm search",
+      "index ingest <repo>",
+      "index search <query>",
+      "index list",
+      "index remove <owner/repo>",
+      "index overlap",
+      "--json",
+      "--has <field>",
+      "<field>",
+      "--missing <field>",
+      "<field>",
+      "-y, --yes",
+      "--model-invocable",
+      "--user-invocable",
+      "--threshold <n>",
+      "--exclude <name>",
+      "asm index ingest github:obra/superpowers          # Index a repo\nasm index ingest github:o/r --exclude a,b          # Index without skills a and b\nasm index search code review                       # Search indexed skills\nasm index search marketing --has license           # Only with license\nasm index search \"\" --missing creator              # Skills missing creator\nasm index overlap                                  # Find overlapping skills\nasm index overlap --threshold 0.6                  # Custom threshold\nasm index list                                    # List indexed repos\nasm index remove obra/superpowers                 # Remove from index",
+      "asm audit",
+      "audit",
+      "audit duplicates",
+      "audit overlap",
+      "audit security <name|path|source>",
+      "audit residency",
+      "--json",
+      "--machine",
+      "-y, --yes",
+      "-f, --force",
+      "-s, --scope <s>",
+      "global",
+      "project",
+      "both",
+      "--all",
+      "asm audit                                     # Find duplicates\nasm audit -y                                  # Auto-remove duplicates\nasm audit overlap                             # Same-job skills, different names\nasm audit residency                           # Rank demotion candidates\nasm audit residency --json\nasm audit security code-review                # Audit an installed skill\nasm audit security ./my-skill                 # Audit a local folder before install\nasm audit security github:user/repo           # Audit a remote skill before install\nasm audit security --all                      # Audit all installed skills",
+      "asm uninstall",
+      "-y, --yes",
+      "-s, --scope <s>",
+      "global",
+      "project",
+      "both",
+      "-p, --tool <name>",
+      "asm uninstall code-review             # Remove with confirmation\nasm uninstall code-review -y          # Remove without confirmation\nasm uninstall code-review -s project  # Remove project copy only\nasm uninstall code-review -p claude   # Remove from Claude only",
+      "asm disable",
+      "asm enable",
+      "SKILL.md",
+      "SKILL.md.disabled",
+      "asm",
+      "asm enable",
+      "asm list",
+      "[disabled]",
+      "SKILL.md",
+      "asm",
+      "<name>",
+      "'<glob>*'",
+      "<prefix>: or <prefix>-",
+      "--all",
+      "--all, -a",
+      "-p, --tool <name>",
+      "-s, --scope <s>",
+      "global",
+      "local",
+      "project",
+      "both",
+      "-y, --yes",
+      "--json",
+      "--machine",
+      "asm disable code-review              # Disable one skill\nasm disable 'workflow*'              # Glob match\nasm disable '*-review'               # Glob suffix\nasm disable openspec:                # Prefix match (colon)\nasm disable asc-                     # Prefix match (hyphen)\nasm disable --all                    # Disable everything\nasm disable code-review -p claude    # Only the Claude Code instance\nasm enable code-review               # Re-enable a skill\nasm enable --all                     # Re-enable everything",
+      "asm stats",
+      "stats",
+      "stats --tokens",
+      "stats repo <owner/repo>",
+      "stats author <owner>",
+      "stats index",
+      "--tokens",
+      "--json",
+      "--machine",
+      "-s, --scope <s>",
+      "global",
+      "project",
+      "both",
+      "asm stats                         # Full dashboard\nasm stats --tokens                # Resident context cost per tool\nasm stats --tokens --json         # Attention budget as JSON\nasm stats -s global               # Global skills only\nasm stats --json                  # Output as JSON\nasm stats repo anthropics/skills  # Indexed repo stats\nasm stats author luongnv89        # Indexed author stats\nasm stats index                   # Index-wide stats",
+      "description",
+      "SKILL.md",
+      "~",
+      "asm audit residency",
+      "asm deactivate",
+      "asm disable",
+      "asm get",
+      "asm doctor",
+      "asm",
+      "--json",
+      "--machine",
+      "asm doctor                        # Run all health checks\nasm doctor --json                 # Output as JSON\nasm doctor --machine              # Machine-readable output",
+      "asm install code-review\nasm install luongnv89/code-review\nasm install code-review --no-cache",
+      "asm install",
+      "asm publish ./my-skill",
+      "SKILL.md",
+      "gh",
+      "asm publish --dry-run ./my-skill   # preview manifest, no PR\nasm publish --force ./my-skill    # override security warnings\nasm publish --yes ./my-skill      # skip confirmation (CI)",
+      "--dry-run",
+      "--force",
+      "--yes",
+      "--json",
+      "--machine",
+      "asm install code-review",
+      "code-review",
+      "commit",
+      "skill_path",
+      "asm install github:author/repo#commit:path",
+      "asm",
+      "author/skill",
+      "↑/↓ or j/k",
+      "Enter",
+      "d",
+      "l",
+      "/",
+      "Esc",
+      "Tab",
+      "s",
+      "r",
+      "c",
+      "a",
+      "?",
+      "q"
+    ]
+  }
+}

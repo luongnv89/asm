@@ -197,7 +197,8 @@ export function highlightMatches(text, query, terms) {
 }
 
 // Encode a skill id for safe use in a URL path segment. Slashes, colons,
-// and double-colons must survive round-trip through react-router.
+// and double-colons must survive round-trip through react-router. Kept as a
+// wrapper: with decodeSkillId it is the one place the id encoding is chosen.
 export function encodeSkillId(id) {
   return encodeURIComponent(id);
 }
