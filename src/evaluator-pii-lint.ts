@@ -440,6 +440,61 @@ const PY_SYNTAX_CHECK = [
   "    sys.exit(1)",
 ].join("\n");
 
+/**
+ * PY_SYNTAX_CHECK for many files in one process (#1052). stdin holds a JSON
+ * array of paths. For each one this writes a line of JSON to stdout, and
+ * flushes it: the path's index (`i`), the exit code PY_SYNTAX_CHECK would
+ * end with for that file (`code`) and the text it would write to stderr
+ * (`stderr`). json.dumps escapes every non-ASCII and control character, so
+ * no text from a script can start a line of its own.
+ *
+ * A file gets a record only where PY_SYNTAX_CHECK would end by its own
+ * `sys.exit` or a clean return. Whatever would crash it there (a path that
+ * cannot be encoded, an interrupt) is caught here so the later files are
+ * still checked, and writes no record: scoreScriptLint runs each file
+ * without a record through PY_SYNTAX_CHECK on its own.
+ *
+ * `wire` gives the characters Node reads from the real stderr: the text is
+ * encoded as sys.stderr encodes it (encoding, error handler, newline
+ * translation) and those bytes are decoded as UTF-8, as runCommand does.
+ * The path is rebuilt as python decodes argv, so messages name it the same.
+ */
+const PY_SYNTAX_CHECK_BATCH = [
+  "import sys, io, os, json, importlib.machinery, py_compile",
+  "def wire(text):",
+  "    raw = io.BytesIO()",
+  "    out = io.TextIOWrapper(raw, encoding=sys.stderr.encoding,",
+  "        errors=sys.stderr.errors,",
+  "        newline=None if sys.platform == 'win32' else '\\n')",
+  "    out.write(text)",
+  "    out.flush()",
+  "    return raw.getvalue().decode('utf-8', 'replace')",
+  "paths = json.loads(sys.stdin.buffer.read().decode('utf-8'))",
+  "for i, path in enumerate(paths):",
+  "    try:",
+  "        f = os.fsdecode(path.encode('utf-8'))",
+  "        code, text = 0, ''",
+  "        try:",
+  "            loader = importlib.machinery.SourceFileLoader('<py_compile>', f)",
+  "            data = loader.get_data(f)",
+  "            try:",
+  "                loader.source_to_code(data, f)",
+  "            except Exception as err:",
+  "                raise py_compile.PyCompileError(err.__class__, err, f)",
+  "        except py_compile.PyCompileError as e:",
+  "            code, text = 1, e.msg",
+  "        except OSError as e:",
+  "            code, text = 1, str(e)",
+  "        record = json.dumps({'i': i, 'code': code, 'stderr': wire(text)})",
+  "    except BaseException:",
+  "        continue",
+  "    sys.stdout.buffer.write(record.encode('ascii') + b'\\n')",
+  "    sys.stdout.buffer.flush()",
+].join("\n");
+
+/** The python3 options both syntax checks run under; see PY_SYNTAX_CHECK. */
+const PY_FLAGS = ["-I", "-B", "-W", "ignore", "-c"];
+
 const LINTER_CONFIG: Record<
   string,
   {
@@ -464,7 +519,7 @@ const LINTER_CONFIG: Record<
   },
   ".py": {
     command: "python3",
-    args: ["-I", "-B", "-W", "ignore", "-c", PY_SYNTAX_CHECK],
+    args: [...PY_FLAGS, PY_SYNTAX_CHECK],
     language: "python",
   },
 };
@@ -601,6 +656,88 @@ function matchErrorLine(
   return [line, head[1], text];
 }
 
+/**
+ * The findings for a python syntax check of `filePath` that ended with a
+ * non-zero exit code: one per compile error in its stderr, or the single
+ * "Linter exited with code" warning when there is none. Shared by runLinter
+ * and the batched check (#1052), so both report a file the same way.
+ */
+function pythonFindings(
+  filePath: string,
+  result: { exitCode: number; stdout: string; stderr: string },
+): LintFinding[] {
+  // Python compile errors are multi-line:
+  //   File "path", line N
+  //     code
+  //           ^
+  // SyntaxError: message
+  // Any other compile error is one line at column 0 (#891), its line
+  // number in a trailing "(<file basename>, line N)" when there is one:
+  //   Sorry: TabError: inconsistent use of tabs ... (t.py, line 3)
+  //   Sorry: MemoryError: Parser stack overflowed - ...
+  // python prints one error, either form: once a "Sorry:" line or a
+  // traceback has started, a later "Sorry: …" line comes from a file
+  // name holding a newline, not a second error. The traceback's echoed
+  // source line is indented, so a skill line never matches.
+  // A traceback starts with `  File "<the path python was given>`; only
+  // that path counts, since a warning python printed anyway (3.13+
+  // echoes the source line two spaces in) can hold any other
+  // `  File "…` text, but not the private copy's random folder. Up to
+  // its first newline: a newline in the name splits the line.
+  const lines = result.stderr.split("\n");
+  const findings: LintFinding[] = [];
+  const lineSuffix = ` (${basename(filePath)}, line `;
+  const tracebackStart = `  File "${filePath.split("\n")[0]}`;
+  let pendingLine = 0;
+  let errorStarted = false;
+  for (const line of lines) {
+    if (line.startsWith(tracebackStart)) errorStarted = true;
+    const fileMatch = line.match(/File "([^"]+)", line (\d+)/);
+    if (fileMatch) {
+      pendingLine = parseInt(fileMatch[2], 10);
+      continue;
+    }
+    const sorryMatch = errorStarted
+      ? null
+      : matchErrorLine(line, PY_SORRY_PREFIX, false);
+    if (sorryMatch) {
+      errorStarted = true;
+      let message = sorryMatch[2].trim();
+      let lineNo = 0;
+      const trailer = message.match(/, line (\d+)\)$/);
+      if (trailer) {
+        lineNo = parseInt(trailer[1], 10);
+        // Drop the file name: it is the private copy's, not the skill's.
+        const tail = `${lineSuffix}${trailer[1]})`;
+        if (message.length > tail.length && message.endsWith(tail)) {
+          message = message.slice(0, -tail.length);
+        }
+      }
+      findings.push({
+        file: filePath,
+        line: lineNo,
+        severity: "error",
+        message: message ? `${sorryMatch[1]}: ${message}` : sorryMatch[1],
+      });
+      pendingLine = 0;
+      continue;
+    }
+    const syntaxMatch = matchErrorLine(line, PY_ERROR_PREFIX, true);
+    if (syntaxMatch) {
+      findings.push({
+        file: filePath,
+        line: pendingLine || 0,
+        severity: "error",
+        message: `${syntaxMatch[1]}: ${syntaxMatch[2].trim()}`,
+      });
+      pendingLine = 0;
+    }
+  }
+  // A bad flag (exit 2), a signal (-1) or a broken interpreter prints
+  // no SyntaxError line; report it rather than call the file clean.
+  return findings.length > 0 ? findings : exitedWarning(filePath, result);
+}
+
 /** Spawn failures that mean the linter is there but this user cannot run it. */
 const CANNOT_RUN = new Set(["EACCES", "EPERM", "ENOEXEC"]);
 
@@ -619,6 +756,19 @@ export interface RunLinterOptions {
   cwd?: string;
 }
 
+/** resolveLinter(command), asked once per `paths` memo (#890). */
+function linterPath(
+  paths: LinterPaths,
+  command: string,
+): Promise<string | null> {
+  let resolved = paths.get(command);
+  if (!resolved) {
+    resolved = resolveLinter(command);
+    paths.set(command, resolved);
+  }
+  return resolved;
+}
+
 /**
  * Run a linter on a single script file and return structured findings, or
  * why it was skipped: the extension has no linter, the linter is not
@@ -635,12 +785,7 @@ export async function runLinter(
   if (!config) return { skipped: `no linter for ${ext || "this file"}` };
   const notInstalled = { skipped: `${config.command} is not installed` };
 
-  let resolved = paths.get(config.command);
-  if (!resolved) {
-    resolved = resolveLinter(config.command);
-    paths.set(config.command, resolved);
-  }
-  const linter = await resolved;
+  const linter = await linterPath(paths, config.command);
   if (linter === null) return notInstalled;
 
   try {
@@ -654,78 +799,7 @@ export async function runLinter(
     if (result.exitCode === 127) return notInstalled;
     if (result.exitCode !== 0) {
       // Parse output based on linter type
-      if (ext === ".py") {
-        // Python compile errors are multi-line:
-        //   File "path", line N
-        //     code
-        //           ^
-        // SyntaxError: message
-        // Any other compile error is one line at column 0 (#891), its line
-        // number in a trailing "(<file basename>, line N)" when there is one:
-        //   Sorry: TabError: inconsistent use of tabs ... (t.py, line 3)
-        //   Sorry: MemoryError: Parser stack overflowed - ...
-        // python prints one error, either form: once a "Sorry:" line or a
-        // traceback has started, a later "Sorry: …" line comes from a file
-        // name holding a newline, not a second error. The traceback's echoed
-        // source line is indented, so a skill line never matches.
-        // A traceback starts with `  File "<the path python was given>`; only
-        // that path counts, since a warning python printed anyway (3.13+
-        // echoes the source line two spaces in) can hold any other
-        // `  File "…` text, but not the private copy's random folder. Up to
-        // its first newline: a newline in the name splits the line.
-        const lines = result.stderr.split("\n");
-        const findings: LintFinding[] = [];
-        const lineSuffix = ` (${basename(filePath)}, line `;
-        const tracebackStart = `  File "${filePath.split("\n")[0]}`;
-        let pendingLine = 0;
-        let errorStarted = false;
-        for (const line of lines) {
-          if (line.startsWith(tracebackStart)) errorStarted = true;
-          const fileMatch = line.match(/File "([^"]+)", line (\d+)/);
-          if (fileMatch) {
-            pendingLine = parseInt(fileMatch[2], 10);
-            continue;
-          }
-          const sorryMatch = errorStarted
-            ? null
-            : matchErrorLine(line, PY_SORRY_PREFIX, false);
-          if (sorryMatch) {
-            errorStarted = true;
-            let message = sorryMatch[2].trim();
-            let lineNo = 0;
-            const trailer = message.match(/, line (\d+)\)$/);
-            if (trailer) {
-              lineNo = parseInt(trailer[1], 10);
-              // Drop the file name: it is the private copy's, not the skill's.
-              const tail = `${lineSuffix}${trailer[1]})`;
-              if (message.length > tail.length && message.endsWith(tail)) {
-                message = message.slice(0, -tail.length);
-              }
-            }
-            findings.push({
-              file: filePath,
-              line: lineNo,
-              severity: "error",
-              message: message ? `${sorryMatch[1]}: ${message}` : sorryMatch[1],
-            });
-            pendingLine = 0;
-            continue;
-          }
-          const syntaxMatch = matchErrorLine(line, PY_ERROR_PREFIX, true);
-          if (syntaxMatch) {
-            findings.push({
-              file: filePath,
-              line: pendingLine || 0,
-              severity: "error",
-              message: `${syntaxMatch[1]}: ${syntaxMatch[2].trim()}`,
-            });
-            pendingLine = 0;
-          }
-        }
-        // A bad flag (exit 2), a signal (-1) or a broken interpreter prints
-        // no SyntaxError line; report it rather than call the file clean.
-        return findings.length > 0 ? findings : exitedWarning(filePath, result);
-      }
+      if (ext === ".py") return pythonFindings(filePath, result);
 
       // Shellcheck JSON output — shellcheck --format=json1 emits the report
       // on stdout as {"comments": [...]} (the legacy json format is a bare
@@ -781,6 +855,81 @@ export async function runLinter(
       skipped: `could not start ${config.command}: ${clip(typeof code === "string" ? code : String(err))}`,
     };
   }
+}
+
+/**
+ * Check `files` with one python3 process (PY_SYNTAX_CHECK_BATCH) and return
+ * the findings of each file it reported, keyed by the file's index.
+ *
+ * A file is in the map only when stdout holds a complete, valid record for
+ * its index, whatever the exit code. A process that did not start, was
+ * killed, exited early or printed something else leaves files out, and the
+ * caller lints each of those on its own. Only whole lines count (a record
+ * cut short by a kill has no newline), and the first record for an index
+ * wins.
+ */
+async function runPythonBatch(
+  linter: string,
+  files: string[],
+  cwd: string,
+): Promise<Map<number, LintFinding[]>> {
+  const reported = new Map<number, LintFinding[]>();
+  let stdout: string;
+  try {
+    ({ stdout } = await runCommand(
+      [linter, ...PY_FLAGS, PY_SYNTAX_CHECK_BATCH],
+      { ...linterSpawnOptions(cwd), input: JSON.stringify(files) },
+    ));
+  } catch {
+    // Not started: no file is reported, so runLinter decides each one.
+    return reported;
+  }
+  for (const line of stdout.split("\n").slice(0, -1)) {
+    let record: unknown;
+    try {
+      record = JSON.parse(line);
+    } catch {
+      continue; // Not a record: its file, if any, is linted on its own.
+    }
+    if (record === null || typeof record !== "object") continue;
+    const { i, code, stderr } = record as Record<string, unknown>;
+    if (
+      typeof i !== "number" ||
+      !Number.isInteger(i) ||
+      i < 0 ||
+      i >= files.length ||
+      reported.has(i) ||
+      typeof code !== "number" ||
+      !Number.isInteger(code) ||
+      typeof stderr !== "string"
+    ) {
+      continue;
+    }
+    reported.set(
+      i,
+      code === 0
+        ? []
+        : pythonFindings(files[i], { exitCode: code, stdout: "", stderr }),
+    );
+  }
+  return reported;
+}
+
+/**
+ * Run `task` on each of `items`, at most SCRIPT_LINT_CONCURRENCY at a time.
+ */
+async function forEachPooled<T>(
+  items: readonly T[],
+  task: (item: T) => Promise<void>,
+): Promise<void> {
+  let next = 0;
+  const workers = Array.from(
+    { length: Math.min(SCRIPT_LINT_CONCURRENCY, items.length) },
+    async () => {
+      while (next < items.length) await task(items[next++]);
+    },
+  );
+  await Promise.all(workers);
 }
 
 let lintCopies = 0;
@@ -857,24 +1006,58 @@ export async function scoreScriptLint(
       const results: Array<LintFinding[] | LintSkip | null> = new Array(
         scriptEntries.length,
       ).fill(null);
-      let next = 0;
-      const workers = Array.from(
-        { length: Math.min(SCRIPT_LINT_CONCURRENCY, scriptEntries.length) },
-        async () => {
-          while (next < scriptEntries.length) {
-            const idx = next++;
-            const { file, ext } = scriptEntries[idx];
-            const copy = await lintCopy(file, copies!);
-            // Not read (it changed, or is not a regular file): nothing to lint.
-            if (copy === null) continue;
-            results[idx] = await runLinter(copy, ext, {
-              paths: linterPaths,
-              cwd: copies!,
-            });
-          }
-        },
+      const dir = copies;
+      const lintOne = async (idx: number): Promise<void> => {
+        const { file, ext } = scriptEntries[idx];
+        const copy = await lintCopy(file, dir);
+        // Not read (it changed, or is not a regular file): nothing to lint.
+        if (copy === null) return;
+        results[idx] = await runLinter(copy, ext, {
+          paths: linterPaths,
+          cwd: dir,
+        });
+      };
+      // Two or more python scripts share one python3 process (#1052); a
+      // file that process gives no record for is linted on its own, as is
+      // every script when python3 is not installed (runLinter's skip).
+      const pyIdx = scriptEntries.flatMap((e, idx) =>
+        e.ext === ".py" ? [idx] : [],
       );
-      await Promise.all(workers);
+      const python =
+        pyIdx.length >= 2 ? await linterPath(linterPaths, "python3") : null;
+      const batched = new Set(python === null ? [] : pyIdx);
+      const lintBatch = async (linter: string): Promise<void> => {
+        const copied: Array<{ idx: number; copy: string }> = [];
+        await forEachPooled(pyIdx, async (idx) => {
+          const copy = await lintCopy(scriptEntries[idx].file, dir);
+          if (copy !== null) copied.push({ idx, copy });
+        });
+        if (copied.length === 0) return;
+        const reported = await runPythonBatch(
+          linter,
+          copied.map((c) => c.copy),
+          dir,
+        );
+        const unreported: typeof copied = [];
+        copied.forEach((c, i) => {
+          const found = reported.get(i);
+          if (found) results[c.idx] = found;
+          else unreported.push(c);
+        });
+        await forEachPooled(unreported, async ({ idx, copy }) => {
+          results[idx] = await runLinter(copy, ".py", {
+            paths: linterPaths,
+            cwd: dir,
+          });
+        });
+      };
+      await Promise.all([
+        forEachPooled(
+          scriptEntries.flatMap((_, idx) => (batched.has(idx) ? [] : [idx])),
+          lintOne,
+        ),
+        python === null ? undefined : lintBatch(python),
+      ]);
 
       for (let i = 0; i < scriptEntries.length; i++) {
         const linterResult = results[i];

@@ -23,6 +23,7 @@ import {
   scoreScriptLint,
 } from "./evaluator-pii-lint";
 import { evaluateSkill } from "./evaluator";
+import type { RunCommandOptions } from "./utils/spawn";
 
 // Issue #663 — shellcheck --format=json1 emits its JSON report on stdout,
 // but runLinter parsed result.stderr (runCommand keeps the streams separate,
@@ -1197,6 +1198,346 @@ describe.skipIf(process.platform === "win32")(
   },
 );
 
+// Issue #1052 — two or more Python scripts are checked by one python3
+// process that writes a record per file. A file it gives no record for is
+// checked on its own, so it gets the finding it always got.
+
+const batchRecord = (i: number, code: number, stderr: string): string =>
+  JSON.stringify({ i, code, stderr }) + "\n";
+
+const pyTraceback = (file: string, line: number, message: string): string =>
+  `  File "${file}", line ${line}\n    x = (\nSyntaxError: ${message}\n`;
+
+describe("scoreScriptLint checks python scripts in one process (#1052)", () => {
+  let base: string;
+  let dir: string;
+  let linters: string;
+
+  type Run = {
+    exitCode: number;
+    stdout: string;
+    stderr: string;
+    signal?: string;
+    timedOut?: boolean;
+  };
+  const NO_OUTPUT: Run = { exitCode: 0, stdout: "", stderr: "" };
+
+  /** The copies python3 was given on stdin, one array per such call. */
+  let batches: string[][];
+  /** The scripts python3 was given one at a time, by name. */
+  let singles: string[];
+
+  /**
+   * What python3 does with a script it is given on its own: a different
+   * outcome for each of a.py … e.py, so a finding that lands on the wrong
+   * script shows.
+   */
+  async function single(copy: string): Promise<Run> {
+    switch (basename(copy)) {
+      case "a.py":
+        throw Object.assign(new Error("spawn EACCES"), { code: "EACCES" });
+      case "b.py":
+        throw Object.assign(new Error("spawn EMFILE"), { code: "EMFILE" });
+      case "c.py":
+        return { exitCode: 127, stdout: "", stderr: "spawn python3 ENOENT" };
+      case "d.py":
+        return {
+          exitCode: 1,
+          stdout: "",
+          stderr: pyTraceback(copy, 3, "'(' was never closed"),
+        };
+      default:
+        return NO_OUTPUT;
+    }
+  }
+
+  /** The report when every script is checked on its own (see `single`). */
+  const EACH_ON_ITS_OWN = {
+    score: 6,
+    findings: [
+      "[WARNING] scripts/a.py:* — Linter could not be run: EACCES",
+      "[python] scripts/b.py: lint skipped — could not start python3: EMFILE",
+      "[python] scripts/c.py: lint skipped — python3 is not installed",
+      "[ERROR] scripts/d.py:3 — SyntaxError: '(' was never closed",
+      "Found 1 error(s) and 1 warning(s) across 3 script(s).",
+    ],
+  };
+
+  /** python3 answers the call that has stdin with `batch`, any other with `single`. */
+  function mockPython(batch: (copies: string[]) => Promise<Run>): void {
+    runCommandMock.mockImplementation(
+      async (argv: string[], opts?: RunCommandOptions) => {
+        if (basename(argv[0]) !== "python3")
+          return { exitCode: 0, stdout: "[]", stderr: "" };
+        if (opts?.input === undefined) {
+          singles.push(basename(argv[argv.length - 1]));
+          return single(argv[argv.length - 1]);
+        }
+        const copies = JSON.parse(String(opts.input)) as string[];
+        batches.push(copies);
+        return batch(copies);
+      },
+    );
+  }
+
+  const indexOf = (copies: string[], name: string): number =>
+    copies.findIndex((c) => basename(c) === name);
+
+  async function writeScripts(names: string[]): Promise<void> {
+    await mkdir(join(dir, "scripts"), { recursive: true });
+    await writeFile(
+      join(dir, "SKILL.md"),
+      '---\nname: p1052\ndescription: "Use when testing."\nlicense: MIT\n---\n\n# P1052\n',
+    );
+    for (const name of names) {
+      await writeFile(join(dir, "scripts", name), "print('hi')\n");
+    }
+  }
+
+  beforeEach(async () => {
+    base = await mkdtemp(join(tmpdir(), "lint-1052-"));
+    dir = join(base, "p1052");
+    runCommandMock.mockReset();
+    linters = await fakeLinterPath(base);
+    batches = [];
+    singles = [];
+    await writeScripts(["a.py", "b.py", "c.py", "d.py", "e.py"]);
+  });
+
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    await rm(base, { recursive: true, force: true });
+  });
+
+  it("starts exactly one python3 for all the python scripts", async () => {
+    await writeFile(join(dir, "scripts", "run.sh"), "#!/bin/bash\necho hi\n");
+    mockPython(async (copies) => ({
+      ...NO_OUTPUT,
+      stdout: copies.map((_, i) => batchRecord(i, 0, "")).join(""),
+    }));
+
+    const result = await scoreScriptLint(dir);
+
+    const pythonCalls = runCommandMock.mock.calls.filter(
+      (c) => basename(c[0][0]) === "python3",
+    );
+    expect(pythonCalls.map((c) => c[0][0])).toEqual([join(linters, "python3")]);
+    expect(batches).toHaveLength(1);
+    expect(batches[0].map((c) => basename(c)).sort()).toEqual([
+      "a.py",
+      "b.py",
+      "c.py",
+      "d.py",
+      "e.py",
+    ]);
+    // Private copies, in the folder python3 runs in: never the skill's files.
+    const cwd = (pythonCalls[0][1] as RunCommandOptions).cwd!;
+    expect(basename(cwd)).toMatch(/^asm-lint-/);
+    for (const copy of batches[0]) {
+      expect(relative(cwd, copy)).not.toMatch(/^\.\./);
+      expect(relative(dir, copy)).toMatch(/^\.\./);
+    }
+    expect(singles).toEqual([]);
+    expect(result.score).toBe(10);
+    expect(result.findings).toEqual(["Linted 6 script(s) — no issues found."]);
+  });
+
+  it("checks a lone python script on its own, without stdin", async () => {
+    await rm(dir, { recursive: true, force: true });
+    await writeScripts(["d.py"]);
+    mockPython(async () => NO_OUTPUT);
+
+    const result = await scoreScriptLint(dir);
+
+    expect(batches).toEqual([]);
+    expect(singles).toEqual(["d.py"]);
+    expect(result.findings).toEqual([
+      "[ERROR] scripts/d.py:3 — SyntaxError: '(' was never closed",
+      "Found 1 error(s) and 0 warning(s) across 1 script(s).",
+    ]);
+  });
+
+  it("starts no python3 when it is not installed", async () => {
+    await rm(join(linters, "python3"));
+    mockPython(async () => NO_OUTPUT);
+
+    const result = await scoreScriptLint(dir);
+
+    expect(runCommandMock).not.toHaveBeenCalled();
+    expect(result.findings).toEqual([
+      ...["a", "b", "c", "d", "e"].map(
+        (n) =>
+          `[python] scripts/${n}.py: lint skipped — python3 is not installed`,
+      ),
+      "No script was linted: no linter is installed for these scripts.",
+    ]);
+  });
+
+  it("reports each script from its own record", async () => {
+    mockPython(async (copies) => ({
+      exitCode: 0,
+      stderr: "",
+      stdout: copies
+        .map((copy, i) =>
+          basename(copy) === "b.py"
+            ? batchRecord(
+                i,
+                1,
+                pyTraceback(copy, 7, "invalid character '€' (U+20AC)"),
+              )
+            : basename(copy) === "c.py"
+              ? batchRecord(i, 1, "[Errno 13] Permission denied: 'c.py'")
+              : batchRecord(i, 0, ""),
+        )
+        .join(""),
+    }));
+
+    const result = await scoreScriptLint(dir);
+
+    expect(singles).toEqual([]);
+    expect(result.score).toBe(6);
+    expect(result.findings).toEqual([
+      "[ERROR] scripts/b.py:7 — SyntaxError: invalid character '€' (U+20AC)",
+      "[WARNING] scripts/c.py:* — Linter exited with code 1: [Errno 13] Permission denied: 'c.py'",
+      "Found 1 error(s) and 1 warning(s) across 5 script(s).",
+    ]);
+  });
+
+  it("keeps the reported scripts' findings and checks the rest on their own when python3 is killed", async () => {
+    // Killed while writing d.py's record: a.py and e.py are reported, d.py's
+    // record has no end, b.py and c.py have none.
+    mockPython(async (copies) => ({
+      exitCode: -1,
+      signal: "SIGKILL",
+      stderr: "",
+      stdout:
+        batchRecord(
+          indexOf(copies, "e.py"),
+          1,
+          pyTraceback(copies[indexOf(copies, "e.py")], 7, "invalid syntax"),
+        ) +
+        batchRecord(indexOf(copies, "a.py"), 0, "") +
+        batchRecord(indexOf(copies, "d.py"), 0, "").trimEnd(),
+    }));
+
+    const result = await scoreScriptLint(dir);
+
+    expect(batches).toHaveLength(1);
+    expect(singles.sort()).toEqual(["b.py", "c.py", "d.py"]);
+    expect(result.score).toBe(4);
+    expect(result.findings).toEqual([
+      "[python] scripts/b.py: lint skipped — could not start python3: EMFILE",
+      "[python] scripts/c.py: lint skipped — python3 is not installed",
+      "[ERROR] scripts/d.py:3 — SyntaxError: '(' was never closed",
+      "[ERROR] scripts/e.py:7 — SyntaxError: invalid syntax",
+      "Found 2 error(s) and 0 warning(s) across 3 script(s).",
+    ]);
+  });
+
+  it("checks only the script with no record on its own when python3 exits 0", async () => {
+    mockPython(async (copies) => ({
+      ...NO_OUTPUT,
+      stdout: copies
+        .map((copy, i) =>
+          basename(copy) === "c.py" ? "" : batchRecord(i, 0, ""),
+        )
+        .join(""),
+    }));
+
+    const result = await scoreScriptLint(dir);
+
+    expect(singles).toEqual(["c.py"]);
+    expect(result.score).toBe(10);
+    expect(result.findings).toEqual([
+      "[python] scripts/c.py: lint skipped — python3 is not installed",
+      "Linted 4 script(s) — no issues found.",
+    ]);
+  });
+
+  it("takes the first record for a script and drops one for no script", async () => {
+    mockPython(async (copies) => ({
+      ...NO_OUTPUT,
+      stdout:
+        batchRecord(0, 1, pyTraceback(copies[0], 7, "invalid syntax")) +
+        batchRecord(0, 0, "") +
+        batchRecord(copies.length, 1, pyTraceback(copies[0], 9, "forged")) +
+        copies.map((_, i) => batchRecord(i, 0, "")).join(""),
+    }));
+
+    const result = await scoreScriptLint(dir);
+
+    expect(singles).toEqual([]);
+    expect(result.score).toBe(7);
+    expect(result.findings).toEqual([
+      `[ERROR] scripts/${basename(batches[0][0])}:7 — SyntaxError: invalid syntax`,
+      "Found 1 error(s) and 0 warning(s) across 5 script(s).",
+    ]);
+  });
+
+  const reject = (code: string) => async (): Promise<Run> => {
+    throw Object.assign(new Error(`spawn ${code}`), { code });
+  };
+  const answer = (run: Partial<Run>) => async (): Promise<Run> => ({
+    ...NO_OUTPUT,
+    ...run,
+  });
+  // One line each for index 0, none of them a record.
+  const NOT_RECORDS = [
+    "null",
+    '[0, 0, ""]',
+    '"0"',
+    '{"i": "0", "code": 0, "stderr": ""}',
+    '{"i": 0.5, "code": 0, "stderr": ""}',
+    '{"i": -1, "code": 0, "stderr": ""}',
+    '{"i": 5, "code": 0, "stderr": ""}',
+    '{"i": 0, "code": "0", "stderr": ""}',
+    '{"i": 0, "code": 0.5, "stderr": ""}',
+    '{"i": 0, "code": 0}',
+    '{"i": 0, "code": 0, "stderr": null}',
+    '{"i": 0, "code": 0, "stderr": ""',
+    "SyntaxError: not json",
+    "",
+  ];
+
+  it.each<[string, (copies: string[]) => Promise<Run>]>([
+    ["is killed", answer({ exitCode: -1, signal: "SIGKILL" })],
+    [
+      "exits abnormally",
+      answer({ exitCode: 1, stderr: "Fatal Python error: Segmentation fault" }),
+    ],
+    ["exits 0 without a word", answer({})],
+    ["is missing (exit 127)", answer({ exitCode: 127 })],
+    ["runs out of time (exit 124)", answer({ exitCode: 124, timedOut: true })],
+    ["cannot be run (EACCES)", reject("EACCES")],
+    ["cannot be started (EMFILE)", reject("EMFILE")],
+    [
+      "prints lines that are not records",
+      answer({ stdout: NOT_RECORDS.join("\n") + "\n" }),
+    ],
+    [
+      "is cut off in its first record",
+      answer({
+        exitCode: -1,
+        signal: "SIGKILL",
+        stdout: batchRecord(0, 0, "").trimEnd(),
+      }),
+    ],
+  ])(
+    "checks every script on its own when the one python3 %s",
+    async (_label, batch) => {
+      mockPython(batch);
+
+      const result = await scoreScriptLint(dir);
+
+      expect(batches).toHaveLength(1);
+      expect(singles.sort()).toEqual(["a.py", "b.py", "c.py", "d.py", "e.py"]);
+      expect({ score: result.score, findings: result.findings }).toEqual(
+        EACH_ON_ITS_OWN,
+      );
+    },
+  );
+});
+
 // Issue #823 — `python3 -m py_compile` wrote __pycache__/<name>.cpython-*.pyc
 // into the evaluated skill's folder (PYTHONDONTWRITEBYTECODE does not stop
 // it). These tests run the real interpreter through the real runCommand.
@@ -1264,8 +1605,9 @@ describe.skipIf(!HAS_PYTHON)(
         await vi.importActual<typeof import("./utils/spawn")>("./utils/spawn")
       ).runCommand;
       runCommandMock.mockReset();
-      runCommandMock.mockImplementation((argv: string[]) =>
-        realRunCommand(argv),
+      runCommandMock.mockImplementation(
+        (argv: string[], opts?: RunCommandOptions) =>
+          realRunCommand(argv, opts),
       );
     });
 
@@ -1317,38 +1659,61 @@ describe.skipIf(!HAS_PYTHON)(
       // The linter is handed a private copy of each script (#831), named as
       // the script; map it back to the script it copies.
       const asScript = (file: string) => join("scripts", basename(file));
+      // Two or more scripts are checked by one python3 that is given the
+      // copies on stdin (#1052). The legacy side answers that call with no
+      // record, so each script is then checked on its own, as before.
       const legacyRuns: Record<string, unknown> = {};
-      runCommandMock.mockImplementation(async (argv: string[]) => {
-        const file = argv[argv.length - 1];
-        const result = await realRunCommand([
-          "python3",
-          "-E",
-          "-W",
-          "ignore",
-          "-m",
-          "py_compile",
-          file,
-        ]);
-        legacyRuns[asScript(file)] = {
-          exitCode: result.exitCode,
-          stderr: result.stderr.split(dirname(file)).join("<skill>/scripts"),
-        };
-        return result;
-      });
+      runCommandMock.mockImplementation(
+        async (argv: string[], opts?: RunCommandOptions) => {
+          if (opts?.input !== undefined)
+            return { exitCode: 1, stdout: "", stderr: "" };
+          const file = argv[argv.length - 1];
+          const result = await realRunCommand([
+            "python3",
+            "-E",
+            "-W",
+            "ignore",
+            "-m",
+            "py_compile",
+            file,
+          ]);
+          legacyRuns[asScript(file)] = {
+            exitCode: result.exitCode,
+            stderr: result.stderr.split(dirname(file)).join("<skill>/scripts"),
+          };
+          return result;
+        },
+      );
       const legacy = await scoreScriptLint(legacyDir);
 
+      // Current: the one python3 run, read back per script from its records.
       const currentRuns: Record<string, unknown> = {};
-      runCommandMock.mockImplementation(async (argv: string[]) => {
-        const file = argv[argv.length - 1];
-        const result = await realRunCommand(argv);
-        currentRuns[asScript(file)] = {
-          exitCode: result.exitCode,
-          stderr: result.stderr.split(dirname(file)).join("<skill>/scripts"),
-        };
-        return result;
-      });
+      const currentInputs: unknown[] = [];
+      runCommandMock.mockImplementation(
+        async (argv: string[], opts?: RunCommandOptions) => {
+          currentInputs.push(opts?.input);
+          const result = await realRunCommand(argv, opts);
+          const files = JSON.parse(String(opts?.input)) as string[];
+          for (const line of result.stdout.split("\n").filter(Boolean)) {
+            const record = JSON.parse(line) as {
+              i: number;
+              code: number;
+              stderr: string;
+            };
+            const file = files[record.i];
+            currentRuns[asScript(file)] = {
+              exitCode: record.code,
+              stderr: record.stderr
+                .split(dirname(file))
+                .join("<skill>/scripts"),
+            };
+          }
+          return result;
+        },
+      );
       const current = await scoreScriptLint(currentDir);
 
+      expect(currentInputs).toEqual([expect.any(String)]);
       expect(Object.keys(currentRuns).sort()).toEqual(
         Object.keys(PY_SOURCES)
           .map((f) => join("scripts", f))
@@ -1370,6 +1735,105 @@ describe.skipIf(!HAS_PYTHON)(
         ]),
       );
       expect(current.score).toBeLessThan(10);
+    });
+
+    // #1052: the one-process check against the one-process-per-file check.
+    describe("one python3 for all scripts (#1052)", () => {
+      /** scoreScriptLint with every script checked on its own, as on main. */
+      async function scoreEachOnItsOwn(dir: string) {
+        runCommandMock.mockImplementation(
+          async (argv: string[], opts?: RunCommandOptions) =>
+            opts?.input === undefined
+              ? realRunCommand(argv, opts)
+              : { exitCode: 1, stdout: "", stderr: "" },
+        );
+        const result = await scoreScriptLint(dir);
+        runCommandMock.mockReset();
+        runCommandMock.mockImplementation(
+          (argv: string[], opts?: RunCommandOptions) =>
+            realRunCommand(argv, opts),
+        );
+        return result;
+      }
+
+      async function writeScripts(
+        dir: string,
+        scripts: Record<string, string>,
+      ): Promise<void> {
+        await mkdir(join(dir, "scripts"), { recursive: true });
+        await writeFile(
+          join(dir, "SKILL.md"),
+          '---\nname: s1\ndescription: "Use when testing."\nlicense: MIT\n---\n\n# s1\n',
+        );
+        for (const [name, source] of Object.entries(scripts)) {
+          await writeFile(join(dir, "scripts", name), source);
+        }
+      }
+
+      it("gives a valid and a broken script the findings each gets on its own", async () => {
+        const dir = join(base, "s1");
+        await writeScripts(dir, {
+          "ok.py": "print('hi')\n",
+          "bad.py": "def broken(\n    # Missing closing paren\n",
+        });
+        const eachOnItsOwn = await scoreEachOnItsOwn(dir);
+
+        const result = await scoreScriptLint(dir);
+
+        expect(
+          runCommandMock.mock.calls.map((c) => typeof c[1]?.input),
+        ).toEqual(["string"]);
+        expect(result).toEqual(eachOnItsOwn);
+        expect(result.score).toBe(7);
+        expect(result.findings).toEqual([
+          "[ERROR] scripts/bad.py:1 — SyntaxError: '(' was never closed",
+          "Found 1 error(s) and 0 warning(s) across 2 script(s).",
+        ]);
+        expect(await runLinter(join(dir, "scripts", "bad.py"), ".py")).toEqual([
+          {
+            file: join(dir, "scripts", "bad.py"),
+            line: 1,
+            severity: "error",
+            message: "SyntaxError: '(' was never closed",
+          },
+        ]);
+      });
+
+      it("matches for non-ASCII names and messages, an unreadable script and every PY_SOURCES shape", async () => {
+        const dir = join(base, "s1");
+        await writeScripts(dir, {
+          ...PY_SOURCES,
+          "naïve tabs.py": "if 1:\n\tx = 1\n        y = 2\n",
+          "euro.py": "x = 1 €\n",
+          "quote'\"\n<b>.py": "def broken(\n",
+          "locked.py": "print('hi')\n",
+        });
+        await chmod(join(dir, "scripts", "locked.py"), 0o000);
+        const eachOnItsOwn = await scoreEachOnItsOwn(dir);
+
+        const result = await scoreScriptLint(dir);
+
+        expect(
+          runCommandMock.mock.calls.map((c) => typeof c[1]?.input),
+        ).toEqual(["string"]);
+        // locked.py's finding names its private copy, a new folder each run.
+        const sameCopy = (r: typeof result) => ({
+          ...r,
+          findings: r.findings.map((f) =>
+            f.replace(/asm-lint-[^/\\]+[/\\]\d+/, "<copy>"),
+          ),
+        });
+        expect(sameCopy(result)).toEqual(sameCopy(eachOnItsOwn));
+        expect(result.findings).toEqual(
+          expect.arrayContaining([
+            expect.stringMatching(
+              /^\[WARNING\] scripts\/locked\.py:\* — Linter exited with code 1: \[Errno 13\] Permission denied: /,
+            ),
+            "[ERROR] scripts/euro.py:1 — SyntaxError: invalid character '€' (U+20AC)",
+            "[ERROR] scripts/naïve tabs.py:3 — TabError: inconsistent use of tabs and spaces in indentation",
+          ]),
+        );
+      });
     });
 
     it("scores a read-only skill the same as a writable copy", async () => {

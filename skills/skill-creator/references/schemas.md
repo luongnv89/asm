@@ -54,7 +54,7 @@ Defines the evals for a skill. Located at `evals/evals.json` in the skill's docs
   - `files`: on-demand files the agent should open, relative to the skill root (`references/x.md`, `scripts/y.py`). Each must exist inside the skill folder.
   - `avoid`: command fragments (`"curl "`, `"pip install"`) whose appearance in a run marks a workaround instead of the skill's path.
 
-  Every key is optional and unknown keys are ignored. `asm eval` counts cases with `expected_loads` (`evalCases.routing`) and the on-demand files they name (`filesCovered` of `filesTotal`), and warns (`missing-expected-load`) for a `files` path that is not in the folder or points outside it. A wrongly typed `expected_loads` (not an object, `skill` neither a string nor `null`, `files` or `avoid` not a list of strings) makes `asm eval` report the whole `evals.json` as unreadable. Nothing here changes the score.
+  Every key is optional and unknown keys are ignored. `asm eval` counts cases with `expected_loads` (`evalCases.routing`) and the on-demand files they name (`filesCovered` of `filesTotal`), and warns (`missing-expected-load`) for a `files` path that is not in the folder or points outside it. A wrongly typed `expected_loads` (not an object, `skill` neither a string nor `null`, `files` or `avoid` not a list of strings) makes `asm eval` report the whole `evals.json` as unreadable. Nothing here changes the score. Before adding the key to a skill in a collection, run that collection's own eval validator (for example `scripts/validate-evals.py`): one that rejects unknown keys fails the whole file.
 
 ---
 

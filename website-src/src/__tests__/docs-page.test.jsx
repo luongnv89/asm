@@ -137,4 +137,19 @@ describe("DocsPage", () => {
     ]);
     expect(names).toHaveLength(21);
   });
+
+  // #770: Pi's global folder is ~/.pi/agent/skills. The row lives in
+  // content/docs.json, pinned by a hand-edited fixture, so only this fails
+  // when the two go back to ~/.pi/skills together.
+  it("lists Pi's global folder as ~/.pi/agent/skills", () => {
+    renderDocs();
+    const section = document.getElementById("tools");
+    const row = [...section.querySelectorAll("tbody tr")].find(
+      (tr) => tr.querySelector("td").textContent === "Pi",
+    );
+    expect([...row.querySelectorAll("td")].map((td) => td.textContent)).toEqual(
+      ["Pi", "~/.pi/agent/skills/", ".pi/skills/"],
+    );
+    expect(section.textContent).not.toContain("~/.pi/skills");
+  });
 });

@@ -265,7 +265,10 @@ export function buildRelocationInfo(
   if (!target) return null;
 
   const realDir = plan.directories.find((d) => !d.isSymlink);
+  // Only links are repointed (#1049): a surviving real folder is another
+  // tool's own copy and is never replaced.
   const repointPaths = remaining
+    .filter((s) => s.isSymlink)
     .map((s) => s.originalPath)
     .filter((p) => p !== target.path);
 
@@ -476,17 +479,18 @@ export async function executeRemoval(
       const parentDir = dirname(repointPath);
       const relTarget = relative(parentDir, relocation.toPath);
       try {
-        try {
-          await unlink(repointPath);
-        } catch (err: unknown) {
-          if (
-            !(err instanceof Error) ||
-            !("code" in err) ||
-            err.code !== "ENOENT"
-          ) {
-            await rm(repointPath, { recursive: true, force: true });
-          }
+        // lstat now, not the scan's view: only a link is replaced. A real
+        // folder here is another tool's own copy (#1049).
+        const now = await lstat(repointPath).catch((err: unknown) => {
+          if (err instanceof Error && "code" in err && err.code === "ENOENT")
+            return null;
+          throw err;
+        });
+        if (now && !now.isSymbolicLink()) {
+          log.push(`Skipped repoint, not a symlink: ${repointPath}`);
+          continue;
         }
+        if (now) await unlink(repointPath);
         await mkdir(parentDir, { recursive: true });
         await createDirSymlink(relTarget, repointPath);
         log.push(`Repointed symlink: ${repointPath} -> ${relTarget}`);

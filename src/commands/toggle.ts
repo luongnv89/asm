@@ -1,8 +1,9 @@
-import { loadConfig, resolveProviderPath } from "../config";
+import { legacyGlobalDir, loadConfig, resolveProviderPath } from "../config";
 import {
   scanAllSkills,
   isProjectAliasOfGlobal,
   skillMdOutsideWarning,
+  legacyPathWarning,
 } from "../scanner";
 import { skillMdOutside } from "../evaluator-files";
 import {
@@ -37,6 +38,26 @@ import type { ParsedArgs } from "../cli";
 import { stringifyForOutput, stripControlBytes } from "../utils/control-chars";
 import { AtomicWritePostRenameError } from "../utils/atomic-file";
 
+/** The Targets and Options of the disable and enable help, to "Examples:". */
+function toggleHelpOptions(all: string): string {
+  return `${ansi.bold("Targets:")}
+  <name>               Exact skill name or directory name
+  '<glob>*'            Glob match (${ansi.dim("* matches any characters")})
+  <prefix>: | <prefix>-  Prefix match (e.g. ${ansi.dim("openspec:")}, ${ansi.dim("asc-")})
+
+${ansi.bold("Options:")}
+  --all, -a            ${all}
+  -p, --tool <name>    Limit to one tool/provider (e.g. claude, codex)
+  -s, --scope <s>      Filter: global, local, project, or both (default: both)
+  -y, --yes            Skip confirmation prompt
+  --json               Output result as JSON
+  --machine            Tab-separated output
+  --no-color           Disable ANSI colors
+  -V, --verbose        Show debug output
+
+${ansi.bold("Examples:")}`;
+}
+
 function printDisableHelp() {
   console.log(`${ansi.bold("Usage:")} asm disable <target> [options]
         asm disable --all [options]
@@ -49,22 +70,7 @@ ${ansi.dim("Note: skills installed to several tools at once share one SKILL.md")
 ${ansi.dim("(siblings are symlinks), so disabling one affects all of them — asm warns")}
 ${ansi.dim("and records every sibling. Separately-installed copies stay independent.")}
 
-${ansi.bold("Targets:")}
-  <name>               Exact skill name or directory name
-  '<glob>*'            Glob match (${ansi.dim("* matches any characters")})
-  <prefix>: | <prefix>-  Prefix match (e.g. ${ansi.dim("openspec:")}, ${ansi.dim("asc-")})
-
-${ansi.bold("Options:")}
-  --all, -a            Disable every matching skill
-  -p, --tool <name>    Limit to one tool/provider (e.g. claude, codex)
-  -s, --scope <s>      Filter: global, local, project, or both (default: both)
-  -y, --yes            Skip confirmation prompt
-  --json               Output result as JSON
-  --machine            Tab-separated output
-  --no-color           Disable ANSI colors
-  -V, --verbose        Show debug output
-
-${ansi.bold("Examples:")}
+${toggleHelpOptions("Disable every matching skill")}
   asm disable code-review              ${ansi.dim("# one skill")}
   asm disable 'workflow*'             ${ansi.dim("# glob")}
   asm disable '*-review'             ${ansi.dim("# glob suffix")}
@@ -84,22 +90,7 @@ ${ansi.dim("SKILL.md.disabled")} back to ${ansi.dim("SKILL.md")} so asm and your
 ${ansi.dim("Note: a skill shared across tools via symlinks re-enables for every tool")}
 ${ansi.dim("at once (one shared SKILL.md); asm warns and clears state for all siblings.")}
 
-${ansi.bold("Targets:")}
-  <name>               Exact skill name or directory name
-  '<glob>*'            Glob match (${ansi.dim("* matches any characters")})
-  <prefix>: | <prefix>-  Prefix match (e.g. ${ansi.dim("openspec:")}, ${ansi.dim("asc-")})
-
-${ansi.bold("Options:")}
-  --all, -a            Enable every matching disabled skill
-  -p, --tool <name>    Limit to one tool/provider (e.g. claude, codex)
-  -s, --scope <s>      Filter: global, local, project, or both (default: both)
-  -y, --yes            Skip confirmation prompt
-  --json               Output result as JSON
-  --machine            Tab-separated output
-  --no-color           Disable ANSI colors
-  -V, --verbose        Show debug output
-
-${ansi.bold("Examples:")}
+${toggleHelpOptions("Enable every matching disabled skill")}
   asm enable code-review
   asm enable '*-review'
   asm enable openspec:
@@ -178,56 +169,82 @@ export async function reconstructDisabledSkills(
         const template =
           scope === "global" ? provider.global : provider.project;
         if (!template) continue;
-        const dir = resolveProviderPath(template);
-        const skillDir = joinPath(dir, dirName);
-        const marker = disabledFilePath(skillDir);
-        if (!existsSync(marker)) continue;
+        // A skill disabled in the provider's legacy global folder (#770)
+        // is still listed and can be enabled.
+        const legacy = scope === "global" ? legacyGlobalDir(provider) : null;
+        // Both folders can hold a disabled copy of one name: each is its own
+        // row, unless the two are one folder under two names.
+        const skillDirs: string[] = [];
+        const seenReal = new Set<string>();
+        for (const d of [resolveProviderPath(template), legacy]) {
+          if (d === null) continue;
+          const candidate = joinPath(d, dirName);
+          if (!existsSync(disabledFilePath(candidate))) continue;
+          const real = await realDir(candidate);
+          if (seenReal.has(real)) continue;
+          seenReal.add(real);
+          skillDirs.push(candidate);
+        }
+        for (const skillDir of skillDirs) {
+          const inLegacy =
+            legacy !== null && skillDir === joinPath(legacy, dirName);
+          const marker = disabledFilePath(skillDir);
 
-        // `asm disable` renames the SKILL.md link itself, so a marker that
-        // links out of the skill folder is never read: the row falls back to
-        // dirName and carries a warning instead (#795).
-        const outside = await skillMdOutside(marker);
-        let fm: Record<string, string> = {};
-        if (!outside) {
-          try {
-            fm = parseFrontmatter(await fsReadFile(marker, "utf-8"));
-          } catch {
-            // Best effort — fall back to dirName below.
+          // `asm disable` renames the SKILL.md link itself, so a marker that
+          // links out of the skill folder is never read: the row falls back to
+          // dirName and carries a warning instead (#795).
+          const outside = await skillMdOutside(marker);
+          let fm: Record<string, string> = {};
+          if (!outside) {
+            try {
+              fm = parseFrontmatter(await fsReadFile(marker, "utf-8"));
+            } catch {
+              // Best effort — fall back to dirName below.
+            }
           }
+          // Resolve the canonical source so symlinked siblings (which share one
+          // disabled SKILL.md.disabled) collapse onto the same realPath — enabling
+          // then renames once and clears state for every sibling (issue #91).
+          let realPath = skillDir;
+          try {
+            realPath = await fsRealpath(skillDir);
+          } catch {
+            // Directory unresolvable — keep skillDir; it still groups alone.
+          }
+          results.push({
+            name: fm.name || dirName,
+            version: fm["metadata.version"] || fm.version || "0.0.0",
+            description: (fm.description || "")
+              .replace(/\s*\n\s*/g, " ")
+              .trim(),
+            creator: resolveCreator(fm),
+            license: (fm.license || "").trim(),
+            compatibility: resolveCompatibility(fm),
+            allowedTools: [],
+            tags: resolveTags(fm),
+            modelInvocable: resolveModelInvocable(fm),
+            userInvocable: resolveUserInvocable(fm),
+            dirName,
+            path: skillDir,
+            originalPath: skillDir,
+            location: `${scope}-${providerName}${inLegacy ? "-legacy" : ""}`,
+            scope,
+            provider: providerName,
+            providerLabel: provider.label,
+            isSymlink: false,
+            symlinkTarget: null,
+            realPath,
+            disabled: true,
+            ...(outside || inLegacy
+              ? {
+                  warnings: [
+                    ...(outside ? [skillMdOutsideWarning(outside)] : []),
+                    ...(inLegacy ? [legacyPathWarning(provider)] : []),
+                  ],
+                }
+              : {}),
+          });
         }
-        // Resolve the canonical source so symlinked siblings (which share one
-        // disabled SKILL.md.disabled) collapse onto the same realPath — enabling
-        // then renames once and clears state for every sibling (issue #91).
-        let realPath = skillDir;
-        try {
-          realPath = await fsRealpath(skillDir);
-        } catch {
-          // Directory unresolvable — keep skillDir; it still groups alone.
-        }
-        results.push({
-          name: fm.name || dirName,
-          version: fm["metadata.version"] || fm.version || "0.0.0",
-          description: (fm.description || "").replace(/\s*\n\s*/g, " ").trim(),
-          creator: resolveCreator(fm),
-          license: (fm.license || "").trim(),
-          compatibility: resolveCompatibility(fm),
-          allowedTools: [],
-          tags: resolveTags(fm),
-          modelInvocable: resolveModelInvocable(fm),
-          userInvocable: resolveUserInvocable(fm),
-          dirName,
-          path: skillDir,
-          originalPath: skillDir,
-          location: `${scope}-${providerName}`,
-          scope,
-          provider: providerName,
-          providerLabel: provider.label,
-          isSymlink: false,
-          symlinkTarget: null,
-          realPath,
-          disabled: true,
-          ...(outside ? { warnings: [skillMdOutsideWarning(outside)] } : {}),
-        });
       }
     }
   }
@@ -338,6 +355,27 @@ function validateToggleTarget(args: ParsedArgs): boolean {
   return true;
 }
 
+/** The skills of `pool` the target or --all selects; says so when none do. */
+function matchToggleTargets(
+  args: ParsedArgs,
+  pool: SkillInfo[],
+  kind: "active" | "disabled",
+): SkillInfo[] {
+  const target = args.subcommand;
+  const provider = args.flags.provider;
+  const candidates = provider
+    ? pool.filter((s) => s.provider === provider)
+    : pool;
+  const matched = args.flags.all
+    ? candidates
+    : matchSkills(candidates, target!);
+  if (matched.length === 0) {
+    const label = target ? ` for '${target}'` : "";
+    console.log(ansi.dim(`No matching ${kind} skills${label}.`));
+  }
+  return matched;
+}
+
 async function confirmTogglePreview(
   args: ParsedArgs,
   groups: SiblingGroup[],
@@ -409,13 +447,11 @@ export async function cmdDisable(args: ParsedArgs) {
     return;
   }
 
-  const target = args.subcommand;
   if (!validateToggleTarget(args)) {
     return;
   }
 
   const config = await loadConfig();
-  const providerFilter = args.flags.provider;
 
   // Disable operates on currently-active (scanned) skills. Scan the FULL set
   // first (provider filter applied only when matching) so we can discover
@@ -426,19 +462,8 @@ export async function cmdDisable(args: ParsedArgs) {
     // pseudo-skills that have no writable SKILL.md we manage).
     (s) => s.provider !== "plugin" && s.provider !== "codex-plugin",
   );
-  const candidates = providerFilter
-    ? scanned.filter((s) => s.provider === providerFilter)
-    : scanned;
-
-  const matched = args.flags.all
-    ? candidates
-    : matchSkills(candidates, target!);
-
-  if (matched.length === 0) {
-    const label = target ? ` for '${target}'` : "";
-    console.log(ansi.dim(`No matching active skills${label}.`));
-    return;
-  }
+  const matched = matchToggleTargets(args, scanned, "active");
+  if (matched.length === 0) return;
 
   // Collapse matched instances onto their shared on-disk sources. A symlinked
   // skill resolves to one canonical SKILL.md, so each group is disabled once
@@ -490,13 +515,11 @@ export async function cmdEnable(args: ParsedArgs) {
     return;
   }
 
-  const target = args.subcommand;
   if (!validateToggleTarget(args)) {
     return;
   }
 
   const config = await loadConfig();
-  const providerFilter = args.flags.provider;
 
   // Enable operates on currently-DISABLED skills, which the scanner can't see;
   // reconstruct them from the state file. Reconstruct the FULL disabled set
@@ -513,19 +536,8 @@ export async function cmdEnable(args: ParsedArgs) {
     undefined,
     aliased,
   );
-  const candidates = providerFilter
-    ? disabledPool.filter((s) => s.provider === providerFilter)
-    : disabledPool;
-
-  const matched = args.flags.all
-    ? candidates
-    : matchSkills(candidates, target!);
-
-  if (matched.length === 0) {
-    const label = target ? ` for '${target}'` : "";
-    console.log(ansi.dim(`No matching disabled skills${label}.`));
-    return;
-  }
+  const matched = matchToggleTargets(args, disabledPool, "disabled");
+  if (matched.length === 0) return;
 
   // Collapse onto shared sources like cmdDisable: one rename per canonical
   // SKILL.md.disabled re-enables every sibling, so clear state for all of them.

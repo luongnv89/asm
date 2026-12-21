@@ -988,6 +988,57 @@ describe("buildRelocationInfo", () => {
     expect(info!.toPath).toBe(`${HOME}/.codex/skills/my-skill`);
     expect(info!.repointPaths).toEqual([`${HOME}/.agents/skills/my-skill`]);
   });
+
+  it("returns null for three independent real copies (#1049)", () => {
+    const plan: RemovalPlan = {
+      directories: [
+        { path: `${HOME}/.claude/skills/my-skill`, isSymlink: false },
+      ],
+      ruleFiles: [],
+      agentsBlocks: [],
+    };
+    const instances: SkillInfo[] = ["claude", "codex", "agents"].map(
+      (provider) =>
+        makeSkill({
+          provider,
+          isSymlink: false,
+          originalPath: `${HOME}/.${provider}/skills/my-skill`,
+        }),
+    );
+
+    expect(buildRelocationInfo(plan, instances, "claude")).toBeNull();
+  });
+
+  it("never lists a surviving real folder in repointPaths (#1049)", () => {
+    // claude (real, removed) + codex and agents (real, kept) + cursor (link).
+    const plan: RemovalPlan = {
+      directories: [
+        { path: `${HOME}/.claude/skills/my-skill`, isSymlink: false },
+      ],
+      ruleFiles: [],
+      agentsBlocks: [],
+    };
+    const instances: SkillInfo[] = [
+      ...["claude", "codex", "agents"].map((provider) =>
+        makeSkill({
+          provider,
+          isSymlink: false,
+          originalPath: `${HOME}/.${provider}/skills/my-skill`,
+        }),
+      ),
+      makeSkill({
+        provider: "cursor",
+        isSymlink: true,
+        originalPath: `${HOME}/.cursor/skills/my-skill`,
+        symlinkTarget: `${HOME}/.claude/skills/my-skill`,
+      }),
+    ];
+
+    const info = buildRelocationInfo(plan, instances, "claude");
+    expect(info!.repointOnly).toBe(true);
+    expect(info!.toPath).toBe(`${HOME}/.codex/skills/my-skill`);
+    expect(info!.repointPaths).toEqual([`${HOME}/.cursor/skills/my-skill`]);
+  });
 });
 
 // ─── cleanEmptyParentDirs ────────────────────────────────────────────────
@@ -1243,6 +1294,54 @@ describe("executeRemoval with relocation", () => {
       expect(agentsStats.isSymbolicLink()).toBe(true);
       const agentsResolved = await realpath(agentsLink);
       expect(agentsResolved).toBe(await realpath(codexReal));
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
+  });
+
+  it("never replaces a real folder listed in repointPaths (#1049)", async () => {
+    const base = await mkdtemp(join(tmpdir(), "asm-reloc-real-repoint-"));
+    try {
+      const claudeReal = join(base, "claude", "skills", "my-skill");
+      const codexReal = join(base, "codex", "skills", "my-skill");
+      const agentsReal = join(base, "agents", "skills", "my-skill");
+      for (const [dir, content] of [
+        [claudeReal, "claude content"],
+        [codexReal, "codex content"],
+        [agentsReal, "agents content"],
+      ]) {
+        await mkdir(dir, { recursive: true });
+        await writeFile(join(dir, "SKILL.md"), content);
+      }
+
+      const log = await executeRemoval(
+        {
+          directories: [{ path: claudeReal, isSymlink: false }],
+          ruleFiles: [],
+          agentsBlocks: [],
+        },
+        undefined,
+        {
+          needed: true,
+          fromProvider: "claude",
+          fromPath: claudeReal,
+          toProvider: "codex",
+          toPath: codexReal,
+          repointPaths: [agentsReal],
+          repointOnly: true,
+        },
+      );
+
+      expect((await lstat(agentsReal)).isSymbolicLink()).toBe(false);
+      expect(await readFile(join(agentsReal, "SKILL.md"), "utf-8")).toBe(
+        "agents content",
+      );
+      expect(await readFile(join(codexReal, "SKILL.md"), "utf-8")).toBe(
+        "codex content",
+      );
+      await expect(lstat(claudeReal)).rejects.toMatchObject({ code: "ENOENT" });
+      expect(log).toContain(`Skipped repoint, not a symlink: ${agentsReal}`);
+      expect(log.some((l) => l.startsWith("Repointed symlink"))).toBe(false);
     } finally {
       await rm(base, { recursive: true, force: true });
     }

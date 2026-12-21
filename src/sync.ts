@@ -826,9 +826,9 @@ export class SshRemote {
    * source. Resolves to null on success, else the failure reason. Success
    * needs exit 0 and a report of this skill installed: an object (alone or
    * in an array) whose `success` is not false and whose `name` is the
-   * folder or skill name, or whose `path` ends in the folder. asm exits 0
-   * with `[]` when the one skill failed, so an empty array, `{}`, `[null]`
-   * or no JSON is a failure.
+   * folder or skill name, or whose `path` ends in the folder. A remote asm
+   * from before #1027 exits 0 with `[]` when the one skill failed, so an
+   * empty array, `{}`, `[null]` or no JSON is a failure.
    */
   async install(
     source: string,
@@ -868,6 +868,13 @@ export class SshRemote {
         : [];
     const installed = reports.some((r) => acknowledges(r, skill));
     if (res.exitCode === 0 && installed) return null;
+    // Since #1027 a failed skill is `{ success: false, error, failed }`:
+    // `failed` holds the cause, `error` only the count and the name.
+    const failed = (reported as { failed?: unknown } | null)?.failed;
+    const cause = (Array.isArray(failed) ? failed : [])
+      .map((f) => (f as { error?: unknown } | null)?.error)
+      .find((e): e is string => typeof e === "string" && e !== "");
+    if (cause) return cause;
     if (reported && typeof reported.error === "string" && reported.error) {
       return reported.error;
     }

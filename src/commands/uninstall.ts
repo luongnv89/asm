@@ -1,6 +1,7 @@
 import { lstat } from "fs/promises";
 import { getLockPath, loadConfig, resolveProviderPath } from "../config";
 import {
+  LEGACY_PROVIDER_PATH_CATEGORY,
   probeDanglingLink,
   scanAllSkills,
   scanDanglingLinks,
@@ -305,9 +306,21 @@ export async function cmdUninstall(args: ParsedArgs) {
     }
   }
   console.error("");
+  // A copy in a legacy provider folder says so (#770).
+  const legacyNotes = new Map(
+    matchingSkills.flatMap((s) =>
+      (s.warnings ?? [])
+        .filter((w) => w.category === LEGACY_PROVIDER_PATH_CATEGORY)
+        .map((w) => [s.originalPath, w.message] as const),
+    ),
+  );
   for (const target of existing) {
+    const note = legacyNotes.get(
+      target.replace(/ \((directory|symlink|dangling symlink)\)$/, ""),
+    );
+    const shown = note ? ` ${ansi.dim(`— ${stripControlBytes(note)}`)}` : "";
     console.error(
-      `  ${ansi.red("•")} ${stripControlBytes(shortenPath(target))}`,
+      `  ${ansi.red("•")} ${stripControlBytes(shortenPath(target))}${shown}`,
     );
   }
 

@@ -9,6 +9,7 @@ import { readdir, readFile, writeFile } from "fs/promises";
 import { join, resolve, dirname } from "path";
 import { fileURLToPath } from "url";
 import { inferRepoBundles } from "../src/repo-bundles";
+import { writeSearchIndex } from "../src/skill-index";
 import type { RepoIndex } from "../src/utils/types";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -42,6 +43,14 @@ async function main() {
       await writeFile(filePath, after, "utf-8");
       updated++;
     }
+  }
+
+  // The slim search index names each index file's size.
+  if (updated > 0) {
+    await writeSearchIndex(
+      indexDir,
+      join(root, "data", "skill-search-index.json"),
+    );
   }
 
   console.log(

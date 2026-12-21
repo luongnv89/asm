@@ -1,6 +1,10 @@
-import { readdir, readFile } from "fs/promises";
+import { open, readdir, readFile, stat, writeFile } from "fs/promises";
 import { join } from "path";
-import { getIndexDir, getBundledIndexDir } from "./config";
+import {
+  getIndexDir,
+  getBundledIndexDir,
+  getBundledSearchIndexPath,
+} from "./config";
 import type { RepoIndex, IndexedSkill } from "./utils/types";
 import { matchesInvocabilityFilters, normalizeTags } from "./utils/frontmatter";
 import { matchesAllTags } from "./skill-tags";
@@ -9,13 +13,22 @@ import { matchesAllTags } from "./skill-tags";
 
 let _cachedIndices: RepoIndex[] | null = null;
 let _cachedTotal: number | undefined = undefined;
+let _cachedSearchIndex: Promise<SearchIndexFile | null> | null = null;
+let _searchedViaSearchIndex = false;
 let _readFileCount = 0;
 
 /** Reset memoization (for tests). */
 export function _resetMemo(): void {
   _cachedIndices = null;
   _cachedTotal = undefined;
+  _cachedSearchIndex = null;
+  _searchedViaSearchIndex = false;
   _readFileCount = 0;
+}
+
+/** Whether the last `searchSkills` call ranked over the slim search index (for test assertions). */
+export function _searchedViaSearchIndexLast(): boolean {
+  return _searchedViaSearchIndex;
 }
 
 /** Number of times `readFile` has been called (for test assertions). */
@@ -81,6 +94,38 @@ function calculateScore(query: string, skill: IndexedSkill): number {
   return score;
 }
 
+/**
+ * Parse one index file and backfill the fields older files lack. Null when
+ * the content is not a repo index.
+ */
+function parseRepoIndex(content: string): RepoIndex | null {
+  try {
+    const index = JSON.parse(content) as RepoIndex;
+    for (const skill of index.skills) backfillSkill(skill);
+    return index;
+  } catch {
+    return null;
+  }
+}
+
+/** Backfill license/creator/verified for indices created before these fields existed. */
+function backfillSkill(skill: IndexedSkill): IndexedSkill {
+  const s = skill as Partial<IndexedSkill> & Record<string, unknown>;
+  if (!("license" in s) || s.license === undefined) s.license = "";
+  if (!("creator" in s) || s.creator === undefined) s.creator = "";
+  if (!("compatibility" in s) || s.compatibility === undefined)
+    s.compatibility = "";
+  if (!("allowedTools" in s) || s.allowedTools === undefined)
+    s.allowedTools = [];
+  if (!("verified" in s) || s.verified === undefined) s.verified = false;
+  s.tags = Array.isArray(s.tags)
+    ? normalizeTags(
+        s.tags.filter((tag): tag is string => typeof tag === "string"),
+      )
+    : [];
+  return skill;
+}
+
 /** How many index files loadIndicesFromDir reads at once. */
 const INDEX_READ_CONCURRENCY = 8;
 
@@ -112,29 +157,9 @@ async function loadIndicesFromDir(
     for (const content of contents) {
       // Skip unreadable files
       if (content === null) continue;
-      try {
-        const index = JSON.parse(content) as RepoIndex;
-        // Backfill license/creator/verified for indices created before these fields existed
-        for (const skill of index.skills) {
-          const s = skill as Partial<IndexedSkill> & Record<string, unknown>;
-          if (!("license" in s) || s.license === undefined) s.license = "";
-          if (!("creator" in s) || s.creator === undefined) s.creator = "";
-          if (!("compatibility" in s) || s.compatibility === undefined)
-            s.compatibility = "";
-          if (!("allowedTools" in s) || s.allowedTools === undefined)
-            s.allowedTools = [];
-          if (!("verified" in s) || s.verified === undefined)
-            s.verified = false;
-          s.tags = Array.isArray(s.tags)
-            ? normalizeTags(
-                s.tags.filter((tag): tag is string => typeof tag === "string"),
-              )
-            : [];
-        }
-        indices.set(`${index.owner}/${index.repo}`, index);
-      } catch {
-        // Skip invalid files
-      }
+      // Skip invalid files
+      const index = parseRepoIndex(content);
+      if (index) indices.set(`${index.owner}/${index.repo}`, index);
     }
   }
 
@@ -313,21 +338,302 @@ export async function searchSkills(
   filters?: SearchFilters,
   excludeNames?: ReadonlySet<string>,
 ): Promise<SearchResult[]> {
-  const indices = await loadAllIndices();
-  const results: SearchResult[] = [];
+  _searchedViaSearchIndex = false;
+  // The corpus is already in memory: nothing left to save.
+  if (_cachedIndices === null) {
+    // Anything the slim path cannot make sense of means a full search.
+    const fast = await searchViaSearchIndex(
+      query,
+      limit,
+      filters,
+      excludeNames,
+    ).catch(() => null);
+    if (fast) {
+      _searchedViaSearchIndex = true;
+      return fast;
+    }
+  }
+  return rankSkills(
+    sourcesOf(await loadAllIndices()),
+    query,
+    limit,
+    filters,
+    excludeNames,
+  ).map(({ skill, repo, score }) => ({ skill, repo, score }));
+}
+
+// ─── Slim search index (issue #1051) ───────────────────────────────────────
+
+/**
+ * What a search reads of one skill: the fields that filter, score and order
+ * results. A value equal to its default is left out.
+ */
+interface SearchIndexSkill {
+  name: string;
+  description: string;
+  relPath: string;
+  version?: string;
+  license?: string;
+  creator?: string;
+  tags?: string[];
+  /** Present only as `false`. */
+  modelInvocable?: false;
+  /** Present only as `false`. */
+  userInvocable?: false;
+  /** Present only as `true`. */
+  deprecated?: true;
+  /** `evalSummary.overallScore`. */
+  evalScore?: number;
+  tokenCount?: number;
+  /**
+   * Where the skill's record is in its index file: byte offset and byte
+   * length. Absent when the builder could not locate it.
+   */
+  at?: [number, number];
+}
+
+interface SearchIndexRepo {
+  /** File name under the bundled index directory. */
+  file: string;
+  /** Size of that file; a file of another size is not the one indexed here. */
+  bytes: number;
+  owner: string;
+  repo: string;
+  /** In the order of the file's `skills`. */
+  skills: SearchIndexSkill[];
+}
+
+/** `data/skill-search-index.json`: every bundled skill, slimmed for search. */
+export interface SearchIndexFile {
+  version: 1;
+  repos: SearchIndexRepo[];
+}
+
+function toSearchIndexSkill(
+  skill: IndexedSkill,
+  at?: [number, number],
+): SearchIndexSkill {
+  const slim: SearchIndexSkill = {
+    name: skill.name,
+    description: skill.description,
+    relPath: skill.relPath,
+  };
+  if (skill.version) slim.version = skill.version;
+  if (skill.license) slim.license = skill.license;
+  if (skill.creator) slim.creator = skill.creator;
+  if (skill.tags && skill.tags.length > 0) slim.tags = skill.tags;
+  if (skill.modelInvocable === false) slim.modelInvocable = false;
+  if (skill.userInvocable === false) slim.userInvocable = false;
+  if (skill.deprecated === true) slim.deprecated = true;
+  const evalScore = skill.evalSummary?.overallScore;
+  if (evalScore !== undefined && evalScore !== null) slim.evalScore = evalScore;
+  if (skill.tokenCount !== undefined && skill.tokenCount !== null)
+    slim.tokenCount = skill.tokenCount;
+  if (at) slim.at = at;
+  return slim;
+}
+
+/**
+ * Byte spans (offset, length) of the elements of the top-level `skills`
+ * array of an index file, or null when the file has no such array.
+ */
+function findSkillSpans(content: Buffer): [number, number][] | null {
+  const QUOTE = 0x22;
+  const BACKSLASH = 0x5c;
+  const OPEN_ARRAY = 0x5b;
+  const CLOSE_ARRAY = 0x5d;
+  const OPEN_OBJECT = 0x7b;
+  const CLOSE_OBJECT = 0x7d;
+
+  const spans: [number, number][] = [];
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  let stringStart = 0;
+  // The last string closed at depth 1: the key of the value that follows.
+  let lastKey = "";
+  let inSkills = false;
+  let elementStart = -1;
+
+  for (let i = 0; i < content.length; i++) {
+    const byte = content[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (byte === BACKSLASH) escaped = true;
+      else if (byte === QUOTE) {
+        inString = false;
+        if (depth === 1) lastKey = content.toString("utf-8", stringStart, i);
+      }
+    } else if (byte === QUOTE) {
+      inString = true;
+      stringStart = i + 1;
+    } else if (byte === OPEN_ARRAY || byte === OPEN_OBJECT) {
+      if (depth === 1 && byte === OPEN_ARRAY && lastKey === "skills") {
+        inSkills = true;
+      } else if (inSkills && depth === 2) {
+        elementStart = i;
+      }
+      depth++;
+    } else if (byte === CLOSE_ARRAY || byte === CLOSE_OBJECT) {
+      depth--;
+      if (inSkills && depth === 2) {
+        spans.push([elementStart, i + 1 - elementStart]);
+      } else if (inSkills && depth === 1) {
+        return spans;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * The span of each skill of `index` in `content`, or null unless every
+ * span parses back to exactly the record `index` holds.
+ */
+function locateSkills(
+  content: Buffer,
+  index: RepoIndex,
+): [number, number][] | null {
+  const spans = findSkillSpans(content);
+  if (!spans || spans.length !== index.skills.length) return null;
+  for (let i = 0; i < spans.length; i++) {
+    const [start, length] = spans[i];
+    try {
+      const record = backfillSkill(
+        JSON.parse(content.toString("utf-8", start, start + length)),
+      );
+      if (JSON.stringify(record) !== JSON.stringify(index.skills[i])) {
+        return null;
+      }
+    } catch {
+      return null;
+    }
+  }
+  return spans;
+}
+
+/** The record `matchesFilters`, `calculateScore` and the comparator read. */
+function fromSearchIndexSkill(slim: SearchIndexSkill): IndexedSkill {
+  return {
+    name: slim.name,
+    description: slim.description,
+    relPath: slim.relPath,
+    version: slim.version ?? "",
+    license: slim.license ?? "",
+    creator: slim.creator ?? "",
+    tags: slim.tags ?? [],
+    modelInvocable: slim.modelInvocable,
+    userInvocable: slim.userInvocable,
+    deprecated: slim.deprecated,
+    evalSummary:
+      slim.evalScore === undefined
+        ? undefined
+        : { overallScore: slim.evalScore },
+    tokenCount: slim.tokenCount,
+  } as IndexedSkill;
+}
+
+/**
+ * Build the slim search index from the index files in `indexDir`. It is a
+ * function of those files alone, so it can be rebuilt without an ingest.
+ */
+export async function buildSearchIndex(
+  indexDir: string,
+): Promise<SearchIndexFile> {
+  const files = (await readdir(indexDir))
+    .filter((file) => file.endsWith(".json"))
+    .sort();
+  const repos: SearchIndexRepo[] = [];
+  for (const file of files) {
+    const content = await readFile(join(indexDir, file));
+    const index = parseRepoIndex(content.toString("utf-8"));
+    if (!index) continue;
+    const spans = locateSkills(content, index);
+    repos.push({
+      file,
+      bytes: content.length,
+      owner: index.owner,
+      repo: index.repo,
+      skills: index.skills.map((skill, i) =>
+        toSearchIndexSkill(skill, spans?.[i]),
+      ),
+    });
+  }
+  return { version: 1, repos };
+}
+
+/** Build the slim search index of `indexDir` and write it to `outPath`. */
+export async function writeSearchIndex(
+  indexDir: string,
+  outPath: string,
+): Promise<SearchIndexFile> {
+  const searchIndex = await buildSearchIndex(indexDir);
+  await writeFile(outPath, JSON.stringify(searchIndex) + "\n", "utf-8");
+  return searchIndex;
+}
+
+/** The bundled slim search index, or null when it is missing or malformed. */
+function loadSearchIndex(): Promise<SearchIndexFile | null> {
+  _cachedSearchIndex ??= (async () => {
+    try {
+      _readFileCount++;
+      const parsed = JSON.parse(
+        await readFile(getBundledSearchIndexPath(), "utf-8"),
+      ) as SearchIndexFile;
+      if (parsed.version === 1 && Array.isArray(parsed.repos)) return parsed;
+    } catch {
+      // No usable slim index: the caller searches the full corpus.
+    }
+    return null;
+  })();
+  return _cachedSearchIndex;
+}
+
+/** One repo's skills as a search scans them. */
+interface SearchSource {
+  owner: string;
+  repo: string;
+  skills: IndexedSkill[];
+  /** Set when `skills` are built from the slim records of this bundled file. */
+  slim?: { file: string; skills: SearchIndexSkill[] };
+}
+
+interface RankedResult extends SearchResult {
+  /** Where the full record of a slim result is. */
+  from?: { file: string; position: number; at?: [number, number] };
+}
+
+function sourcesOf(indices: RepoIndex[]): SearchSource[] {
+  return indices.map(({ owner, repo, skills }) => ({ owner, repo, skills }));
+}
+
+function rankSkills(
+  sources: SearchSource[],
+  query: string,
+  limit: number,
+  filters?: SearchFilters,
+  excludeNames?: ReadonlySet<string>,
+): RankedResult[] {
+  const results: RankedResult[] = [];
 
   const isFilterOnly = !query && filters;
 
-  for (const index of indices) {
-    for (const skill of index.skills) {
+  for (const source of sources) {
+    for (let position = 0; position < source.skills.length; position++) {
+      const skill = source.skills[position];
       if (filters && !matchesFilters(skill, filters)) continue;
       if (excludeNames?.has(skill.name.toLowerCase())) continue;
       const score = isFilterOnly ? 1 : calculateScore(query, skill);
       if (score > 0) {
         results.push({
           skill,
-          repo: { owner: index.owner, repo: index.repo },
+          repo: { owner: source.owner, repo: source.repo },
           score,
+          from: source.slim && {
+            file: source.slim.file,
+            position,
+            at: source.slim.skills[position].at,
+          },
         });
       }
     }
@@ -335,6 +641,150 @@ export async function searchSkills(
 
   results.sort(compareSearchResults);
   return results.slice(0, limit);
+}
+
+/**
+ * Search through the slim index, then load the full record of each hit from
+ * its repo file. Returns null whenever the slim index cannot be shown to
+ * describe the bundled files on disk; the caller then searches the full
+ * corpus, which gives the same results.
+ */
+async function searchViaSearchIndex(
+  query: string,
+  limit: number,
+  filters?: SearchFilters,
+  excludeNames?: ReadonlySet<string>,
+): Promise<SearchResult[] | null> {
+  const searchIndex = await loadSearchIndex();
+  if (!searchIndex) return null;
+
+  const bundledDir = getBundledIndexDir();
+  let files: string[];
+  try {
+    files = (await readdir(bundledDir)).filter((f) => f.endsWith(".json"));
+  } catch {
+    return null;
+  }
+
+  // The slim index must cover exactly the files on disk, each at its size.
+  const slimByFile = new Map<string, SearchIndexRepo>();
+  const keys = new Set<string>();
+  for (const repo of searchIndex.repos) {
+    slimByFile.set(repo.file, repo);
+    keys.add(`${repo.owner}/${repo.repo}`);
+  }
+  if (
+    slimByFile.size !== searchIndex.repos.length ||
+    keys.size !== searchIndex.repos.length ||
+    files.length !== searchIndex.repos.length
+  ) {
+    return null;
+  }
+  try {
+    const sizes = await Promise.all(
+      files.map((file) => stat(join(bundledDir, file)).then((st) => st.size)),
+    );
+    if (files.some((file, i) => slimByFile.get(file)?.bytes !== sizes[i])) {
+      return null;
+    }
+  } catch {
+    return null;
+  }
+
+  // The same sources, in the same order, as loadAllIndices(): the bundled
+  // files in directory order, a user index replacing the bundled one in
+  // place, then the user-only repos.
+  const user = await loadIndicesFromDir(getIndexDir());
+  const sources: SearchSource[] = [];
+  for (const file of files) {
+    const slim = slimByFile.get(file)!;
+    const override = user.get(`${slim.owner}/${slim.repo}`);
+    if (override) {
+      sources.push(...sourcesOf([override]));
+    } else {
+      sources.push({
+        owner: slim.owner,
+        repo: slim.repo,
+        skills: slim.skills.map(fromSearchIndexSkill),
+        slim: { file, skills: slim.skills },
+      });
+    }
+  }
+  for (const [key, index] of user) {
+    if (!keys.has(key)) sources.push(...sourcesOf([index]));
+  }
+
+  const ranked = rankSkills(sources, query, limit, filters, excludeNames);
+
+  // Load the full record of each slim hit, one index file at a time.
+  const hitsByFile = new Map<string, RankedResult[]>();
+  for (const hit of ranked) {
+    if (!hit.from) continue;
+    const hits = hitsByFile.get(hit.from.file);
+    if (hits) hits.push(hit);
+    else hitsByFile.set(hit.from.file, [hit]);
+  }
+  const full = new Map<RankedResult, IndexedSkill | undefined>();
+  await Promise.all(
+    [...hitsByFile].map(async ([file, hits]) => {
+      const records = await readHitRecords(join(bundledDir, file), hits);
+      hits.forEach((hit, i) => full.set(hit, records[i]));
+    }),
+  );
+
+  const results: SearchResult[] = [];
+  for (const hit of ranked) {
+    const { skill, repo, score } = hit;
+    if (!hit.from) {
+      results.push({ skill, repo, score });
+      continue;
+    }
+    // The record must be the skill the slim file ranked.
+    const record = full.get(hit);
+    if (
+      !record ||
+      record.name !== skill.name ||
+      record.relPath !== skill.relPath ||
+      record.description !== skill.description
+    ) {
+      return null;
+    }
+    results.push({ skill: record, repo, score });
+  }
+  return results;
+}
+
+/**
+ * The full records of the slim `hits` in one index file: each read at its
+ * recorded span, or from a parse of the whole file when a span is missing.
+ */
+async function readHitRecords(
+  path: string,
+  hits: RankedResult[],
+): Promise<(IndexedSkill | undefined)[]> {
+  _readFileCount++;
+  if (hits.some((hit) => !hit.from?.at)) {
+    const index = parseRepoIndex(await readFile(path, "utf-8"));
+    return hits.map((hit) => index?.skills[hit.from!.position]);
+  }
+  const handle = await open(path, "r");
+  try {
+    const records: IndexedSkill[] = [];
+    for (const hit of hits) {
+      const [start, length] = hit.from!.at!;
+      const { buffer, bytesRead } = await handle.read(
+        Buffer.alloc(length),
+        0,
+        length,
+        start,
+      );
+      if (bytesRead !== length) throw new Error("short read");
+      records.push(backfillSkill(JSON.parse(buffer.toString("utf-8"))));
+    }
+    return records;
+  } finally {
+    await handle.close();
+  }
 }
 
 export async function getAllIndexedSkills(): Promise<

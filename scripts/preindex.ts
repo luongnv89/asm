@@ -6,7 +6,11 @@
  *
  * Reads the curated repo list from data/skill-index-resources.json.
  *
- * Usage: node --experimental-strip-types scripts/preindex.ts
+ * It then builds data/skill-search-index.json, the slim file a search reads,
+ * from the index files in data/skill-index/. `--search-only` does only that:
+ * no clone, and nothing written outside data/skill-search-index.json.
+ *
+ * Usage: node --experimental-strip-types scripts/preindex.ts [--search-only]
  */
 
 import { resolve, join, dirname } from "path";
@@ -15,6 +19,7 @@ import { mkdirSync, readFileSync } from "fs";
 import { copyFile } from "fs/promises";
 import { ingestRepo } from "../src/ingester";
 import { getIndexDir } from "../src/config";
+import { writeSearchIndex } from "../src/skill-index";
 import type {
   SkillIndexResource,
   SkillIndexResources,
@@ -23,6 +28,8 @@ import type {
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const outputDir = resolve(root, "data", "skill-index");
 const resourcesPath = resolve(root, "data", "skill-index-resources.json");
+const searchIndexPath = resolve(root, "data", "skill-search-index.json");
+const searchOnly = process.argv.includes("--search-only");
 
 function loadResources(): SkillIndexResource[] {
   const raw = readFileSync(resourcesPath, "utf-8");
@@ -30,7 +37,21 @@ function loadResources(): SkillIndexResource[] {
   return data.repos.filter((r) => r.enabled);
 }
 
+/** Rebuild the slim search index from the index files now in data/. */
+async function buildSearchFile() {
+  const searchIndex = await writeSearchIndex(outputDir, searchIndexPath);
+  const skills = searchIndex.repos.reduce((n, r) => n + r.skills.length, 0);
+  console.log(
+    `Search index: ${skills} skills from ${searchIndex.repos.length} repos, output in data/skill-search-index.json`,
+  );
+}
+
 async function main() {
+  if (searchOnly) {
+    await buildSearchFile();
+    return;
+  }
+
   const repos = loadResources();
 
   // Ensure output directory exists and is clean
@@ -67,6 +88,10 @@ async function main() {
   console.log(
     `\nDone: ${succeeded} succeeded, ${failed} failed, output in data/skill-index/`,
   );
+
+  // A failed repo keeps its previous index file, which the search index
+  // must still describe.
+  await buildSearchFile();
 
   if (failed > 0) {
     process.exit(1);

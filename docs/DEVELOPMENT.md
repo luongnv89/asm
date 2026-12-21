@@ -33,15 +33,15 @@ npx tsx bin/agent-skill-manager.ts --help
 ## Testing
 
 ```bash
-npm test             # Run all tests
+npm test             # Run unit and site tests (not tests/e2e)
 npm run typecheck    # Type-check without emitting
 npm run lint         # ESLint over src/
 ```
 
 Verified results for `npm run build`, `CI=true npm test`, `npm run typecheck`,
 and `npm run lint:site`, the Node version constraints, and two repo-specific
-traps (scripts that rewrite tracked files; the unit suite writing to your real
-`~/.config/agent-skill-manager/`) are recorded in
+traps (scripts that rewrite tracked files; the unit-suite sandbox that keeps tests
+out of your real `~/.config/agent-skill-manager/`) are recorded in
 [AGENT_ENVIRONMENT.md](AGENT_ENVIRONMENT.md).
 
 Test files are co-located with source files using the `*.test.ts` convention
@@ -60,15 +60,19 @@ The project uses [pre-commit](https://pre-commit.com/) with:
 - **check-added-large-files** — prevents accidental large file commits
 - **prettier** — auto-formats TS, JS, JSON, CSS, and MD files (commit)
 - **lint** — runs `npm run lint` (ESLint over `src/`) (commit)
-- **typecheck** — runs `tsc --noEmit` on staged TypeScript files (commit)
+- **typecheck** — runs `tsc --noEmit` over the whole project when TypeScript files are staged (commit)
+- **conventional-commit** — rejects a commit subject that is not a Conventional Commit (commit-msg)
 - **unit-tests** — `npx vitest run src/` (push)
 - **build** / **e2e-node** — production build and node e2e (push)
 
-Install both hook stages; a plain `pre-commit install` skips pre-push:
+A plain `pre-commit install` installs the commit, commit-msg and push stages
+(`default_install_hook_types`):
 
 ```bash
-pre-commit install --hook-type pre-commit --hook-type pre-push
+pre-commit install
 ```
+
+If you installed hooks before the commit-msg stage was added, rerun `pre-commit install` to pick up all three stages.
 
 ## Debugging
 
