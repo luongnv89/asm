@@ -468,8 +468,9 @@ describe("CLI integration: import", () => {
       "--yes",
       "--json",
     );
-    expect(exitCode).toBe(0);
     const result = JSON.parse(stdout);
+    // A failed skill makes --json exit 1, as in the other modes (#1027).
+    expect(exitCode).toBe(result.failed > 0 ? 1 : 0);
     // Importing an export of the host's own state: nothing should install,
     // every result is either skipped (provider present, already installed) or
     // failed (provider missing on this host). The per-host failed count is not
@@ -515,13 +516,57 @@ describe("CLI integration: import", () => {
       "--scope",
       "global",
     );
-    expect(exitCode).toBe(0);
     const result = JSON.parse(stdout);
+    expect(exitCode).toBe(result.failed > 0 ? 1 : 0);
     // No project-scoped skills should appear in results
     for (const r of result.results) {
       expect(r.scope).toBe("global");
     }
   });
+
+  // A failed skill exits 1 in every mode, --json included (#1027): it exited
+  // 0 there while the human output exited 1.
+  for (const json of [false, true]) {
+    test(`a skill whose source is missing: reported as failed, exit 1${json ? " (--json)" : ""} (#1027)`, async () => {
+      const home = join(tempDir, "home");
+      const manifestPath = join(tempDir, "missing.json");
+      await writeFile(
+        manifestPath,
+        JSON.stringify({
+          version: 1,
+          exportedAt: "2026-12-08T00:00:00.000Z",
+          skills: [
+            {
+              name: "gone-skill",
+              version: "1.0.0",
+              dirName: "gone-skill",
+              provider: "claude",
+              scope: "global",
+              path: join(tempDir, "no-such-folder"),
+              isSymlink: false,
+              symlinkTarget: null,
+            },
+          ],
+        }),
+      );
+      const res = await runCliInProcess(
+        ["import", manifestPath, "--yes", ...(json ? ["--json"] : [])],
+        { cwd: tempDir, env: { HOME: home } },
+      );
+      expect(res.exitCode).toBe(1);
+      if (json) {
+        const out = JSON.parse(res.stdout);
+        expect(out.failed).toBe(1);
+        expect(out.results[0]).toMatchObject({
+          skillName: "gone-skill",
+          status: "failed",
+        });
+      } else {
+        expect(res.stderr).toContain("!!! gone-skill (claude/global)");
+        expect(res.stderr).toContain("1 failed");
+      }
+    });
+  }
 });
 
 // ─── asm import never replaces a real folder through a link (#1024) ────────
@@ -620,9 +665,10 @@ describe.skipIf(process.platform === "win32")(
       expect(git("status", "--porcelain")).toBe("");
     });
 
-    test("--json reports the refusal as a failed result", async () => {
+    test("--json reports the refusal as a failed result and exits 1 (#1027)", async () => {
       const before = await snapshotTree(proj);
       const res = await importManifest("--json");
+      expect(res.exitCode).toBe(1);
       const out = JSON.parse(res.stdout);
       expect(out.failed).toBe(1);
       expect(out.results[0].status).toBe("failed");
