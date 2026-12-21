@@ -1165,6 +1165,103 @@ describe.skipIf(process.platform === "win32")(
       // Relocated global codex install stays intact.
       expect((await lstat(codexGlobal)).isDirectory()).toBe(true);
     });
+
+    test("cross-scope relocation updates lock provider, targetDir, and scope (#1025)", async () => {
+      // Global claude real install tracked in lock + project codex symlink to it.
+      expect(
+        (
+          await asm(
+            "install",
+            "./skills/w4",
+            "-p",
+            "claude",
+            "-s",
+            "global",
+            "-y",
+          )
+        ).exitCode,
+      ).toBe(0);
+      const claudeGlobal = join(home, ".claude", "skills", "w4");
+      const codexProject = join(repo, ".codex", "skills", "w4");
+      await mkdir(dirname(codexProject), { recursive: true });
+      await symlink(claudeGlobal, codexProject);
+
+      const res = await asm("uninstall", "w4", "-p", "claude", "-y");
+      expect(res.exitCode).toBe(0);
+      expect(res.stderr).toContain("Relocated real folder");
+      await expect(lstat(claudeGlobal)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      expect((await lstat(codexProject)).isDirectory()).toBe(true);
+      expect((await lstat(codexProject)).isSymbolicLink()).toBe(false);
+
+      const lockAfter = (await lockSkills()).w4;
+      expect(lockAfter).toBeDefined();
+      expect(lockAfter.provider).toBe("codex");
+      expect(lockAfter.scope).toBe("project");
+      expect(lockAfter.targetDir).toBe(codexProject);
+
+      // A later -s global uninstall does not touch the relocated project install or lock.
+      const globalMiss = await asm("uninstall", "w4", "-s", "global", "-y");
+      expect(globalMiss.exitCode).toBe(1);
+      expect((await lockSkills()).w4).toEqual(lockAfter);
+
+      // A later -s project uninstall removes both disk copy and lock entry.
+      const projectDrop = await asm("uninstall", "w4", "-s", "project", "-y");
+      expect(projectDrop.exitCode).toBe(0);
+      await expect(lstat(codexProject)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      expect(await lockSkills()).not.toHaveProperty("w4");
+    });
+
+    test("legacy project lock entry without targetDir is kept unchanged with warning during project relocation (#1025)", async () => {
+      expect(
+        (
+          await asm(
+            "install",
+            "./skills/w4",
+            "-p",
+            "claude",
+            "-s",
+            "project",
+            "-y",
+          )
+        ).exitCode,
+      ).toBe(0);
+      const claudeProject = join(repo, ".claude", "skills", "w4");
+      const codexProject = join(repo, ".codex", "skills", "w4");
+      await mkdir(dirname(codexProject), { recursive: true });
+      await symlink(claudeProject, codexProject);
+
+      // Strip targetDir to simulate a legacy lock entry written before targetDir existed.
+      const file = await lockFile();
+      const lock = JSON.parse(await readFile(file, "utf-8"));
+      delete lock.skills.w4.targetDir;
+      await writeFile(file, JSON.stringify(lock, null, 2));
+      const legacyBefore = lock.skills.w4;
+
+      const res = await asm(
+        "uninstall",
+        "w4",
+        "-p",
+        "claude",
+        "-s",
+        "project",
+        "-y",
+      );
+      expect(res.exitCode).toBe(0);
+      expect(res.stderr).toContain("Relocated real folder");
+      expect(res.stderr).toContain(
+        "project install from an older asm without targetDir",
+      );
+      expect(res.stderr).toContain("Kept its lock entry unchanged");
+      await expect(lstat(claudeProject)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      expect((await lstat(codexProject)).isDirectory()).toBe(true);
+      expect((await lockSkills()).w4).toEqual(legacyBefore);
+    });
   },
 );
 

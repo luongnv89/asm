@@ -91,6 +91,7 @@ export async function setLockEntryProvider(
   name: string,
   provider: string,
   targetDir?: string,
+  scope?: "global" | "project",
 ): Promise<void> {
   const outcome = await mutateLock((lock) => {
     const entry = lock.skills[name];
@@ -98,13 +99,19 @@ export async function setLockEntryProvider(
       return { changed: false, result: "missing" as const };
     }
     const nextTargetDir = targetDir !== undefined ? targetDir : entry.targetDir;
-    if (entry.provider === provider && entry.targetDir === nextTargetDir) {
+    const nextScope = scope !== undefined ? scope : entry.scope;
+    if (
+      entry.provider === provider &&
+      entry.targetDir === nextTargetDir &&
+      entry.scope === nextScope
+    ) {
       return { changed: false, result: "unchanged" as const };
     }
     lock.skills[name] = {
       ...entry,
       provider,
       ...(nextTargetDir !== undefined ? { targetDir: nextTargetDir } : {}),
+      ...(nextScope !== undefined ? { scope: nextScope } : {}),
     };
     return { changed: true, result: "updated" as const };
   });

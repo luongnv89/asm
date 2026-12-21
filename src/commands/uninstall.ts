@@ -494,7 +494,7 @@ export async function cmdUninstall(args: ParsedArgs) {
         ? await canonicalEntryPath(lockTarget)
         : null;
 
-      let relocationUpdatedLock = false;
+      let relocationHandledLock = false;
       if (relocationCompleted && relocationInfo) {
         const relocatedFromDir = plan.directories.find(
           (d) => resolve(d.path) === resolve(relocationInfo.fromPath),
@@ -510,27 +510,45 @@ export async function cmdUninstall(args: ParsedArgs) {
         const lockTracksRelocated =
           lockEntry.provider === relocationInfo.fromProvider &&
           (!relocatedFromScope || lockScope === relocatedFromScope) &&
-          (!relocatedToScope || lockScope === relocatedToScope) &&
           lockTarget !== null &&
           (resolve(lockTarget) === resolve(relocationInfo.fromPath) ||
             (lockTargetCanonical !== null &&
               lockTargetCanonical === relocatedFromCanonical));
         if (lockTracksRelocated) {
-          // Record a completed real-folder relocation even if a separate
-          // planned target remains on disk (keeping the lock entry and
-          // non-zero exit).
+          // Record a completed real-folder relocation (including its new
+          // scope if moved across scopes) even if a separate planned target
+          // remains on disk (keeping the lock entry and non-zero exit).
           await setLockEntryProvider(
             skillName,
             relocationInfo.toProvider,
             relocationInfo.toPath,
+            relocatedToScope ?? lockScope,
           );
-          relocationUpdatedLock = true;
+          relocationHandledLock = true;
+        } else if (
+          lockScope === "project" &&
+          !lockEntry.targetDir &&
+          lockEntry.provider === relocationInfo.fromProvider &&
+          (!relocatedFromScope || relocatedFromScope === "project")
+        ) {
+          // A legacy project lock entry without targetDir does not identify
+          // which project folder it belongs to (#1021), so keep it untouched
+          // to protect unrelated projects and warn explicitly.
+          console.error(
+            ansi.yellow(
+              stripControlBytes(
+                `Warning: lock entry for "${skillName}" is a project install from an older asm without targetDir, so asm cannot tell whether it belongs to the relocated folder. Kept its lock entry unchanged (${shortenPath(getLockPath())}).`,
+              ),
+            ),
+          );
+          relocationHandledLock = true;
         }
       }
 
-      if (relocationUpdatedLock || remainingDirs.length > 0) {
-        // Lock already reflects completed relocation, or retain lock metadata
-        // when any planned target could not be removed.
+      if (relocationHandledLock || remainingDirs.length > 0) {
+        // Lock already reflects completed relocation (or preserved an
+        // ambiguous legacy project entry), or retain lock metadata when any
+        // planned target could not be removed.
       } else {
         const lockTargetRemoved =
           lockTarget !== null &&
