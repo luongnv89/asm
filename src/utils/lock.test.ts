@@ -554,6 +554,37 @@ describe("setLockEntryProvider", () => {
     const after = await readFile(mockState.lockPath, "utf-8");
     expect(after).toBe(before);
   });
+
+  test("updates targetDir alongside provider when supplied", async () => {
+    const data = {
+      version: 1,
+      skills: {
+        "my-skill": {
+          source: "github:owner/repo",
+          commitHash: "abc123",
+          ref: "v1.0",
+          installedAt: "2026-05-10T12:00:00Z",
+          provider: "claude",
+          targetDir: "/home/user/.claude/skills/my-skill",
+          sourceType: "github" as const,
+        },
+      },
+    };
+    await writeFile(mockState.lockPath, JSON.stringify(data), "utf-8");
+
+    await setLockEntryProvider(
+      "my-skill",
+      "codex",
+      "/home/user/.codex/skills/my-skill",
+    );
+
+    const lock = await readLock();
+    expect(lock.skills["my-skill"].provider).toBe("codex");
+    expect(lock.skills["my-skill"].targetDir).toBe(
+      "/home/user/.codex/skills/my-skill",
+    );
+    expect(lock.skills["my-skill"].source).toBe("github:owner/repo");
+  });
 });
 
 // ─── corruption recovery tests ───────────────────────────────────────────────

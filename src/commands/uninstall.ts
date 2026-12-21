@@ -1,4 +1,4 @@
-import { lstat } from "fs/promises";
+import { lstat, realpath } from "fs/promises";
 import { getLockPath, loadConfig, resolveProviderPath } from "../config";
 import {
   LEGACY_PROVIDER_PATH_CATEGORY,
@@ -22,7 +22,7 @@ import {
   removeLockEntryIf,
   setLockEntryProvider,
 } from "../utils/lock";
-import { join, resolve } from "path";
+import { basename, dirname, join, resolve } from "path";
 import type { Scope } from "../utils/types";
 
 import { error, readLine } from "./shared";
@@ -67,6 +67,48 @@ type StaleLock =
   | { kind: "unchecked"; target: string; error: unknown }
   | { kind: "unknown-project" };
 
+function resolveLockEntryTarget(
+  name: string,
+  entry: LockEntry,
+  config: AppConfig,
+): string | null {
+  if (entry.targetDir) return entry.targetDir;
+  const scope = entry.scope ?? "global";
+  if (scope === "project") return null;
+  const provider = config.providers.find((p) => p.name === entry.provider);
+  if (!provider) return null;
+  return join(resolveProviderPath(provider.global), name);
+}
+
+/**
+ * Canonicalize an entry path by resolving symlinks on its parent directory
+ * only (never following the leaf entry itself), so symlinked temp roots
+ * (such as `/var` -> `/private/var` on macOS) match consistently.
+ */
+async function canonicalEntryPath(p: string): Promise<string> {
+  const abs = resolve(p);
+  const parent = await realpath(dirname(abs)).catch(() => dirname(abs));
+  return join(parent, basename(abs));
+}
+
+async function isSurvivingLockInstall(
+  lockTarget: string | null,
+  lockScope: "global" | "project",
+  scopeFilter: Scope | undefined,
+  removedAnyInLockScope: boolean,
+): Promise<boolean> {
+  if (scopeFilter && lockScope !== scopeFilter) {
+    return true;
+  }
+  if (!lockTarget) {
+    return lockScope === "project" && !removedAnyInLockScope;
+  }
+  const state = await diskState(lockTarget);
+  if (state === "gone") return false;
+  if (state !== "present") return true;
+  return (await probeDanglingLink(lockTarget)) === null;
+}
+
 /**
  * The lock entry for `name` when it matches the `-p`/`-s` filters and the
  * folder it records cannot be found (#1021): "gone" when nothing is there,
@@ -87,13 +129,11 @@ async function staleLockEntry(
   if (options.providerFilter && options.providerFilter !== entry.provider)
     return null;
   if (options.scopeFilter && options.scopeFilter !== scope) return null;
-  let target = entry.targetDir;
-  if (!target) {
-    if (scope === "project") return { kind: "unknown-project" };
-    const provider = config.providers.find((p) => p.name === entry.provider);
-    if (!provider) return null;
-    target = join(resolveProviderPath(provider.global), name);
+  if (!entry.targetDir && scope === "project") {
+    return { kind: "unknown-project" };
   }
+  const target = resolveLockEntryTarget(name, entry, config);
+  if (!target) return null;
   const state = await diskState(target);
   if (state === "present") return null;
   if (state === "gone") return { kind: "gone", target, entry };
@@ -117,13 +157,8 @@ async function danglingLockTarget(
   if (options.providerFilter && options.providerFilter !== entry.provider)
     return null;
   if (options.scopeFilter && options.scopeFilter !== scope) return null;
-  let target = entry.targetDir;
-  if (!target) {
-    if (scope === "project") return null;
-    const provider = config.providers.find((p) => p.name === entry.provider);
-    if (!provider) return null;
-    target = join(resolveProviderPath(provider.global), name);
-  }
+  const target = resolveLockEntryTarget(name, entry, config);
+  if (!target) return null;
   const probed = await probeDanglingLink(target);
   return probed ? { target, scope } : null;
 }
@@ -211,7 +246,14 @@ export async function cmdUninstall(args: ParsedArgs) {
       });
     }
   }
-  const lockDangling = await danglingLockTarget(skillName, config, options);
+  let lockLookupError: unknown;
+  let lockDangling: { target: string; scope: "global" | "project" } | null =
+    null;
+  try {
+    lockDangling = await danglingLockTarget(skillName, config, options);
+  } catch (err) {
+    lockLookupError = err;
+  }
   if (lockDangling) {
     const abs = resolve(lockDangling.target);
     if (!seenPlanDirs.has(abs)) {
@@ -273,6 +315,16 @@ export async function cmdUninstall(args: ParsedArgs) {
     }
     error(`Skill "${skillName}" not found or nothing to remove.`);
     process.exit(1);
+  }
+
+  if (lockLookupError !== undefined) {
+    console.error(
+      ansi.yellow(
+        stripControlBytes(
+          `Warning: could not read lock file (${shortenPath(getLockPath())}): ${errorMessage(lockLookupError)}. Continuing with targets found on disk.`,
+        ),
+      ),
+    );
   }
 
   // A real folder reached through a link is not asm's to delete: refuse the
@@ -340,6 +392,16 @@ export async function cmdUninstall(args: ParsedArgs) {
     }
   }
 
+  // Snapshot canonical paths before removal so post-removal checks still match
+  // symlinked roots (e.g. /var -> /private/var) even if empty parents are cleaned.
+  const plannedCanonical = new Map<string, string>(
+    await Promise.all(
+      plan.directories.map(
+        async (d) => [d.path, await canonicalEntryPath(d.path)] as const,
+      ),
+    ),
+  );
+
   // When relocation is needed, pass the full RelocationInfo so executeRemoval
   // physically renames the real folder rather than deleting it and symlinking
   // to the original (which would have been the about-to-be-deleted path).
@@ -389,6 +451,7 @@ export async function cmdUninstall(args: ParsedArgs) {
   // paths that turned into real directories, leaving them on disk.
   const removedDirSet = new Set<string>();
   const remainingDirs: string[] = [];
+  const removedScopes = new Set<"global" | "project">();
   for (const d of plan.directories) {
     const abs = resolve(d.path);
     const stillPresent = await lstat(d.path)
@@ -401,6 +464,9 @@ export async function cmdUninstall(args: ParsedArgs) {
       remainingDirs.push(d.path);
     } else {
       removedDirSet.add(abs);
+      const canon = plannedCanonical.get(d.path);
+      if (canon) removedDirSet.add(canon);
+      if (d.scope) removedScopes.add(d.scope);
     }
   }
   const survivingInstances = matchingSkills.filter(
@@ -420,24 +486,73 @@ export async function cmdUninstall(args: ParsedArgs) {
     if (relocationCompleted && relocationInfo) {
       // Record a completed real-folder relocation even if a separate planned
       // target remains on disk (keeping the lock entry and non-zero exit).
-      await setLockEntryProvider(skillName, relocationInfo.toProvider);
+      await setLockEntryProvider(
+        skillName,
+        relocationInfo.toProvider,
+        relocationInfo.toPath,
+      );
     }
     if (remainingDirs.length > 0) {
       // Retain lock metadata when any planned target could not be removed.
-    } else if (targetProvider && survivingInstances.length > 0) {
-      // Keep the lock entry as-is — any real-folder relocation updated
-      // `provider` above; two-real-folders or repoint-only leave the original
-      // provider's real folder intact, so source-tracking metadata stays accurate.
-    } else if (targetProvider && survivingDangling.length > 0) {
-      const lockSkills = (await readLockReadOnly()).skills;
-      const lockProvider = Object.hasOwn(lockSkills, skillName)
-        ? lockSkills[skillName].provider
-        : undefined;
-      if (lockProvider === targetProvider) {
-        await removeLockEntry(skillName);
-      }
     } else {
-      await removeLockEntry(skillName);
+      const lockSkills = (await readLockReadOnly()).skills;
+      const lockEntry = Object.hasOwn(lockSkills, skillName)
+        ? lockSkills[skillName]
+        : undefined;
+      if (lockEntry) {
+        const lockScope = lockEntry.scope ?? "global";
+        const lockTarget = resolveLockEntryTarget(skillName, lockEntry, config);
+        const lockTargetCanonical = lockTarget
+          ? await canonicalEntryPath(lockTarget)
+          : null;
+        const lockTargetRemoved =
+          lockTarget !== null &&
+          (removedDirSet.has(resolve(lockTarget)) ||
+            (lockTargetCanonical !== null &&
+              removedDirSet.has(lockTargetCanonical)));
+        const lockTargetSurvivesOutsidePlan =
+          !lockTargetRemoved &&
+          (await isSurvivingLockInstall(
+            lockTarget,
+            lockScope,
+            options.scopeFilter,
+            removedScopes.has(lockScope),
+          ));
+
+        if (lockTargetSurvivesOutsidePlan) {
+          // Preserve lock metadata when its recorded install survives outside
+          // the removal scope/plan (for example, `-s project` removing a
+          // project dangling link while a global install remains live).
+        } else if (targetProvider && survivingInstances.length > 0) {
+          if (!relocationCompleted && lockTargetRemoved) {
+            const lockProviderSurvives = survivingInstances.some(
+              (s) => s.provider === lockEntry.provider && s.scope === lockScope,
+            );
+            if (!lockProviderSurvives) {
+              const realSurvivor = survivingInstances.find(
+                (s) => !s.isSymlink && s.scope === lockScope,
+              );
+              if (realSurvivor) {
+                await setLockEntryProvider(
+                  skillName,
+                  realSurvivor.provider,
+                  realSurvivor.originalPath,
+                );
+              } else {
+                await removeLockEntry(skillName);
+              }
+            }
+          }
+          // Otherwise keep the lock entry as-is: relocation updated it above,
+          // or the lock already names a surviving install's provider.
+        } else if (targetProvider && survivingDangling.length > 0) {
+          if (lockEntry.provider === targetProvider) {
+            await removeLockEntry(skillName);
+          }
+        } else {
+          await removeLockEntry(skillName);
+        }
+      }
     }
   } catch {
     // Lock cleanup failure is non-fatal

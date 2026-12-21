@@ -90,16 +90,22 @@ export async function removeLockEntryIf(
 export async function setLockEntryProvider(
   name: string,
   provider: string,
+  targetDir?: string,
 ): Promise<void> {
   const outcome = await mutateLock((lock) => {
     const entry = lock.skills[name];
     if (!entry) {
       return { changed: false, result: "missing" as const };
     }
-    if (entry.provider === provider) {
+    const nextTargetDir = targetDir !== undefined ? targetDir : entry.targetDir;
+    if (entry.provider === provider && entry.targetDir === nextTargetDir) {
       return { changed: false, result: "unchanged" as const };
     }
-    lock.skills[name] = { ...entry, provider };
+    lock.skills[name] = {
+      ...entry,
+      provider,
+      ...(nextTargetDir !== undefined ? { targetDir: nextTargetDir } : {}),
+    };
     return { changed: true, result: "updated" as const };
   });
 

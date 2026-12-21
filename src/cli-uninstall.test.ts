@@ -1009,6 +1009,92 @@ describe.skipIf(process.platform === "win32")(
         expect((await lockSkills()).w4.provider).toBe("codex");
       },
     );
+
+    test("scope-filtered uninstall of a project dangling link preserves a global live install's lock entry (#1025)", async () => {
+      expect(
+        (
+          await asm(
+            "install",
+            "./skills/w4",
+            "-p",
+            "claude",
+            "-s",
+            "global",
+            "-y",
+          )
+        ).exitCode,
+      ).toBe(0);
+      const entryBefore = (await lockSkills()).w4;
+      expect(entryBefore).toBeDefined();
+
+      const projectClaudeSkills = join(repo, ".claude", "skills");
+      const projectDangling = join(projectClaudeSkills, "w4");
+      await mkdir(projectClaudeSkills, { recursive: true });
+      await symlink(join(base, "missing-source"), projectDangling);
+
+      const res = await asm("uninstall", "w4", "-s", "project", "-y");
+      expect(res.exitCode).toBe(0);
+      expect(res.stderr).toContain("Done.");
+      await expect(lstat(projectDangling)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      expect((await lstat(globalCopy())).isDirectory()).toBe(true);
+      expect((await lockSkills()).w4).toEqual(entryBefore);
+    });
+
+    test.skipIf(process.getuid?.() === 0)(
+      "unreadable lock file warns but does not block uninstalling a known disk target (#1025)",
+      async () => {
+        expect(
+          (await asm("install", "./skills/w4", "-p", "claude", "-y")).exitCode,
+        ).toBe(0);
+        const file = await lockFile();
+        await chmod(file, 0o000);
+        let res;
+        try {
+          res = await asm("uninstall", "w4", "-y");
+        } finally {
+          await chmod(file, 0o644);
+        }
+        expect(res.exitCode).toBe(0);
+        expect(res.stderr).toContain("Warning: could not read lock file");
+        expect(res.stderr).toContain("Done.");
+        await expect(lstat(globalCopy())).rejects.toMatchObject({
+          code: "ENOENT",
+        });
+      },
+    );
+
+    test("partial uninstall removing a dangling link at the lock's provider repoints the lock to a surviving real install (#1025)", async () => {
+      expect(
+        (await asm("install", "./skills/w4", "-p", "codex", "-y")).exitCode,
+      ).toBe(0);
+      expect(
+        (await asm("install", "./skills/w4", "-p", "claude", "-y")).exitCode,
+      ).toBe(0);
+      const before = (await lockSkills()).w4;
+      expect(before.provider).toBe("claude");
+
+      // Replace the lock's claude copy with a dangling symlink while codex stays live.
+      await rm(globalCopy(), { recursive: true, force: true });
+      await symlink(join(base, "missing-source"), globalCopy());
+
+      const res = await asm("uninstall", "w4", "-p", "claude", "-y");
+      expect(res.exitCode).toBe(0);
+      expect(res.stderr).toContain("Done.");
+      await expect(lstat(globalCopy())).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      const codexGlobal = join(home, ".codex", "skills", "w4");
+      expect((await lstat(codexGlobal)).isDirectory()).toBe(true);
+
+      const after = (await lockSkills()).w4;
+      expect(after).toBeDefined();
+      expect(after.provider).toBe("codex");
+      expect(after.targetDir).toBe(codexGlobal);
+      expect(after.source).toBe(before.source);
+      expect(after.installedAt).toBe(before.installedAt);
+    });
   },
 );
 
