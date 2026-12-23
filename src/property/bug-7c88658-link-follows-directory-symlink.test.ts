@@ -113,7 +113,8 @@ describe("asm link follows a symlink to its source (7c88658, #262)", () => {
         async (name, hops, bare) => {
           const root = join(base, "r" + run++);
           await mkdir(root, { recursive: true });
-          const missing = join(root, name);
+          // Its own folder: a skill named "links" must not hit linkChain's.
+          const missing = join(root, "missing", name);
           const path = bare ? missing : await linkChain(root, missing, hops);
           for (const probe of [validateLinkSource, discoverLinkableSkills]) {
             const thrown: unknown = await probe(path).then(

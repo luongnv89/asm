@@ -154,6 +154,17 @@ describe("checkHealth's invalid-yaml warning agrees with the YAML parser", () =>
     );
   });
 
+  it("agrees with the parser on both sides of its 1,024-character key limit", async () => {
+    const atLimit = "a".repeat(1024) + ": x";
+    const overLimit = "a".repeat(1025) + ": x";
+    expect(oracle(atLimit)).toBe(null);
+    expect(await yamlWarning(atLimit)).toBe(null);
+    expect(oracle(overLimit)).not.toBe(null);
+    expect(await yamlWarning(overLimit)).toBe(
+      `SKILL.md has invalid YAML frontmatter: ${oracle(overLimit)}`,
+    );
+  });
+
   it("keeps the documented cases: plain pairs are valid, duplicate and same-valued keys are not", async () => {
     expect(
       await yamlWarning(
