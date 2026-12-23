@@ -2,6 +2,7 @@
 
 ### Security
 
+- Bump the locked es-toolkit from 1.46.0 to 1.54.0, out of the range of the high-severity advisory [GHSA-mc5p-3gj7-h877](https://github.com/advisories/GHSA-mc5p-3gj7-h877) (CVE-2026-144776, es-toolkit 1.26.0 to before 1.53.1: `template` in `es-toolkit/compat` can compile attacker-controlled options into code). es-toolkit is a dependency of ink, which draws the interactive TUI — @luongnv89
 - Bump the locked vite from 8.3.5 to 8.3.8 and raise the dev dependency range to `^8.3.8`, so no install resolves a vite in the range of the critical advisory [GHSA-p4f5-76q4-ffq7](https://github.com/advisories/GHSA-p4f5-76q4-ffq7) (vite 8.3.0 – 8.3.6: a development server exposed to the network permits remote code execution). vite is a dev dependency used to build and test the website, so the published `agent-skill-manager` package was not affected; `npm audit --audit-level=high` passes again ([#1081](https://github.com/luongnv89/asm/issues/1081)) — @luongnv89
 
 ### Performance
