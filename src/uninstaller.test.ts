@@ -2057,6 +2057,51 @@ describe.skipIf(process.platform === "win32")(
       });
     });
 
+    it("repoints a link behind a linked folder at another depth on Windows too", async () => {
+      const viaLink = join(base, "config", "opencode", "skills");
+      await mkdir(dirname(viaLink), { recursive: true });
+      await symlink(join(base, "claude", "skills"), viaLink);
+      await mkdir(skillOf("hermes"), { recursive: true });
+      await mkdir(skillOf("agents"), { recursive: true });
+      await rm(skillOf("claude"), { recursive: true });
+      await symlink(skillOf("agents"), skillOf("claude"));
+
+      // The junction branch of createDirSymlink makes the target absolute.
+      const original = Object.getOwnPropertyDescriptor(process, "platform")!;
+      Object.defineProperty(process, "platform", {
+        ...original,
+        value: "win32",
+      });
+      let log: string[];
+      try {
+        log = await executeRemoval(
+          {
+            directories: [{ path: skillOf("agents"), isSymlink: false }],
+            ruleFiles: [],
+            agentsBlocks: [],
+          },
+          undefined,
+          {
+            needed: true,
+            fromProvider: "agents",
+            fromPath: skillOf("agents"),
+            toProvider: "hermes",
+            toPath: skillOf("hermes"),
+            repointPaths: [skillOf("claude"), join(viaLink, "x")],
+            repointOnly: true,
+          },
+        );
+      } finally {
+        Object.defineProperty(process, "platform", original);
+      }
+
+      expect(log).toContain(
+        `Repointed symlink: ${join(viaLink, "x")} -> ../../hermes/skills/x`,
+      );
+      expect(await readlink(skillOf("claude"))).toBe(skillOf("hermes"));
+      expect(await realpath(join(viaLink, "x"))).toBe(skillOf("hermes"));
+    });
+
     it("does not count the skill's own custom path, only the others", async () => {
       config.providers = [];
       config.customPaths = ["claude", "codex"].map((name) => ({

@@ -588,8 +588,9 @@ export async function executeRemoval(
       const parentDir = dirname(repointPath);
       // Between real locations: a link is read from the folder it is really
       // in, which a linked skills folder can put at another depth (#1104).
+      const linkAt = await realEntryPath(repointPath);
       const relTarget = relative(
-        dirname(await realEntryPath(repointPath)),
+        dirname(linkAt),
         await realEntryPath(relocation.toPath),
       );
       try {
@@ -606,7 +607,7 @@ export async function executeRemoval(
         }
         if (now) await unlink(repointPath);
         await mkdir(parentDir, { recursive: true });
-        await createDirSymlink(relTarget, repointPath);
+        await createDirSymlink(relTarget, linkAt);
         log.push(`Repointed symlink: ${repointPath} -> ${relTarget}`);
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);
