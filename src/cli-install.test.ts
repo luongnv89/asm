@@ -1200,6 +1200,40 @@ describe.skipIf(
       }
     });
 
+    // With neither -y (which --machine implies) nor a terminal, a skill
+    // another tool has is linked. The folder at the link path has no SKILL.md,
+    // so it is no installed skill.
+    test("linking from another tool names an old folder that cannot be removed (#1103)", async () => {
+      await writeSkill(join(skills, "w-ok"), "w-ok");
+      const codex = join(home, ".codex", "skills");
+      const runs: Array<[string[], (out: string, err: string) => string]> = [
+        [[], (_out, err) => err],
+        [["--json"], (out) => JSON.parse(out).warning],
+      ];
+      for (const [flags, warningOf] of runs) {
+        await mkdir(join(codex, "w-ok"), { recursive: true });
+        try {
+          expect(plantDeepPath(join(codex, "w-ok"))).toBe(0);
+          const res = await asm(
+            "install",
+            join(batch, "w-ok"),
+            ...["-p", "codex", "-s", "global", "-f", ...flags],
+          );
+          expect(res.exitCode).toBe(0);
+          expect(await readlink(join(codex, "w-ok"))).toBe(
+            join(skills, "w-ok"),
+          );
+          const left = (await readdir(codex)).filter((n) => n !== "w-ok");
+          expect(left).toHaveLength(1);
+          expect(warningOf(res.stdout, res.stderr)).toContain(
+            `The old copy could not be removed and is left at ${join(codex, left[0])}; `,
+          );
+        } finally {
+          execFileSync("rm", ["-rf", codex]);
+        }
+      }
+    });
+
     test("--json, --all with one failing: one JSON document with installed and failed, exit 1", async () => {
       const res = await asm("install", batch, "--all", ...global, "--json");
       expect(res.exitCode).toBe(1);
