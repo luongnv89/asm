@@ -359,6 +359,94 @@ describe("one skill standard for create and update (#721)", () => {
   });
 });
 
+describe("behaviour evidence before PASS (#898)", () => {
+  const read = (name: string) =>
+    readRepoFile(`skills/skill-creator/references/${name}.md`);
+  const evidence = read("behaviour-evidence");
+  const evalLoop = read("eval-loop");
+  const STATIC_ONLY = "PASS (static only — behaviour not tested)";
+
+  it.each([
+    "behaviour-evidence",
+    "skill-standard",
+    "retrofit-loop",
+    "improving-existing",
+    "report-template",
+    "writing-guide",
+  ])("%s.md uses the exact static-only verdict", (name) => {
+    expect(read(name)).toContain(STATIC_ONLY);
+  });
+
+  it("the retrofit loop takes the snapshot before its first edit and runs before the report", () => {
+    const at = (text: string) => {
+      expect(creatorRetrofit).toContain(text);
+      return creatorRetrofit.indexOf(text);
+    };
+    expect(at("skill-snapshot")).toBeLessThan(
+      at('asm eval "$SKILL_PATH" --fix  '),
+    );
+    expect(at("### Phase 6 ")).toBeLessThan(at("### Phase 6b "));
+    expect(at("### Phase 6b ")).toBeLessThan(at("### Phase 7 "));
+  });
+
+  it("the eval loop writes run-<k>/ folders, 3 per configuration, and a clean-machine run", () => {
+    expect(evalLoop).toContain("at least 3 times per configuration");
+    for (const config of ["with_skill", "without_skill", "old_skill"]) {
+      expect(evalLoop).toContain(`${config}/run-<k>/outputs/`);
+      expect(evalLoop).not.toContain(`${config}/outputs/`);
+    }
+    expect(evalLoop).toContain("**Clean-machine run**");
+  });
+
+  it("no-skill ablation is required on a MAJOR bump and can end in RETIRE candidate", () => {
+    const iteration = read("iteration");
+    expect(iteration).not.toContain("most users won't need it");
+    expect(iteration).toContain("**Required** on a MAJOR bump");
+    expect(evidence).toContain("agents/comparator.md");
+    for (const doc of [evidence, creatorStandard, creatorReport]) {
+      expect(doc).toContain("RETIRE candidate");
+    }
+  });
+
+  it("Phase 3 probes each reported defect class", () => {
+    const phase3 = section(
+      read("validation-prompts"),
+      "## Phase 3",
+      "## Phase 4",
+    );
+    for (const probe of [
+      "Shared temp files",
+      "Units at API boundaries",
+      "Silent fallback",
+      "Polling something that may not exist",
+      "Author-machine dependencies",
+    ]) {
+      expect(phase3).toContain(`**${probe}**`);
+    }
+  });
+
+  it("Gate 1 check 1 owns the error-recovery rule; exemplar and scaffold model it", () => {
+    const check1 = creatorStandard
+      .split("\n")
+      .find((line) => /^\| 1 +\|/.test(line));
+    expect(check1).toContain("## Error recovery");
+    expect(check1).toContain("knowledge skills are exempt");
+    expect(creatorScaffold).toContain("## Error recovery\n");
+    const exemplars = read("exemplars");
+    const slice = (start: string, end: string) =>
+      section(exemplars, start, end);
+    expect(slice("## Exemplar 1 ", "## Exemplar 2 ")).toContain(
+      "## Error recovery\n",
+    );
+    expect(slice("## Exemplar 2 ", "## Exemplar 3 ")).not.toContain(
+      "## Error recovery\n",
+    );
+    expect(slice("## Exemplar 3 ", "## What all three share\n")).toContain(
+      "## Error recovery\n",
+    );
+  });
+});
+
 describe("authoring skills stay within the skill-creator standard", () => {
   it.each(authoringSkills)("%s body is under 500 lines", (_name, doc) => {
     expect(doc.split("\n").length).toBeLessThan(500);

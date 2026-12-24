@@ -110,6 +110,10 @@ deliberate pass, with its gates checked once at the end:
 
 ## Version bump
 
+A conversion rewrites instructions, so take the `old_skill` snapshot before the first edit and
+close with the runs and the ablation in `behaviour-evidence.md`. Without them the verdict is
+`PASS (static only — behaviour not tested)`.
+
 A conversion is a **MAJOR** bump on the target (`X.0.0`) — restructured workflow, per
 `retrofit-loop.md` → _Phase 5_. Bump once for the whole conversion, not per converted step, and
 record baseline → final in the conversion report (`references/report-template.md` →

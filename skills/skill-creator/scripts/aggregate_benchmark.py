@@ -4,7 +4,8 @@ Aggregate individual run results into benchmark summary statistics.
 
 Reads grading.json files from run directories and produces:
 - run_summary with mean, stddev, min, max for each metric
-- delta between with_skill and without_skill configurations
+- delta between the skill and its baseline (old_skill, else without_skill)
+- comparisons: per eval, the delta, the noise band and a verdict
 
 Usage:
     python aggregate_benchmark.py <benchmark_dir>
@@ -40,6 +41,17 @@ import math
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+
+# The skill under test first, then its baselines. Alphabetical order would put
+# old_skill before with_skill and flip the sign of the delta.
+CONFIG_ORDER = ["with_skill", "new_skill", "old_skill", "without_skill"]
+SKILL_CONFIGS = {"with_skill", "new_skill"}
+
+# Fewest identical runs per configuration that give a noise band.
+MIN_RUNS = 3
+
+# Pass rates are rounded decimals, so equal values can differ in the last bits.
+EPSILON = 1e-9
 
 
 def calculate_stats(values: list[float]) -> dict:
@@ -83,12 +95,19 @@ def load_run_results(benchmark_dir: Path) -> dict:
 
     results: dict[str, list] = {}
 
+    def config_rank(path: Path) -> tuple:
+        known = path.name in CONFIG_ORDER
+        return (CONFIG_ORDER.index(path.name) if known else len(CONFIG_ORDER), path.name)
+
     for eval_idx, eval_dir in enumerate(sorted(search_dir.glob("eval-*"))):
         metadata_path = eval_dir / "eval_metadata.json"
+        kind = "happy-path"  # the default in references/schemas.md
         if metadata_path.exists():
             try:
                 with open(metadata_path) as mf:
-                    eval_id = json.load(mf).get("eval_id", eval_idx)
+                    metadata = json.load(mf)
+                eval_id = metadata.get("eval_id", eval_idx)
+                kind = metadata.get("kind", kind)
             except (json.JSONDecodeError, OSError):
                 eval_id = eval_idx
         else:
@@ -98,7 +117,7 @@ def load_run_results(benchmark_dir: Path) -> dict:
                 eval_id = eval_idx
 
         # Discover config directories dynamically rather than hardcoding names
-        for config_dir in sorted(eval_dir.iterdir()):
+        for config_dir in sorted(eval_dir.iterdir(), key=config_rank):
             if not config_dir.is_dir():
                 continue
             # Skip non-config directories (inputs, outputs, etc.)
@@ -126,6 +145,7 @@ def load_run_results(benchmark_dir: Path) -> dict:
                 # Extract metrics
                 result = {
                     "eval_id": eval_id,
+                    "kind": kind,
                     "run_number": run_number,
                     "pass_rate": grading.get("summary", {}).get("pass_rate", 0.0),
                     "passed": grading.get("summary", {}).get("passed", 0),
@@ -170,15 +190,160 @@ def load_run_results(benchmark_dir: Path) -> dict:
 
                 results[config].append(result)
 
-    return results
+    # An eval that lacks a configuration can put a baseline first.
+    return dict(sorted(results.items(), key=lambda item: config_rank(Path(item[0]))))
+
+
+def compare_eval(eval_id, kind: str, primary: list, baseline: list) -> dict:
+    """
+    Compare one eval's runs in two configurations.
+
+    The noise band is the spread (max - min) of the pass rate between identical
+    runs, taken from whichever configuration spreads more. A delta inside the
+    band is what rerunning the same skill could produce.
+    """
+    entry = {
+        "eval_id": eval_id,
+        "kind": kind,
+        "primary_runs": len(primary),
+        "baseline_runs": len(baseline),
+        "delta": None,
+        "noise_band": None,
+        "verdict": "not_measured",
+        "non_discriminating": [],
+    }
+    if not primary or not baseline:
+        return entry
+
+    rates = [[r["pass_rate"] for r in runs] for runs in (primary, baseline)]
+    delta = sum(rates[0]) / len(rates[0]) - sum(rates[1]) / len(rates[1])
+    entry["delta"] = round(delta, 4)
+
+    # Same text in both configurations, passed in every run of both.
+    def always_passed(runs: list) -> set:
+        per_run = [
+            {e.get("text") for e in r["expectations"] if e.get("passed") is True}
+            for r in runs
+        ]
+        return set.intersection(*per_run) - {None}
+
+    both = always_passed(primary) & always_passed(baseline)
+    entry["non_discriminating"] = [
+        e["text"] for e in primary[0]["expectations"] if e.get("text") in both
+    ]
+
+    if min(len(primary), len(baseline)) < MIN_RUNS:
+        return entry
+
+    band = max(max(r) - min(r) for r in rates)
+    entry["noise_band"] = round(band, 4)
+    if delta > band + EPSILON:
+        entry["verdict"] = "improved"
+    elif delta < -band - EPSILON:
+        entry["verdict"] = "regressed"
+    else:
+        entry["verdict"] = "within_noise"
+    return entry
+
+
+def compare_configs(results: dict) -> list[dict]:
+    """
+    Compare the skill with each baseline configuration, eval by eval.
+
+    Negative-trigger evals have no baseline, so they are left out. The overall
+    verdict is not_measured while any happy-path eval lacks its MIN_RUNS runs
+    per configuration: a partial benchmark cannot show an improvement.
+    """
+    configs = list(results)
+    if len(configs) < 2 or configs[0] not in SKILL_CONFIGS:
+        return []
+
+    primary = configs[0]
+    comparisons = []
+    for baseline in configs[1:]:
+        kinds = {}
+        for run in results[primary] + results[baseline]:
+            if run["kind"] != "negative-trigger":
+                kinds.setdefault(run["eval_id"], run["kind"])
+
+        evals = [
+            compare_eval(
+                eval_id,
+                kind,
+                [r for r in results[primary] if r["eval_id"] == eval_id],
+                [r for r in results[baseline] if r["eval_id"] == eval_id],
+            )
+            for eval_id, kind in sorted(kinds.items(), key=lambda item: str(item[0]))
+        ]
+
+        verdicts = {e["verdict"] for e in evals}
+        incomplete = any(
+            e["kind"] == "happy-path" and e["verdict"] == "not_measured" for e in evals
+        )
+        if incomplete or verdicts <= {"not_measured"}:
+            verdict = "not_measured"
+        elif {"improved", "regressed"} <= verdicts:
+            verdict = "mixed"
+        elif "regressed" in verdicts:
+            verdict = "regressed"
+        elif "improved" in verdicts:
+            verdict = "improved"
+        else:
+            verdict = "within_noise"
+
+        comparisons.append({
+            "primary": primary,
+            "baseline": baseline,
+            "verdict": verdict,
+            "evals": evals,
+        })
+    return comparisons
+
+
+def comparison_notes(comparisons: list[dict]) -> list[str]:
+    """Spell the comparisons out for benchmark.md and the viewer's notes."""
+    notes = []
+    for comparison in comparisons:
+        pair = f"{comparison['primary']} vs {comparison['baseline']}"
+        notes.append(f"{pair}: {comparison['verdict']}")
+        for entry in comparison["evals"]:
+            label = f"Eval {entry['eval_id']} ({pair})"
+            if entry["noise_band"] is None:
+                notes.append(
+                    f"{label}: noise band not measured - "
+                    f"{entry['primary_runs']} and {entry['baseline_runs']} runs, "
+                    f"needs {MIN_RUNS} per configuration"
+                )
+            else:
+                notes.append(
+                    f"{label}: delta {entry['delta']:+.2f}, "
+                    f"noise band {entry['noise_band']:.2f} - {entry['verdict']}"
+                )
+            if entry["non_discriminating"]:
+                quoted = "; ".join(f"'{text}'" for text in entry["non_discriminating"])
+                notes.append(
+                    f"{label}: not discriminating, passes 100% in both "
+                    f"configurations: {quoted}"
+                )
+    return notes
 
 
 def aggregate_results(results: dict) -> dict:
     """
     Aggregate run results into summary statistics.
 
-    Returns run_summary with stats for each configuration and delta.
+    Returns run_summary with stats for each configuration and delta. With two
+    or more configurations, only evals present in all of them count, so a
+    negative-trigger eval (skill only) does not bias the delta.
     """
+    shared = [{r["eval_id"] for r in runs} for runs in results.values()]
+    common = set.intersection(*shared) if shared else set()
+    if common:
+        results = {
+            config: [r for r in runs if r["eval_id"] in common]
+            for config, runs in results.items()
+        }
+
     run_summary = {}
     configs = list(results.keys())
 
@@ -230,6 +395,7 @@ def generate_benchmark(benchmark_dir: Path, skill_name: str = "", skill_path: st
     """
     results = load_run_results(benchmark_dir)
     run_summary = aggregate_results(results)
+    comparisons = compare_configs(results)
 
     # Build runs array for benchmark.json
     runs = []
@@ -260,6 +426,17 @@ def generate_benchmark(benchmark_dir: Path, skill_name: str = "", skill_path: st
         for r in config
     ))
 
+    # Real run counts: one number, or a range when evals differ.
+    counts = {
+        sum(1 for r in config if r["eval_id"] == eval_id)
+        for config in results.values()
+        for eval_id in {r["eval_id"] for r in config}
+    }
+    if len(counts) > 1:
+        runs_per_configuration = f"{min(counts)}-{max(counts)}"
+    else:
+        runs_per_configuration = max(counts, default=0)
+
     benchmark = {
         "metadata": {
             "skill_name": skill_name or "<skill-name>",
@@ -268,11 +445,12 @@ def generate_benchmark(benchmark_dir: Path, skill_name: str = "", skill_path: st
             "analyzer_model": "<model-name>",
             "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "evals_run": eval_ids,
-            "runs_per_configuration": 3
+            "runs_per_configuration": runs_per_configuration
         },
         "runs": runs,
         "run_summary": run_summary,
-        "notes": []  # To be filled by analyzer
+        "comparisons": comparisons,
+        "notes": comparison_notes(comparisons)  # The analyzer appends its own
     }
 
     return benchmark
@@ -369,6 +547,15 @@ def main():
     # Generate benchmark
     benchmark = generate_benchmark(args.benchmark_dir, args.skill_name, args.skill_path)
 
+    if not benchmark["runs"]:
+        print(
+            f"Error: no graded runs found in {args.benchmark_dir}. Expected "
+            "eval-<ID>/<configuration>/run-<k>/grading.json; grade the runs "
+            "(agents/grader.md) and keep each one in its own run-<k> folder.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
     # Determine output paths
     output_json = args.output or (args.benchmark_dir / "benchmark.json")
     output_md = output_json.with_suffix(".md")
@@ -395,6 +582,8 @@ def main():
         label = config.replace("_", " ").title()
         print(f"  {label}: {pr*100:.1f}% pass rate")
     print(f"  Delta:         {delta.get('pass_rate', '—')}")
+    for comparison in benchmark["comparisons"]:
+        print(f"  {comparison['primary']} vs {comparison['baseline']}: {comparison['verdict']}")
 
 
 if __name__ == "__main__":

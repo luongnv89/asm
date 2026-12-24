@@ -163,6 +163,24 @@ Output from the grader agent. Located at `<run-dir>/grading.json`.
 
 ---
 
+## eval_metadata.json
+
+One per eval directory: `<workspace>/iteration-N/eval-<ID>/eval_metadata.json`. `aggregate_benchmark.py` reads `eval_id` and `kind`; the viewer reads `prompt`.
+
+```json
+{
+  "eval_id": 0,
+  "eval_name": "descriptive-name-here",
+  "kind": "happy-path",
+  "prompt": "The user's task prompt",
+  "assertions": []
+}
+```
+
+- `kind`: as in `evals.json`, `"happy-path"` when omitted. A happy-path eval needs 3 runs per configuration before the benchmark gives a verdict; a `negative-trigger` eval is left out of the comparison.
+
+---
+
 ## metrics.json
 
 Output from the executor agent. Located at `<run-dir>/outputs/metrics.json`.
@@ -283,8 +301,30 @@ Output of `scripts/aggregate_benchmark.py` (eval loop Step 4). Located at `<work
     }
   },
 
+  "comparisons": [
+    {
+      "primary": "with_skill",
+      "baseline": "without_skill",
+      "verdict": "improved",
+      "evals": [
+        {
+          "eval_id": 1,
+          "kind": "happy-path",
+          "primary_runs": 3,
+          "baseline_runs": 3,
+          "delta": 0.5,
+          "noise_band": 0.17,
+          "verdict": "improved",
+          "non_discriminating": ["Output is a PDF file"]
+        }
+      ]
+    }
+  ],
+
   "notes": [
-    "Assertion 'Output is a PDF file' passes 100% in both configurations - may not differentiate skill value",
+    "with_skill vs without_skill: improved",
+    "Eval 1 (with_skill vs without_skill): delta +0.50, noise band 0.17 - improved",
+    "Eval 1 (with_skill vs without_skill): not discriminating, passes 100% in both configurations: 'Output is a PDF file'",
     "Eval 3 shows high variance (50% ± 40%) - may be flaky or model-dependent",
     "Without-skill runs consistently fail on table extraction expectations",
     "Skill adds 13s average execution time but improves pass rate by 50%"
@@ -298,17 +338,22 @@ Output of `scripts/aggregate_benchmark.py` (eval loop Step 4). Located at `<work
   - `skill_name`: Name of the skill
   - `timestamp`: When the benchmark was run
   - `evals_run`: List of eval names or IDs
-  - `runs_per_configuration`: Number of runs per config (e.g. 3)
+  - `runs_per_configuration`: Number of runs per config (e.g. 3), or a range such as `"1-3"` when evals differ
 - `runs[]`: Individual run results
   - `eval_id`: Numeric eval identifier
   - `eval_name`: Human-readable eval name (used as section header in the viewer)
-  - `configuration`: The run's config directory name: `with_skill` plus `without_skill` when creating a skill, or `old_skill` when improving one (`references/eval-loop.md` Step 1). The viewer groups runs by this exact string and badges `without_skill` / `old_skill` runs as the baseline.
+  - `configuration`: The run's config directory name: `with_skill` plus `without_skill` when creating a skill, `old_skill` when improving one, or both for an ablation (`references/eval-loop.md` Step 1). The viewer groups runs by this exact string and badges `without_skill` / `old_skill` runs as the baseline.
   - `run_number`: Integer run number (1, 2, 3...)
   - `result`: Nested object with `pass_rate`, `passed`, `total`, `time_seconds`, `tokens`, `errors`
 - `run_summary`: Statistical aggregates per configuration
   - One key per configuration (`with_skill` / `without_skill`, or `with_skill` / `old_skill`): Each contains `pass_rate`, `time_seconds`, `tokens` objects with `mean` and `stddev` fields
   - `delta`: Difference strings like `"+0.50"`, `"+13.0"`, `"+1700"` — computed only over evals present in both configurations; negative-trigger runs have no baseline and are excluded (see Step 4 in `references/eval-loop.md`)
-- `notes`: Freeform observations from the analyzer
+- `comparisons[]`: The skill against each baseline configuration, eval by eval
+  - `verdict`: `improved` (some eval improved, none regressed), `regressed`, `mixed` (both), `within_noise`, or `not_measured` (a happy-path eval has fewer than 3 runs in a configuration)
+  - `evals[].noise_band`: Largest minus smallest pass rate among identical runs, from whichever configuration spreads more; `null` below 3 runs
+  - `evals[].verdict`: `improved` or `regressed` when `delta` is larger than `noise_band`, else `within_noise`; `not_measured` when the band is `null`
+  - `evals[].non_discriminating`: Assertions that passed in every run of both configurations
+- `notes`: The script writes the comparisons out as sentences, so the viewer shows them; the analyzer appends its freeform observations
 
 **Important:** The viewer reads these field names exactly. Using `config` instead of `configuration`, or putting `pass_rate` at the top level of a run instead of nested under `result`, will cause the viewer to show empty/zero values. Always reference this schema when generating benchmark.json manually.
 
@@ -316,7 +361,7 @@ Output of `scripts/aggregate_benchmark.py` (eval loop Step 4). Located at `<work
 
 ## comparison.json
 
-Output from blind comparator. Located at `<grading-dir>/comparison-N.json`.
+Output from blind comparator. Located at `<grading-dir>/comparison-N.json`; for an ablation, `<workspace>/iteration-N/blind/<ID>-<k>/comparison-<k>.json`.
 
 ```json
 {

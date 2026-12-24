@@ -1,0 +1,31 @@
+---
+name: log-digest
+description: "Summarize a service's error log into a short digest for the on-call channel. Use when asked for a log digest or an error summary. Don't use for live tailing, metrics dashboards, or alert routing."
+license: MIT
+metadata:
+  version: 1.1.0
+  author: "Sam Field <sam@example.com>"
+  effort: "medium"
+---
+
+# Log Digest
+
+Turn one service's error log into a digest a person can read in a minute.
+
+## Step 1 — Find the log
+
+1. Look for the service's log under `logs/<service>.log`.
+2. Make sure it is recent enough.
+
+## Step 2 — Group the errors
+
+1. Pull out the error lines.
+2. Group similar errors together and count them.
+3. Pick the important ones.
+
+## Step 3 — Write the digest
+
+1. Write `digest.md` with the top groups, their counts, and one example line each.
+2. Post it with `./bin/post-digest digest.md`.
+
+If something goes wrong, try again.
