@@ -533,17 +533,19 @@ export async function scanDirectory(
     return [];
   }
 
+  // loc.dir may be a link, or lie under one, that is retargeted during the scan.
+  // Every entry is read through the folder resolved here, so its content, link
+  // metadata and real path all describe that one folder (#1012).
   const dirRealPath =
     entries.length > 0
       ? await realpath(loc.dir).catch(() => resolve(loc.dir))
       : resolve(loc.dir);
 
-  const cachedParentSkills = new Set<SkillInfo>();
   const skills = await scheduler.run(entries, async (dirent) => {
     const entry = dirent.name;
     try {
-      const entryPath = join(loc.dir, entry);
-      const resolvedPath = resolve(entryPath);
+      const originalPath = join(loc.dir, entry);
+      const entryPath = join(dirRealPath, entry);
       let isSymlink = false;
       let symlinkTarget: string | null = null;
       const fastPath = dirent.isDirectory();
@@ -597,22 +599,21 @@ export async function scanDirectory(
       }
 
       let resolvedRealPath: string;
-      const fromCachedParent = fastPath && !isSymlink;
-      if (fromCachedParent) {
-        resolvedRealPath = join(dirRealPath, entry);
+      if (fastPath && !isSymlink) {
+        resolvedRealPath = entryPath;
       } else {
         try {
           resolvedRealPath = await realpath(entryPath);
         } catch {
-          resolvedRealPath = resolvedPath;
+          resolvedRealPath = entryPath;
         }
       }
 
       const skill: SkillInfo = {
         ...skillFieldsFromSkillMd(content, entry),
         dirName: entry,
-        path: resolvedPath,
-        originalPath: entryPath,
+        path: resolve(originalPath),
+        originalPath,
         location: loc.location,
         scope: loc.scope,
         provider: loc.providerName,
@@ -621,7 +622,6 @@ export async function scanDirectory(
         symlinkTarget,
         realPath: resolvedRealPath,
       };
-      if (fromCachedParent) cachedParentSkills.add(skill);
       if ("outside" in read) {
         // Listed with its folder name and the reason, never with content.
         skill.warnings = [skillMdOutsideWarning(read.outside)];
@@ -644,21 +644,6 @@ export async function scanDirectory(
       return;
     }
   });
-
-  // loc.dir may itself be a link retargeted while the entries were read; the
-  // cached parent real path is then stale, so resolve those entries one by one.
-  if (cachedParentSkills.size > 0) {
-    const nowRealPath = await realpath(loc.dir).catch(() => resolve(loc.dir));
-    if (nowRealPath !== dirRealPath) {
-      await Promise.all(
-        [...cachedParentSkills].map(async (skill) => {
-          skill.realPath = await realpath(skill.originalPath).catch(
-            () => skill.path,
-          );
-        }),
-      );
-    }
-  }
 
   debug(`found ${skills.length} skill(s) in ${loc.dir}`);
   return skills;
