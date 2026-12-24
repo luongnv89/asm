@@ -8,7 +8,7 @@ import {
   linkedRemovalRefusal,
   resolvesThrough,
 } from "./utils/path-overlap";
-import { replaceFolder } from "./utils/replace-folder";
+import { findRemovalBlocker, replaceFolder } from "./utils/replace-folder";
 
 export interface LinkableSkill {
   /** Absolute path to the skill directory */
@@ -101,8 +101,9 @@ export async function findLinkRefusal(
 /**
  * Link `name` in `targetDir` to `sourcePath`. With `force`, what is there
  * (never followed when it is a link) is moved aside and removed only once
- * the link is made, and put back when it cannot be made (#1103). Returns
- * `replaceFolder`'s warning when the old entry could not be removed.
+ * the link is made, and put back when it cannot be made (#1103). An old folder
+ * that can be seen not to be removable is refused before anything is moved;
+ * `replaceFolder`'s warning is returned when it still could not be removed.
  */
 export async function createLink(
   sourcePath: string,
@@ -126,7 +127,16 @@ export async function createLink(
         `Target already exists: ${targetPath}. Use --force to overwrite.`,
       );
     }
-    return replaceFolder(targetPath, "link-backup", link);
+    const tag = "link-backup";
+    const blocker = existing.isDirectory()
+      ? await findRemovalBlocker(targetPath, tag)
+      : null;
+    if (blocker) {
+      throw new Error(
+        `Cannot replace ${targetPath}, nothing was changed: asm could not remove ${blocker}.`,
+      );
+    }
+    return replaceFolder(targetPath, tag, link);
   }
 
   // Ensure the parent directory exists before creating the symlink
