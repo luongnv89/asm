@@ -14,7 +14,8 @@ RUN_DIR="<run folder>"; SKILL_PATH="<target skill folder>"   # literal absolute 
 if [ -n "$RUN_DIR" ] && [ -O "$RUN_DIR" ] && [ "$(cd "$RUN_DIR" && pwd -P)" = "$RUN_DIR" ] &&
   case "${RUN_DIR%/*}" in */.skill-shortener) ;; *) false ;; esac &&
   case "${RUN_DIR##*/}" in run- | snapshot- | run-*[!0-9]* | snapshot-*[!0-9]*) false ;; run-* | snapshot-*) ;; *) false ;; esac; then
-  if [ "$ACCEPTED" = yes ] || [ -z "$(command ls -A "$RUN_DIR" | command grep -vx 'baseline.json')" ] ||
+  if [ "$ACCEPTED" = yes ] ||
+    { held="$(command ls -A "$RUN_DIR")" && case "$held" in "" | baseline.json) ;; *) false ;; esac; } ||
     { [ -d "$RUN_DIR/snapshot" ] && command diff -r -x .git "$RUN_DIR/snapshot" "$SKILL_PATH" >/dev/null 2>&1; }; then
     rm -rf "$RUN_DIR" && echo "removed $RUN_DIR"
     rmdir "${RUN_DIR%/*}" 2>/dev/null || true   # only succeeds when no other run is in it
@@ -26,7 +27,7 @@ else
 fi
 ```
 
-The checks and the delete stay in one command because a fresh shell has no variables from an earlier one. `command` skips the user's aliases: a replacement `ls` or `grep` that rejects these flags would make the folder look empty. If a check fails, or the delete fails or is denied, leave the folder and report it. Do not try another command.
+The checks and the delete stay in one command because a fresh shell has no variables from an earlier one. `command` skips the user's aliases: a replacement `ls` or `diff` may behave differently. If a check fails, or the delete fails or is denied, leave the folder and report it. Do not try another command.
 
 ## 2. Release the lease
 

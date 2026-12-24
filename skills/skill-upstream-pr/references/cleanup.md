@@ -22,20 +22,25 @@ T="$(cd "${TMPDIR:-/tmp}" && pwd -P)"
 if [ -n "$T" ] && [ "${RUN_DIR%/*}" = "$T" ] && [ -O "$RUN_DIR" ] &&
   [ "$(cd "$RUN_DIR" && pwd -P)" = "$RUN_DIR" ] &&
   case "${RUN_DIR##*/}" in skill-upstream-pr.??????) ;; *) false ;; esac; then
-  cd "$T"; why=""; name="$(command ls -A "$RUN_DIR")"; clone="$RUN_DIR/$name"
-  clone_git() { GIT_TERMINAL_PROMPT=0 command git -C "$clone" "$@"; }
-  if [ -z "$name" ]; then :   # nothing was cloned
+  cd "$T"; why=""; listed=yes; name="$(command ls -A "$RUN_DIR")" || listed=no; clone="$RUN_DIR/$name"
+  # Without the optional locks, `git status` leaves .git untouched, so a check does not make an idle clone look recent
+  clone_git() { GIT_TERMINAL_PROMPT=0 GIT_OPTIONAL_LOCKS=0 command git -C "$clone" "$@"; }
+  if [ "$listed" = no ]; then why="its contents cannot be listed"
+  elif [ -z "$name" ]; then :   # nothing was cloned
   elif ! { [ -d "$clone/.git" ] && head="$(clone_git rev-parse --verify -q HEAD)" && branch="$(clone_git rev-parse --abbrev-ref HEAD)" &&
-    files="$(clone_git status --porcelain --ignored --untracked-files=normal)"; }; then why="it is not one complete clone"
+    files="$(clone_git status --porcelain --ignored --untracked-files=normal 2>&1)"; }; then why="it is not one complete clone"
   else
-    files="$(printf '%s\n' "$files" | command grep -v '__pycache__/$')"
+    skip='__pycache__/$'
     if [ -n "$(clone_git branch -r --list 'upstream/*' --contains HEAD)" ]; then   # no commit was added
-      files="$(printf '%s\n' "$files" | command grep -Ev '^(\?\?|!!) \.asm-improver/$')"
+      skip="$skip"'|^(\?\?|!!) \.asm-improver/$'
     elif [ "$(clone_git ls-remote origin "refs/heads/$branch" | cut -f1)" != "$head" ]; then why="$branch is not on the fork at $head"
     fi
-    [ -z "$files" ] || why="uncommitted, untracked or ignored files: $files"
-    [ -z "$(clone_git stash list)" ] || why="it has a stash"
-    [ -z "$(clone_git log --oneline --branches --not HEAD --remotes)" ] || why="another branch has unpushed commits"
+    # Each check passes only on success without output: a failed command keeps the clone
+    files="$(printf '%s\n' "$files" | command grep -Ev "$skip")"
+    [ $? -le 1 ] && [ -z "$files" ] || why="uncommitted, untracked or ignored files: $files"
+    out="$(clone_git for-each-ref refs/stash 2>&1)" && [ -z "$out" ] || why="it has a stash: $out"
+    out="$(clone_git log --oneline --branches --not HEAD --remotes 2>&1)" && [ -z "$out" ] ||
+      why="another branch has unpushed commits, or git cannot read it: $out"
   fi
   if [ "$MODE" = check ]; then echo "$RUN_DIR: ${why:-nothing to lose}"
   elif [ -z "$why" ] || [ "$MODE" = named ]; then rm -rf "$RUN_DIR" && echo "removed $RUN_DIR"
@@ -45,7 +50,7 @@ else
 fi
 ```
 
-The checks and the delete stay in one command because a fresh shell has no variables from an earlier one. `command` skips the user's aliases: a replacement `ls` or `grep` that rejects these flags would make the clone look empty. If a check fails, or the delete fails or is denied, leave the folder and report it. Do not try another command.
+The checks and the delete stay in one command because a fresh shell has no variables from an earlier one. `command` skips the user's aliases: a replacement `ls` or `grep` may reject these flags. If a check fails, or the delete fails or is denied, leave the folder and report it. Do not try another command.
 
 Never delete the fork: it is public, it is under the user's account, and an open PR depends on its branch.
 

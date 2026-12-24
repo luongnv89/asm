@@ -1,12 +1,14 @@
 import { spawnSync } from "node:child_process";
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -76,6 +78,14 @@ eval "$(command cat <<'END_OF_BLOCK'
 ${block}
 END_OF_BLOCK
 )"`;
+
+/** Runs a block where `tool` always fails without output, as on an I/O error. */
+function withFailing(tool: string, block: string): string {
+  const bin = join(root, "failing-bin");
+  mkdirSync(bin);
+  writeFileSync(join(bin, tool), "#!/bin/sh\nexit 2\n", { mode: 0o755 });
+  return `PATH="${bin}:$PATH"\n${block}`;
+}
 
 let root: string; // canonical path of this test's own folder
 let temp: string; // stands in for the system temp folder
@@ -375,6 +385,43 @@ describe.each(SHELLS)("skill-shortener keeps the undo copy, in %s", (shell) => {
     },
   );
 
+  it.each(["ls", "grep", "diff"])(
+    "keeps the snapshot of a changed skill when %s fails",
+    (tool) => {
+      snapshot();
+      writeFileSync(join(skill, "sentinel"), "shorter");
+      expect(sh(shell, withFailing(tool, script("no")), work).err).toContain(
+        "KEPT",
+      );
+      expect(existsSync(join(run, "snapshot", "sentinel"))).toBe(true);
+    },
+  );
+
+  it.each([
+    ["a folder", false],
+    ["a link to a shared folder", true],
+  ])("restores the original into %s", (_name, linked) => {
+    const path = linked ? join(root, "linked-skill") : skill;
+    if (linked) symlinkSync(skill, path);
+    snapshot();
+    mkdirSync(join(run, "snapshot", ".hidden"));
+    writeFileSync(join(skill, "sentinel"), "worse");
+    folder(join(skill, "references"));
+    const restore = oneBlock(
+      read("skills/skill-shortener/SKILL.md"),
+      "echo restored",
+    );
+    const { out } = sh(
+      shell,
+      `SKILL_PATH="${path}"; RUN_DIR="${run}"\n${restore}`,
+      work,
+    );
+    expect(out).toContain("restored");
+    expect(lstatSync(path).isSymbolicLink()).toBe(linked);
+    expect(readdirSync(skill).sort()).toEqual([".hidden", "sentinel"]);
+    expect(readFileSync(join(skill, "sentinel"), "utf8")).toBe("x");
+  });
+
   it("keeps an audit-only plan, and removes a run that holds only a baseline", () => {
     writeFileSync(join(run, "manifest.json"), "{}");
     expect(clean("no").err).toContain("KEPT");
@@ -554,6 +601,55 @@ describe.each(SHELLS)(
       writeFileSync(join(clone, "SKILL.md"), "stashed");
       git("stash", "-q");
       expectKept("stash");
+    });
+
+    /** Deletes the stored commit, so git fails when it reads that ref. */
+    function dropCommit(ref: string) {
+      const id = git("rev-parse", ref).trim();
+      rmSync(join(clone, ".git", "objects", id.slice(0, 2), id.slice(2)));
+    }
+
+    it("keeps a clone whose other branch git cannot read", () => {
+      git("checkout", "-q", "-b", "side");
+      commit("side-work");
+      git("checkout", "-q", BRANCH);
+      dropCommit("side");
+      expectKept("another branch");
+    });
+
+    it("keeps a clone whose stash git cannot read", () => {
+      writeFileSync(join(clone, "SKILL.md"), "stashed");
+      git("stash", "-q");
+      dropCommit("refs/stash");
+      expectKept("stash");
+      writeFileSync(join(clone, ".git", "refs", "stash"), "garbage");
+      expectKept("stash");
+    });
+
+    it.each(["ls", "grep", "git"])("keeps the clone when %s fails", (tool) => {
+      writeFileSync(join(clone, "notes.md"), "user's text");
+      const { err } = sh(shell, withFailing(tool, script()));
+      expect(err).toContain(`KEPT ${run}`);
+      expect(existsSync(join(clone, "notes.md"))).toBe(true);
+    });
+
+    it("does not reset the 7-day idle clock when it only lists and checks", () => {
+      const listing = oneBlock(
+        cleanupDoc("skill-upstream-pr"),
+        "-ctime -7",
+      ).split("\nasm deps")[0];
+      // The listing runs git only in the unnamed folders of older versions.
+      const older = join(temp, "tmp.Older12345", "repo");
+      git("clone", "-q", join(root, "fork.git"), older);
+      sh("bash", `git -C '${older}' checkout -q -b '${BRANCH}'`);
+      const ctimes = () =>
+        [clone, older].map(
+          (dir) => statSync(join(dir, ".git"), { bigint: true }).ctimeNs,
+        );
+      const before = ctimes();
+      expect(sh(shell, listing).out).toContain("tmp.Older12345");
+      expect(clean("check").out).toContain("nothing to lose");
+      expect(ctimes()).toEqual(before);
     });
 
     it("keeps a broken clone", () => {

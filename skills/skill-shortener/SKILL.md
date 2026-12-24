@@ -213,11 +213,11 @@ PYTHONDONTWRITEBYTECODE=1 python3 "$QV" "$SKILL_PATH"
 
 Then do the **read-back**, which no script can do for you: open every file the plan created and confirm the material arrived complete and reads as instructions rather than as an excerpt. The script proves the manifest is exhaustive and the wiring is sound; only the read-back proves the content survived the move.
 
-On a failure, fix and re-run — up to 3 rounds, then report what still fails instead of looping. If the result is worse than the original, restore — guarding both variables, because an empty `$RUN_DIR` leaves a deleted skill and nothing to put back:
+On a failure, fix and re-run — up to 3 rounds, then report what still fails instead of looping. If the result is worse than the original, restore — guarding both variables, because an empty `$RUN_DIR` leaves a deleted skill and nothing to put back. The trailing slashes keep a linked skill folder a link:
 
 ```bash
 : "${SKILL_PATH:?}"; : "${RUN_DIR:?}"; SNAP="$RUN_DIR/snapshot"; test -d "$SNAP" || { echo "no snapshot at $SNAP" >&2; exit 1; }
-rm -rf "$SKILL_PATH" && cp -R "$SNAP" "$SKILL_PATH" && diff -r "$SNAP" "$SKILL_PATH" && echo restored
+find "$SKILL_PATH/" -mindepth 1 -delete && cp -R "$SNAP/." "$SKILL_PATH/" && diff -r "$SNAP" "$SKILL_PATH" && echo restored
 ```
 
 **Done when:** `verify_shorten.py` exits 0, `quick_validate.py` exits 0, and every created file has been read back.
