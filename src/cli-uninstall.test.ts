@@ -22,6 +22,7 @@ import {
 } from "fs/promises";
 import { tmpdir } from "os";
 import { runCLI, runCliInProcess } from "./cli-test-harness";
+import { getDefaultConfig } from "./config";
 import { snapshotTree } from "./utils/test-tree-snapshot";
 
 // A hook run just before `removeLockEntryIf` takes the lock-file lock, to
@@ -966,6 +967,149 @@ describe.skipIf(process.platform === "win32")(
           "own content of .claude\n",
         );
       }
+    });
+  },
+);
+
+describe.skipIf(process.platform === "win32")(
+  "CLI integration: uninstall -p never repoints or overwrites unrelated symlinks",
+  () => {
+    let base: string;
+    let home: string;
+    let proj: string;
+    let configDir: string;
+
+    const writeSkill = async (dir: string, name: string, note: string) => {
+      await mkdir(dir, { recursive: true });
+      await writeFile(
+        join(dir, "SKILL.md"),
+        `---\nname: ${name}\ndescription: demo\nversion: 1.0.0\n---\n# ${name}\n`,
+      );
+      await writeFile(join(dir, "notes.md"), note);
+    };
+
+    beforeEach(async () => {
+      base = await realpath(await mkdtemp(join(tmpdir(), "asm-repoint-un-")));
+      home = join(base, "home");
+      proj = join(base, "proj");
+      configDir = join(base, "config");
+      await mkdir(home, { recursive: true });
+      await mkdir(proj, { recursive: true });
+      await mkdir(configDir, { recursive: true });
+    });
+
+    afterEach(async () => {
+      await rm(base, { recursive: true, force: true });
+    });
+
+    const asm = (...args: string[]) =>
+      runCliInProcess(args, {
+        cwd: proj,
+        env: { HOME: home, ASM_CONFIG_DIR: configDir, NO_COLOR: "1" },
+      });
+
+    test("aliased project provider folder + global library symlinks: unrelated global symlinks stay intact", async () => {
+      const libraryCopy = join(configDir, "library", "skills", "grilling");
+      await writeSkill(libraryCopy, "grilling", "library original\n");
+
+      const hermesLink = join(home, ".hermes", "skills", "grilling");
+      const codexLink = join(home, ".codex", "skills", "grilling");
+      await mkdir(dirname(hermesLink), { recursive: true });
+      await mkdir(dirname(codexLink), { recursive: true });
+      await symlink(libraryCopy, hermesLink);
+      await symlink(libraryCopy, codexLink);
+
+      // Project `skills/grilling` with `.agents/skills -> ../skills` alias
+      const botSkillsRoot = join(proj, "skills");
+      const botSkillDir = join(botSkillsRoot, "grilling");
+      await writeSkill(botSkillDir, "grilling", "bot copy\n");
+      await mkdir(join(proj, ".agents"), { recursive: true });
+      await symlink(botSkillsRoot, join(proj, ".agents", "skills"));
+
+      const config = getDefaultConfig();
+      config.providers.push({
+        name: "bot-skills",
+        label: "Bot Skills",
+        global: join(home, ".bot-skills", "skills"),
+        project: "skills",
+        enabled: true,
+      });
+      await writeFile(
+        join(configDir, "config.json"),
+        JSON.stringify(config, null, 2),
+      );
+
+      const res = await asm("uninstall", "grilling", "-p", "bot-skills", "-y");
+
+      expect(res.exitCode).toBe(0);
+      expect(res.stderr).not.toContain("Real folder relocation");
+      expect(res.stderr).not.toContain("Repointed symlink");
+      await expect(lstat(botSkillDir)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      expect((await lstat(hermesLink)).isSymbolicLink()).toBe(true);
+      expect(await realpath(hermesLink)).toBe(libraryCopy);
+      expect((await lstat(codexLink)).isSymbolicLink()).toBe(true);
+      expect(await realpath(codexLink)).toBe(libraryCopy);
+    });
+
+    test("project real copy + unrelated global library symlink only: library symlink is not overwritten", async () => {
+      const libraryCopy = join(configDir, "library", "skills", "grilling");
+      await writeSkill(libraryCopy, "grilling", "library original\n");
+
+      const codexLink = join(home, ".codex", "skills", "grilling");
+      await mkdir(dirname(codexLink), { recursive: true });
+      await symlink(libraryCopy, codexLink);
+
+      const projClaudeDir = join(proj, ".claude", "skills", "grilling");
+      await writeSkill(projClaudeDir, "grilling", "project copy\n");
+
+      const res = await asm(
+        "uninstall",
+        "grilling",
+        "-p",
+        "claude",
+        "-s",
+        "project",
+        "-y",
+      );
+
+      expect(res.exitCode).toBe(0);
+      expect(res.stderr).not.toContain("Real folder relocation");
+      expect(res.stderr).not.toContain("Repointed symlink");
+      await expect(lstat(projClaudeDir)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      expect((await lstat(codexLink)).isSymbolicLink()).toBe(true);
+      expect(await realpath(codexLink)).toBe(libraryCopy);
+    });
+
+    test("dependent symlink is repointed while unrelated library symlink is untouched", async () => {
+      const libraryCopy = join(configDir, "library", "skills", "x");
+      await writeSkill(libraryCopy, "x", "library original\n");
+
+      const claudeDir = join(home, ".claude", "skills", "x");
+      const codexDir = join(home, ".codex", "skills", "x");
+      await writeSkill(claudeDir, "x", "claude copy\n");
+      await writeSkill(codexDir, "x", "codex copy\n");
+
+      const agentsLink = join(home, ".agents", "skills", "x");
+      const hermesLink = join(home, ".hermes", "skills", "x");
+      await mkdir(dirname(agentsLink), { recursive: true });
+      await mkdir(dirname(hermesLink), { recursive: true });
+      await symlink(claudeDir, agentsLink);
+      await symlink(libraryCopy, hermesLink);
+
+      const res = await asm("uninstall", "x", "-p", "claude", "-y");
+
+      expect(res.exitCode).toBe(0);
+      expect(res.stderr).toContain(`Repointed symlink: ${agentsLink}`);
+      expect(res.stderr).not.toContain(hermesLink);
+      await expect(lstat(claudeDir)).rejects.toMatchObject({ code: "ENOENT" });
+      expect((await lstat(agentsLink)).isSymbolicLink()).toBe(true);
+      expect(await realpath(agentsLink)).toBe(codexDir);
+      expect((await lstat(hermesLink)).isSymbolicLink()).toBe(true);
+      expect(await realpath(hermesLink)).toBe(libraryCopy);
     });
   },
 );

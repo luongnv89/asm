@@ -87,6 +87,10 @@ function makeConfig(overrides: Partial<AppConfig> = {}): AppConfig {
 }
 
 function makeSkill(overrides: Partial<SkillInfo> = {}): SkillInfo {
+  const defaultPath = `${HOME}/.claude/skills/test-skill`;
+  const originalPath = overrides.originalPath ?? defaultPath;
+  const realPath =
+    overrides.realPath ?? (overrides.isSymlink ? defaultPath : originalPath);
   return {
     name: "test-skill",
     version: "1.0.0",
@@ -96,15 +100,15 @@ function makeSkill(overrides: Partial<SkillInfo> = {}): SkillInfo {
     compatibility: "",
     allowedTools: [],
     dirName: "test-skill",
-    path: `${HOME}/.claude/skills/test-skill`,
-    originalPath: `${HOME}/.claude/skills/test-skill`,
+    path: defaultPath,
+    originalPath,
     location: "global-claude",
     scope: "global",
     provider: "claude",
     providerLabel: "Claude Code",
     isSymlink: false,
     symlinkTarget: null,
-    realPath: `${HOME}/.claude/skills/test-skill`,
+    realPath,
     fileCount: 3,
     effort: undefined,
     ...overrides,
@@ -874,6 +878,7 @@ describe("findRelocationTarget", () => {
         provider: "codex",
         isSymlink: true,
         originalPath: `${HOME}/.codex/skills/my-skill`,
+        realPath: `${HOME}/.claude/skills/my-skill`,
       }),
     ];
 
@@ -893,6 +898,7 @@ describe("findRelocationTarget", () => {
         provider: "codex",
         isSymlink: true,
         originalPath: `${HOME}/.codex/skills/my-skill`,
+        realPath: `${HOME}/.claude/skills/my-skill`,
       }),
     ];
 
@@ -934,6 +940,7 @@ describe("buildRelocationInfo", () => {
         provider: "codex",
         isSymlink: true,
         originalPath: `${HOME}/.codex/skills/my-skill`,
+        realPath: `${HOME}/.claude/skills/my-skill`,
       }),
     ];
 
@@ -1015,6 +1022,7 @@ describe("buildRelocationInfo", () => {
         provider: "agents",
         isSymlink: true,
         originalPath: `${HOME}/.agents/skills/my-skill`,
+        realPath: `${HOME}/.claude/skills/my-skill`,
       }),
     ];
 
@@ -1074,6 +1082,215 @@ describe("buildRelocationInfo", () => {
     expect(info!.repointOnly).toBe(true);
     expect(info!.toPath).toBe(`${HOME}/.codex/skills/my-skill`);
     expect(info!.repointPaths).toEqual([`${HOME}/.cursor/skills/my-skill`]);
+  });
+
+  it("returns null when surviving symlinks point to an unrelated target (e.g. library)", () => {
+    const libraryCopy = `${HOME}/.config/agent-skill-manager/library/skills/grilling`;
+    const botSkillPath = `${HOME}/.orca/bots/bot-1/skills/grilling`;
+    const agentsAliasPath = `${HOME}/.orca/bots/bot-1/.agents/skills/grilling`;
+    const plan: RemovalPlan = {
+      directories: [{ path: botSkillPath, isSymlink: false, scope: "project" }],
+      ruleFiles: [],
+      agentsBlocks: [],
+    };
+    const instances: SkillInfo[] = [
+      makeSkill({
+        provider: "bot-skills",
+        scope: "project",
+        isSymlink: false,
+        originalPath: botSkillPath,
+        realPath: botSkillPath,
+      }),
+      // Parent `.agents/skills` symlinks to `../skills`: same physical dir!
+      makeSkill({
+        provider: "agents",
+        scope: "project",
+        isSymlink: false,
+        originalPath: agentsAliasPath,
+        realPath: botSkillPath,
+      }),
+      makeSkill({
+        provider: "hermes",
+        scope: "global",
+        isSymlink: true,
+        originalPath: `${HOME}/.hermes/skills/grilling`,
+        symlinkTarget: libraryCopy,
+        realPath: libraryCopy,
+      }),
+      makeSkill({
+        provider: "dsh",
+        scope: "global",
+        isSymlink: true,
+        originalPath: `${HOME}/.dsh/skills/grilling`,
+        symlinkTarget: libraryCopy,
+        realPath: libraryCopy,
+      }),
+    ];
+
+    expect(buildRelocationInfo(plan, instances, "bot-skills")).toBeNull();
+  });
+
+  it("returns null instead of relocating over an unrelated symlink when no real copy remains", () => {
+    const libraryCopy = `${HOME}/.config/agent-skill-manager/library/skills/grilling`;
+    const projSkillPath = `${HOME}/proj/.claude/skills/grilling`;
+    const plan: RemovalPlan = {
+      directories: [
+        { path: projSkillPath, isSymlink: false, scope: "project" },
+      ],
+      ruleFiles: [],
+      agentsBlocks: [],
+    };
+    const instances: SkillInfo[] = [
+      makeSkill({
+        provider: "claude",
+        scope: "project",
+        isSymlink: false,
+        originalPath: projSkillPath,
+        realPath: projSkillPath,
+      }),
+      makeSkill({
+        provider: "codex",
+        scope: "global",
+        isSymlink: true,
+        originalPath: `${HOME}/.codex/skills/grilling`,
+        symlinkTarget: libraryCopy,
+        realPath: libraryCopy,
+      }),
+    ];
+
+    expect(buildRelocationInfo(plan, instances, "claude")).toBeNull();
+  });
+
+  it("repoints only symlinks that target the removed dir and leaves unrelated symlinks untouched", () => {
+    const libraryCopy = `${HOME}/.config/agent-skill-manager/library/skills/my-skill`;
+    const claudeDir = `${HOME}/.claude/skills/my-skill`;
+    const codexDir = `${HOME}/.codex/skills/my-skill`;
+    const plan: RemovalPlan = {
+      directories: [{ path: claudeDir, isSymlink: false, scope: "global" }],
+      ruleFiles: [],
+      agentsBlocks: [],
+    };
+    const instances: SkillInfo[] = [
+      makeSkill({
+        provider: "claude",
+        scope: "global",
+        isSymlink: false,
+        originalPath: claudeDir,
+        realPath: claudeDir,
+      }),
+      makeSkill({
+        provider: "codex",
+        scope: "global",
+        isSymlink: false,
+        originalPath: codexDir,
+        realPath: codexDir,
+      }),
+      makeSkill({
+        provider: "agents",
+        scope: "global",
+        isSymlink: true,
+        originalPath: `${HOME}/.agents/skills/my-skill`,
+        symlinkTarget: claudeDir,
+        realPath: claudeDir,
+      }),
+      makeSkill({
+        provider: "hermes",
+        scope: "global",
+        isSymlink: true,
+        originalPath: `${HOME}/.hermes/skills/my-skill`,
+        symlinkTarget: libraryCopy,
+        realPath: libraryCopy,
+      }),
+    ];
+
+    const info = buildRelocationInfo(plan, instances, "claude");
+    expect(info).not.toBeNull();
+    expect(info!.repointOnly).toBe(true);
+    expect(info!.toPath).toBe(codexDir);
+    expect(info!.repointPaths).toEqual([`${HOME}/.agents/skills/my-skill`]);
+  });
+
+  it("ignores a parent-symlink alias to the removed folder as a repoint target", () => {
+    const botSkillPath = `${HOME}/bot/skills/grilling`;
+    const agentsAliasPath = `${HOME}/bot/.agents/skills/grilling`;
+    const dependentLink = `${HOME}/bot/.codex/skills/grilling`;
+    const plan: RemovalPlan = {
+      directories: [{ path: botSkillPath, isSymlink: false, scope: "project" }],
+      ruleFiles: [],
+      agentsBlocks: [],
+    };
+    const instances: SkillInfo[] = [
+      makeSkill({
+        provider: "bot-skills",
+        scope: "project",
+        isSymlink: false,
+        originalPath: botSkillPath,
+        realPath: botSkillPath,
+      }),
+      makeSkill({
+        provider: "agents",
+        scope: "project",
+        isSymlink: false,
+        originalPath: agentsAliasPath,
+        realPath: botSkillPath,
+      }),
+      makeSkill({
+        provider: "codex",
+        scope: "project",
+        isSymlink: true,
+        originalPath: dependentLink,
+        symlinkTarget: botSkillPath,
+        realPath: botSkillPath,
+      }),
+    ];
+
+    const info = buildRelocationInfo(plan, instances, "bot-skills");
+    expect(info).not.toBeNull();
+    expect(info!.repointOnly).toBeFalsy();
+    expect(info!.toProvider).toBe("codex");
+    expect(info!.toPath).toBe(dependentLink);
+    expect(info!.repointPaths).toEqual([]);
+  });
+
+  it("does not repoint a global dependent symlink into a project-local real folder", () => {
+    const claudeGlobal = `${HOME}/.claude/skills/my-skill`;
+    const agentsGlobal = `${HOME}/.agents/skills/my-skill`;
+    const codexProject = `${HOME}/proj/.codex/skills/my-skill`;
+    const plan: RemovalPlan = {
+      directories: [{ path: claudeGlobal, isSymlink: false, scope: "global" }],
+      ruleFiles: [],
+      agentsBlocks: [],
+    };
+    const instances: SkillInfo[] = [
+      makeSkill({
+        provider: "claude",
+        scope: "global",
+        isSymlink: false,
+        originalPath: claudeGlobal,
+        realPath: claudeGlobal,
+      }),
+      makeSkill({
+        provider: "codex",
+        scope: "project",
+        isSymlink: false,
+        originalPath: codexProject,
+        realPath: codexProject,
+      }),
+      makeSkill({
+        provider: "agents",
+        scope: "global",
+        isSymlink: true,
+        originalPath: agentsGlobal,
+        symlinkTarget: claudeGlobal,
+        realPath: claudeGlobal,
+      }),
+    ];
+
+    const info = buildRelocationInfo(plan, instances, "claude");
+    expect(info).not.toBeNull();
+    expect(info!.repointOnly).toBeFalsy();
+    expect(info!.toProvider).toBe("agents");
+    expect(info!.toPath).toBe(agentsGlobal);
   });
 });
 
