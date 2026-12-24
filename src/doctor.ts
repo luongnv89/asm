@@ -850,6 +850,8 @@ async function settleSiblingLinks(
       });
     }
   }
+  // The first link whose note asks for a change at a path.
+  const askedBy = new Map<string, string>();
   const settled: LegacyEntry[] = [];
   const last: LegacyEntry[] = [];
   for (const e of byName.values()) {
@@ -864,12 +866,21 @@ async function settleSiblingLinks(
     if (sibling.kind === "folder") {
       last.push({ ...e, target: moved });
     } else if (sibling.kind === "duplicate") {
-      const why = await whyNoCopy(target, current, rel, inEntry);
-      if (why === null) {
+      const gap = await findCopyGap(target, current, rel, inEntry);
+      if (gap === null) {
         settled.push({ ...e, target: moved });
       } else {
         (sibling.neededBy ??= []).push(name);
-        settled.push({ name, kind: "waiting-link", why });
+        // One step can serve several links; a second copy to one place would
+        // end up inside the first.
+        const first = askedBy.get(gap.path);
+        if (!first) askedBy.set(gap.path, name);
+        const step = first ? `follow the note for ${first}` : gap.step;
+        settled.push({
+          name,
+          kind: "waiting-link",
+          why: `links to ${target}, ${gap.problem}; ${step}`,
+        });
       }
     } else {
       settled.push({
@@ -883,32 +894,47 @@ async function settleSiblingLinks(
 }
 
 /**
- * Null when `current` has its own copy of `target` at `rel`, else why not and
- * the next step towards one. Each part of the path is looked at in turn, since
- * a change made below a link would be made where that link leads.
+ * Null when `current` has its own copy of `target` at `rel`, else the first
+ * path where it does not, and the step to take there. Each part of the path is
+ * looked at in turn: a change made below a link would be made where that link
+ * leads, and copying only the end of a missing path would leave a folder that
+ * looks like a copy and is not.
  */
-async function whyNoCopy(
+async function findCopyGap(
   target: string,
   current: string,
   rel: string,
   inEntry: (target: string) => string | null,
-): Promise<string | null> {
+): Promise<{ path: string; problem: string; step: string } | null> {
   const parts = rel.split(sep);
-  const to = join(current, rel);
   for (let i = 1; i <= parts.length; i++) {
     const path = join(current, ...parts.slice(0, i));
     const info = await lstat(path).catch(() => null);
     if (!info) {
-      return `links to ${target}, which ${join(current, parts[0])} lacks; copy it to ${to}, creating the parent folder if needed`;
+      const from = join(target, ...parts.slice(i).map(() => ".."));
+      return {
+        path,
+        problem: `which ${join(current, parts[0])} lacks`,
+        step: `copy ${from} to ${path}`,
+      };
     }
     const real = await realpath(path).catch(() => null);
     if (real === null || inEntry(real) !== null) {
-      return `links to ${target}, but ${path} is a ${real === null ? "broken link" : "link into the old folder"}; remove that link`;
+      const is = real === null ? "broken link" : "link into the old folder";
+      return {
+        path,
+        problem: `but ${path} is a ${is}`,
+        step: "remove that link",
+      };
     }
     const found = await stat(path);
-    const wanted = i < parts.length || (await stat(target)).isDirectory();
-    if (found.isDirectory() !== wanted) {
-      return `links to ${target}, but ${path} is a ${pathNoun(found)}; move that away`;
+    const wantFolder = i < parts.length || (await stat(target)).isDirectory();
+    if (found.isDirectory() !== wantFolder) {
+      return {
+        path,
+        problem: `but ${path} is a ${pathNoun(found)}`,
+        step: "move that away",
+      };
     }
   }
   return null;
