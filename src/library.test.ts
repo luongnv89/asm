@@ -320,12 +320,15 @@ describe("installLibrarySkill", () => {
 
         const before = await snapshotTree(skillsDir);
         await writeFile(join(sourceDir, "new.md"), "new");
+        // Only the lock's own rename fails, so the new copy is in place by
+        // then and has to be rolled back.
+        fspMocks.renameOverride = async (realRename, from, to) => {
+          if (to === lockPath) throw new Error("lock rename boom");
+          await realRename(from, to);
+        };
         await expect(
-          installLibrarySkill(input, {
-            skillsDir,
-            lockPath: join(sourceDir, "SKILL.md", "lock.json"),
-          }),
-        ).rejects.toThrow();
+          installLibrarySkill(input, { skillsDir, lockPath }),
+        ).rejects.toThrow("failed to write lock file: lock rename boom");
         expect(await snapshotTree(skillsDir)).toEqual(before);
       } finally {
         execFileSync("chmod", ["-R", "u+rwX", tempDir]);
