@@ -139,8 +139,8 @@ describe("DocsPage", () => {
   });
 
   // #770: Pi's global folder is ~/.pi/agent/skills. The row lives in
-  // content/docs.json, pinned by a hand-edited fixture, so only this fails
-  // when the two go back to ~/.pi/skills together.
+  // content/docs.json, pinned by a fixture that one command re-records, so only
+  // this fails when the two go back to ~/.pi/skills together.
   it("lists Pi's global folder as ~/.pi/agent/skills", () => {
     renderDocs();
     const section = document.getElementById("tools");
