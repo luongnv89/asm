@@ -8,12 +8,13 @@ import changelog from "../content/changelog.json";
 import docs from "../content/docs.json";
 import changelogSource from "../pages/ChangelogPage.jsx?raw";
 import docsSource from "../pages/DocsPage.jsx?raw";
-import baseline from "./fixtures/content-baseline.json";
+import { expectBaseline } from "./content-baseline.js";
 
 /**
  * fixtures/content-baseline.json was recorded from `main` before the docs and
- * changelog prose moved out of JSX (#1053). It is an expectation, not a
- * snapshot: change it by hand, together with the content it pins.
+ * changelog prose moved out of JSX (#1053). It is an expectation: after a
+ * deliberate content edit, record it with
+ * `npm run test:site -- --mode accept-content` and review what changed.
  */
 function extractContent(container) {
   return {
@@ -115,12 +116,12 @@ describe("docs and changelog content parity with main", () => {
 
   it("renders the changelog text, links and inline code recorded from main", () => {
     const { container } = renderChangelog();
-    expect(extractContent(container)).toEqual(baseline.changelog);
+    expectBaseline("changelog", extractContent(container));
   });
 
   it("renders the docs text, links and inline code recorded from main", () => {
     const { container } = renderDocs();
-    expect(extractContent(container)).toEqual(baseline.docs);
+    expectBaseline("docs", extractContent(container));
   });
 
   it("keeps no changelog entry text in ChangelogPage.jsx", () => {
