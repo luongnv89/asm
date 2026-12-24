@@ -178,7 +178,10 @@ describe("TUI says no skills only after a scan found none (0b25274, #459 #460)",
       }),
       { seed: SEED, numRuns: 15 },
     );
-  });
+    // Fifteen full App renders are CPU work, not waiting: a machine that gives
+    // this worker a fortieth of a core needs more than the default 30 s. A
+    // frame that never settles still fails at the deadline in frameAfter().
+  }, 120_000);
 
   it("a scan still running shows the spinner, not '(no skills found)'", async () => {
     const frame = await frameAfter({ kind: "pending" });
