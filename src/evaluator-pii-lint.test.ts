@@ -1267,6 +1267,33 @@ describe("scoreScriptLint names the script in a linter-exit warning (#1069)", ()
     );
   });
 
+  it.each(["scripts/a.sh", "scripts/a.bash"])(
+    "warns when shellcheck cannot read %s and reports no comments",
+    async (script) => {
+      // What shellcheck 0.11 does: exit 2, an empty report, the reason on
+      // stderr. Read as a report, the script counted as linted and clean.
+      await writeFile(join(dir, script), "x\n");
+      runCommandMock.mockImplementation(async (argv: string[]) => {
+        const copy = argv[argv.length - 1];
+        return {
+          exitCode: 2,
+          stdout: '{"comments":[]}\n',
+          stderr: `${copy}: ${copy}: openBinaryFile: permission denied (Permission denied)`,
+        };
+      });
+
+      const first = await scoreScriptLint(dir);
+      const second = await scoreScriptLint(dir);
+
+      expect(first.findings).toEqual([
+        `[WARNING] ${script}:* — Linter exited with code 2: ${script}: ${script}: openBinaryFile: permission denied (Permission denied)`,
+        "Found 0 error(s) and 1 warning(s) across 1 script(s).",
+      ]);
+      expect(first.score).toBe(9);
+      expect(second).toEqual(first);
+    },
+  );
+
   it("replaces a Windows path whose backslashes python's repr doubled", async () => {
     // The mock cannot make a Windows temp folder, so call runLinter with one.
     const copy = "C:\\Temp\\asm-lint-Ab12Cd\\0/a.py";

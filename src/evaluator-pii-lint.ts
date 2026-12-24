@@ -858,7 +858,12 @@ export async function runLinter(
             }
           }
         }
-        return findings;
+        // Exit 1 means shellcheck checked the script. Any other failing exit
+        // means it did not (2: it could not read it), and its report is then
+        // empty: say so rather than call the script clean (#1069).
+        return findings.length > 0 || result.exitCode === 1
+          ? findings
+          : exitedWarning(filePath, result, relPath);
       } catch {
         // If JSON parsing fails, fall back to stderr text
         return exitedWarning(filePath, result, relPath);
