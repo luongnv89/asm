@@ -708,7 +708,10 @@ type LegacyEntry =
   | {
       name: string;
       kind: "duplicate";
-      /** Where the agent's entry leads, when it is a link. */
+      /**
+       * Where the agent's entry leads, when it is a link and a later run would
+       * put this entry under its name (not a broken or covered link).
+       */
       linkTo?: string;
       /** The links that still lead into this entry. */
       neededBy?: string[];
@@ -804,10 +807,12 @@ async function readLegacyEntries(
           remove: isLink ? "link" : noun,
         });
       } else {
+        const comesBack =
+          a !== null && !(info.isSymbolicLink() && covered.has(dirname(a)));
         entries.push({
           name,
           kind: "duplicate",
-          ...(isLink && b !== null ? { linkTo: b } : {}),
+          ...(isLink && b !== null && comesBack ? { linkTo: b } : {}),
         });
       }
     } else if (!info.isSymbolicLink()) {

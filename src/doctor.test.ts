@@ -1473,6 +1473,33 @@ describe("checkLegacySkillFolders (#770)", () => {
           expect(await nameAt("a")).toBe("a");
         });
 
+        // No later run would put these old links under the name again.
+        test.for([
+          ["a broken link", "dup"],
+          [
+            "a link to a skill Pi already reads",
+            join("..", "..", ".agents", "skills", "other"),
+          ],
+        ] as const)(
+          "in Pi's folder to another skill there stays when the old entry is %s",
+          async ([, to], ctx) => {
+            skipWithoutSh(ctx);
+            await skill(join(homedir(), ".agents", "skills"), "other");
+            await skill(current(), "dup");
+            await symlink("dup", join(current(), "alias"));
+            await mkdir(legacy(), { recursive: true });
+            await symlink(to, join(legacy(), "alias"));
+
+            const [first] = await followAdvice(oneNote);
+            expect(first.commands).toBeUndefined();
+            expect(first.notes).toEqual([
+              `alias: already in ${current()}; compare the two, then delete ${join(legacy(), "alias")}`,
+            ]);
+            expect(await piSkills()).toEqual(["alias", "dup"]);
+            expect(await nameAt("alias")).toBe("dup");
+          },
+        );
+
         // Not duplicates: the commands move the skill, or make the link again.
         test.for([
           ["a skill that is moved", "b"],
