@@ -1,0 +1,613 @@
+import { spawnSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+// The skills tell an agent which files to delete, so the documented commands
+// are run here as written, on throwaway folders (#1090).
+
+const REPO = fileURLToPath(new URL("..", import.meta.url));
+const read = (relPath: string) => readFileSync(join(REPO, relPath), "utf8");
+
+const TEMP_FOLDER_SKILLS = [
+  "refresh-index",
+  "skill-creator",
+  "skill-index-updater",
+  "skill-install-improved",
+  "skill-upstream-pr",
+];
+const CLEANUP_SKILLS = [...TEMP_FOLDER_SKILLS, "skill-shortener"].sort();
+const VERIFY = ".agents/skills/verify";
+
+const cleanupDoc = (skill: string) =>
+  read(`skills/${skill}/references/cleanup.md`);
+
+/** Fenced bash blocks, dedented so blocks inside a list run as written. */
+function bashBlocks(doc: string): string[] {
+  return [...doc.matchAll(/^( *)```bash\n([\s\S]*?)\n\1```$/gm)].map((m) =>
+    m[2].replace(new RegExp(`^${m[1]}`, "gm"), ""),
+  );
+}
+
+function oneBlock(doc: string, needle: string): string {
+  const hits = bashBlocks(doc).filter((block) => block.includes(needle));
+  expect(hits, `one bash block with ${needle}`).toHaveLength(1);
+  return hits[0];
+}
+
+/** Sets a documented `NAME=value` assignment, as the agent does. */
+function assign(block: string, name: string, value: string): string {
+  const pattern = new RegExp(`(^|[ ;])${name}=("<[^>]*>"|[a-z]+)`, "m");
+  expect(block).toMatch(pattern);
+  return block.replace(pattern, (_all, lead) => `${lead}${name}="${value}"`);
+}
+
+const deleteBlock = (doc: string) => oneBlock(doc, 'RUN_DIR="<run folder>"');
+const deleteBlockOf = (skill: string) =>
+  skill === "skill-install-improved"
+    ? oneBlock(cleanupDoc(skill), 'RUN_DIR="<WORK>"')
+    : deleteBlock(cleanupDoc(skill));
+
+// Agents run these in the user's shell: bash on most Linux hosts, zsh on macOS.
+const SHELLS = ["bash", "zsh"].filter(
+  (shell) => spawnSync(shell, ["-c", "exit 0"]).status === 0,
+);
+
+let root: string; // canonical path of this test's own folder
+let temp: string; // stands in for the system temp folder
+
+beforeEach(() => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), "asm-cleanup-contract-")));
+  temp = join(root, "temp");
+  mkdirSync(temp);
+});
+
+afterEach(() => {
+  rmSync(root, { recursive: true, force: true });
+});
+
+function sh(shell: string, script: string, cwd = root, tmp = temp) {
+  const result = spawnSync(shell, ["-c", script], {
+    cwd,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      HOME: root,
+      TMPDIR: tmp,
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_AUTHOR_NAME: "t",
+      GIT_AUTHOR_EMAIL: "t@example.invalid",
+      GIT_COMMITTER_NAME: "t",
+      GIT_COMMITTER_EMAIL: "t@example.invalid",
+    },
+  });
+  expect(result.error).toBeUndefined();
+  return { status: result.status, out: result.stdout, err: result.stderr };
+}
+
+function folder(path: string): string {
+  mkdirSync(path, { recursive: true });
+  writeFileSync(join(path, "sentinel"), "x");
+  return path;
+}
+
+describe("the clean-up record (docs/skill-cleanup.md)", () => {
+  it("has exactly one row per skill in skills/, plus the repo's verify", () => {
+    // Read from skills/ only: .agents/skills/ can hold a developer's own skills.
+    const skills = readdirSync(join(REPO, "skills")).filter((name) =>
+      existsSync(join(REPO, "skills", name, "SKILL.md")),
+    );
+    const rows = [
+      ...read("docs/skill-cleanup.md").matchAll(/^\| `([^`]+)`/gm),
+    ].map((m) => m[1]);
+    expect(skills.length).toBeGreaterThan(0);
+    expect([...rows].sort()).toEqual([...skills, "verify"].sort());
+  });
+});
+
+describe("every end of a run reaches the clean-up", () => {
+  it.each(CLEANUP_SKILLS)("%s sends every end to cleanup.md", (skill) => {
+    const doc = read(`skills/${skill}/SKILL.md`);
+    const section = doc.match(/^## Cleanup[^\n]*\n([\s\S]*?)(?=^## )/m)?.[1];
+    expect(section).toContain("references/cleanup.md");
+    expect(section).toMatch(/\*\*every\*\* end/i);
+  });
+
+  it.each(CLEANUP_SKILLS)(
+    "%s reports what it keeps, with its size",
+    (skill) => {
+      // The leftover listing prints sizes too; this is about this run's own files.
+      const [ownRun, leftovers] =
+        cleanupDoc(skill).split(/^## .*Leftovers.*$/m);
+      expect(leftovers).toBeDefined();
+      expect(ownRun).toContain("du -sh");
+      expect(ownRun).toMatch(/\breason\b/);
+    },
+  );
+
+  it.each(TEMP_FOLDER_SKILLS)("%s creates only named temp folders", (skill) => {
+    const dir = join(REPO, "skills", skill);
+    const files = readdirSync(dir, { recursive: true, encoding: "utf8" })
+      .filter((file) => file.endsWith(".md"))
+      .map((file) => readFileSync(join(dir, file), "utf8"));
+    const commands = files.flatMap(bashBlocks).join("\n");
+    const made = commands.match(/mktemp(?: -d)?(?: "[^"]*")?/g) ?? [];
+    expect(made).toContain(`mktemp -d "\${TMPDIR:-/tmp}/${skill}.XXXXXX"`);
+    // Anything else must sit inside the run folder.
+    for (const command of made) {
+      expect(command).toMatch(/\/tmp\}\/[a-z-]+\.X{6}"$|"<run folder>\//);
+    }
+  });
+
+  it("refresh-index no longer writes to the shared /tmp/refresh-index", () => {
+    expect(read("skills/refresh-index/SKILL.md")).not.toContain(
+      "/tmp/refresh-index/",
+    );
+    expect(read("skills/refresh-index/references/snapshot.md")).not.toContain(
+      "/tmp/refresh-index",
+    );
+  });
+});
+
+describe.each(SHELLS)("the documented target check, in %s", (shell) => {
+  describe.each(TEMP_FOLDER_SKILLS)("%s", (skill) => {
+    const attempt = (path: string, cwd = root) =>
+      sh(shell, assign(deleteBlockOf(skill), "RUN_DIR", path), cwd);
+
+    function create(tmp: string): string {
+      const docs = ["SKILL.md", "references"].flatMap((entry) => {
+        const path = join(REPO, "skills", skill, entry);
+        return entry === "SKILL.md"
+          ? [readFileSync(path, "utf8")]
+          : readdirSync(path).map((f) => readFileSync(join(path, f), "utf8"));
+      });
+      const command = docs
+        .flatMap(bashBlocks)
+        .filter((b) => b.includes(`/${skill}.XXXXXX`));
+      expect(command).toHaveLength(1);
+      return sh(shell, command[0], root, tmp).out.trim();
+    }
+
+    it("removes the folder its own command created, and nothing beside it", () => {
+      const other = folder(join(temp, `${skill}.Other1`));
+      const made = create(temp);
+      expect(made.startsWith(`${temp}/${skill}.`)).toBe(true);
+      const result = attempt(made);
+      expect(result.out).toContain(`removed ${made}`);
+      expect(existsSync(made)).toBe(false);
+      expect(existsSync(join(other, "sentinel"))).toBe(true);
+    });
+
+    it("works when TMPDIR is a symlink that ends in a slash, as on macOS", () => {
+      symlinkSync(temp, join(root, "link"));
+      const made = create(`${join(root, "link")}/`);
+      expect(made.startsWith(`${temp}/${skill}.`)).toBe(true);
+      const script = assign(deleteBlockOf(skill), "RUN_DIR", made);
+      sh(shell, script, root, `${join(root, "link")}/`);
+      expect(existsSync(made)).toBe(false);
+    });
+
+    it("refuses every other target and deletes nothing", () => {
+      const own = folder(join(temp, `${skill}.Abc123`));
+      const victim = folder(join(root, "victim"));
+      symlinkSync(victim, join(temp, `${skill}.Linked`));
+      const targets = [
+        "",
+        "/",
+        "..",
+        `${skill}.Abc123`, // relative
+        join(temp, `${skill}.Gone12`),
+        temp,
+        `${own}/`,
+        `${own}/..`,
+        `${temp}/x/../${skill}.Abc123`,
+        join(temp, `${skill}.Linked`),
+        folder(join(temp, "nested", `${skill}.Abc123`)),
+        folder(join(own, `${skill}.Abc123`)),
+        folder(join(root, `${skill}.Abc123`)), // outside the temp folder
+        folder(join(temp, "tmp.Abc123")),
+        folder(join(temp, `${skill}.toolong7`)),
+        victim,
+      ];
+      for (const target of targets) {
+        const result = attempt(target, temp);
+        expect(result.err, `target ${target}`).toContain("NOT removed");
+        expect(result.out).not.toContain("removed ");
+      }
+      for (const dir of targets.slice(-5).concat(own, victim)) {
+        expect(existsSync(join(dir, "sentinel")), dir).toBe(true);
+      }
+    });
+  });
+
+  it("skill-index-updater frees a clone only inside the run folder", () => {
+    const line = oneBlock(
+      read("skills/skill-index-updater/SKILL.md"),
+      'rm -rf "<tempRoot>"',
+    );
+    const run = folder(join(temp, "skill-index-updater.Abc123"));
+    const free = (tempRoot: string, runFolder = run) =>
+      sh(
+        shell,
+        line
+          .replaceAll("<run folder>", () => runFolder)
+          .replaceAll("<tempRoot>", () => tempRoot),
+      );
+    const outside = folder(join(temp, "clone.Out123"));
+    const nested = folder(join(run, "a", "clone.Abc123"));
+    const inside = folder(join(run, "clone.Abc123"));
+    for (const target of [outside, nested, run, `${run}/..`, "", root]) {
+      free(target);
+    }
+    free(outside, "");
+    for (const dir of [outside, nested, run, inside]) {
+      expect(existsSync(join(dir, "sentinel")), dir).toBe(true);
+    }
+    free(inside);
+    expect(existsSync(inside)).toBe(false);
+    expect(existsSync(join(run, "sentinel"))).toBe(true);
+  });
+
+  it("refresh-index removes the old shared folder only when it is a real one", () => {
+    const block = oneBlock(cleanupDoc("refresh-index"), "d=/tmp/refresh-index");
+    const old = join(temp, "refresh-index");
+    const script = block.replace("/tmp/refresh-index", () => old);
+    const victim = folder(join(root, "victim"));
+    symlinkSync(victim, old);
+    expect(sh(shell, script).err).toContain("NOT removed");
+    expect(existsSync(join(victim, "sentinel"))).toBe(true);
+    rmSync(old);
+    folder(old);
+    expect(sh(shell, script).out).toContain("removed ");
+    expect(existsSync(old)).toBe(false);
+  });
+
+  it("skill-creator removes an approved page or command file, and nothing else", () => {
+    const block = oneBlock(cleanupDoc("skill-creator"), 'rm -f "$f"');
+    const remove = (path: string) => sh(shell, assign(block, "f", path));
+    for (const name of [
+      "eval_review_x.html",
+      "skill_description_report_x_20260101_000000.html",
+      "x-skill-0a1b2c3d.md",
+    ]) {
+      const file = join(folder(temp), name);
+      writeFileSync(file, "x");
+      remove(file);
+      expect(existsSync(file), name).toBe(false);
+    }
+    const keep = join(temp, "notes.md");
+    writeFileSync(keep, "x");
+    symlinkSync(keep, join(temp, "eval_review_link.html"));
+    for (const path of [keep, join(temp, "eval_review_link.html"), "", temp]) {
+      expect(remove(path).err).toContain("NOT removed");
+    }
+    expect(existsSync(join(temp, "eval_review_link.html"))).toBe(true);
+    expect(existsSync(keep)).toBe(true);
+  });
+});
+
+describe.each(SHELLS)("skill-shortener keeps the undo copy, in %s", (shell) => {
+  let work: string;
+  let skill: string;
+  let run: string;
+
+  beforeEach(() => {
+    skill = folder(join(root, "my-skill"));
+    work = join(root, "cwd");
+    mkdirSync(work);
+    const create = oneBlock(
+      read("skills/skill-shortener/SKILL.md"),
+      'mkdir ".skill-shortener/run-$RUN_EPOCH"',
+    );
+    run = sh(
+      shell,
+      `SKILL_PATH="${skill}"; RUN_EPOCH=1787948450\n${create}`,
+      work,
+    ).out.trim();
+    expect(run).toBe(join(work, ".skill-shortener", "run-1787948450"));
+    writeFileSync(join(run, "baseline.json"), "{}");
+  });
+
+  function clean(accepted: "yes" | "no", target = run) {
+    let script = deleteBlock(cleanupDoc("skill-shortener"));
+    script = assign(script, "ACCEPTED", accepted);
+    script = assign(script, "RUN_DIR", target);
+    return sh(shell, assign(script, "SKILL_PATH", skill), work);
+  }
+
+  function snapshot() {
+    mkdirSync(join(run, "snapshot"));
+    writeFileSync(join(run, "snapshot", "sentinel"), "x");
+    writeFileSync(join(run, "manifest.json"), "{}");
+  }
+
+  it("removes the folder when the skill is identical to the snapshot", () => {
+    snapshot();
+    expect(clean("no").out).toContain("removed ");
+    expect(existsSync(join(work, ".skill-shortener"))).toBe(false);
+    expect(existsSync(join(skill, "sentinel"))).toBe(true);
+  });
+
+  it("keeps the snapshot of a changed skill until the user accepts", () => {
+    snapshot();
+    writeFileSync(join(skill, "sentinel"), "shorter");
+    expect(clean("no").err).toContain("KEPT");
+    expect(existsSync(join(run, "snapshot", "sentinel"))).toBe(true);
+    expect(clean("yes").out).toContain("removed ");
+    expect(existsSync(run)).toBe(false);
+  });
+
+  it("keeps an audit-only plan, and removes a run that holds only a baseline", () => {
+    writeFileSync(join(run, "manifest.json"), "{}");
+    expect(clean("no").err).toContain("KEPT");
+    rmSync(join(run, "manifest.json"));
+    expect(clean("no").out).toContain("removed ");
+  });
+
+  it("refuses targets that are not a run folder, even when accepted", () => {
+    const base = join(work, ".skill-shortener");
+    symlinkSync(skill, join(base, "run-1"));
+    const targets = [
+      "",
+      "/",
+      join(base, "run-1"),
+      join(base, "run-2"),
+      `${run}/..`,
+      base,
+      skill,
+      folder(join(base, "run-12a")),
+      folder(join(base, "other")),
+      folder(join(run, "run-3")),
+      folder(join(work, "run-4")),
+    ];
+    for (const target of targets) {
+      const result = clean("yes", target);
+      expect(result.err, `target ${target}`).toContain("NOT removed");
+    }
+    for (const dir of [skill, ...targets.slice(-4)]) {
+      expect(existsSync(join(dir, "sentinel")), dir).toBe(true);
+    }
+    expect(existsSync(run)).toBe(true);
+  });
+});
+
+describe.each(SHELLS)(
+  "skill-upstream-pr keeps unpushed work, in %s",
+  (shell) => {
+    const BRANCH = "skill-upstream-pr/improve-20260101-000000";
+    let run: string;
+    let clone: string;
+
+    function git(...args: string[]): string {
+      const quoted = args.map((arg) => `'${arg}'`).join(" ");
+      const result = sh(
+        "bash",
+        `git ${quoted}`,
+        existsSync(clone) ? clone : root,
+      );
+      expect(result.status, `git ${args.join(" ")}: ${result.err}`).toBe(0);
+      return result.out;
+    }
+
+    function commit(file: string) {
+      writeFileSync(join(clone, file), file);
+      git("add", file);
+      git("commit", "-q", "-m", file);
+    }
+
+    function clean(mode: "delete" | "check" | "named" = "delete") {
+      const block = deleteBlock(cleanupDoc("skill-upstream-pr"));
+      return sh(shell, assign(assign(block, "RUN_DIR", run), "MODE", mode));
+    }
+
+    function expectKept(reason: string) {
+      expect(clean().err).toContain(reason);
+      expect(existsSync(clone)).toBe(true);
+    }
+
+    // The layout `gh repo fork --clone --remote` leaves: origin = fork.
+    beforeEach(() => {
+      run = join(temp, "skill-upstream-pr.Abc123");
+      clone = join(run, "seed");
+      git("init", "-q", "-b", "main", clone);
+      commit("SKILL.md");
+      writeFileSync(join(clone, ".gitignore"), "ignored.txt\n__pycache__/\n");
+      git("add", ".gitignore");
+      git("commit", "-q", "-m", "ignore");
+      for (const name of ["upstream", "fork"]) {
+        git("clone", "-q", "--bare", clone, join(root, `${name}.git`));
+      }
+      rmSync(clone, { recursive: true });
+      const target = join(run, "repo");
+      git("clone", "-q", join(root, "fork.git"), target);
+      clone = target;
+      git("remote", "add", "upstream", join(root, "upstream.git"));
+      git("fetch", "-q", "upstream");
+      git("checkout", "-q", "-b", BRANCH);
+    });
+
+    it("removes a clone whose branch is on the fork", () => {
+      commit("change");
+      git("push", "-q", "-u", "origin", BRANCH);
+      mkdirSync(join(clone, "__pycache__"));
+      writeFileSync(join(clone, "__pycache__", "x.pyc"), "x");
+      expect(clean("check").out).toContain("nothing to lose");
+      expect(existsSync(clone)).toBe(true);
+      expect(clean().out).toContain(`removed ${run}`);
+      expect(existsSync(run)).toBe(false);
+    });
+
+    it("removes a clone in which nothing was changed", () => {
+      folder(join(clone, ".asm-improver"));
+      expect(clean().out).toContain(`removed ${run}`);
+      expect(existsSync(run)).toBe(false);
+    });
+
+    it("removes an empty run folder, left when the clone failed", () => {
+      rmSync(clone, { recursive: true });
+      expect(clean().out).toContain(`removed ${run}`);
+    });
+
+    it("keeps a commit that is not on the fork, until the user names it", () => {
+      commit("change");
+      expectKept("is not on the fork");
+      git("push", "-q", "-u", "origin", BRANCH);
+      commit("later");
+      expectKept("is not on the fork");
+      expect(clean("check").out).toContain("is not on the fork");
+      expect(existsSync(clone)).toBe(true);
+      clean("named");
+      expect(existsSync(run)).toBe(false);
+    });
+
+    it("keeps a pushed clone when the fork cannot be reached", () => {
+      commit("change");
+      git("push", "-q", "-u", "origin", BRANCH);
+      rmSync(join(root, "fork.git"), { recursive: true });
+      expectKept("is not on the fork");
+    });
+
+    it.each([
+      ["an edited file", "SKILL.md"],
+      ["an untracked file", "notes.md"],
+      ["an ignored file", "ignored.txt"],
+    ])("keeps a clone with %s, before and after a push", (_name, file) => {
+      writeFileSync(join(clone, file), "user's text");
+      expectKept(file);
+      rmSync(join(clone, file));
+      git("checkout", "-q", "--", ".");
+      commit("change");
+      git("push", "-q", "-u", "origin", BRANCH);
+      writeFileSync(join(clone, file), "user's text");
+      expectKept(file);
+    });
+
+    it("keeps a clone with a stash or an unpushed second branch", () => {
+      commit("change");
+      git("push", "-q", "-u", "origin", BRANCH);
+      git("checkout", "-q", "-b", "side");
+      commit("side-work");
+      git("checkout", "-q", BRANCH);
+      expectKept("another branch");
+      git("branch", "-q", "-D", "side");
+      writeFileSync(join(clone, "SKILL.md"), "stashed");
+      git("stash", "-q");
+      expectKept("stash");
+    });
+
+    it("keeps a broken clone", () => {
+      rmSync(join(clone, ".git", "HEAD"));
+      expectKept("not one complete clone");
+    });
+  },
+);
+
+describe("leftovers are offered, never swept", () => {
+  const docs: Array<[string, string]> = [
+    ...CLEANUP_SKILLS.map((s): [string, string] => [s, cleanupDoc(s)]),
+    ["verify", read(`${VERIFY}/SKILL.md`)],
+  ];
+
+  it.each(docs)(
+    "%s asks separately and only lists with no user",
+    (name, doc) => {
+      expect(doc).toContain("-ctime -7");
+      expect(doc).toMatch(/no user present[^\n]*(delete nothing|only list)/i);
+      expect(doc).toMatch(
+        name === "verify" ? /ask the user to confirm/ : /needs its own yes/,
+      );
+    },
+  );
+
+  it.each(SHELLS.flatMap((shell) => TEMP_FOLDER_SKILLS.map((s) => [shell, s])))(
+    "in %s, %s lists only its own folders and deletes none",
+    (shell, skill) => {
+      const own = folder(join(temp, `${skill}.Abc123`));
+      const others = ["tmp.Abc123", "other", `${skill}-notes`].map((name) =>
+        folder(join(temp, name)),
+      );
+      // Only the listing: the lease command after it needs an installed asm.
+      const listing = oneBlock(cleanupDoc(skill), "-ctime -7").split(
+        "\nasm deps",
+      )[0];
+      const lines = (script: string) =>
+        sh(shell, script)
+          .out.split("\n")
+          .filter((line) => line.includes(temp));
+      expect(lines(listing)).toEqual([expect.stringMatching(/^recent\t/)]);
+      // No file can be given an old ctime, so match nothing instead.
+      const later = lines(listing.replace("-ctime -7", "-ctime +99999"));
+      expect(later).toEqual([expect.stringMatching(/^idle\t/)]);
+      expect(later[0]).toContain(own);
+      for (const dir of [own, ...others]) {
+        expect(existsSync(join(dir, "sentinel")), dir).toBe(true);
+      }
+    },
+  );
+
+  it("skill-upstream-pr finds an older clone by its branch, not other clones", () => {
+    const listing = oneBlock(
+      cleanupDoc("skill-upstream-pr"),
+      "-ctime -7",
+    ).split("\nasm deps")[0];
+    const make = (name: string, branch: string) =>
+      sh(
+        "bash",
+        `git init -q -b '${branch}' '${temp}/${name}/repo' && cd '${temp}/${name}/repo' && git commit -q --allow-empty -m x`,
+      );
+    make("tmp.Older12345", "skill-upstream-pr/improve-20260101-000000");
+    make("tmp.Other12345", "main");
+    const { out } = sh("bash", listing);
+    expect(out).toContain(join(temp, "tmp.Older12345"));
+    expect(out).not.toContain("tmp.Other12345");
+  });
+});
+
+describe("the repo's verify skill", () => {
+  it("has two identical copies", () => {
+    for (const file of ["SKILL.md", "feature-map.md"]) {
+      expect(read(`.claude/skills/verify/${file}`)).toBe(
+        read(`${VERIFY}/${file}`),
+      );
+    }
+  });
+
+  it.each(SHELLS)(
+    "deletes temp files and keeps the evidence, in %s",
+    (shell) => {
+      sh("bash", "git init -q");
+      const runs = join(root, ".verify", "runs");
+      const run = folder(join(runs, "20260101T000000Z-123"));
+      for (const name of ["cache", "logs"]) folder(join(run, name));
+      const mine = folder(join(root, ".verify", "tmp-123"));
+      const otherRun = folder(join(root, ".verify", "tmp-456"));
+      const block = deleteBlock(read(`${VERIFY}/SKILL.md`));
+      const clean = (path: string) => sh(shell, assign(block, "RUN_DIR", path));
+
+      const wrong = folder(join(runs, "notes"));
+      folder(join(wrong, "cache"));
+      for (const path of ["", runs, wrong, `${run}/`, root]) {
+        expect(clean(path).err, `target ${path}`).toContain("NOT cleaned");
+      }
+      expect(existsSync(join(wrong, "cache", "sentinel"))).toBe(true);
+
+      expect(clean(run).out).toContain(run);
+      expect(readdirSync(run).sort()).toEqual(["logs", "sentinel"]);
+      expect(existsSync(mine)).toBe(false);
+      expect(existsSync(join(otherRun, "sentinel"))).toBe(true);
+    },
+  );
+});
