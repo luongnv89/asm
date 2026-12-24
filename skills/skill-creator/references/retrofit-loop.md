@@ -48,7 +48,7 @@ done
 [ -n "$PY" ] || { echo "Error: no Python 3 interpreter with PyYAML ('yaml') found. Install PyYAML, then re-run." >&2; exit 1; }
 ```
 
-Use `"$PY" "$QV" "$SKILL_PATH"` everywhere this loop invokes `quick_validate.py`. Prefix it with `PYTHONDONTWRITEBYTECODE=1`, so it leaves no `__pycache__` in skill-creator's own folder. If either `$QV` or `$PY` fails to resolve, stop as a failed prerequisite and print the Run stats block.
+Use `PYTHONDONTWRITEBYTECODE=1 "$PY" "$QV" "$SKILL_PATH"` everywhere this loop invokes `quick_validate.py`. The prefix keeps `__pycache__` out of skill-creator's own folder. If either `$QV` or `$PY` fails to resolve, stop as a failed prerequisite and print the Run stats block.
 
 ## Repo Sync Before Edits (mandatory)
 
@@ -114,7 +114,7 @@ Many skills jump 5–15 points here without touching the body.
 
 `quick_validate.py` and the Frontmatter Audit come first because they gate publish. Walk the Gate 1 table in `skill-standard.md` top to bottom and repair each failing item from the reference that owns its rule. Look deliberately for the one check no validator catches: **Skill invokes another skill without dependency metadata and a first-use lease lifecycle** (`skill-standard.md` → _Dependency preflight_).
 
-Re-run `"$PY" "$QV" "$SKILL_PATH"` after every Gate 1 edit. Do not enter Phase 2b until Gate 1 is clean.
+Re-run `PYTHONDONTWRITEBYTECODE=1 "$PY" "$QV" "$SKILL_PATH"` after every Gate 1 edit. Do not enter Phase 2b until Gate 1 is clean.
 
 Fix each failed writing and human-review check using `human-review-audit.md`, and save the re-check to `.asm-improver/human-review-audit.md`. Fixes belong in the target skill, not just the report.
 
@@ -132,7 +132,7 @@ For each category below 8:
 
 1. Read `category-playbook.md` for that category's fix patterns
 2. Apply them with `Edit`, or `Write` when restructuring a whole section
-3. Re-run `asm eval "$SKILL_PATH" --json` and `"$PY" "$QV" "$SKILL_PATH"`, checking **every** category's delta, not just the one you edited
+3. Re-run `asm eval "$SKILL_PATH" --json` and `PYTHONDONTWRITEBYTECODE=1 "$PY" "$QV" "$SKILL_PATH"`, checking **every** category's delta, not just the one you edited
 
 **Never batch-edit categories blindly.** Fixes interact: expanding the body for `testability` can tank `context-efficiency` or breach the 500-line cap. One at a time; keep what helps, revert what regresses either gate.
 

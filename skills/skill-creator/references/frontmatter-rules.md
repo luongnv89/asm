@@ -74,7 +74,7 @@ Whenever this skill is used to **review, evaluate, improve, or iterate on an exi
 
 **How to apply the findings:**
 
-1. Run `python scripts/quick_validate.py <skill-path>` first — it catches mechanical issues without LLM reasoning.
+1. Run `PYTHONDONTWRITEBYTECODE=1 python scripts/quick_validate.py <skill-path>` first — it catches mechanical issues without LLM reasoning.
 2. For each issue found:
    - If the user asked to **fix** the skill, apply the correction directly and **bump `metadata.version`** per the Version Management rules above. Frontmatter fix → patch bump; renaming a field or restructuring metadata → minor.
    - If the user asked only to **review / evaluate**, surface issues as concrete suggestions in the review output — include the exact before/after YAML so the user can paste it. Do not silently edit the file in review-only mode.

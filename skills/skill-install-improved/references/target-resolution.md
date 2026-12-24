@@ -33,8 +33,9 @@ SRC="<path the user gave>"
 [ -f "$SRC" ] && SRC="$(dirname "$SRC")"
 
 # Keep the original directory name — it becomes the installed directory name
-cp -R "$SRC" "$WORK/$(basename "$SRC")"
 SKILL_PATH="$WORK/$(basename "$SRC")"
+# Copy the contents: for a linked folder, `cp -R "$SRC"` would copy only the link to the user's files
+mkdir -p "$SKILL_PATH" && cp -R "$SRC/." "$SKILL_PATH/"
 ```
 
 `asm install` names the installed directory after `$SKILL_PATH`'s basename, so a generic temp name like `$WORK/target` would install as `target`. Preserve the source directory name for every form.

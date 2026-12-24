@@ -72,7 +72,7 @@ Once all runs are done:
 2. **Aggregate into benchmark** — run the aggregation script from the skill-creator directory:
 
    ```bash
-   python -m scripts.aggregate_benchmark <workspace>/iteration-N --skill-name <name>
+   PYTHONDONTWRITEBYTECODE=1 python -m scripts.aggregate_benchmark <workspace>/iteration-N --skill-name <name>
    ```
 
    This produces `benchmark.json` and `benchmark.md` with pass_rate, time, and tokens for each configuration, with mean ± stddev and the delta. If generating benchmark.json manually, see `references/schemas.md` for the exact schema the viewer expects.

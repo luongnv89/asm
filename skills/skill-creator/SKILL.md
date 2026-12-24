@@ -111,7 +111,7 @@ Read `references/frontmatter-rules.md` for the full mandatory rules:
 
 - **Version Management** — set `metadata.version: 1.0.0` on creation; bump patch/minor/major on every edit.
 - **YAML Frontmatter Safety** — double-quote any string value containing YAML-special characters (full list in the reference).
-- **Frontmatter Audit on Review/Evaluation** — required-field check, name/dir match, allowed top-level keys, `metadata.version`, `metadata.author`, YAML safety, and README consistency. Run `python scripts/quick_validate.py <skill-path>` first; it catches mechanical issues without LLM reasoning.
+- **Frontmatter Audit on Review/Evaluation** — required-field check, name/dir match, allowed top-level keys, `metadata.version`, `metadata.author`, YAML safety, and README consistency. Run `PYTHONDONTWRITEBYTECODE=1 python scripts/quick_validate.py <skill-path>` first; it catches mechanical issues without LLM reasoning.
 
 These rules apply on every write. Always confirm them before saving.
 
