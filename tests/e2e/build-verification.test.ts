@@ -3,6 +3,7 @@ import { describe, test, expect } from "vitest";
 import { join, resolve, dirname } from "path";
 import { readFileSync, existsSync, readdirSync, statSync } from "fs";
 import { MINISEARCH_OPTIONS } from "../../scripts/minisearch-options";
+import { staleCatalogReason } from "./catalog-freshness";
 
 const WEBSITE_DIR = resolve(
   dirname(fileURLToPath(import.meta.url)),
@@ -445,16 +446,37 @@ describe("catalog: category rankings and stable skill links (issue #398)", () =>
   }
 
   const catalog = JSON.parse(readFileSync(CATALOG_PATH, "utf-8"));
-  const indexStats = JSON.parse(readFileSync(INDEX_STATS_PATH, "utf-8")).stats;
-  const authorStats = JSON.parse(
-    readFileSync(AUTHOR_STATS_PATH, "utf-8"),
-  ).stats;
+  const indexStatsFile = JSON.parse(readFileSync(INDEX_STATS_PATH, "utf-8"));
+  const authorStatsFile = JSON.parse(readFileSync(AUTHOR_STATS_PATH, "utf-8"));
+  const indexStats = indexStatsFile.stats;
+  const authorStats = authorStatsFile.stats;
   const bundles = JSON.parse(readFileSync(BUNDLES_PATH, "utf-8")).bundles;
   const catalogById = new Map(
     catalog.skills.map((skill: any) => [skill.id, skill]),
   );
 
-  test("emits up to ten deterministically ordered skills for every category", () => {
+  const staleReason = staleCatalogReason(catalog, {
+    "website/index-stats.json": indexStatsFile,
+    "website/author-stats.json": authorStatsFile,
+  });
+  // CI builds all of these files right before this suite, so a mismatch there
+  // is a build bug and has to fail.
+  const skipStale = staleReason !== null && !process.env.CI;
+  // Not console.warn: vitest's reporter for coding agents hides the console
+  // output of a passing file, and no default reporter prints skip notes.
+  if (skipStale) {
+    process.stderr.write(
+      `\n4 catalog checks skipped, not a regression. ${staleReason}\n\n`,
+    );
+  }
+
+  test("the catalog and the tracked stats come from one build", (ctx) => {
+    ctx.skip(skipStale, "catalog files out of date");
+    expect(staleReason, staleReason ?? undefined).toBeNull();
+  });
+
+  test("emits up to ten deterministically ordered skills for every category", (ctx) => {
+    ctx.skip(skipStale, "catalog files out of date");
     expect(Object.keys(indexStats.categoryTopSkills)).toEqual(
       catalog.categories,
     );
@@ -478,7 +500,8 @@ describe("catalog: category rankings and stable skill links (issue #398)", () =>
     }
   });
 
-  test("every ranked skill resolves and carries its full canonical breakdown", () => {
+  test("every ranked skill resolves and carries its full canonical breakdown", (ctx) => {
+    ctx.skip(skipStale, "catalog files out of date");
     for (const rankedSkills of Object.values(
       indexStats.categoryTopSkills,
     ) as any[][]) {
@@ -491,7 +514,8 @@ describe("catalog: category rankings and stable skill links (issue #398)", () =>
     }
   });
 
-  test("every author top skill carries a catalog-resolvable id", () => {
+  test("every author top skill carries a catalog-resolvable id", (ctx) => {
+    ctx.skip(skipStale, "catalog files out of date");
     for (const author of authorStats) {
       for (const skill of author.topSkills) {
         expect(catalogById.has(skill.id)).toBe(true);

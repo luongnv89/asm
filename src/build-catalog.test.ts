@@ -42,6 +42,7 @@ import {
   repoStarsForSkill,
   slugForId,
 } from "../scripts/build-catalog.ts";
+import { staleCatalogReason } from "../tests/e2e/catalog-freshness.ts";
 
 const FIXTURE_DIR = resolve("tests/fixtures/build-catalog");
 const FIXTURE_ROOT = join(FIXTURE_DIR, "root");
@@ -254,6 +255,29 @@ describe("buildCatalog", () => {
     expect(readTree(FIXTURE_ROOT)).toEqual(fixtureBefore);
   });
 
+  it("stamps the stats files with the catalog's generatedAt, however long the build takes (#1072)", async () => {
+    let tick = Date.parse(FIXED_NOW);
+    vi.spyOn(Date.prototype, "toISOString").mockImplementation(() =>
+      String(tick++),
+    );
+    const outDir = join(tmp, "site");
+
+    await buildCatalog({ root: FIXTURE_ROOT, outDir, offline: true });
+
+    const read = (name: string) =>
+      JSON.parse(readFileSync(join(outDir, name), "utf-8"));
+    const catalog = read("catalog.json");
+    const stats = {
+      "repo-stats.json": read("repo-stats.json"),
+      "author-stats.json": read("author-stats.json"),
+      "index-stats.json": read("index-stats.json"),
+    };
+    for (const file of Object.values(stats)) {
+      expect(file.generatedAt).toBe(catalog.generatedAt);
+    }
+    expect(staleCatalogReason(catalog, stats)).toBeNull();
+  });
+
   it("rejects before writing anything when too many repos lack star data", async () => {
     const root = join(tmp, "root");
     const indexDir = join(root, "data", "skill-index");
@@ -290,5 +314,44 @@ describe("buildCatalog", () => {
       "3/3 repos have unknown star counts — refusing to publish",
     );
     expect(existsSync(outDir)).toBe(false);
+  });
+});
+
+describe("staleCatalogReason (#1072, #1080)", () => {
+  const OLD = { generatedAt: "2026-09-12T21:38:45.846Z" };
+  const NEW = { generatedAt: "2026-09-17T09:44:52.909Z" };
+
+  it("is null when every file carries the catalog's stamp", () => {
+    expect(staleCatalogReason(NEW, { a: NEW, b: { ...NEW } })).toBeNull();
+  });
+
+  it.each([
+    ["older", OLD, NEW],
+    ["newer", NEW, OLD],
+  ])(
+    "says the files are out of date when the catalog is %s than the stats",
+    (_age, catalog, stats) => {
+      const reason = staleCatalogReason(catalog, {
+        "website/index-stats.json": stats,
+        "website/author-stats.json": stats,
+      });
+      expect(reason).toContain("out of date");
+      expect(reason).toContain(
+        `website/catalog.json (built ${catalog.generatedAt})`,
+      );
+      expect(reason).toContain(
+        `website/index-stats.json (${stats.generatedAt}), website/author-stats.json (${stats.generatedAt})`,
+      );
+    },
+  );
+
+  it("names only the file from another build", () => {
+    const reason = staleCatalogReason(NEW, { same: NEW, other: OLD });
+    expect(reason).toContain(`other (${OLD.generatedAt})`);
+    expect(reason).not.toContain("same (");
+  });
+
+  it("does not take two missing stamps for one build", () => {
+    expect(staleCatalogReason({}, { stats: {} })).toContain("unknown time");
   });
 });
