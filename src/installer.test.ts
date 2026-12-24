@@ -5960,7 +5960,7 @@ describe("linkExistingSkill", () => {
     const claudeDir = join(tempDir, "claude-skills");
     const skillDir = await createSkillInProvider(claudeDir, "code-review");
 
-    const targetPath = await linkExistingSkill(
+    const { path: targetPath } = await linkExistingSkill(
       "code-review",
       skillDir,
       "codex",
@@ -5999,7 +5999,7 @@ describe("linkExistingSkill", () => {
     const piSkillDir = await createSkillInProvider(piDir, "code-review");
 
     // Overwrite with force
-    const targetPath = await linkExistingSkill(
+    const { path: targetPath } = await linkExistingSkill(
       "code-review",
       piSkillDir,
       "codex",

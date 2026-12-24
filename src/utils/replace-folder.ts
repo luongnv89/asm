@@ -3,6 +3,7 @@
  * install, import and update.
  */
 import {
+  access,
   chmod,
   cp,
   lstat,
@@ -15,6 +16,8 @@ import {
 import { constants, type Stats } from "fs";
 import { join } from "path";
 import { errorMessage } from "./errors";
+
+const backupSuffix = (tag: string): string => `.${tag}-${Date.now()}`;
 
 /**
  * Replace the folder (or link) at `targetDir` by backup-and-swap: rename it
@@ -33,7 +36,7 @@ export async function replaceFolder(
   tag: string,
   apply: () => Promise<void>,
 ): Promise<string | undefined> {
-  const backupDir = `${targetDir}.${tag}-${Date.now()}`;
+  const backupDir = targetDir + backupSuffix(tag);
   const moved = await moveAside(targetDir, backupDir);
   try {
     if (!moved) await removeFolder(targetDir);
@@ -106,6 +109,66 @@ export async function removeFolder(path: string): Promise<void> {
   }
   await makeWritable(path);
   await rm(path, { recursive: true, force: true });
+}
+
+/**
+ * What in the real folder `targetDir` would stop `removeFolder` once
+ * `replaceFolder` has moved it aside under `tag`, as "<path> (<why>)", or null
+ * (#1103). Only reads: no mode is changed, no link is followed. A folder of
+ * the user's that must be made writable before it can be looked into counts
+ * as removable, and so does what only a try can tell (an immutable file).
+ * Windows is not checked: it has no owner to compare, nor this path limit.
+ */
+export async function findRemovalBlocker(
+  targetDir: string,
+  tag: string,
+): Promise<string | null> {
+  if (process.platform === "win32") return null;
+  const euid = process.geteuid?.();
+  const mine = (s: Stats): boolean => euid === 0 || s.uid === euid;
+  // The backup's path is longer, so one that can be reached now may be over
+  // the limit there. Repeated slashes give the same length and folder.
+  const padded = targetDir + "/".repeat(backupSuffix(tag).length);
+
+  const walk = async (rel: string, sticky: boolean): Promise<string | null> => {
+    const path = padded + rel;
+    const blocked = (why: string) => `${targetDir}${rel} (${why})`;
+    // `hidden`: EACCES only says that removeFolder's chmod has to come first.
+    const failed = (err: unknown, hidden: boolean): string | null => {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (code === "ENOENT" || (hidden && code === "EACCES")) return null;
+      return blocked(code ?? errorMessage(err));
+    };
+
+    let info: Stats;
+    try {
+      info = await lstat(path);
+    } catch (err) {
+      return failed(err, true);
+    }
+    const owned = mine(info);
+    if (sticky && !owned) return blocked("you do not own it");
+    if (!info.isDirectory()) return null;
+    // As in ownerRwx: only a folder without u+rwx is made writable.
+    const needsChmod = (info.mode & 0o700) !== 0o700;
+    if (needsChmod && !owned) return blocked("you do not own it");
+    let names: string[];
+    try {
+      names = await readdir(path);
+      if (names.length > 0 && !needsChmod)
+        await access(path, constants.W_OK | constants.X_OK);
+    } catch (err) {
+      return failed(err, needsChmod);
+    }
+    // In a sticky folder of another user, only one's own entries can go.
+    const stickyHere = !owned && (info.mode & 0o1000) !== 0;
+    for (const name of names) {
+      const found = await walk(`${rel}/${name}`, stickyHere);
+      if (found) return found;
+    }
+    return null;
+  };
+  return walk("", false);
 }
 
 // Linux's O_PATH, which fs.constants does not export: it opens a folder
