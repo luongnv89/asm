@@ -50,7 +50,7 @@ SKILL_CONFIGS = {"with_skill", "new_skill"}
 # Fewest identical runs per configuration that give a noise band.
 MIN_RUNS = 3
 
-# Pass rates are rounded decimals, so equal values can differ in the last bits.
+# Pass rates are fractions held as floats, so equal means can differ in the last bits.
 EPSILON = 1e-9
 
 
@@ -148,24 +148,25 @@ def load_run_results(benchmark_dir: Path) -> tuple[dict, dict]:
 
                 raw_expectations = grading.get("expectations", [])
                 summary = grading.get("summary", {})
-                if not isinstance(summary.get("pass_rate"), (int, float)):
-                    # Never read a missing rate as 0%, nor skip an ungraded
-                    # expectation: a verdict rests on this rate.
-                    marks = [e.get("passed") for e in raw_expectations]
-                    if not marks or not all(isinstance(mark, bool) for mark in marks):
-                        print(
-                            f"Warning: {grading_file} has no summary.pass_rate, and its expectations "
-                            "are missing or not all graded true or false; the run is left out. "
-                            "Grade it again (agents/grader.md).",
-                            file=sys.stderr,
-                        )
-                        continue
+                # A verdict rests on this rate, so count it from the expectations:
+                # the grader's summary is rounded and can contradict them. Never
+                # skip an ungraded expectation, nor read a missing rate as 0%.
+                marks = [e.get("passed") for e in raw_expectations]
+                if marks and all(isinstance(mark, bool) for mark in marks):
                     summary = {
                         "pass_rate": sum(marks) / len(marks),
                         "passed": sum(marks),
                         "failed": len(marks) - sum(marks),
                         "total": len(marks),
                     }
+                elif not isinstance(summary.get("pass_rate"), (int, float)):
+                    print(
+                        f"Warning: {grading_file} has no summary.pass_rate, and its expectations "
+                        "are missing or not all graded true or false; the run is left out. "
+                        "Grade it again (agents/grader.md).",
+                        file=sys.stderr,
+                    )
+                    continue
 
                 # Extract metrics
                 result = {

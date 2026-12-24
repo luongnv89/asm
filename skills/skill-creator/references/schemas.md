@@ -154,7 +154,7 @@ Output from the grader agent. Located at `<run-dir>/grading.json`.
 **Fields:**
 
 - `expectations[]`: Graded expectations with evidence
-- `summary`: Aggregate pass/fail counts
+- `summary`: Aggregate pass/fail counts. `aggregate_benchmark.py` counts `expectations` itself when every `passed` is true or false, and reads `summary` only when one is not or there are none
 - `execution_metrics`: Tool usage and output size (from executor's metrics.json)
 - `timing`: Wall clock timing (from timing.json)
 - `claims`: Extracted and verified claims from the output

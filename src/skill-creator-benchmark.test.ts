@@ -354,6 +354,87 @@ describe.skipIf(!pythonAvailable)(
       expect(dropped.comparison.verdict).toBe("not_measured");
     });
 
+    test("the pass rate is counted from the assertions, not read from the summary", () => {
+      // Every run passes 2 of 3; only what the grader wrote down differs.
+      const compare = (summaries: Record<string, object>) => {
+        const root = workspace([
+          {
+            id: 1,
+            runs: {
+              old_skill: times(3, [T, T, F]),
+              with_skill: times(3, [T, T, F]),
+            },
+          },
+        ]);
+        for (const [config, summary] of Object.entries(summaries)) {
+          for (const k of [1, 2, 3]) {
+            const file = join(
+              root,
+              "eval-1",
+              config,
+              `run-${k}`,
+              "grading.json",
+            );
+            const { expectations } = JSON.parse(readFileSync(file, "utf8"));
+            writeFileSync(file, JSON.stringify({ expectations, summary }));
+          }
+        }
+        const { status, stderr } = spawnSync(
+          "python3",
+          ["-B", AGGREGATE, root],
+          { encoding: "utf8" },
+        );
+        expect(stderr).toBe("");
+        expect(status).toBe(0);
+        return JSON.parse(readFileSync(join(root, "benchmark.json"), "utf8"));
+      };
+
+      const rounded = compare({
+        with_skill: { pass_rate: 0.67 },
+        old_skill: { pass_rate: 0.6667 },
+      });
+      expect(rounded.comparisons[0].verdict).toBe("within_noise");
+      expect(rounded.comparisons[0].evals[0].delta).toBe(0);
+
+      const contradicting = compare({
+        with_skill: { pass_rate: 1, passed: 3, failed: 0, total: 3 },
+      });
+      expect(contradicting.comparisons[0].verdict).toBe("within_noise");
+      expect(contradicting.runs[0].result).toMatchObject({
+        passed: 2,
+        failed: 1,
+        total: 3,
+      });
+    });
+
+    test("the summary's pass rate is used when an assertion is ungraded or none are listed", () => {
+      const root = workspace([{ id: 1, runs: { with_skill: times(2, [T]) } }]);
+      const lists = [[{ text: "a", passed: null, evidence: "" }], []];
+      lists.forEach((expectations, index) => {
+        writeFileSync(
+          join(
+            root,
+            "eval-1",
+            "with_skill",
+            `run-${index + 1}`,
+            "grading.json",
+          ),
+          JSON.stringify({ expectations, summary: { pass_rate: 0.4 } }),
+        );
+      });
+      const { status, stderr } = spawnSync("python3", ["-B", AGGREGATE, root], {
+        encoding: "utf8",
+      });
+      expect(stderr).toBe("");
+      expect(status).toBe(0);
+      const { runs } = JSON.parse(
+        readFileSync(join(root, "benchmark.json"), "utf8"),
+      );
+      expect(
+        runs.map((r: { result: { pass_rate: number } }) => r.result.pass_rate),
+      ).toEqual([0.4, 0.4]);
+    });
+
     test("a run with an ungraded assertion and no pass rate is left out", () => {
       const root = workspace([
         {
