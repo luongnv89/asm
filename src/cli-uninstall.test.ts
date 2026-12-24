@@ -22,6 +22,7 @@ import {
 } from "fs/promises";
 import { tmpdir } from "os";
 import { runCLI, runCliInProcess } from "./cli-test-harness";
+import { getDefaultConfig } from "./config";
 import { snapshotTree } from "./utils/test-tree-snapshot";
 
 // A hook run just before `removeLockEntryIf` takes the lock-file lock, to
@@ -969,3 +970,104 @@ describe.skipIf(process.platform === "win32")(
     });
   },
 );
+
+describe("CLI integration: uninstall -p validates provider", () => {
+  let base: string;
+  let home: string;
+  let proj: string;
+  let configDir: string;
+
+  beforeEach(async () => {
+    base = await realpath(await mkdtemp(join(tmpdir(), "asm-un-prov-")));
+    home = join(base, "home");
+    proj = join(base, "proj");
+    configDir = join(base, "config");
+    await mkdir(home, { recursive: true });
+    await mkdir(proj, { recursive: true });
+    await mkdir(configDir, { recursive: true });
+  });
+
+  afterEach(async () => {
+    await rm(base, { recursive: true, force: true });
+  });
+
+  const asm = (...args: string[]) =>
+    runCliInProcess(args, {
+      cwd: proj,
+      env: { HOME: home, ASM_CONFIG_DIR: configDir, NO_COLOR: "1" },
+    });
+
+  const writeSkill = async (dir: string, name: string) => {
+    await mkdir(dir, { recursive: true });
+    await writeFile(
+      join(dir, "SKILL.md"),
+      `---\nname: ${name}\ndescription: demo\nversion: 1.0.0\n---\n# ${name}\n`,
+    );
+  };
+
+  test("unknown provider exits 2 with Unknown provider instead of skill-not-found", async () => {
+    const claudeSkill = join(home, ".claude", "skills", "cangjie-skill");
+    await writeSkill(claudeSkill, "cangjie-skill");
+
+    const res = await asm("uninstall", "cangjie-skill", "-p", "bot-skill");
+
+    expect(res.exitCode).toBe(2);
+    expect(res.stderr).toContain('Unknown provider: "bot-skill"');
+    expect(res.stderr).toContain("Valid providers:");
+    expect(res.stderr).toContain("claude");
+    expect(res.stderr).not.toContain("not found or nothing to remove");
+    expect((await lstat(claudeSkill)).isDirectory()).toBe(true);
+  });
+
+  test("disabled provider exits 2 with disabled-provider error instead of skill-not-found", async () => {
+    const config = getDefaultConfig();
+    const codex = config.providers.find((p) => p.name === "codex")!;
+    codex.enabled = false;
+    await writeFile(
+      join(configDir, "config.json"),
+      JSON.stringify(config, null, 2),
+    );
+
+    const codexSkill = join(home, ".codex", "skills", "cangjie-skill");
+    await writeSkill(codexSkill, "cangjie-skill");
+
+    const res = await asm("uninstall", "cangjie-skill", "-p", "codex", "-y");
+
+    expect(res.exitCode).toBe(2);
+    expect(res.stderr).toContain('Provider "codex" is disabled.');
+    expect(res.stderr).not.toContain("not found or nothing to remove");
+    expect((await lstat(codexSkill)).isDirectory()).toBe(true);
+  });
+
+  test("-p custom is rejected without customPaths and removes a custom skill when configured", async () => {
+    const resUnknown = await asm("uninstall", "cangjie-skill", "-p", "custom");
+    expect(resUnknown.exitCode).toBe(2);
+    expect(resUnknown.stderr).toContain('Unknown provider: "custom"');
+    expect(resUnknown.stderr).not.toMatch(/\bcustom\b(?![":])/);
+
+    const customRoot = join(base, "custom-skills");
+    const customSkill = join(customRoot, "cangjie-skill");
+    await writeSkill(customSkill, "cangjie-skill");
+
+    const config = getDefaultConfig();
+    config.customPaths = [
+      { path: customRoot, scope: "global", label: "Bot Skills" },
+    ];
+    await writeFile(
+      join(configDir, "config.json"),
+      JSON.stringify(config, null, 2),
+    );
+
+    const resOk = await asm("uninstall", "cangjie-skill", "-p", "custom", "-y");
+    expect(resOk.exitCode).toBe(0);
+    await expect(lstat(customSkill)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  test("strips control bytes from unknown provider names in stderr", async () => {
+    const res = await asm("uninstall", "demo", "-p", "\x1b[31mbot-skill");
+
+    expect(res.exitCode).toBe(2);
+    expect(res.stderr).not.toContain("\x1b");
+    expect(res.stderr).toContain("Unknown provider:");
+  });
+});
