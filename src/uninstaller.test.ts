@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 const fspMocks = vi.hoisted(() => ({
   renameOverride: null as null | ((...args: any[]) => Promise<void>),
   cpOverride: null as null | ((...args: any[]) => Promise<void>),
+  unlinkFailsFor: null as null | string,
 }));
 vi.mock("fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("fs/promises")>();
@@ -19,6 +20,11 @@ vi.mock("fs/promises", async (importOriginal) => {
         : actual.rename(...args),
     cp: (...args: Parameters<typeof actual.cp>) =>
       fspMocks.cpOverride ? fspMocks.cpOverride(...args) : actual.cp(...args),
+    unlink: async (...args: Parameters<typeof actual.unlink>) => {
+      if (fspMocks.unlinkFailsFor === args[0])
+        throw Object.assign(new Error("permission denied"), { code: "EACCES" });
+      return actual.unlink(...args);
+    },
   };
 });
 
@@ -591,8 +597,38 @@ describe("executeRemoval with AGENTS.md blocks", () => {
     };
 
     const log = await executeRemoval(plan);
-    // Should not throw; no "Failed" entries in the log
-    expect(log.every((l) => !l.includes("Failed"))).toBe(true);
+    // Should not throw; nothing was cleaned, so nothing is logged (#1061)
+    expect(log).toEqual([]);
+  });
+
+  it("logs a cleaned block only for the file that held it (#1061)", async () => {
+    const base = await mkdtemp(join(tmpdir(), "asm-agents-md-log-"));
+    try {
+      const withBlock = join(base, "with", "AGENTS.md");
+      const withoutBlock = join(base, "without", "AGENTS.md");
+      const missing = join(base, "missing", "AGENTS.md");
+      await mkdir(dirname(withBlock));
+      await mkdir(dirname(withoutBlock));
+      await writeFile(
+        withBlock,
+        "# Agents\n<!-- agent-skill-manager: x -->\nBlock\n<!-- /agent-skill-manager: x -->\n",
+      );
+      await writeFile(withoutBlock, "# Agents\n");
+
+      const log = await executeRemoval({
+        directories: [],
+        ruleFiles: [],
+        agentsBlocks: [missing, withoutBlock, withBlock].map((file) => ({
+          file,
+          skillName: "x",
+        })),
+      });
+
+      expect(log).toEqual([`Cleaned AGENTS.md block in: ${withBlock}`]);
+      expect(await readFile(withBlock, "utf-8")).not.toContain("Block");
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
   });
 
   it("does not rewrite AGENTS.md when no marker for the skill is present", async () => {
@@ -1347,6 +1383,89 @@ describe("executeRemoval with relocation", () => {
     }
   });
 
+  it("links a repoint slot that is missing on disk (#1062)", async () => {
+    const base = await mkdtemp(join(tmpdir(), "asm-reloc-missing-slot-"));
+    try {
+      const claudeReal = join(base, "claude", "skills", "my-skill");
+      const codexLink = join(base, "codex", "skills", "my-skill");
+      const agentsSlot = join(base, "agents", "skills", "my-skill");
+      await mkdir(claudeReal, { recursive: true });
+      await writeFile(join(claudeReal, "SKILL.md"), "content");
+      await mkdir(dirname(codexLink), { recursive: true });
+      await createDirSymlink(claudeReal, codexLink);
+
+      const log = await executeRemoval(
+        {
+          directories: [{ path: claudeReal, isSymlink: false }],
+          ruleFiles: [],
+          agentsBlocks: [],
+        },
+        undefined,
+        {
+          needed: true,
+          fromProvider: "claude",
+          fromPath: claudeReal,
+          toProvider: "codex",
+          toPath: codexLink,
+          repointPaths: [agentsSlot],
+        },
+      );
+
+      expect((await lstat(agentsSlot)).isSymbolicLink()).toBe(true);
+      expect(await realpath(agentsSlot)).toBe(await realpath(codexLink));
+      expect(log).toContain(
+        `Repointed symlink: ${agentsSlot} -> ${relative(dirname(agentsSlot), codexLink)}`,
+      );
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
+  });
+
+  it("reports and keeps a link that cannot be removed (#1062)", async () => {
+    const base = await mkdtemp(join(tmpdir(), "asm-reloc-unlink-fail-"));
+    try {
+      const claudeReal = join(base, "claude", "skills", "my-skill");
+      const codexReal = join(base, "codex", "skills", "my-skill");
+      const agentsLink = join(base, "agents", "skills", "my-skill");
+      await mkdir(claudeReal, { recursive: true });
+      await mkdir(codexReal, { recursive: true });
+      await mkdir(dirname(agentsLink), { recursive: true });
+      await createDirSymlink(claudeReal, agentsLink);
+      const targetBefore = await readlink(agentsLink);
+      fspMocks.unlinkFailsFor = agentsLink;
+
+      const log = await executeRemoval(
+        {
+          directories: [{ path: claudeReal, isSymlink: false }],
+          ruleFiles: [],
+          agentsBlocks: [],
+        },
+        undefined,
+        {
+          needed: true,
+          fromProvider: "claude",
+          fromPath: claudeReal,
+          toProvider: "codex",
+          toPath: codexReal,
+          repointPaths: [agentsLink],
+          repointOnly: true,
+        },
+      );
+
+      expect((await lstat(agentsLink)).isSymbolicLink()).toBe(true);
+      expect(await readlink(agentsLink)).toBe(targetBefore);
+      expect(
+        log.filter((l) =>
+          l.startsWith(`Failed to repoint symlink ${agentsLink}`),
+        ),
+      ).toEqual([expect.stringContaining("permission denied")]);
+      expect(log.some((l) => l.startsWith("Repointed symlink"))).toBe(false);
+    } finally {
+      fspMocks.unlinkFailsFor = null;
+      await rm(base, { recursive: true, force: true });
+    }
+  });
+
   it("isolates per-symlink repoint failures and logs a rollback hint", async () => {
     const base = await mkdtemp(join(tmpdir(), "asm-reloc-partial-"));
     try {
@@ -1441,6 +1560,51 @@ describe("executeRemoval with relocation", () => {
       await rm(base, { recursive: true, force: true });
     }
   });
+
+  it.each(["folder", "file"])(
+    "fails and removes nothing when the relocation slot holds a real %s (#1059)",
+    async (kind) => {
+      const base = await mkdtemp(join(tmpdir(), "asm-reloc-real-slot-"));
+      try {
+        const claudeReal = join(base, "claude", "skills", "my-skill");
+        const codexSlot = join(base, "codex", "skills", "my-skill");
+        const kept = kind === "folder" ? join(codexSlot, "own.md") : codexSlot;
+        await mkdir(claudeReal, { recursive: true });
+        await writeFile(join(claudeReal, "SKILL.md"), "claude content");
+        await mkdir(dirname(kept), { recursive: true });
+        await writeFile(kept, "codex content");
+
+        await expect(
+          executeRemoval(
+            {
+              directories: [{ path: claudeReal, isSymlink: false }],
+              ruleFiles: [],
+              agentsBlocks: [],
+            },
+            undefined,
+            {
+              needed: true,
+              fromProvider: "claude",
+              fromPath: claudeReal,
+              toProvider: "codex",
+              toPath: codexSlot,
+              repointPaths: [],
+            },
+          ),
+        ).rejects.toMatchObject({
+          message: `Failed to relocate real folder: ${codexSlot} is not a symlink, so it was not replaced`,
+          log: [expect.stringContaining("Failed to relocate real folder")],
+        });
+
+        expect(await readFile(kept, "utf-8")).toBe("codex content");
+        expect(await readFile(join(claudeReal, "SKILL.md"), "utf-8")).toBe(
+          "claude content",
+        );
+      } finally {
+        await rm(base, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("cleans up partial copy at toPath when EXDEV cp fallback fails mid-copy", async () => {
     // Regression for issue #283: when rename returns EXDEV and the cp

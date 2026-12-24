@@ -43,6 +43,24 @@ vi.mock("./utils/lock", async (importOriginal) => {
   };
 });
 
+// A hook run just before the removal starts, to stage a folder that appears
+// after the scan (#1059). Everything else passes through.
+const uninstallerHooks = vi.hoisted(() => ({
+  beforeRemoval: null as null | (() => Promise<void>),
+}));
+vi.mock("./uninstaller", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./uninstaller")>();
+  return {
+    ...actual,
+    executeRemoval: async (
+      ...args: Parameters<typeof actual.executeRemoval>
+    ) => {
+      await uninstallerHooks.beforeRemoval?.();
+      return actual.executeRemoval(...args);
+    },
+  };
+});
+
 // `asm uninstall` CLI tests — split from cli.test.ts (issue #678).
 describe("CLI integration: uninstall", () => {
   test("missing skill name exits 2", async () => {
@@ -854,6 +872,7 @@ describe.skipIf(process.platform === "win32")(
     });
 
     afterEach(async () => {
+      uninstallerHooks.beforeRemoval = null;
       await rm(base, { recursive: true, force: true });
     });
 
@@ -870,6 +889,9 @@ describe.skipIf(process.platform === "win32")(
       expect(res.stderr).toContain("Done.");
       expect(res.stderr).not.toContain("Repointed symlink");
       expect(res.stderr).not.toContain("Real folder relocation");
+      expect(res.stderr).not.toContain("Links will be repointed");
+      // No AGENTS.md exists in this HOME, so none was cleaned (#1061).
+      expect(res.stderr).not.toContain("Cleaned AGENTS.md block");
       await expect(lstat(copyOf(".claude"))).rejects.toMatchObject({
         code: "ENOENT",
       });
@@ -887,12 +909,35 @@ describe.skipIf(process.platform === "win32")(
 
       expect(res.exitCode).toBe(0);
       expect(res.stderr).toContain("Repointed symlink");
+      // Only links move, so the plan names no folder relocation (#1060).
+      expect(res.stderr).not.toContain("Real folder relocation");
+      expect(res.stderr).toContain(
+        `Links will be repointed to the kept copy: ${copyOf(".codex")} (codex)`,
+      );
       await expect(lstat(copyOf(".claude"))).rejects.toMatchObject({
         code: "ENOENT",
       });
       await expectOwnCopy(".codex");
       expect((await lstat(copyOf(".agents"))).isSymbolicLink()).toBe(true);
       expect(await realpath(copyOf(".agents"))).toBe(copyOf(".codex"));
+    });
+
+    test("a real folder that appears in the relocation slot after the scan: exit 1, both folders kept (#1059)", async () => {
+      await writeCopy(".claude");
+      await mkdir(dirname(copyOf(".codex")), { recursive: true });
+      await symlink(copyOf(".claude"), copyOf(".codex"));
+      uninstallerHooks.beforeRemoval = async () => {
+        await rm(copyOf(".codex"));
+        await writeCopy(".codex");
+      };
+
+      const res = await asm("uninstall", "x", "-p", "claude", "-y");
+
+      expect(res.exitCode).toBe(1);
+      expect(res.stderr).toContain("Failed to relocate real folder");
+      expect(res.stderr).not.toContain("Done.");
+      await expectOwnCopy(".claude");
+      await expectOwnCopy(".codex");
     });
 
     test("links only: the real folder still moves to a surviving link's slot", async () => {
@@ -905,6 +950,8 @@ describe.skipIf(process.platform === "win32")(
       const res = await asm("uninstall", "x", "-p", "claude", "-y");
 
       expect(res.exitCode).toBe(0);
+      expect(res.stderr).toContain("Real folder relocation");
+      expect(res.stderr).not.toContain("Links will be repointed");
       await expect(lstat(copyOf(".claude"))).rejects.toMatchObject({
         code: "ENOENT",
       });
