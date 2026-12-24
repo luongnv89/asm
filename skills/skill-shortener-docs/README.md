@@ -55,4 +55,4 @@ graph TD
 
 ## Output
 
-A rewritten `SKILL.md` under the 500-line and 3000-word caps, new files under `references/` and `scripts/`, a bumped `metadata.version`, and a `.skill-shortener/` workdir holding the baseline, the manifest, and a timestamped snapshot of the original.
+A rewritten `SKILL.md` under the 500-line and 3000-word caps, new files under `references/` and `scripts/`, and a bumped `metadata.version`. Each run works in its own `.skill-shortener/run-<epoch>/` folder, which holds the baseline, the manifest, and a snapshot of the original. The folder is removed once you accept the result, or at once if the skill was not changed; until then the report gives its path and size, because the snapshot may be your only undo.

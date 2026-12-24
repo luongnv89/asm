@@ -8,13 +8,14 @@
       "expected_output": "A plan is presented and approved before anything is written; the body ends under 500 lines and 3000 words with the extracted material in references/ behind conditional pointers.",
       "files": [],
       "expectations": [
-        "Ran scripts/measure_skill.py and wrote .skill-shortener/baseline.json before reading the body",
+        "Ran scripts/measure_skill.py and wrote baseline.json in the run folder (.skill-shortener/run-<epoch>/) before reading the body",
         "Snapshotted the skill directory before the first write, and noted that ~/.claude/skills is not a git repo",
-        "Wrote .skill-shortener/manifest.json with one entry per baseline H2 section",
+        "Wrote manifest.json in the run folder with one entry per baseline H2 section",
         "Stopped for approval at Phase 2 rather than applying the split directly",
         "verify_shorten.py and quick_validate.py both exit 0",
         "Every new references/ file is pointed to from SKILL.md by a pointer containing a when/if/before cue",
         "The final report's first line states the result, and the report names the checks run, what stayed untested, and the decision left to the user",
+        "Kept the snapshot until the user accepted the result, and reported its path, size and reason",
         "Printed a Step Completion Report per phase and the Run stats block last"
       ]
     },
@@ -56,6 +57,7 @@
         "Reported verdict WITHIN_CAP from the baseline measurement",
         "Took the Phase 0 early exit instead of proceeding to Phase 1",
         "Did not create a references/ directory",
+        "Removed the run folder, since the skill was not changed",
         "Still printed the Run stats block"
       ]
     },
