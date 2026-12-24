@@ -17,7 +17,7 @@ import {
   rm,
   stat,
 } from "fs/promises";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "path";
+import { dirname, join, relative, resolve, sep } from "path";
 import { homedir } from "os";
 import { constants as fsConstants, type Stats } from "fs";
 import {
@@ -695,22 +695,29 @@ type LegacyEntry =
   | { name: string; kind: "link"; target: string }
   | { name: string; kind: "covered-link"; target: string; via: string }
   | { name: string; kind: "broken-link" }
-  | { name: string; kind: "duplicate"; neededBy?: string[] }
-  | { name: string; kind: "blocked"; is: string; remove: string }
   | {
       name: string;
-      kind: "waiting-link";
-      target: string;
-      sibling: string;
-      /** Where the agent's copy of a duplicate `sibling` lacks the target. */
-      copyTo?: string;
-    };
+      kind: "duplicate";
+      /** Where the agent's entry leads, when it is a link. */
+      linkTo?: string;
+      /** The links that still lead into this entry. */
+      neededBy?: string[];
+    }
+  | {
+      name: string;
+      kind: "blocked";
+      is: string;
+      remove: string;
+      /** The agent does load its entry. */
+      loaded?: true;
+    }
+  | { name: string; kind: "waiting-link"; why: string };
 
-/** What a path that exists and is not a folder is, as a noun. */
-function nonFolderNoun(info: Stats): string {
+/** What a path that exists is, as a noun. */
+function pathNoun(info: Stats): string {
+  if (info.isDirectory()) return "folder";
   if (info.isFile()) return "file";
-  if (info.isFIFO()) return "FIFO";
-  return info.isSocket() ? "socket" : "device";
+  return info.isFIFO() ? "FIFO" : "special file";
 }
 
 /** The code of a filesystem error that is not "there is nothing here". */
@@ -777,7 +784,7 @@ async function readLegacyEntries(
           remove: "link",
         });
       } else if (a !== null && found && !found.isDirectory()) {
-        const noun = nonFolderNoun(found);
+        const noun = pathNoun(found);
         entries.push({
           name,
           kind: "blocked",
@@ -785,7 +792,11 @@ async function readLegacyEntries(
           remove: isLink ? "link" : noun,
         });
       } else {
-        entries.push({ name, kind: "duplicate" });
+        entries.push({
+          name,
+          kind: "duplicate",
+          ...(isLink && b !== null ? { linkTo: b } : {}),
+        });
       }
     } else if (!info.isSymbolicLink()) {
       entries.push({ name, kind: "folder" });
@@ -818,53 +829,89 @@ async function settleSiblingLinks(
   current: string,
 ): Promise<LegacyEntry[]> {
   const legacyReal = await realpath(legacy).catch(() => null);
-  // The path of `target` below `legacy`, or null when it is not inside.
-  const below = (target: string): string | null => {
+  const byName = new Map(entries.map((e) => [e.name, e]));
+  // The path below `legacy` of a target at or inside one of the entries, all
+  // of which leave that folder, or null.
+  const inEntry = (target: string): string | null => {
     if (legacyReal === null) return null;
     const rel = relative(legacyReal, target);
-    return rel === "" || rel.startsWith("..") || isAbsolute(rel) ? null : rel;
+    return byName.has(rel.split(sep)[0]) ? rel : null;
   };
-  const byName = new Map(entries.map((e) => [e.name, e]));
+  for (const { name, ...e } of entries) {
+    // The agent's entry leads into an entry here, so it is not a second copy:
+    // deleting this one, or moving that one, would break it.
+    if (e.kind === "duplicate" && e.linkTo && inEntry(e.linkTo) !== null) {
+      byName.set(name, {
+        name,
+        kind: "blocked",
+        is: `a link to ${e.linkTo}`,
+        remove: "link",
+        loaded: true,
+      });
+    }
+  }
   const settled: LegacyEntry[] = [];
   const last: LegacyEntry[] = [];
-  for (const e of entries) {
-    const rel = e.kind === "link" ? below(e.target) : null;
-    const sibling = rel === null ? undefined : byName.get(rel.split(sep)[0]);
-    if (e.kind !== "link" || rel === null || !sibling) {
+  for (const e of byName.values()) {
+    const rel = e.kind === "link" ? inEntry(e.target) : null;
+    if (e.kind !== "link" || rel === null) {
       settled.push(e);
       continue;
     }
     const { name, target } = e;
+    const sibling = byName.get(rel.split(sep)[0])!;
     const moved = join(current, rel);
     if (sibling.kind === "folder") {
       last.push({ ...e, target: moved });
-    } else if (sibling.kind === "blocked") {
-      settled.push({
-        name,
-        kind: "waiting-link",
-        target,
-        sibling: sibling.name,
-      });
     } else if (sibling.kind === "duplicate") {
-      const copy = await realpath(moved).catch(() => null);
-      // A copy that itself leads back into `legacy` would go with it.
-      if (copy !== null && below(copy) === null) {
+      const why = await whyNoCopy(target, current, rel, inEntry);
+      if (why === null) {
         settled.push({ ...e, target: moved });
       } else {
         (sibling.neededBy ??= []).push(name);
-        settled.push({
-          name,
-          kind: "waiting-link",
-          target,
-          sibling: sibling.name,
-          copyTo: moved,
-        });
+        settled.push({ name, kind: "waiting-link", why });
       }
     } else {
-      settled.push(e);
+      settled.push({
+        name,
+        kind: "waiting-link",
+        why: `links into ${sibling.name}, which is not moved yet; follow the note for ${sibling.name}`,
+      });
     }
   }
   return [...settled, ...last];
+}
+
+/**
+ * Null when `current` has its own copy of `target` at `rel`, else why not and
+ * the next step towards one. Each part of the path is looked at in turn, since
+ * a change made below a link would be made where that link leads.
+ */
+async function whyNoCopy(
+  target: string,
+  current: string,
+  rel: string,
+  inEntry: (target: string) => string | null,
+): Promise<string | null> {
+  const parts = rel.split(sep);
+  const to = join(current, rel);
+  for (let i = 1; i <= parts.length; i++) {
+    const path = join(current, ...parts.slice(0, i));
+    const info = await lstat(path).catch(() => null);
+    if (!info) {
+      return `links to ${target}, which ${join(current, parts[0])} lacks; copy it to ${to}, creating the parent folder if needed`;
+    }
+    const real = await realpath(path).catch(() => null);
+    if (real === null || inEntry(real) !== null) {
+      return `links to ${target}, but ${path} is a ${real === null ? "broken link" : "link into the old folder"}; remove that link`;
+    }
+    const found = await stat(path);
+    const wanted = i < parts.length || (await stat(target)).isDirectory();
+    if (found.isDirectory() !== wanted) {
+      return `links to ${target}, but ${path} is a ${pathNoun(found)}; move that away`;
+    }
+  }
+  return null;
 }
 
 /**
@@ -930,15 +977,11 @@ function legacyMoveAdvice(
         break;
       case "blocked":
         notes.push(
-          `${e.name}: ${to} is ${e.is}, so ${label} does not load it; remove that ${e.remove}, then run asm doctor again`,
+          `${e.name}: ${to} is ${e.is}${e.loaded ? "" : `, so ${label} does not load it`}; remove that ${e.remove}, then run asm doctor again`,
         );
         break;
       case "waiting-link":
-        notes.push(
-          e.copyTo
-            ? `${e.name}: links to ${e.target}, but ${label}'s ${e.sibling} has no copy of it; copy it to ${e.copyTo}, then run asm doctor again`
-            : `${e.name}: links into ${e.sibling}, which is not moved yet; follow the note for ${e.sibling}, then run asm doctor again`,
-        );
+        notes.push(`${e.name}: ${e.why}, then run asm doctor again`);
         break;
       case "duplicate":
         notes.push(

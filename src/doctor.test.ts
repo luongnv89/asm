@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { realpathSync } from "fs";
 import { homedir } from "os";
-import { join } from "path";
+import { dirname, join } from "path";
 import {
   chmod,
   cp,
@@ -959,11 +959,21 @@ describe("checkLegacySkillFolders (#770)", () => {
           const [name] = note.split(": ");
           const remove = /; compare the two, then delete (.+)$/.exec(note)?.[1];
           if (remove) await rm(remove, { recursive: true });
-          if (/; remove that /.test(note)) await rm(join(current(), name));
-          const copy = /links to (.+), but .*; copy it to (.+), then /.exec(
-            note,
-          );
-          if (copy) await cp(copy[1], copy[2], { recursive: true });
+          if (/^[^ ]+: [^ ]+ is .*; remove that /.test(note)) {
+            await rm(join(current(), name));
+          }
+          const inTheWay =
+            /, but (.+) is a .*; (?:remove that link|move that away), /.exec(
+              note,
+            )?.[1];
+          // Two notes can name the same one.
+          if (inTheWay) await rm(inTheWay, { force: true });
+          const copy =
+            /links to (.+), which .*; copy it to (.+), creating /.exec(note);
+          if (copy) {
+            await mkdir(dirname(copy[2]), { recursive: true });
+            await cp(copy[1], copy[2], { recursive: true });
+          }
         }
       }
       throw new Error(`no end: ${JSON.stringify(results.at(-1))}`);
@@ -1031,34 +1041,83 @@ describe("checkLegacySkillFolders (#770)", () => {
       ]);
     });
 
-    test("keeps the old duplicate while Pi's copy lacks what the link leads to", async (ctx) => {
+    test("keeps the old duplicate until Pi's copy has what the link leads to", async (ctx) => {
       skipWithoutSh(ctx);
+      const [old, mine] = [join(legacy(), "dup"), join(current(), "dup")];
       await skill(legacy(), "dup");
-      await skill(join(legacy(), "dup"), "sub");
       await skill(current(), "dup");
-      // Pi's copy has this one only as a link back into the old copy.
-      await skill(join(legacy(), "dup"), "back");
-      await symlink(
-        join(legacy(), "dup", "back"),
-        join(current(), "dup", "back"),
+      const oldReal = target(legacy(), "dup");
+      const cases = {
+        back: "link into the old folder",
+        broken: "broken link",
+        file: "file",
+        none: null,
+      };
+      for (const name of Object.keys(cases)) {
+        await skill(join(old, name), "sub");
+        await skill(old, name);
+        await symlink(join("dup", name), join(legacy(), `to-${name}`));
+        await symlink(join("dup", name, "sub"), join(legacy(), `${name}-sub`));
+      }
+      await symlink(join(old, "back"), join(mine, "back"));
+      await symlink("gone", join(mine, "broken"));
+      await writeFile(join(mine, "file"), "");
+
+      const [first] = await followAdvice();
+      expect(await piSkills()).toEqual(
+        [
+          "dup",
+          ...Object.keys(cases).flatMap((n) => [`to-${n}`, `${n}-sub`]),
+        ].sort(),
       );
-      await symlink(join("dup", "sub"), join(legacy(), "alias"));
-      await symlink(join("dup", "back"), join(legacy(), "zalias"));
+      // The skill below a link back into the old folder was not deleted
+      // through that link: Pi's copy holds its own.
+      expect((await lstat(join(mine, "back"))).isDirectory()).toBe(true);
 
-      const first = await checkLegacySkillFolders(getDefaultConfig(), "linux");
-      const copy = (name: string, sub: string) =>
-        `${name}: links to ${target(join(legacy(), "dup"), sub)}, but Pi's dup has no copy of it; copy it to ${join(current(), "dup", sub)}, then run asm doctor again`;
       expect(first.commands).toBeUndefined();
-      expect(first.notes).toEqual([
-        copy("alias", "sub"),
-        `dup: already in ${current()}; compare the two, but keep ${join(legacy(), "dup")} for now, since alias, zalias lead into it`,
-        copy("zalias", "back"),
-      ]);
-
-      await rm(join(current(), "dup", "back"));
-      await followAdvice();
-      expect(await piSkills()).toEqual(["alias", "dup", "zalias"]);
+      const links: string[] = [];
+      const expected = Object.entries(cases).flatMap(([name, is]) =>
+        [
+          [`to-${name}`, name],
+          [`${name}-sub`, join(name, "sub")],
+        ].map(([link, rel]) => {
+          links.push(link);
+          return is
+            ? `${link}: links to ${join(oldReal, rel)}, but ${join(mine, name)} is a ${is}; ${is === "file" ? "move that away" : "remove that link"}, then run asm doctor again`
+            : `${link}: links to ${join(oldReal, rel)}, which ${mine} lacks; copy it to ${join(mine, rel)}, creating the parent folder if needed, then run asm doctor again`;
+        }),
+      );
+      expected.push(
+        `dup: already in ${current()}; compare the two, but keep ${old} for now, since ${links.sort().join(", ")} lead into it`,
+      );
+      expect(first.notes).toEqual(expected.sort());
     });
+
+    // Pi's entry is a link into the old folder: deleting the "duplicate"
+    // there, or moving what the link leads to, would lose a skill.
+    for (const [where, linkTo] of [
+      ["inside the same old entry", join("dup", "nested")],
+      ["at another old entry", "other"],
+    ]) {
+      test(`does not call an entry a duplicate when Pi's is a link ${where}`, async (ctx) => {
+        skipWithoutSh(ctx);
+        await skill(legacy(), "dup");
+        await skill(join(legacy(), "dup"), "nested");
+        await skill(legacy(), "other");
+        await mkdir(current(), { recursive: true });
+        const to = join(legacy(), linkTo);
+        await symlink(to, join(current(), "dup"));
+
+        const [first] = await followAdvice();
+        expect(first.notes).toEqual([
+          `dup: ${join(current(), "dup")} is a link to ${join(realpathSync(current()), "..", "..", "skills", linkTo)}; remove that link, then run asm doctor again`,
+        ]);
+        expect(await piSkills()).toEqual(["dup", "other"]);
+        expect(
+          await readFile(join(current(), "dup", "nested", "SKILL.md"), "utf-8"),
+        ).toContain("name: nested");
+      });
+    }
   });
 
   // Review N13: Pi's entry of the name is a plain file, so the old folder
@@ -1091,12 +1150,13 @@ describe("checkLegacySkillFolders (#770)", () => {
     await mkdir(current(), { recursive: true });
     const elsewhere = join(homedir(), ".pi", "elsewhere");
     await writeFile(elsewhere, "kept");
-    for (const name of ["fifo", "to-fifo", "to-file"]) {
+    for (const name of ["fifo", "to-device", "to-fifo", "to-file"]) {
       await skill(legacy(), name);
     }
     await symlink(elsewhere, join(current(), "to-file"));
     await promisify(execFile)("mkfifo", [join(current(), "fifo")]);
     await symlink("fifo", join(current(), "to-fifo"));
+    await symlink("/dev/null", join(current(), "to-device"));
 
     const result = await checkLegacySkillFolders(getDefaultConfig(), "linux");
     expect(result.commands).toBeUndefined();
@@ -1104,6 +1164,7 @@ describe("checkLegacySkillFolders (#770)", () => {
       `${name}: ${join(current(), name)} is ${is}, not a skill folder, so Pi does not load it; remove that ${remove}, then run asm doctor again`;
     expect(result.notes).toEqual([
       note("fifo", "a FIFO", "FIFO"),
+      note("to-device", "a link to a special file", "link"),
       note("to-fifo", "a link to a FIFO", "link"),
       note("to-file", "a link to a file", "link"),
     ]);
