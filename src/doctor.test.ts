@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { realpathSync } from "fs";
 import { homedir } from "os";
 import { join } from "path";
 import {
@@ -698,6 +699,9 @@ describe("checkGhAuthenticated — mocked paths", () => {
 describe("checkLegacySkillFolders (#770)", () => {
   const legacy = () => join(homedir(), ".pi", "skills");
   const current = () => join(homedir(), ".pi", "agent", "skills");
+  // doctor prints a link's resolved target, and on macOS the temp home is
+  // itself under a link (/var -> /private/var).
+  const target = (dir: string, name: string) => realpathSync(join(dir, name));
   const skill = async (dir: string, name: string) => {
     await mkdir(join(dir, name), { recursive: true });
     await writeFile(join(dir, name, "SKILL.md"), `---\nname: ${name}\n---\n`);
@@ -751,7 +755,7 @@ describe("checkLegacySkillFolders (#770)", () => {
       const commands = result.commands!;
       expect(commands).toEqual([
         `rm '${join(legacy(), "broken")}'`,
-        `ln -s '${join(outside, "linked")}' '${join(current(), "linked")}' && rm '${join(legacy(), "linked")}'`,
+        `ln -s '${target(outside, "linked")}' '${join(current(), "linked")}' && rm '${join(legacy(), "linked")}'`,
         `mv -n '${join(legacy(), "plain")}' '${current()}/'`,
       ]);
       // Prose only: no entry of `notes` is a command.
@@ -770,7 +774,7 @@ describe("checkLegacySkillFolders (#770)", () => {
         await readFile(join(current(), "linked", "SKILL.md"), "utf-8"),
       ).toContain("name: linked");
       expect(await readlink(join(current(), "linked"))).toBe(
-        join(outside, "linked"),
+        target(outside, "linked"),
       );
       // The linked skill's source is untouched; the old entries are gone.
       expect((await lstat(join(outside, "linked"))).isDirectory()).toBe(true);
@@ -872,7 +876,7 @@ describe("checkLegacySkillFolders (#770)", () => {
     const result = await checkLegacySkillFolders(getDefaultConfig(), "linux");
     expect(result.commands).toEqual([
       `mv -n '${join(legacy(), "real")}' '${current()}/'`,
-      `ln -s '${join(legacy(), "both")}' '${join(current(), "to-both")}' && rm '${join(legacy(), "to-both")}'`,
+      `ln -s '${target(legacy(), "both")}' '${join(current(), "to-both")}' && rm '${join(legacy(), "to-both")}'`,
       `mv -n '${join(legacy(), "zreal")}' '${current()}/'`,
       `ln -s '${join(current(), "real")}' '${join(current(), "alias")}' && rm '${join(legacy(), "alias")}'`,
       `ln -s '${join(current(), "zreal")}' '${join(current(), "early")}' && rm '${join(legacy(), "early")}'`,
@@ -1010,7 +1014,7 @@ describe("checkLegacySkillFolders (#770)", () => {
     const result = await checkLegacySkillFolders(getDefaultConfig(), "linux");
     expect(result.commands).toEqual([`rm '${join(legacy(), "shared")}'`]);
     expect(result.notes).toEqual([
-      `shared: links to ${join(agents, "shared")}, which Pi already reads from ~/.agents/skills; only the old link is removed`,
+      `shared: links to ${target(agents, "shared")}, which Pi already reads from ~/.agents/skills; only the old link is removed`,
     ]);
     // No folder is made for a removal alone.
     expect(result.commands!.join("\n")).not.toContain("mkdir");
@@ -1072,7 +1076,7 @@ describe("checkLegacySkillFolders (#770)", () => {
     try {
       const result = await checkLegacySkillFolders(getDefaultConfig(), "win32");
       expect(result.commands).toEqual([
-        `New-Item -ItemType Junction -Path '${join(current(), "linked")}' -Target '${join(outside, "linked")}'; ` +
+        `New-Item -ItemType Junction -Path '${join(current(), "linked")}' -Target '${target(outside, "linked")}'; ` +
           `if ($?) { (Get-Item -LiteralPath '${join(legacy(), "linked")}').Delete() }`,
       ]);
     } finally {
