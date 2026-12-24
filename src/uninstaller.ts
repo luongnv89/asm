@@ -193,11 +193,12 @@ async function fileExists(path: string): Promise<boolean> {
   }
 }
 
+/** Returns whether a block was removed from the file. */
 async function removeAgentsMdBlock(
   filePath: string,
   skillName: string,
-): Promise<void> {
-  if (!(await fileExists(filePath))) return;
+): Promise<boolean> {
+  if (!(await fileExists(filePath))) return false;
 
   let content = await readFile(filePath, "utf-8");
   let modified = false;
@@ -227,8 +228,9 @@ async function removeAgentsMdBlock(
     modified = true;
   }
 
-  if (!modified) return;
+  if (!modified) return false;
   await writeFile(filePath, content, "utf-8");
+  return true;
 }
 
 export function findRelocationTarget(
@@ -571,8 +573,9 @@ export async function executeRemoval(
   // Remove AGENTS.md blocks
   for (const block of plan.agentsBlocks) {
     try {
-      await removeAgentsMdBlock(block.file, block.skillName);
-      log.push(`Cleaned AGENTS.md block in: ${block.file}`);
+      if (await removeAgentsMdBlock(block.file, block.skillName)) {
+        log.push(`Cleaned AGENTS.md block in: ${block.file}`);
+      }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       log.push(`Failed to clean AGENTS.md block: ${msg}`);
