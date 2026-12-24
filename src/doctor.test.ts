@@ -8,8 +8,10 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  readdir,
   readlink,
   rm,
+  stat,
   symlink,
   writeFile,
 } from "fs/promises";
@@ -876,7 +878,7 @@ describe("checkLegacySkillFolders (#770)", () => {
     const result = await checkLegacySkillFolders(getDefaultConfig(), "linux");
     expect(result.commands).toEqual([
       `mv -n '${join(legacy(), "real")}' '${current()}/'`,
-      `ln -s '${target(legacy(), "both")}' '${join(current(), "to-both")}' && rm '${join(legacy(), "to-both")}'`,
+      `ln -s '${join(current(), "both")}' '${join(current(), "to-both")}' && rm '${join(legacy(), "to-both")}'`,
       `mv -n '${join(legacy(), "zreal")}' '${current()}/'`,
       `ln -s '${join(current(), "real")}' '${join(current(), "alias")}' && rm '${join(legacy(), "alias")}'`,
       `ln -s '${join(current(), "zreal")}' '${join(current(), "early")}' && rm '${join(legacy(), "early")}'`,
@@ -935,6 +937,187 @@ describe("checkLegacySkillFolders (#770)", () => {
     ).toBe("pass");
   });
 
+  // #1083: a link into a sibling that stays in the old folder for now.
+  describe("a link into a sibling that is not moved yet", () => {
+    /**
+     * Does what doctor prints, commands first and then each note, until it
+     * reports OK. With `oneNote`, runs doctor again after the first note that
+     * asks for a change, as most notes say. Returns the result of each run.
+     */
+    const followAdvice = async (oneNote = false): Promise<CheckResult[]> => {
+      const run = promisify(execFile);
+      const results: CheckResult[] = [];
+      while (results.length < 20) {
+        const result = await checkLegacySkillFolders(
+          getDefaultConfig(),
+          "linux",
+        );
+        results.push(result);
+        if (result.status === "pass") return results;
+        for (const cmd of result.commands ?? []) await run("sh", ["-c", cmd]);
+        for (const note of result.notes ?? []) {
+          const [name] = note.split(": ");
+          const old = /; compare the two, then delete (.+)$/.exec(note)?.[1];
+          const blocker = /^[^ ]+: [^ ]+ is .*; remove that /.test(note)
+            ? join(current(), name)
+            : /, but (.+) is a .*; (?:remove that link|move that away), /.exec(
+                note,
+              )?.[1];
+          const copy = /; copy (.+) to (.+), then run /.exec(note);
+          if (old) await rm(old, { recursive: true });
+          else if (blocker) await rm(blocker);
+          else if (copy) await run("cp", ["-r", copy[1], copy[2]]);
+          else continue;
+          if (oneNote) break;
+        }
+      }
+      throw new Error(`no end: ${JSON.stringify(results.at(-1))}`);
+    };
+    /** The names in Pi's folder, each checked to lead to a skill. */
+    const piSkills = async () => {
+      const names = (await readdir(current())).sort();
+      for (const name of names) {
+        expect(
+          (await stat(join(current(), name, "SKILL.md"))).isFile(),
+          `${name} leads to a skill`,
+        ).toBe(true);
+      }
+      return names;
+    };
+
+    for (const [what, blockX] of [
+      ["a broken link", () => symlink("gone", join(current(), "x"))],
+      ["a plain file", () => writeFile(join(current(), "x"), "")],
+    ] as const) {
+      test(`waits while Pi's entry of that sibling is ${what}`, async (ctx) => {
+        skipWithoutSh(ctx);
+        await skill(legacy(), "x");
+        await skill(join(legacy(), "x"), "sub");
+        await mkdir(current(), { recursive: true });
+        await blockX();
+        await symlink(join("x", "sub"), join(legacy(), "alias"));
+        await symlink("x", join(legacy(), "zalias"));
+
+        const [first, second] = await followAdvice();
+        expect(await piSkills()).toEqual(["alias", "x", "zalias"]);
+        const wait = (name: string) =>
+          `${name}: links into x, which is not moved yet; follow the note for x, then run asm doctor again`;
+        expect(first.commands).toBeUndefined();
+        expect(first.notes).toEqual([
+          wait("alias"),
+          expect.stringMatching(/^x: .*; remove that (link|file), then run/),
+          wait("zalias"),
+        ]);
+        expect(second.commands).toEqual([
+          `mv -n '${join(legacy(), "x")}' '${current()}/'`,
+          `ln -s '${join(current(), "x", "sub")}' '${join(current(), "alias")}' && rm '${join(legacy(), "alias")}'`,
+          `ln -s '${join(current(), "x")}' '${join(current(), "zalias")}' && rm '${join(legacy(), "zalias")}'`,
+        ]);
+      });
+    }
+
+    test("is made again to Pi's copy of a duplicate", async (ctx) => {
+      skipWithoutSh(ctx);
+      for (const dir of [legacy(), current()]) {
+        await skill(dir, "dup");
+        await skill(join(dir, "dup"), "sub");
+      }
+      await symlink("dup", join(legacy(), "alias"));
+      await symlink(join("dup", "sub"), join(legacy(), "alias-sub"));
+
+      const [first] = await followAdvice();
+      expect(await piSkills()).toEqual(["alias", "alias-sub", "dup"]);
+      expect(first.commands).toEqual([
+        `ln -s '${join(current(), "dup")}' '${join(current(), "alias")}' && rm '${join(legacy(), "alias")}'`,
+        `ln -s '${join(current(), "dup", "sub")}' '${join(current(), "alias-sub")}' && rm '${join(legacy(), "alias-sub")}'`,
+      ]);
+      expect(first.notes).toEqual([
+        `dup: already in ${current()}; compare the two, then delete ${join(legacy(), "dup")}`,
+      ]);
+    });
+
+    for (const oneNote of [false, true]) {
+      test(`keeps the old duplicate until Pi's copy has what the link leads to, ${oneNote ? "one note" : "all notes"} per run`, async (ctx) => {
+        skipWithoutSh(ctx);
+        const [old, mine] = [join(legacy(), "dup"), join(current(), "dup")];
+        await skill(legacy(), "dup");
+        await skill(current(), "dup");
+        const oldReal = target(legacy(), "dup");
+        const cases = {
+          back: `but ${join(mine, "back")} is a link into the old folder; remove that link`,
+          broken: `but ${join(mine, "broken")} is a broken link; remove that link`,
+          file: `but ${join(mine, "file")} is a file; move that away`,
+          // The whole missing folder, not only the part this link leads to.
+          none: `which ${mine} lacks; copy ${join(oldReal, "none")} to ${join(mine, "none")}`,
+        };
+        const names = Object.keys(cases);
+        for (const name of names) {
+          await skill(join(old, name), "sub");
+          await skill(old, name);
+          await symlink(join("dup", name), join(legacy(), `to-${name}`));
+          await symlink(
+            join("dup", name, "sub"),
+            join(legacy(), `${name}-sub`),
+          );
+        }
+        await symlink(join(old, "back"), join(mine, "back"));
+        await symlink("gone", join(mine, "broken"));
+        await writeFile(join(mine, "file"), "");
+
+        const [first] = await followAdvice(oneNote);
+        const links = names.flatMap((n) => [`${n}-sub`, `to-${n}`]).sort();
+        expect(await piSkills()).toEqual(["dup", ...links].sort());
+        for (const name of names) {
+          expect(
+            await readFile(join(mine, name, "SKILL.md"), "utf-8"),
+          ).toContain(`name: ${name}`);
+          // Copied once, not a second time into the first copy.
+          expect((await readdir(join(mine, name))).sort()).toEqual([
+            "SKILL.md",
+            "sub",
+          ]);
+        }
+
+        expect(first.commands).toBeUndefined();
+        expect(first.notes).toEqual(
+          [
+            ...Object.entries(cases).flatMap(([name, what]) => [
+              `${name}-sub: links to ${join(oldReal, name, "sub")}, ${what}, then run asm doctor again`,
+              `to-${name}: links to ${join(oldReal, name)}, ${what.split("; ")[0]}; follow the note for ${name}-sub, then run asm doctor again`,
+            ]),
+            `dup: already in ${current()}; compare the two, but keep ${old} for now, since ${links.join(", ")} lead into it`,
+          ].sort(),
+        );
+      });
+    }
+
+    // Pi's entry is a link into the old folder: deleting the "duplicate"
+    // there, or moving what the link leads to, would lose a skill.
+    for (const [where, linkTo] of [
+      ["inside the same old entry", join("dup", "nested")],
+      ["at another old entry", "other"],
+    ]) {
+      test(`does not call an entry a duplicate when Pi's is a link ${where}`, async (ctx) => {
+        skipWithoutSh(ctx);
+        await skill(legacy(), "dup");
+        await skill(join(legacy(), "dup"), "nested");
+        await skill(legacy(), "other");
+        await mkdir(current(), { recursive: true });
+        const to = join(legacy(), linkTo);
+        await symlink(to, join(current(), "dup"));
+
+        const [first] = await followAdvice();
+        expect(first.notes).toEqual([
+          `dup: ${join(current(), "dup")} is a link to ${join(realpathSync(current()), "..", "..", "skills", linkTo)}; remove that link, then run asm doctor again`,
+        ]);
+        expect(await piSkills()).toEqual(["dup", "other"]);
+        expect(
+          await readFile(join(current(), "dup", "nested", "SKILL.md"), "utf-8"),
+        ).toContain("name: nested");
+      });
+    }
+  });
+
   // Review N13: Pi's entry of the name is a plain file, so the old folder
   // may hold the only copy and is never called a duplicate to delete.
   test("a name behind a plain file in Pi's folder is not a duplicate to delete", async () => {
@@ -956,6 +1139,33 @@ describe("checkLegacySkillFolders (#770)", () => {
     expect(
       (await checkLegacySkillFolders(getDefaultConfig(), "linux")).commands,
     ).toEqual([`mv -n '${join(legacy(), "x")}' '${current()}/'`]);
+  });
+
+  // #1083: the note names what Pi's entry is, and removing a link to a file
+  // is not called removing the file.
+  test("names a link to a file, a FIFO and a link to a FIFO in Pi's folder", async (ctx) => {
+    skipWithoutSh(ctx);
+    await mkdir(current(), { recursive: true });
+    const elsewhere = join(homedir(), ".pi", "elsewhere");
+    await writeFile(elsewhere, "kept");
+    for (const name of ["fifo", "to-device", "to-fifo", "to-file"]) {
+      await skill(legacy(), name);
+    }
+    await symlink(elsewhere, join(current(), "to-file"));
+    await promisify(execFile)("mkfifo", [join(current(), "fifo")]);
+    await symlink("fifo", join(current(), "to-fifo"));
+    await symlink("/dev/null", join(current(), "to-device"));
+
+    const result = await checkLegacySkillFolders(getDefaultConfig(), "linux");
+    expect(result.commands).toBeUndefined();
+    const note = (name: string, is: string, remove: string) =>
+      `${name}: ${join(current(), name)} is ${is}, not a skill folder, so Pi does not load it; remove that ${remove}, then run asm doctor again`;
+    expect(result.notes).toEqual([
+      note("fifo", "a FIFO", "FIFO"),
+      note("to-device", "a link to a special file", "link"),
+      note("to-fifo", "a link to a FIFO", "link"),
+      note("to-file", "a link to a file", "link"),
+    ]);
   });
 
   // Review N11: a folder that exists and cannot be read is not "nothing
