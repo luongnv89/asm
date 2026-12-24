@@ -86,6 +86,23 @@ export interface SkillInfo extends SkillDeprecation {
    * see it — `asm list` reconstructs the row from the skill-state file).
    */
   disabled?: boolean;
+  /**
+   * True when this entry is a dangling symlink in a provider folder whose
+   * target no longer exists (e.g. a linked skill whose source moved, #1025).
+   */
+  dangling?: boolean;
+}
+
+/** A dangling symlink discovered directly inside a provider skills folder (#1025). */
+export interface DanglingSkillLink {
+  dirName: string;
+  path: string;
+  originalPath: string;
+  location: string;
+  scope: "global" | "project";
+  provider: string;
+  providerLabel: string;
+  symlinkTarget: string | null;
 }
 
 /**
@@ -524,6 +541,11 @@ export interface RemovalPlan {
     path: string;
     isSymlink: boolean;
     scope?: "global" | "project";
+    /**
+     * When true, only unlink if `lstat` still reports a symbolic link — never
+     * fall back to recursive `rm` (used for dangling links, #1025).
+     */
+    linkOnly?: boolean;
   }>;
   ruleFiles: string[];
   agentsBlocks: Array<{ file: string; skillName: string }>;
@@ -593,6 +615,8 @@ export interface AuditReport {
   totalSkills: number;
   duplicateGroups: DuplicateGroup[];
   totalDuplicateInstances: number;
+  /** Dangling symlinks found in provider skill folders (#1025). */
+  danglingLinks?: DanglingSkillLink[];
 }
 
 // ─── Config Types ───────────────────────────────────────────────────────────

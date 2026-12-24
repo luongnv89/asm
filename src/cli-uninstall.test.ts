@@ -7,9 +7,11 @@ import {
   afterEach,
   vi,
 } from "vitest";
+import { spawnSync } from "child_process";
 import { join, dirname } from "path";
 import {
   chmod,
+  cp,
   mkdtemp,
   rm,
   writeFile,
@@ -18,6 +20,7 @@ import {
   lstat,
   readlink,
   realpath,
+  rename,
   symlink,
 } from "fs/promises";
 import { tmpdir } from "os";
@@ -657,20 +660,28 @@ describe.skipIf(process.platform === "win32")(
       expect((await lockSkills()).w4).toEqual(entry);
     };
 
-    for (const [what, plant] of [
-      ["a dangling link", () => symlink(join(base, "nowhere"), globalCopy())],
-      ["an empty folder", () => mkdir(globalCopy())],
-    ] as const) {
-      test(`stale lock: ${what} at the recorded folder is not "gone": exit 1, entry kept, disk unchanged`, async () => {
-        const entry = await installThenDelete();
-        await plant();
-        const before = await snapshotTree(base);
-        const res = await asm("uninstall", "w4", "-y");
-        await expectKept(res, entry);
-        expect(res.stderr).toContain("not found or nothing to remove");
-        expect(await snapshotTree(base)).toEqual(before);
+    test('stale lock: an empty folder at the recorded folder is not "gone": exit 1, entry kept, disk unchanged', async () => {
+      const entry = await installThenDelete();
+      await mkdir(globalCopy());
+      const before = await snapshotTree(base);
+      const res = await asm("uninstall", "w4", "-y");
+      await expectKept(res, entry);
+      expect(res.stderr).toContain("not found or nothing to remove");
+      expect(await snapshotTree(base)).toEqual(before);
+    });
+
+    test("stale lock: a dangling link at the recorded folder is unlinked, its lock entry is removed, exit 0 (#1025)", async () => {
+      await installThenDelete();
+      await symlink(join(base, "nowhere"), globalCopy());
+      const res = await asm("uninstall", "w4", "-y");
+      expect(res.exitCode).toBe(0);
+      expect(res.stderr).toContain("(dangling symlink)");
+      expect(res.stderr).toContain("Removed symlink");
+      await expect(lstat(globalCopy())).rejects.toMatchObject({
+        code: "ENOENT",
       });
-    }
+      expect(await lockSkills()).not.toHaveProperty("w4");
+    });
 
     test("stale lock: -s project leaves a global entry alone; -s global forgets it", async () => {
       const entry = await installThenDelete();
@@ -826,6 +837,559 @@ describe.skipIf(process.platform === "win32")(
         expect(await snapshotTree(join(repo, "skills"))).toEqual(before);
       });
     }
+
+    // ── Dangling links left after moving/deleting a linked source (#1025) ──
+
+    test("asm link then moving the source: uninstall unlinks only the dangling link and exits 0 (#1025)", async () => {
+      const link = await asm("link", "./skills/w4", "-p", "claude");
+      expect(link.exitCode).toBe(0);
+      const linkPath = join(home, ".claude", "skills", "w4");
+      expect((await lstat(linkPath)).isSymbolicLink()).toBe(true);
+
+      const moved = join(repo, "skills", "w4.moved");
+      await rename(join(repo, "skills", "w4"), moved);
+      const movedBefore = await snapshotTree(moved);
+
+      const res = await asm("uninstall", "w4", "-y");
+      expect(res.exitCode).toBe(0);
+      expect(res.stderr).toContain("(dangling symlink)");
+      expect(res.stderr).toContain("Removed symlink");
+      expect(res.stderr).toContain("Done.");
+      await expect(lstat(linkPath)).rejects.toMatchObject({ code: "ENOENT" });
+      expect(await snapshotTree(moved)).toEqual(movedBefore);
+    });
+
+    test("dangling link respects -p and -s filters and non-interactive confirmation (#1025)", async () => {
+      expect((await asm("link", "./skills/w4", "-p", "claude")).exitCode).toBe(
+        0,
+      );
+      await rename(
+        join(repo, "skills", "w4"),
+        join(repo, "skills", "w4.moved"),
+      );
+      const linkPath = join(home, ".claude", "skills", "w4");
+
+      // Wrong provider or scope must not touch the dangling link.
+      const wrongProvider = await asm("uninstall", "w4", "-p", "codex", "-y");
+      expect(wrongProvider.exitCode).toBe(1);
+      expect((await lstat(linkPath)).isSymbolicLink()).toBe(true);
+
+      const wrongScope = await asm("uninstall", "w4", "-s", "project", "-y");
+      expect(wrongScope.exitCode).toBe(1);
+      expect((await lstat(linkPath)).isSymbolicLink()).toBe(true);
+
+      // Without -y in non-interactive mode: refuses with exit 2 and keeps the link.
+      const noYes = await asm("uninstall", "w4", "-p", "claude");
+      expect(noYes.exitCode).toBe(2);
+      expect((await lstat(linkPath)).isSymbolicLink()).toBe(true);
+
+      // Matching filters with -y unlinks only the link.
+      const ok = await asm(
+        "uninstall",
+        "w4",
+        "-p",
+        "claude",
+        "-s",
+        "global",
+        "-y",
+      );
+      expect(ok.exitCode).toBe(0);
+      await expect(lstat(linkPath)).rejects.toMatchObject({ code: "ENOENT" });
+    });
+
+    test("dangling link inside a linked provider folder is unlinked; folder link stays intact (#1025)", async () => {
+      const dot = join(base, "dot", "claude");
+      await mkdir(join(dot, "skills"), { recursive: true });
+      await symlink(dot, join(home, ".claude"));
+      expect((await asm("link", "./skills/w4", "-p", "claude")).exitCode).toBe(
+        0,
+      );
+      await rename(
+        join(repo, "skills", "w4"),
+        join(repo, "skills", "w4.moved"),
+      );
+      const linkPath = join(dot, "skills", "w4");
+      expect((await lstat(linkPath)).isSymbolicLink()).toBe(true);
+
+      const res = await asm("uninstall", "w4", "-p", "claude", "-y");
+      expect(res.exitCode).toBe(0);
+      expect(res.stderr).toContain("Removed symlink");
+      await expect(lstat(linkPath)).rejects.toMatchObject({ code: "ENOENT" });
+      expect(await readlink(join(home, ".claude"))).toBe(dot);
+      expect((await lstat(join(dot, "skills"))).isDirectory()).toBe(true);
+    });
+
+    test("partial uninstall of a dangling link keeps a surviving valid install and its lock entry (#1025)", async () => {
+      expect(
+        (await asm("install", "./skills/w4", "-p", "codex", "-y")).exitCode,
+      ).toBe(0);
+      await mkdir(join(home, ".claude", "skills"), { recursive: true });
+      const danglingPath = join(home, ".claude", "skills", "w4");
+      await symlink(join(base, "missing-source"), danglingPath);
+
+      const res = await asm("uninstall", "w4", "-p", "claude", "-y");
+      expect(res.exitCode).toBe(0);
+      await expect(lstat(danglingPath)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      // Codex copy and lock entry survive untouched.
+      expect(
+        (await lstat(join(home, ".codex", "skills", "w4"))).isDirectory(),
+      ).toBe(true);
+      expect(await lockSkills()).toHaveProperty("w4");
+    });
+
+    test("dangling link recorded in lock for a disabled provider is still found and unlinked (#1025)", async () => {
+      await installThenDelete();
+      await symlink(join(base, "nowhere"), globalCopy());
+      const cfgPath = (await asm("config", "path")).stdout.trim();
+      expect((await asm("list", "--json")).exitCode).toBe(0);
+      const cfg = JSON.parse(await readFile(cfgPath, "utf-8"));
+      for (const provider of cfg.providers) {
+        if (provider.name === "claude") provider.enabled = false;
+      }
+      await writeFile(cfgPath, JSON.stringify(cfg, null, 2));
+
+      const res = await asm("uninstall", "w4", "-y");
+      expect(res.exitCode).toBe(0);
+      await expect(lstat(globalCopy())).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      expect(await lockSkills()).not.toHaveProperty("w4");
+    });
+
+    test.skipIf(process.getuid?.() === 0)(
+      "retains lock entry and exits non-zero when unlinking a dangling symlink fails (#1025)",
+      async () => {
+        await installThenDelete();
+        await symlink(join(base, "nowhere"), globalCopy());
+        const skillsDir = dirname(globalCopy());
+        await chmod(skillsDir, 0o555);
+        try {
+          const res = await asm("uninstall", "w4", "-y");
+          expect(res.exitCode).toBe(1);
+          expect(res.stderr).toContain("Failed to remove");
+          expect(res.stderr).toContain("Uninstall incomplete");
+          expect(res.stderr).not.toContain("Done.");
+          expect((await lstat(globalCopy())).isSymbolicLink()).toBe(true);
+          expect(await lockSkills()).toHaveProperty("w4");
+        } finally {
+          await chmod(skillsDir, 0o755);
+        }
+      },
+    );
+
+    test.skipIf(process.getuid?.() === 0)(
+      "records completed provider relocation even when another dangling target fails to unlink (#1025)",
+      async () => {
+        expect(
+          (await asm("install", "./skills/w4", "-p", "claude", "-y")).exitCode,
+        ).toBe(0);
+        const claudeGlobal = join(home, ".claude", "skills", "w4");
+        const codexGlobal = join(home, ".codex", "skills", "w4");
+        await mkdir(dirname(codexGlobal), { recursive: true });
+        await symlink(claudeGlobal, codexGlobal);
+
+        const projectClaudeSkills = join(repo, ".claude", "skills");
+        const projectDangling = join(projectClaudeSkills, "w4");
+        await mkdir(projectClaudeSkills, { recursive: true });
+        await symlink(join(base, "missing-source"), projectDangling);
+        await chmod(projectClaudeSkills, 0o555);
+
+        try {
+          const res = await asm("uninstall", "w4", "-p", "claude", "-y");
+          expect(res.exitCode).toBe(1);
+          expect(res.stderr).toContain("Relocated real folder");
+          expect(res.stderr).toContain("Failed to remove");
+          expect(res.stderr).toContain("Uninstall incomplete");
+          expect(res.stderr).not.toContain("Done.");
+
+          await expect(lstat(claudeGlobal)).rejects.toMatchObject({
+            code: "ENOENT",
+          });
+          expect((await lstat(codexGlobal)).isDirectory()).toBe(true);
+          expect((await lstat(projectDangling)).isSymbolicLink()).toBe(true);
+
+          const locks = await lockSkills();
+          expect(locks).toHaveProperty("w4");
+          expect(locks.w4.provider).toBe("codex");
+        } finally {
+          await chmod(projectClaudeSkills, 0o755);
+        }
+
+        // Retrying after permissions are restored finishes cleanup and keeps
+        // the relocated codex install and lock entry intact.
+        const retry = await asm("uninstall", "w4", "-p", "claude", "-y");
+        expect(retry.exitCode).toBe(0);
+        expect(retry.stderr).toContain("Done.");
+        await expect(lstat(projectDangling)).rejects.toMatchObject({
+          code: "ENOENT",
+        });
+        expect((await lstat(codexGlobal)).isDirectory()).toBe(true);
+        expect((await lockSkills()).w4.provider).toBe("codex");
+      },
+    );
+
+    test("scope-filtered uninstall of a project dangling link preserves a global live install's lock entry (#1025)", async () => {
+      expect(
+        (
+          await asm(
+            "install",
+            "./skills/w4",
+            "-p",
+            "claude",
+            "-s",
+            "global",
+            "-y",
+          )
+        ).exitCode,
+      ).toBe(0);
+      const entryBefore = (await lockSkills()).w4;
+      expect(entryBefore).toBeDefined();
+
+      const projectClaudeSkills = join(repo, ".claude", "skills");
+      const projectDangling = join(projectClaudeSkills, "w4");
+      await mkdir(projectClaudeSkills, { recursive: true });
+      await symlink(join(base, "missing-source"), projectDangling);
+
+      const res = await asm("uninstall", "w4", "-s", "project", "-y");
+      expect(res.exitCode).toBe(0);
+      expect(res.stderr).toContain("Done.");
+      await expect(lstat(projectDangling)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      expect((await lstat(globalCopy())).isDirectory()).toBe(true);
+      expect((await lockSkills()).w4).toEqual(entryBefore);
+    });
+
+    test.skipIf(process.getuid?.() === 0)(
+      "unreadable lock file warns but does not block uninstalling a known disk target (#1025)",
+      async () => {
+        expect(
+          (await asm("install", "./skills/w4", "-p", "claude", "-y")).exitCode,
+        ).toBe(0);
+        const file = await lockFile();
+        await chmod(file, 0o000);
+        let res;
+        try {
+          res = await asm("uninstall", "w4", "-y");
+        } finally {
+          await chmod(file, 0o644);
+        }
+        expect(res.exitCode).toBe(0);
+        expect(res.stderr).toContain("Warning: could not read lock file");
+        expect(res.stderr).toContain("Done.");
+        await expect(lstat(globalCopy())).rejects.toMatchObject({
+          code: "ENOENT",
+        });
+      },
+    );
+
+    test("partial uninstall removing the lock's provider copy drops the lock entry so asm update never overwrites a hand-written copy in another tool (#1025)", async () => {
+      // Offline bare git repo standing in for github:acme/skills.
+      const work = join(base, "upstream-work");
+      const bare = join(base, "skills.git");
+      const runGit = (...args: string[]) => {
+        const r = spawnSync(
+          "git",
+          [
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "maintenance.auto=false",
+            "-c",
+            "gc.auto=0",
+            ...args,
+          ],
+          { cwd: work, encoding: "utf8" },
+        );
+        if (r.status !== 0) throw new Error(r.stderr);
+        return r.stdout.trim();
+      };
+      await mkdir(join(work, "skills", "w4"), { recursive: true });
+      await writeFile(
+        join(work, "skills", "w4", "SKILL.md"),
+        `---\nname: w4\ndescription: "Upstream skill w4."\nmetadata:\n  version: 1.0.0\n---\n# upstream v1\n`,
+      );
+      runGit("init", "-q", "-b", "main");
+      expect(
+        spawnSync("git", ["init", "-q", "--bare", bare], { encoding: "utf8" })
+          .status,
+      ).toBe(0);
+      runGit("add", "-A");
+      runGit("commit", "-qm", "v1");
+      runGit("push", "-q", bare, "HEAD:refs/heads/main");
+      const v1 = runGit("rev-parse", "HEAD");
+
+      await writeFile(
+        join(home, ".gitconfig"),
+        `[url "file://${bare}"]\n\tinsteadOf = https://github.com/acme/skills.git\n\tinsteadOf = https://github.com/acme/skills\n`,
+      );
+
+      // Install v1 in claude and record its lock entry.
+      await mkdir(dirname(globalCopy()), { recursive: true });
+      await cp(join(work, "skills", "w4"), globalCopy(), { recursive: true });
+      const file = await lockFile();
+      await mkdir(dirname(file), { recursive: true });
+      await writeFile(
+        file,
+        JSON.stringify(
+          {
+            version: 1,
+            skills: {
+              w4: {
+                source: "github:acme/skills",
+                commitHash: v1,
+                ref: "main",
+                installedAt: "2026-11-01T00:00:00.000Z",
+                provider: "claude",
+                scope: "global",
+                skillPath: "skills/w4",
+                targetDir: globalCopy(),
+                sourceType: "github",
+              },
+            },
+          },
+          null,
+          2,
+        ),
+      );
+
+      // Hand-written codex copy with the same name but different content.
+      const codexGlobal = join(home, ".codex", "skills", "w4");
+      await mkdir(codexGlobal, { recursive: true });
+      await writeFile(
+        join(codexGlobal, "SKILL.md"),
+        `---\nname: w4\ndescription: "Hand-written codex skill."\nmetadata:\n  version: 9.9.9\n---\n# hand-written codex\n`,
+      );
+      await writeFile(
+        join(codexGlobal, "handwritten.md"),
+        "hand-written notes\n",
+      );
+      const codexBefore = await snapshotTree(codexGlobal);
+
+      // Publish v2 upstream so a repointed lock entry would overwrite codex.
+      await writeFile(
+        join(work, "skills", "w4", "SKILL.md"),
+        `---\nname: w4\ndescription: "Upstream skill w4."\nmetadata:\n  version: 2.0.0\n---\n# upstream v2\n`,
+      );
+      runGit("add", "-A");
+      runGit("commit", "-qm", "v2");
+      runGit("push", "-q", bare, "HEAD:refs/heads/main");
+
+      // Uninstall claude's copy: lock must drop, not repoint to codex.
+      const res = await asm("uninstall", "w4", "-p", "claude", "-y");
+      expect(res.exitCode).toBe(0);
+      expect(res.stderr).toContain("Done.");
+      await expect(lstat(globalCopy())).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      expect(await lockSkills()).not.toHaveProperty("w4");
+      expect(await snapshotTree(codexGlobal)).toEqual(codexBefore);
+
+      // Subsequent `asm update w4` must leave the hand-written codex copy untouched.
+      await asm("update", "w4", "--yes");
+      expect(await snapshotTree(codexGlobal)).toEqual(codexBefore);
+    });
+
+    test("partial uninstall removing a dangling link at the lock's provider drops the lock entry and leaves a different-content copy in another tool untouched (#1025)", async () => {
+      expect(
+        (await asm("install", "./skills/w4", "-p", "claude", "-y")).exitCode,
+      ).toBe(0);
+      expect((await lockSkills()).w4.provider).toBe("claude");
+
+      // Hand-written codex copy with different content.
+      const codexGlobal = join(home, ".codex", "skills", "w4");
+      await mkdir(codexGlobal, { recursive: true });
+      await writeFile(
+        join(codexGlobal, "SKILL.md"),
+        `---\nname: w4\ndescription: "Hand-written codex skill."\nmetadata:\n  version: 9.9.9\n---\n# hand-written codex\n`,
+      );
+      await writeFile(join(codexGlobal, "custom.md"), "own codex content\n");
+      const codexBefore = await snapshotTree(codexGlobal);
+
+      // Replace the lock's claude copy with a dangling symlink while codex stays live.
+      await rm(globalCopy(), { recursive: true, force: true });
+      await symlink(join(base, "missing-source"), globalCopy());
+
+      const res = await asm("uninstall", "w4", "-p", "claude", "-y");
+      expect(res.exitCode).toBe(0);
+      expect(res.stderr).toContain("Done.");
+      await expect(lstat(globalCopy())).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      expect(await lockSkills()).not.toHaveProperty("w4");
+      expect(await snapshotTree(codexGlobal)).toEqual(codexBefore);
+    });
+
+    test("global relocation preserves an unrelated project lock entry and lets later project uninstall drop it (#1025)", async () => {
+      // Global claude install + global codex symlink pointing to it.
+      expect(
+        (
+          await asm(
+            "install",
+            "./skills/w4",
+            "-p",
+            "claude",
+            "-s",
+            "global",
+            "-y",
+          )
+        ).exitCode,
+      ).toBe(0);
+      const claudeGlobal = join(home, ".claude", "skills", "w4");
+      const codexGlobal = join(home, ".codex", "skills", "w4");
+      await mkdir(dirname(codexGlobal), { recursive: true });
+      await symlink(claudeGlobal, codexGlobal);
+
+      // Project codex install overwrites the lock entry to track the project install.
+      expect(
+        (
+          await asm(
+            "install",
+            "./skills/w4",
+            "-p",
+            "codex",
+            "-s",
+            "project",
+            "-y",
+          )
+        ).exitCode,
+      ).toBe(0);
+      const projectCodex = join(repo, ".codex", "skills", "w4");
+      const projectLockBefore = (await lockSkills()).w4;
+      expect(projectLockBefore.scope).toBe("project");
+      expect(projectLockBefore.provider).toBe("codex");
+      expect(projectLockBefore.targetDir).toBe(projectCodex);
+
+      // Uninstalling global claude relocates global claude -> global codex,
+      // and must NOT overwrite the unrelated project lock entry.
+      const globalRes = await asm(
+        "uninstall",
+        "w4",
+        "-p",
+        "claude",
+        "-s",
+        "global",
+        "-y",
+      );
+      expect(globalRes.exitCode).toBe(0);
+      expect(globalRes.stderr).toContain("Relocated real folder");
+      await expect(lstat(claudeGlobal)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      expect((await lstat(codexGlobal)).isDirectory()).toBe(true);
+      expect((await lockSkills()).w4).toEqual(projectLockBefore);
+
+      // A later project-only uninstall removes the project copy AND drops its lock entry.
+      const projectRes = await asm("uninstall", "w4", "-s", "project", "-y");
+      expect(projectRes.exitCode).toBe(0);
+      await expect(lstat(projectCodex)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      expect(await lockSkills()).not.toHaveProperty("w4");
+      // Relocated global codex install stays intact.
+      expect((await lstat(codexGlobal)).isDirectory()).toBe(true);
+    });
+
+    test("cross-scope relocation updates lock provider, targetDir, and scope (#1025)", async () => {
+      // Global claude real install tracked in lock + project codex symlink to it.
+      expect(
+        (
+          await asm(
+            "install",
+            "./skills/w4",
+            "-p",
+            "claude",
+            "-s",
+            "global",
+            "-y",
+          )
+        ).exitCode,
+      ).toBe(0);
+      const claudeGlobal = join(home, ".claude", "skills", "w4");
+      const codexProject = join(repo, ".codex", "skills", "w4");
+      await mkdir(dirname(codexProject), { recursive: true });
+      await symlink(claudeGlobal, codexProject);
+
+      const res = await asm("uninstall", "w4", "-p", "claude", "-y");
+      expect(res.exitCode).toBe(0);
+      expect(res.stderr).toContain("Relocated real folder");
+      await expect(lstat(claudeGlobal)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      expect((await lstat(codexProject)).isDirectory()).toBe(true);
+      expect((await lstat(codexProject)).isSymbolicLink()).toBe(false);
+
+      const lockAfter = (await lockSkills()).w4;
+      expect(lockAfter).toBeDefined();
+      expect(lockAfter.provider).toBe("codex");
+      expect(lockAfter.scope).toBe("project");
+      expect(lockAfter.targetDir).toBe(codexProject);
+
+      // A later -s global uninstall does not touch the relocated project install or lock.
+      const globalMiss = await asm("uninstall", "w4", "-s", "global", "-y");
+      expect(globalMiss.exitCode).toBe(1);
+      expect((await lockSkills()).w4).toEqual(lockAfter);
+
+      // A later -s project uninstall removes both disk copy and lock entry.
+      const projectDrop = await asm("uninstall", "w4", "-s", "project", "-y");
+      expect(projectDrop.exitCode).toBe(0);
+      await expect(lstat(codexProject)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      expect(await lockSkills()).not.toHaveProperty("w4");
+    });
+
+    test("legacy project lock entry without targetDir is kept unchanged with warning during project relocation (#1025)", async () => {
+      expect(
+        (
+          await asm(
+            "install",
+            "./skills/w4",
+            "-p",
+            "claude",
+            "-s",
+            "project",
+            "-y",
+          )
+        ).exitCode,
+      ).toBe(0);
+      const claudeProject = join(repo, ".claude", "skills", "w4");
+      const codexProject = join(repo, ".codex", "skills", "w4");
+      await mkdir(dirname(codexProject), { recursive: true });
+      await symlink(claudeProject, codexProject);
+
+      // Strip targetDir to simulate a legacy lock entry written before targetDir existed.
+      const file = await lockFile();
+      const lock = JSON.parse(await readFile(file, "utf-8"));
+      delete lock.skills.w4.targetDir;
+      await writeFile(file, JSON.stringify(lock, null, 2));
+      const legacyBefore = lock.skills.w4;
+
+      const res = await asm(
+        "uninstall",
+        "w4",
+        "-p",
+        "claude",
+        "-s",
+        "project",
+        "-y",
+      );
+      expect(res.exitCode).toBe(0);
+      expect(res.stderr).toContain("Relocated real folder");
+      expect(res.stderr).toContain(
+        "project install from an older asm without targetDir",
+      );
+      expect(res.stderr).toContain("Kept its lock entry unchanged");
+      await expect(lstat(claudeProject)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      expect((await lstat(codexProject)).isDirectory()).toBe(true);
+      expect((await lockSkills()).w4).toEqual(legacyBefore);
+    });
   },
 );
 
