@@ -1992,6 +1992,41 @@ describe.skipIf(process.platform === "win32")(
       );
     });
 
+    it("does not count the skill's own custom path, only the others", async () => {
+      config.providers = [];
+      config.customPaths = ["claude", "codex"].map((name) => ({
+        path: join(base, name, "skills"),
+        label: name === "codex" ? "Codex" : "Mine",
+        scope: "global" as const,
+      }));
+      const skill = {
+        ...instance("custom", "Mine"),
+        originalPath: skillOf("claude"),
+      };
+      const plan = buildRemovalPlan(skill, config);
+      expect(plan.directories[0].otherFolders?.map((f) => f.toolLabel)).toEqual(
+        ["Codex"],
+      );
+      await expectKept(plan);
+    });
+
+    it("counts Pi's legacy global folder, which asm still scans (#770)", () => {
+      const pi = {
+        name: "pi",
+        label: "Pi",
+        global: "~/.pi/agent/skills",
+        project: ".pi/skills",
+        enabled: true,
+      };
+      const plan = buildRemovalPlan(
+        makeSkill(),
+        makeConfig({ providers: [pi] }),
+      );
+      expect(plan.directories[0].otherFolders?.map((f) => f.dir)).toContain(
+        join(homedir(), ".pi", "skills"),
+      );
+    });
+
     it("refuses a replacement that is the same folder under its linked name", async () => {
       await expectKept(
         buildRemovalPlan(instance("claude", "Claude Code"), config),
