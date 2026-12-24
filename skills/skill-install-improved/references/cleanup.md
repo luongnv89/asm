@@ -4,9 +4,9 @@
 
 ## 1. Delete or keep `$WORK`
 
-**Keep it when it holds the only improved copy and nothing was installed**: `asm install` failed, the user declined the collision or the overwrite, or they aborted after BLOCKER, where the copy holds the partial edits. Tell them they can install from `$SKILL_PATH` later, or say so when it can go. Once they say so, delete it.
+**Keep it when it holds the only improved copy and nothing was installed**: `asm install` failed, the user declined the collision or the overwrite, or the run stopped after the retrofit had edited the copy, a BLOCKER abort included. Tell them they can install from `$SKILL_PATH` later, or say so when it can go. If the run stopped before Phase 2, tell them to run that phase's delete block before such an install, so `SKILL.md.bak` is not installed too. Once they say it can go, delete it.
 
-Delete it at every other end: a verified install; no search result; no skill chosen; a clone or copy failure; the acquire failure; and the no-frontmatter abort. The user's own files and the source repo are elsewhere. Use this block, unchanged except for the path:
+Delete it at every other end, where no unsaved edits exist: a verified install; no search result; no skill chosen; a clone or copy failure; the acquire failure; and the no-frontmatter abort. The user's own files and the source repo are elsewhere. Use this block, unchanged except for the path:
 
 ```bash
 RUN_DIR="<WORK>"   # the literal path Phase 0 printed

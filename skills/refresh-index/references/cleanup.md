@@ -4,7 +4,7 @@ Everything this skill writes outside the repo sits in one run folder, `refresh-i
 
 ## 1. Check that `preindex` has ended
 
-`<run folder>/preindex.exit` appears when `preindex` ends. If the log exists without it, `preindex` is still running or was killed: stop the background task you started, by its own task id, and confirm it is gone. If you cannot confirm that, keep the folder.
+Skip this if Step 3 never started. `<run folder>/preindex.exit` appears when `preindex` ends. Without it, `preindex` was killed or is still running, even when there is no log yet: stop the background task you started, by its own task id, and confirm it is gone. A task that is still alive would write the folder again after you delete it. If you cannot confirm that it ended, keep the folder.
 
 ## 2. Delete or keep the run folder
 

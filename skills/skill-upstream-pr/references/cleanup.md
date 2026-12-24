@@ -30,9 +30,10 @@ if [ -n "$T" ] && [ "${RUN_DIR%/*}" = "$T" ] && [ -O "$RUN_DIR" ] &&
   elif ! { [ -d "$clone/.git" ] && head="$(clone_git rev-parse --verify -q HEAD)" && branch="$(clone_git rev-parse --abbrev-ref HEAD)" &&
     files="$(clone_git status --porcelain --ignored --untracked-files=all 2>&1)"; }; then why="it is not one complete clone"
   else
-    skip='^(\?\?|!!) (.*/)?__pycache__/[^/]*\.py[co]$'
-    # Ask the fork itself: the clone's origin/* refs can name branches it no longer has. `perl` ends a stalled call after 30 s
-    fork="$(GIT_TERMINAL_PROMPT=0 perl -e 'alarm 30; exec @ARGV' git -C "$clone" ls-remote --heads origin 2>/dev/null | tr '\t' ' ')"
+    skip='^(\?\?|!!) (.*/)?__pycache__/[^/]*\.pyc$'
+    # Ask the remotes: the clone's own records can name branches they no longer have. `perl` ends a stalled call after 30 s
+    remote_heads() { GIT_TERMINAL_PROMPT=0 perl -e 'alarm 30; exec @ARGV' git -C "$clone" ls-remote --heads "$1" 2>/dev/null | tr '\t' ' '; }
+    fork="$(remote_heads origin)"
     if [ -n "$(clone_git branch -r --list 'upstream/*' --contains HEAD)" ]; then   # no commit was added
       skip="$skip"'|^(\?\?|!!) \.asm-improver/'
     elif ! printf '%s\n' "$fork" | command grep -qxF "$head refs/heads/$branch"; then why="$branch is not on the fork at $head"
@@ -41,9 +42,9 @@ if [ -n "$T" ] && [ "${RUN_DIR%/*}" = "$T" ] && [ -O "$RUN_DIR" ] &&
     files="$(printf '%s\n' "$files" | command grep -Ev "$skip")"
     [ $? -le 1 ] && [ -z "$files" ] || why="uncommitted, untracked or ignored files: $(printf '%s\n' "$files" | head -5)"
     out="$(clone_git for-each-ref refs/stash 2>&1)" && [ -z "$out" ] || why="it has a stash: $out"
-    out="$(printf '%s\n' "$fork" | cut -d ' ' -f1 | while IFS= read -r sha; do
+    out="$({ printf '%s\n' "$fork"; remote_heads upstream; } | cut -d ' ' -f1 | while IFS= read -r sha; do
       if clone_git cat-file -e "$sha^{commit}" 2>/dev/null; then echo "^$sha"; fi
-    done | clone_git log --oneline --branches --stdin --not HEAD --remotes=upstream 2>&1)" && [ -z "$out" ] ||
+    done | clone_git log --oneline --branches --stdin --not HEAD 2>&1)" && [ -z "$out" ] ||
       why="another branch has unpushed commits, or git cannot read it: $out"
   fi
   if [ "$MODE" = check ]; then echo "$RUN_DIR: ${why:-nothing to lose}"

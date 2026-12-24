@@ -53,7 +53,7 @@ if [ -z "$REAL" ] || [ -z "$RUN" ] || [ ! -d "$RUN/snapshot" ] || [ "$(cat "$RUN
   echo "NOT restored, nothing changed: $RUN_DIR has no complete snapshot of $SKILL_PATH" >&2
 elif case "$RUN/" in "$REAL"/*) true ;; *) false ;; esac; then
   echo "NOT restored, nothing changed: the run folder is inside $REAL" >&2
-elif ! { NEW="$(mktemp -d "${REAL%/*}/.skill-shortener-restore.XXXXXX")" && cp -R "$RUN/snapshot" "$NEW/new"; }; then
+elif ! { NEW="$(mktemp -d "${REAL%/*}/.skill-shortener-restore.XXXXXX")" && printf '%s\n' "$REAL" > "$NEW/path" && cp -R "$RUN/snapshot" "$NEW/new"; }; then
   [ -z "$NEW" ] || rm -rf "$NEW"
   echo "NOT restored, nothing changed: the snapshot could not be copied" >&2
 elif mv "$REAL" "$NEW/old" && mv "$NEW/new" "$REAL"; then
@@ -64,7 +64,7 @@ else
 fi
 ```
 
-If it prints `NOT restored`, keep the run folder and report the message with the paths in it. Never delete or empty the skill folder by hand. If the command was killed and the skill folder is missing, both versions are in the staging folder: move its `new` to the path in `<run folder>/snapshot.ok`, which is the real folder even when the skill is a link.
+If it prints `NOT restored`, keep the run folder and report the message with the paths in it. Never delete or empty the skill folder by hand. If the command was killed and the skill folder is missing, both versions are in the staging folder: move its `new` to the path in its `path` file, which is the real folder even when the skill is a link.
 
 ## Leftovers from earlier runs
 
@@ -88,8 +88,8 @@ asm deps cleanup --json --dry-run --stale-before \
 
 - **`idle`** (nothing changed for 7 days): offer to remove it, with its path and size. For a folder with a snapshot, name the skill (the path in its `snapshot.ok`, or the `name` in the copied `SKILL.md`) and say it may be the only copy of the original. Ask next to the Phase 2 approval, or in the final report if the run ends earlier. It needs its own yes; approving the plan does not cover it.
 - **`recent`**: mention it as possibly in use by another run. Do not offer it.
-- **`unswapped`** (a staging folder with both `old` and `new`): a restore stopped between its two moves, so this may hold the only copy of an installed skill. While that skill's own folder is missing, never offer to delete it: offer to move `new` back to where the skill was, and show that path. If the folder exists again, say so and offer removal as for `idle`.
-- **Any staging folder**: say which skill it belongs to, from the `name` in the `SKILL.md` inside its `new` or `old`. The skill's own folder is the one beside the staging folder with that name; a link to it elsewhere is not.
+- **`unswapped`** (a staging folder with both `old` and `new`): a restore stopped between its two moves, so this may hold the only copy of an installed skill. While that skill's own folder is missing, never offer to delete it: offer to move `new` back to the path in its `path` file, and show that path. If the folder exists again, say so and offer removal as for `idle`.
+- **Any staging folder**: its `path` file holds the skill's own folder. Name the skill by that path and check that path; the `name` in a `SKILL.md` can differ from the folder's name. Without a `path` file, say that you cannot tell which skill it belongs to, and do not offer it.
 - **Stale leases**: offer only the ids that start with `skill-shortener-`.
 - **No user present**: list them in the final report and delete nothing.
 

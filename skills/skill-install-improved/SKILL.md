@@ -58,7 +58,7 @@ When execution reaches Phase 1, the main agent runs:
 asm deps acquire skill-creator --session <caller-session-id> --json
 ```
 
-`<caller-session-id>` is `skill-install-improved-<epoch-seconds>`, set once per run; reuse it for the release. Keep the prefix: _Cleanup_ finds stale leases by it.
+`<caller-session-id>` is `skill-install-improved-<epoch-seconds>-<random>`, set once per run (the random part keeps two runs started together apart); reuse it for the release. Keep the prefix: _Cleanup_ finds stale leases by it.
 
 Set `SKILL_CREATOR_DIR` to the directory holding the returned `skillMdPath`, and use it immediately; do not wait for a provider catalog rescan. The retrofit loop is `$SKILL_CREATOR_DIR/references/retrofit-loop.md`; its validator is `$SKILL_CREATOR_DIR/scripts/quick_validate.py`. If the acquire fails, stop before Phase 1 and report the error — this skill cannot improve anything without it.
 
@@ -160,7 +160,7 @@ Harvest every value the report needs, then run _Cleanup_, then print the report 
 
 ## Cleanup
 
-Read `references/cleanup.md` and follow it at **every** end of the run: a verified install, a stop in Phase 0, an acquire or clone failure, the no-frontmatter abort, a BLOCKER abort, a declined collision, or a failed `asm install`. It deletes `$WORK` after a target check, keeps it when it holds the only improved copy (install failed, the user declined the overwrite, or a BLOCKER abort), releases the lease, and covers older leftovers, which are removed only with the user's own yes.
+Read `references/cleanup.md` and follow it at **every** end of the run: a verified install, a stop in Phase 0, an acquire or clone failure, the no-frontmatter abort, a BLOCKER abort, a declined collision, or a failed `asm install`. It deletes `$WORK` after a target check, keeps it when it holds the only improved copy (install failed, the user declined the overwrite, or the run stopped after the retrofit edited it), releases the lease, and covers older leftovers, which are removed only with the user's own yes.
 
 ## Step Completion Reports (mandatory)
 

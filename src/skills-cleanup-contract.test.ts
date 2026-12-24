@@ -622,6 +622,11 @@ describe.each(SHELLS)(
       expect(out).not.toMatch(/^restored/m);
       expect(err).toContain(join(run, "snapshot"));
       expect(content(skill)).toBe("worse");
+      // The skill's own path, as its folder and SKILL.md names can differ.
+      const [staging] = readdirSync(skills).filter((n) => n !== "my-skill");
+      expect(readFileSync(join(skills, staging, "path"), "utf8")).toBe(
+        `${skill}\n`,
+      );
       expect(content(join(run, "snapshot"))).toBe("original");
     });
   },
@@ -731,15 +736,28 @@ describe.each(SHELLS)(
       expectKept("notes.txt");
     });
 
-    it("trusts the fork, not the clone's record of it, for other branches", () => {
-      git("checkout", "-q", "-b", "side");
-      commit("side-work");
-      git("push", "-q", "-u", "origin", "side");
-      git("checkout", "-q", BRANCH);
-      expect(clean("check").out).toContain("nothing to lose");
-      sh("bash", `git -C '${join(root, "fork.git")}' branch -D side`);
-      expectKept("another branch");
+    it("keeps a file in __pycache__ that Python 3 did not write", () => {
+      mkdirSync(join(clone, "__pycache__"));
+      writeFileSync(join(clone, "__pycache__", "work.pyo"), "user's");
+      expectKept("work.pyo");
     });
+
+    it.each([
+      ["origin", "fork"],
+      ["upstream", "upstream"],
+    ])(
+      "trusts %s, not the clone's record of it, for other branches",
+      (remote, repo) => {
+        git("checkout", "-q", "-b", "side");
+        commit("side-work");
+        git("push", "-q", remote, "side");
+        git("fetch", "-q", remote);
+        git("checkout", "-q", BRANCH);
+        expect(clean("check").out).toContain("nothing to lose");
+        sh("bash", `git -C '${join(root, `${repo}.git`)}' branch -D side`);
+        expectKept("another branch");
+      },
+    );
 
     it("stops a stalled call to the fork and keeps the clone", () => {
       commit("change");
@@ -1182,6 +1200,25 @@ describe("the repo's verify skill", () => {
       expect(cleaned.err).toBe("");
       expect(existsSync(first)).toBe(false);
       expect(existsSync(second)).toBe(true);
+    },
+  );
+
+  it.each(SHELLS)(
+    "cleans up when .verify is a link, and stops without a temp folder, in %s",
+    (shell) => {
+      sh("bash", "git init -q");
+      mkdirSync(join(root, "elsewhere"));
+      symlinkSync("elsewhere", join(root, ".verify"));
+      const doc = read(`${VERIFY}/SKILL.md`);
+      const setup = oneBlock(doc, 'echo "RUN_DIR=$RUN_DIR"');
+      const run = sh(shell, setup).out.match(/^RUN_DIR=(.*)$/m)?.[1] ?? "";
+      const cleaned = sh(shell, assign(deleteBlock(doc), "RUN_DIR", run));
+      expect(cleaned.err).toBe("");
+      expect(readdirSync(join(root, "elsewhere"))).toEqual(["runs"]);
+
+      const failed = sh(shell, withFailing("mktemp", setup));
+      expect(failed.status).not.toBe(0);
+      expect(failed.out).not.toContain("RUN_DIR=");
     },
   );
 });
