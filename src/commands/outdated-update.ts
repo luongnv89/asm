@@ -222,6 +222,7 @@ export async function cmdUpdate(args: ParsedArgs) {
         license_carried: r.licenseCarried ?? null,
         license_not_carried: r.licenseNotCarried ?? null,
         links_dropped: r.linksDropped ?? null,
+        warning: r.warning ?? null,
       }));
       console.log(formatMachineOutput("update", data, startTime));
       if (summary.failedCount > 0) process.exitCode = 1;
@@ -276,6 +277,9 @@ export async function cmdUpdate(args: ParsedArgs) {
             console.log(
               `  ${ansi.dim(`Links dropped: ${formatLinksDropped(result.linksDropped)}`)}`,
             );
+          }
+          if (result.warning) {
+            console.error(`  ${ansi.yellow("warning:")} ${result.warning}`);
           }
           if (result.securityVerdict === "warning") {
             const why = result.securityReasons?.length

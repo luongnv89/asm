@@ -144,6 +144,8 @@ export interface UpdateResult {
   licenseNotCarried?: LicenseNotCarried;
   /** Set when links out of the skill were left out of the copy (#1019). */
   linksDropped?: DroppedLink[];
+  /** The replaced copy could not be removed and was left beside it (#1082). */
+  warning?: string;
 }
 
 export interface UpdateSummary {

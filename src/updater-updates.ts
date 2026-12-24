@@ -7,6 +7,8 @@ import { promisify } from "util";
 import { getConfigDir, loadConfig } from "./config";
 import { resolveProviderPath } from "./config";
 import { copySkillTree } from "./utils/fs";
+import { errorMessage } from "./utils/errors";
+import { replaceFolder } from "./utils/replace-folder";
 import {
   carryLicense,
   blockingTargetOverlap,
@@ -54,7 +56,7 @@ import type {
   UpdateSummary,
 } from "./updater-core";
 import { isAbsolute, join, relative, sep } from "path";
-import { mkdir, rm, rename, access, lstat, readdir } from "fs/promises";
+import { mkdir, rm, access, lstat, readdir } from "fs/promises";
 import { debug } from "./logger";
 import { ansi } from "./formatter";
 import { formatDeprecation, readDeprecation } from "./utils/frontmatter";
@@ -545,6 +547,8 @@ export async function updateSkill(
     let licenseCarried: CarriedLicense | undefined;
     // Links out of the skill, left out of the copy (#1019).
     let linksDropped: DroppedLink[] = [];
+    // The old copy left beside the install, when it could not be removed.
+    let warning: string | undefined;
 
     let targetExists = true;
     try {
@@ -574,13 +578,7 @@ export async function updateSkill(
       previousCommitHash: entry.commitHash,
       installedAt: new Date().toISOString(),
     };
-    // The result of both install paths below: a lock write that failed after
-    // its rollback worked, and the update done.
-    const lockFailed = (lockErr: unknown): UpdateResult => ({
-      name,
-      status: "failed",
-      reason: `Lock file update failed: ${lockErr instanceof Error ? lockErr.message : String(lockErr)}`,
-    });
+    // The result of both install paths below, once done.
     const updated = (): UpdateResult => ({
       name,
       status: "updated",
@@ -591,6 +589,7 @@ export async function updateSkill(
       ...(licenseCarried ? { licenseCarried } : {}),
       ...(licenseNotCarried ? { licenseNotCarried } : {}),
       ...(linksDropped.length > 0 ? { linksDropped } : {}),
+      ...(warning ? { warning } : {}),
     });
 
     if (!targetExists) {
@@ -612,9 +611,6 @@ export async function updateSkill(
       try {
         await writeLockFn(name, updatedEntry);
       } catch (lockErr: unknown) {
-        // The three "also failed" returns (here, and twice in the swap below)
-        // stay inline: each has its own rollback and wording, and the swap
-        // one cannot be reached from a test.
         try {
           await rm(targetDir, { recursive: true, force: true });
         } catch (rollbackErr: unknown) {
@@ -630,79 +626,32 @@ export async function updateSkill(
             reason: `Lock file update failed: ${lockMsg}. Removal of the new installation also failed: ${rbMsg}`,
           };
         }
-        return lockFailed(lockErr);
+        return {
+          name,
+          status: "failed",
+          reason: `Lock file update failed: ${errorMessage(lockErr)}`,
+        };
       }
 
       return updated();
     }
 
-    // Keep the old installation until the corresponding lock entry is durable.
-    const backupDir = `${targetDir}.bak-${Date.now()}`;
-    let backupCreated = false;
+    // Keep the old installation until the corresponding lock entry is durable:
+    // any failure up to there puts it back (#1082).
+    let failing = "Atomic swap failed";
     try {
-      await rename(targetDir, backupDir);
-      backupCreated = true;
-      linksDropped = await copySkillTree(updateSourceDir, targetDir);
-      licenseCarried = await carryLicense(targetDir, license);
-    } catch (swapErr: unknown) {
-      if (backupCreated) {
-        try {
-          await rm(targetDir, { recursive: true, force: true });
-          await rename(backupDir, targetDir);
-          backupCreated = false;
-        } catch (rollbackErr: unknown) {
-          const swapMsg =
-            swapErr instanceof Error ? swapErr.message : String(swapErr);
-          const rbMsg =
-            rollbackErr instanceof Error
-              ? rollbackErr.message
-              : String(rollbackErr);
-          return {
-            name,
-            status: "failed",
-            reason: `Atomic swap failed: ${swapMsg}. Restore also failed; backup preserved at ${backupDir}: ${rbMsg}`,
-          };
-        }
-      }
+      warning = await replaceFolder(targetDir, "bak", async () => {
+        linksDropped = await copySkillTree(updateSourceDir, targetDir);
+        licenseCarried = await carryLicense(targetDir, license);
+        failing = "Lock file update failed";
+        await writeLockFn(name, updatedEntry);
+      });
+    } catch (err: unknown) {
       return {
         name,
         status: "failed",
-        reason: `Atomic swap failed: ${swapErr instanceof Error ? swapErr.message : String(swapErr)}`,
+        reason: `${failing}: ${errorMessage(err)}`,
       };
-    }
-
-    // Step 5: Update the lock before discarding the previous installation.
-    try {
-      await writeLockFn(name, updatedEntry);
-    } catch (lockErr: unknown) {
-      try {
-        await rm(targetDir, { recursive: true, force: true });
-        await rename(backupDir, targetDir);
-        backupCreated = false;
-      } catch (rollbackErr: unknown) {
-        const lockMsg =
-          lockErr instanceof Error ? lockErr.message : String(lockErr);
-        const rbMsg =
-          rollbackErr instanceof Error
-            ? rollbackErr.message
-            : String(rollbackErr);
-        return {
-          name,
-          status: "failed",
-          reason: `Lock file update failed: ${lockMsg}. Restore also failed; backup preserved at ${backupDir}: ${rbMsg}`,
-        };
-      }
-      return lockFailed(lockErr);
-    }
-
-    // The target and lock now agree. Backup cleanup is best effort and must not
-    // roll back a successfully persisted update.
-    if (backupCreated) {
-      try {
-        await rm(backupDir, { recursive: true, force: true });
-      } catch (cleanupErr) {
-        debug(`updater: failed to remove backup ${backupDir}: ${cleanupErr}`);
-      }
     }
 
     return updated();
@@ -1126,6 +1075,7 @@ export function formatUpdateJSON(summary: UpdateSummary): string {
           ? { licenseNotCarried: r.licenseNotCarried }
           : {}),
         ...(r.linksDropped ? { linksDropped: r.linksDropped } : {}),
+        ...(r.warning ? { warning: r.warning } : {}),
       })),
       summary: {
         updated: summary.updatedCount,
