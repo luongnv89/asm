@@ -18,7 +18,16 @@ import {
   rm,
   stat,
 } from "fs/promises";
-import { dirname, join, relative, resolve, sep } from "path";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  parse,
+  relative,
+  resolve,
+  sep,
+} from "path";
 import { homedir } from "os";
 import { constants as fsConstants, type Stats } from "fs";
 import {
@@ -699,8 +708,6 @@ type LegacyEntry =
   | {
       name: string;
       kind: "duplicate";
-      /** Where this entry leads, when it is a link. */
-      target?: string;
       /** Where the agent's entry leads, when it is a link. */
       linkTo?: string;
       /** The links that still lead into this entry. */
@@ -711,12 +718,10 @@ type LegacyEntry =
       kind: "blocked";
       is: string;
       remove: string;
-      /** Where this entry leads, when it is a link. */
-      target?: string;
       /** The agent does load its entry. */
       loaded?: true;
     }
-  | { name: string; kind: "waiting-link"; why: string };
+  | { name: string; kind: "waiting"; why: string };
 
 /** What a path that exists is, as a noun. */
 function pathNoun(info: Stats): string {
@@ -729,27 +734,6 @@ function pathNoun(info: Stats): string {
 function unreadableCode(err: unknown): string | null {
   const code = (err as NodeJS.ErrnoException | null)?.code ?? "unknown error";
   return code === "ENOENT" || code === "ENOTDIR" ? null : code;
-}
-
-/**
- * Where the broken link `from` in `legacy` leads now, when what it led to in
- * that folder has moved to the same place in `current`, else null.
- */
-async function movedTarget(
-  from: string,
-  legacy: string,
-  current: string,
-): Promise<string | null> {
-  const link = await readlink(from).catch(() => null);
-  if (link === null) return null;
-  // The link may name the folder by either of its paths.
-  for (const root of [legacy, await realpath(legacy)]) {
-    const rel = relative(root, resolve(root, link));
-    if (rel.split(sep)[0] !== "..") {
-      return realpath(join(current, rel)).catch(() => null);
-    }
-  }
-  return null;
 }
 
 /**
@@ -789,62 +773,82 @@ async function readLegacyEntries(
     if (!info.isDirectory() && !info.isSymbolicLink()) continue;
     const to = join(current, name);
     const entry = await lstat(to).catch(() => null);
-    const real = await realpath(from).catch(() => null);
-    const leadsTo =
-      real ??
-      (info.isSymbolicLink() ? await movedTarget(from, legacy, current) : null);
     if (entry) {
       // The same entry under both names (one folder links to the other, or
       // the agent's entry links here): the agent reads it, and deleting it
       // here would delete the only copy.
-      const b = await realpath(to).catch(() => null);
-      if (real !== null && real === b) continue;
+      const [a, b] = await Promise.all(
+        [from, to].map((p) => realpath(p).catch(() => null)),
+      );
+      if (a !== null && a === b) continue;
       // The agent's entry is a link that leads nowhere, or leads to or is
       // something other than a folder: this may be the only copy, so it is
       // never called a duplicate to delete.
       const isLink = entry.isSymbolicLink();
       const found = b === null ? null : await stat(to).catch(() => null);
-      const target =
-        info.isSymbolicLink() && leadsTo !== null ? { target: leadsTo } : {};
-      if (leadsTo !== null && b === null) {
+      if (a !== null && b === null) {
         entries.push({
           name,
           kind: "blocked",
           is: "a broken link",
           remove: "link",
-          ...target,
         });
-      } else if (leadsTo !== null && found && !found.isDirectory()) {
+      } else if (a !== null && found && !found.isDirectory()) {
         const noun = pathNoun(found);
         entries.push({
           name,
           kind: "blocked",
           is: `a ${isLink ? "link to a " : ""}${noun}, not a skill folder`,
           remove: isLink ? "link" : noun,
-          ...target,
         });
       } else {
         entries.push({
           name,
           kind: "duplicate",
-          ...target,
           ...(isLink && b !== null ? { linkTo: b } : {}),
         });
       }
     } else if (!info.isSymbolicLink()) {
       entries.push({ name, kind: "folder" });
     } else {
-      const via = leadsTo ? covered.get(dirname(leadsTo)) : undefined;
+      const target = await realpath(from).catch(() => null);
+      const via = target ? covered.get(dirname(target)) : undefined;
       entries.push(
-        !leadsTo
+        !target
           ? { name, kind: "broken-link" }
           : via
-            ? { name, kind: "covered-link", target: leadsTo, via }
-            : { name, kind: "link", target: leadsTo },
+            ? { name, kind: "covered-link", target, via }
+            : { name, kind: "link", target },
       );
     }
   }
   return settleSiblingLinks(entries, legacy, current);
+}
+
+/**
+ * The entries of `folder` (a real path) that following `name` there passes
+ * through, `name` first; none when it leads nowhere (links in a loop would
+ * be followed forever). The path may lead through several links.
+ */
+async function entriesOnPath(folder: string, name: string): Promise<string[]> {
+  const passed: string[] = [];
+  const leads = await stat(join(folder, name)).catch(() => null);
+  if (leads === null) return passed;
+  let at = folder;
+  const rest = [name];
+  while (rest.length > 0) {
+    const part = rest.shift()!;
+    const path = join(at, part);
+    if (dirname(path) === folder) passed.push(basename(path));
+    const link = await readlink(path).catch(() => null);
+    if (link === null) {
+      at = path;
+      continue;
+    }
+    if (isAbsolute(link)) at = parse(link).root;
+    rest.unshift(...link.slice(isAbsolute(link) ? at.length : 0).split(sep));
+  }
+  return passed;
 }
 
 /**
@@ -853,10 +857,11 @@ async function readLegacyEntries(
  * - moved: the link is made last, to where its target will be;
  * - a duplicate, to be deleted: the link is made to the agent's copy, or
  *   waits while that copy lacks the target;
- * - blocked, so moved only by a later run: the link waits for that run.
- * A link that is itself blocked or a duplicate is not made in this run, but a
- * later run, or the user's comparison, still needs what it leads to: a
- * duplicate it leads into is not to be deleted yet.
+ * - not moved in this run: the link waits for a later one.
+ * A later run still follows each link that waits or is blocked, so every entry
+ * on its path stays as it is too. A link that is a duplicate only keeps other
+ * duplicates from being deleted before the user compares it: its own note may
+ * have to wait, so an entry waiting for it could wait forever.
  */
 async function settleSiblingLinks(
   entries: LegacyEntry[],
@@ -864,14 +869,15 @@ async function settleSiblingLinks(
   current: string,
 ): Promise<LegacyEntry[]> {
   const legacyReal = await realpath(legacy).catch(() => null);
+  if (legacyReal === null) return entries;
   const byName = new Map(entries.map((e) => [e.name, e]));
   // The path below `legacy` of a target at or inside one of the entries, all
   // of which leave that folder, or null.
   const inEntry = (target: string): string | null => {
-    if (legacyReal === null) return null;
     const rel = relative(legacyReal, target);
     return byName.has(rel.split(sep)[0]) ? rel : null;
   };
+  const siblingAt = (rel: string) => byName.get(rel.split(sep)[0])!;
   for (const { name, ...e } of entries) {
     // The agent's entry leads into an entry here, so it is not a second copy:
     // deleting this one, or moving that one, would break it.
@@ -881,54 +887,68 @@ async function settleSiblingLinks(
         kind: "blocked",
         is: `a link to ${e.linkTo}`,
         remove: "link",
-        ...(e.target ? { target: e.target } : {}),
         loaded: true,
       });
     }
   }
+  const keepPathOf = async (name: string) => {
+    const compared = byName.get(name)!.kind === "duplicate";
+    for (const on of new Set(await entriesOnPath(legacyReal, name))) {
+      const e = byName.get(on);
+      if (!e || on === name) continue;
+      if (e.kind === "duplicate") {
+        (e.neededBy ??= []).push(name);
+      } else if (!compared && e.kind !== "blocked" && e.kind !== "waiting") {
+        const why = `${name} leads into it; follow the note for ${name}`;
+        byName.set(on, { name: on, kind: "waiting", why });
+      }
+    }
+  };
+  for (const e of entries) {
+    if (e.kind === "blocked" || e.kind === "duplicate") {
+      await keepPathOf(e.name);
+    }
+  }
   // The first link whose note asks for a change at a path.
   const askedBy = new Map<string, string>();
+  const whyWait = async (name: string, target: string, rel: string) => {
+    const sibling = siblingAt(rel);
+    if (sibling.kind === "folder") return null;
+    if (sibling.kind !== "duplicate") {
+      return `links into ${sibling.name}, which is not moved yet; follow the note for ${sibling.name}`;
+    }
+    const gap = await findCopyGap(target, current, rel, inEntry);
+    if (gap === null) return null;
+    // One step can serve several links; a second copy to one place would
+    // end up inside the first.
+    const first = askedBy.get(gap.path);
+    if (!first) askedBy.set(gap.path, name);
+    const step = first ? `follow the note for ${first}` : gap.step;
+    return `links to ${target}, ${gap.problem}; ${step}`;
+  };
+  // A link that waits can make another one wait, so repeat until none does.
+  let waits = true;
+  while (waits) {
+    waits = false;
+    for (const e of byName.values()) {
+      const rel = e.kind === "link" ? inEntry(e.target) : null;
+      if (e.kind !== "link" || rel === null) continue;
+      const why = await whyWait(e.name, e.target, rel);
+      if (why === null) continue;
+      byName.set(e.name, { name: e.name, kind: "waiting", why });
+      await keepPathOf(e.name);
+      waits = true;
+    }
+  }
   const settled: LegacyEntry[] = [];
   const last: LegacyEntry[] = [];
   for (const e of byName.values()) {
-    const rel = "target" in e && e.target ? inEntry(e.target) : null;
-    if (rel === null) {
+    const rel = e.kind === "link" ? inEntry(e.target) : null;
+    if (e.kind !== "link" || rel === null) {
       settled.push(e);
-      continue;
-    }
-    const sibling = byName.get(rel.split(sep)[0])!;
-    if (e.kind !== "link") {
-      if (sibling.kind === "duplicate") (sibling.neededBy ??= []).push(e.name);
-      settled.push(e);
-      continue;
-    }
-    const { name, target } = e;
-    const moved = join(current, rel);
-    if (sibling.kind === "folder") {
-      last.push({ ...e, target: moved });
-    } else if (sibling.kind === "duplicate") {
-      const gap = await findCopyGap(target, current, rel, inEntry);
-      if (gap === null) {
-        settled.push({ ...e, target: moved });
-      } else {
-        (sibling.neededBy ??= []).push(name);
-        // One step can serve several links; a second copy to one place would
-        // end up inside the first.
-        const first = askedBy.get(gap.path);
-        if (!first) askedBy.set(gap.path, name);
-        const step = first ? `follow the note for ${first}` : gap.step;
-        settled.push({
-          name,
-          kind: "waiting-link",
-          why: `links to ${target}, ${gap.problem}; ${step}`,
-        });
-      }
     } else {
-      settled.push({
-        name,
-        kind: "waiting-link",
-        why: `links into ${sibling.name}, which is not moved yet; follow the note for ${sibling.name}`,
-      });
+      const to = siblingAt(rel).kind === "folder" ? last : settled;
+      to.push({ ...e, target: join(current, rel) });
     }
   }
   return [...settled, ...last];
@@ -1047,13 +1067,13 @@ function legacyMoveAdvice(
           `${e.name}: ${to} is ${e.is}${e.loaded ? "" : `, so ${label} does not load it`}; remove that ${e.remove}, then run asm doctor again`,
         );
         break;
-      case "waiting-link":
+      case "waiting":
         notes.push(`${e.name}: ${e.why}, then run asm doctor again`);
         break;
       case "duplicate":
         notes.push(
           e.neededBy
-            ? `${e.name}: already in ${current}; compare the two, but keep ${from} for now, since ${e.neededBy.join(", ")} lead${e.neededBy.length === 1 ? "s" : ""} into it`
+            ? `${e.name}: already in ${current}; compare the two, but keep ${from} for now, since ${e.neededBy.sort().join(", ")} lead${e.neededBy.length === 1 ? "s" : ""} into it`
             : `${e.name}: already in ${current}; compare the two, then delete ${from}`,
         );
         break;
