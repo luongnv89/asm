@@ -76,12 +76,13 @@ def calculate_stats(values: list[float]) -> dict:
     }
 
 
-def load_run_results(benchmark_dir: Path) -> dict:
+def load_run_results(benchmark_dir: Path) -> tuple[dict, dict]:
     """
     Load all run results from a benchmark directory.
 
-    Returns dict keyed by config name (e.g. "with_skill"/"without_skill",
-    or "new_skill"/"old_skill"), each containing a list of run results.
+    Returns a dict keyed by config name (e.g. "with_skill"/"without_skill",
+    or "new_skill"/"old_skill"), each containing a list of run results, and a
+    dict of every eval's kind by eval ID, evals without a graded run included.
     """
     # Support both layouts: eval dirs directly under benchmark_dir, or under runs/
     runs_dir = benchmark_dir / "runs"
@@ -91,9 +92,10 @@ def load_run_results(benchmark_dir: Path) -> dict:
         search_dir = benchmark_dir
     else:
         print(f"No eval directories found in {benchmark_dir} or {benchmark_dir / 'runs'}")
-        return {}
+        return {}, {}
 
     results: dict[str, list] = {}
+    kinds: dict = {}
 
     def config_rank(path: Path) -> tuple:
         known = path.name in CONFIG_ORDER
@@ -115,6 +117,8 @@ def load_run_results(benchmark_dir: Path) -> dict:
                 eval_id = int(eval_dir.name.split("-")[1])
             except ValueError:
                 eval_id = eval_idx
+
+        kinds[eval_id] = kind
 
         # Discover config directories dynamically rather than hardcoding names
         for config_dir in sorted(eval_dir.iterdir()):
@@ -164,7 +168,6 @@ def load_run_results(benchmark_dir: Path) -> dict:
                 # Extract metrics
                 result = {
                     "eval_id": eval_id,
-                    "kind": kind,
                     "run_number": run_number,
                     "pass_rate": summary["pass_rate"],
                     "passed": summary.get("passed", 0),
@@ -209,7 +212,8 @@ def load_run_results(benchmark_dir: Path) -> dict:
                 results[config].append(result)
 
     # Put the skill before its baselines, whatever order the folders came in.
-    return dict(sorted(results.items(), key=lambda item: config_rank(Path(item[0]))))
+    ordered = sorted(results.items(), key=lambda item: config_rank(Path(item[0])))
+    return dict(ordered), kinds
 
 
 def compare_eval(eval_id, kind: str, primary: list, baseline: list) -> dict:
@@ -264,13 +268,14 @@ def compare_eval(eval_id, kind: str, primary: list, baseline: list) -> dict:
     return entry
 
 
-def compare_configs(results: dict) -> list[dict]:
+def compare_configs(results: dict, kinds: dict) -> list[dict]:
     """
     Compare the skill with each baseline configuration, eval by eval.
 
-    Negative-trigger evals have no baseline, so they are left out. The overall
-    verdict is not_measured while any happy-path eval lacks its MIN_RUNS runs
-    per configuration: a partial benchmark cannot show an improvement.
+    Negative-trigger evals have no baseline, so they are left out. A measured
+    regression always shows. Otherwise the overall verdict is not_measured while
+    any happy-path eval lacks its MIN_RUNS graded runs per configuration: a
+    partial benchmark cannot show an improvement.
     """
     configs = list(results)
     if len(configs) < 2 or configs[0] not in SKILL_CONFIGS:
@@ -279,11 +284,6 @@ def compare_configs(results: dict) -> list[dict]:
     primary = configs[0]
     comparisons = []
     for baseline in configs[1:]:
-        kinds = {}
-        for run in results[primary] + results[baseline]:
-            if run["kind"] != "negative-trigger":
-                kinds.setdefault(run["eval_id"], run["kind"])
-
         evals = [
             compare_eval(
                 eval_id,
@@ -292,18 +292,19 @@ def compare_configs(results: dict) -> list[dict]:
                 [r for r in results[baseline] if r["eval_id"] == eval_id],
             )
             for eval_id, kind in sorted(kinds.items(), key=lambda item: str(item[0]))
+            if kind != "negative-trigger"
         ]
 
         verdicts = {e["verdict"] for e in evals}
         incomplete = any(
             e["kind"] == "happy-path" and e["verdict"] == "not_measured" for e in evals
         )
-        if incomplete or verdicts <= {"not_measured"}:
-            verdict = "not_measured"
-        elif {"improved", "regressed"} <= verdicts:
+        if {"improved", "regressed"} <= verdicts:
             verdict = "mixed"
         elif "regressed" in verdicts:
             verdict = "regressed"
+        elif incomplete or verdicts <= {"not_measured"}:
+            verdict = "not_measured"
         elif "improved" in verdicts:
             verdict = "improved"
         else:
@@ -411,9 +412,9 @@ def generate_benchmark(benchmark_dir: Path, skill_name: str = "", skill_path: st
     """
     Generate complete benchmark.json from run results.
     """
-    results = load_run_results(benchmark_dir)
+    results, kinds = load_run_results(benchmark_dir)
     run_summary = aggregate_results(results)
-    comparisons = compare_configs(results)
+    comparisons = compare_configs(results, kinds)
 
     # Build runs array for benchmark.json
     runs = []

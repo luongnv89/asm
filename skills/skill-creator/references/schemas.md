@@ -349,7 +349,7 @@ Output of `scripts/aggregate_benchmark.py` (eval loop Step 4). Located at `<work
   - One key per configuration (`with_skill` / `without_skill`, or `with_skill` / `old_skill`): Each contains `pass_rate`, `time_seconds`, `tokens` objects with `mean` and `stddev` fields
   - `delta`: Difference strings like `"+0.50"`, `"+13.0"`, `"+1700"` — computed only over evals present in both configurations; negative-trigger runs have no baseline and are excluded (see Step 4 in `references/eval-loop.md`)
 - `comparisons[]`: The skill against each baseline configuration, eval by eval
-  - `verdict`: `improved` (some eval improved, none regressed), `regressed`, `mixed` (both), `within_noise`, or `not_measured` (a happy-path eval has fewer than 3 runs in a configuration)
+  - `verdict`: `improved` (some eval improved, none regressed), `regressed`, `mixed` (both), `within_noise`, or `not_measured` (no eval regressed, and a happy-path eval has fewer than 3 graded runs in a configuration)
   - `evals[].noise_band`: Largest minus smallest pass rate among identical runs, from whichever configuration spreads more; `null` below 3 runs
   - `evals[].verdict`: `improved` or `regressed` when `delta` is larger than `noise_band`, else `within_noise`; `not_measured` when the band is `null`
   - `evals[].non_discriminating`: Assertions that passed in every run of both configurations

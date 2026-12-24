@@ -30,7 +30,7 @@ Target requirements: 4 pass, interactive-report check not applicable (quick oper
 Gate 2 (asm-eval): overallScore 94, min category 8
 Predictability audit: 6/7 pass, 1 advisory (non-blocking)
 Iterations: 3 of 8
-Target version: 0.2.0 → 1.0.0
+Target version: 0.2.0 → 0.3.0
 Kept: skills/my-skill-docs/.asm-improver/ (48K, audit record); skills/my-skill/SKILL.md.bak (12K, undo for asm eval --fix — delete it before publishing)
 
 ## Gate 1 — skill standard
@@ -162,7 +162,7 @@ Include the five target instruction checks in the conversion report's Gate 1 res
 
 ## BLOCKER example
 
-Same layout as PASS — including the advisory **Predictability findings** section — plus an `## Unresolved blockers` section listing every **hard gate** check still failing with a one-line reason. Only failed gates appear here; open predictability findings stay in the advisory section and are never promoted to blockers.
+Same layout as PASS — including the advisory **Predictability findings** section — plus an `## Unresolved blockers` section listing every **hard gate** check still failing and every eval that regressed beyond noise, each with a one-line reason. Only those appear here; open predictability findings stay in the advisory section and are never promoted to blockers.
 
 ```
 ## Unresolved blockers
@@ -170,6 +170,7 @@ Same layout as PASS — including the advisory **Predictability findings** secti
 - **Gate 1 — quick_validate.py**: still rejecting top-level key `architecture`. Field encodes no runtime info; author decision needed: drop it or move under metadata.
 - **Gate 1 — target output contract**: success evidence is undefined; the author must specify which observation confirms the target's requested outcome.
 - **Gate 2 — testability** (stuck at 6/10): evaluator wants verifiable outputs; skill output is subjective prose. Author decision needed.
+- **Behaviour — eval 2**: regressed vs old_skill, -0.33 (noise band 0.17); the shortened Step 3 dropped the totals check.
 - **Gate 2 — safety** (stuck at 7/10): no destructive-action guardrail; add a dry-run or confirmation step.
 ```
 
@@ -179,6 +180,7 @@ The verdict line on a blocker reads:
 Verdict: BLOCKER
 Gate 1 (skill standard): × failing 1 check
 Gate 2 (asm-eval): overallScore 86, min category 6 (below floor)
+Behaviour: regressed vs old_skill — eval 2
 Predictability audit: 4/7 pass, 3 advisory (non-blocking)
 ```
 

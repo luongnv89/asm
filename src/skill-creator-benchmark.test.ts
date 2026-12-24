@@ -196,6 +196,35 @@ describe.skipIf(!pythonAvailable)(
       expect(benchmark.metadata.runs_per_configuration).toBe("2-3");
     });
 
+    test("an eval with no graded run on either side is listed and blocks the verdict", () => {
+      const benchmark = aggregate([
+        {
+          id: 1,
+          runs: { old_skill: times(3, [F]), with_skill: times(3, [T]) },
+        },
+        { id: 2, runs: {} },
+      ]);
+      const [comparison] = benchmark.comparisons;
+      expect(comparison.verdict).toBe("not_measured");
+      expect(comparison.evals[1]).toMatchObject({
+        eval_id: 2,
+        primary_runs: 0,
+        baseline_runs: 0,
+        verdict: "not_measured",
+      });
+    });
+
+    test("a measured regression shows even when another eval lacks runs", () => {
+      const benchmark = aggregate([
+        {
+          id: 1,
+          runs: { old_skill: times(3, [T]), with_skill: times(3, [F]) },
+        },
+        { id: 2, runs: { old_skill: [[T]], with_skill: [[T]] } },
+      ]);
+      expect(benchmark.comparisons[0].verdict).toBe("regressed");
+    });
+
     test("a single-run edge eval does not block the verdict, a negative trigger is left out", () => {
       const benchmark = aggregate([
         {
@@ -343,10 +372,7 @@ describe.skipIf(!pythonAvailable)(
 );
 
 describe.skipIf(!pythonAvailable)("generate_review.py run layout", () => {
-  test("finds the prompt in eval-<ID>/ above <configuration>/run-<k>/", () => {
-    const root = workspace([
-      { id: 7, runs: { with_skill: times(2, [T]), old_skill: [[T]] } },
-    ]);
+  function findRuns(root: string): [string, string][] {
     const script = [
       "import json, sys",
       "from pathlib import Path",
@@ -361,7 +387,25 @@ describe.skipIf(!pythonAvailable)("generate_review.py run layout", () => {
     );
     expect(stderr).toBe("");
     expect(status).toBe(0);
-    expect(JSON.parse(stdout)).toEqual([
+    return JSON.parse(stdout);
+  }
+
+  test("lists a run without metadata last instead of failing", () => {
+    const root = workspace([{ id: 7, runs: { with_skill: [[T]] } }]);
+    mkdirSync(join(root, "clean-machine", "run-1", "outputs"), {
+      recursive: true,
+    });
+    expect(findRuns(root).map(([id]) => id)).toEqual([
+      "eval-7-with_skill-run-1",
+      "clean-machine-run-1",
+    ]);
+  });
+
+  test("finds the prompt in eval-<ID>/ above <configuration>/run-<k>/", () => {
+    const root = workspace([
+      { id: 7, runs: { with_skill: times(2, [T]), old_skill: [[T]] } },
+    ]);
+    expect(findRuns(root)).toEqual([
       ["eval-7-old_skill-run-1", "Prompt “7” <b>"],
       ["eval-7-with_skill-run-1", "Prompt “7” <b>"],
       ["eval-7-with_skill-run-2", "Prompt “7” <b>"],

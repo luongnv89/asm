@@ -222,7 +222,7 @@ Walk this before writing the Phase 7 report.
 **Outcome**
 
 - On **PASS**: every Gate 1 requirement passes, including the five human-review checks, AND the final eval JSON shows `overallScore > 85` AND `min(categories[*].score) >= 8`, AND no eval regressed beyond noise
-- On **BLOCKER**: the report adds an `## Unresolved blockers` section naming every Gate 1 check still failing and every category still below 8, each with a one-line reason. Open predictability findings alone never constitute a blocker
+- On **BLOCKER**: the report adds an `## Unresolved blockers` section naming every Gate 1 check still failing, every category still below 8, and every eval that regressed beyond noise, each with a one-line reason. Open predictability findings alone never constitute a blocker
 - Either way, the summary closes with the Run stats block
 
 ## Edge cases

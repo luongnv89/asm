@@ -9,7 +9,7 @@ Both gates in `skill-standard.md` read a skill's text. Neither shows what the sk
 | None, frontmatter only, or typo fixes that change no instruction                                    | None. Report `Behaviour: not needed (no instruction change)` |
 | Path B: an instruction added, removed or reworded in SKILL.md, `references/`, `agents/` or a script | The eval floor, `with_skill` against `old_skill`             |
 | Path A: a new skill                                                                                 | The eval floor, `with_skill` against `without_skill`         |
-| A MAJOR version bump, or the user asks whether the skill is still worth having                      | The row above plus the ablation below                        |
+| A MAJOR version bump, or the user asks whether the skill is still worth having                      | The row above that fits the change, plus the ablation below  |
 
 The eval floor is the test set of at least 5 prompts in `writing-guide.md` → _Test Cases_.
 
@@ -57,7 +57,7 @@ Check: it prints `SNAP=`, and `SKILL.md` in that folder carries the baseline ver
 
 A better model can make a skill unnecessary. On a MAJOR bump, or when the user asks, compare the skill with no skill:
 
-1. Run each happy-path eval at least 3 times as `without_skill`, next to `with_skill` and `old_skill`: same prompt, no skill path. Check: `comparisons` has an entry whose `baseline` is `without_skill`.
+1. Run each happy-path eval at least 3 times as `without_skill`, next to `with_skill`: same prompt, no skill path. `old_skill` runs belong here only when the skill was edited in this run. Check: `comparisons` has an entry whose `baseline` is `without_skill`.
 2. Pair run `k` of `with_skill` with run `k` of `without_skill`. For each pair, draw the labels at random (`python3 -c "import random; print(random.choice(['A','B']))"` gives the skill's label) and copy only the two `outputs/` folders to `<workspace>/iteration-<N>/blind/<ID>-<k>/A` and `.../B`. Write the draw to `blind-map.json` beside `blind/`. Check: no path or file name in `blind/` says which side had the skill.
 3. Spawn a fresh comparator per pair with `agents/comparator.md`, the two folders and the eval prompt. Never give it `blind-map.json`, the skill, or a transcript. Check: one `comparison-<k>.json` per pair, in `blind/<ID>-<k>/`.
 4. Open `blind-map.json` and tally per eval. A side takes the eval when it wins at least 2 more pairs than the other. A smaller lead is a tie: rerunning the judge could reverse it.

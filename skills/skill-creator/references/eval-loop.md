@@ -104,7 +104,7 @@ Once all runs are done:
 
    This produces `benchmark.json` and `benchmark.md` with pass_rate, time, and tokens for each configuration, with mean ± stddev and the delta. If generating benchmark.json manually, see `references/schemas.md` for the exact schema the viewer expects.
 
-   **Read `comparisons` before the delta.** For each baseline, the script gives every eval a **noise band** (the largest minus the smallest pass rate among identical runs, from whichever configuration spreads more) and a verdict: `improved` or `regressed` when the delta is larger than the band, else `within_noise`. The overall verdict is `not_measured` until every happy-path eval has 3 runs on each side. **Benchmarks improved** is `√` only when the overall verdict is `improved`; what each verdict means for the skill is in `behaviour-evidence.md`.
+   **Read `comparisons` before the delta.** For each baseline, the script gives every eval a **noise band** (the largest minus the smallest pass rate among identical runs, from whichever configuration spreads more) and a verdict: `improved` or `regressed` when the delta is larger than the band, else `within_noise`. Until every happy-path eval has 3 graded runs on each side, the overall verdict is `not_measured`, unless an eval already regressed. **Benchmarks improved** is `√` only when the overall verdict is `improved`; what each verdict means for the skill is in `behaviour-evidence.md`.
 
    **Replace assertions flagged `not discriminating`.** They pass in every run of both configurations, so they say nothing about the skill and pull both pass rates toward 100%. Write one that a run without the change would fail. A set that passes 70–90% of the time shows more than one that always passes.
 
