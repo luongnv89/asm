@@ -537,15 +537,14 @@ export async function scanDirectory(
   // Every entry is read through the folder resolved here, so its content, link
   // metadata and real path all describe that one folder (#1012).
   const dirRealPath =
-    entries.length > 0
-      ? await realpath(loc.dir).catch(() => resolve(loc.dir))
-      : resolve(loc.dir);
+    entries.length > 0 ? await realpath(loc.dir).catch(() => null) : null;
+  const scanRoot = dirRealPath ?? resolve(loc.dir);
 
   const skills = await scheduler.run(entries, async (dirent) => {
     const entry = dirent.name;
     try {
       const originalPath = join(loc.dir, entry);
-      const entryPath = join(dirRealPath, entry);
+      const entryPath = join(scanRoot, entry);
       let isSymlink = false;
       let symlinkTarget: string | null = null;
       const fastPath = dirent.isDirectory();
@@ -599,7 +598,7 @@ export async function scanDirectory(
       }
 
       let resolvedRealPath: string;
-      if (fastPath && !isSymlink) {
+      if (fastPath && !isSymlink && dirRealPath !== null) {
         resolvedRealPath = entryPath;
       } else {
         try {

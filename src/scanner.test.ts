@@ -1143,23 +1143,25 @@ describe("scanAllSkills", () => {
       );
     }
 
+    /** Every row is parent A's, and its content is what its realPath holds. */
     async function expectRealPathsMatchContent(
       skills: SkillInfo[],
     ): Promise<void> {
-      expect(skills.map((skill) => skill.dirName).sort()).toEqual([
-        "fast",
-        "linked",
-        "slow",
-      ]);
+      expect(
+        Object.fromEntries(
+          skills.map((skill) => [skill.dirName, [skill.name, skill.realPath]]),
+        ),
+      ).toEqual({
+        fast: ["a", join(realA, "fast")],
+        slow: ["a", join(realA, "slow")],
+        linked: ["a", join(tempDir, "linked-a")],
+      });
       const onDisk = await Promise.all(
         skills.map((skill) =>
           readFile(join(skill.realPath, "SKILL.md"), "utf-8"),
         ),
       );
       expect(skills.map((skill) => skill._skillMdContent)).toEqual(onDisk);
-      expect(skills.map((skill) => `name: ${skill.name}`)).toEqual(
-        onDisk.map((content) => content.split("\n")[1]),
-      );
     }
 
     /**
@@ -1226,6 +1228,14 @@ describe("scanAllSkills", () => {
 
     it("keeps realPath on the content read when retargeted before the first read", async () => {
       scanFsControl.afterRealpath.set(scanned, () => pointAt(realB));
+
+      const skills = await scanLinked();
+
+      await expectRealPathsMatchContent(skills);
+    });
+
+    it("resolves each entry when the parent's real path cannot be read (#1012)", async () => {
+      scanFsControl.failingRealpathPaths.add(scanned);
 
       const skills = await scanLinked();
 
