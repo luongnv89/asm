@@ -354,6 +354,122 @@ describe.skipIf(!pythonAvailable)(
       expect(dropped.comparison.verdict).toBe("not_measured");
     });
 
+    test("a run with an ungraded assertion and no pass rate is left out", () => {
+      const root = workspace([
+        {
+          id: 1,
+          runs: { old_skill: times(3, [T, F]), with_skill: times(3, [T, T]) },
+        },
+      ]);
+      for (const k of [1, 2, 3]) {
+        writeFileSync(
+          join(root, "eval-1", "with_skill", `run-${k}`, "grading.json"),
+          JSON.stringify({
+            expectations: [
+              { text: "a", passed: true, evidence: "" },
+              { text: "b", passed: null, evidence: "" },
+            ],
+          }),
+        );
+      }
+      const { status, stderr } = spawnSync("python3", ["-B", AGGREGATE, root], {
+        encoding: "utf8",
+      });
+      expect(status).toBe(0);
+      expect(stderr.match(/the run is left out/g)).toHaveLength(3);
+      const benchmark = JSON.parse(
+        readFileSync(join(root, "benchmark.json"), "utf8"),
+      );
+      expect(benchmark.comparisons[0].verdict).toBe("not_measured");
+      expect(benchmark.runs).toHaveLength(3);
+    });
+
+    test("no eval graded on both sides: the summary is empty, never 0%", () => {
+      const root = workspace([
+        {
+          id: 1,
+          runs: { old_skill: times(3, [T]), with_skill: times(3, [T]) },
+        },
+        { id: 2, kind: "negative-trigger", runs: { with_skill: [[T]] } },
+      ]);
+      for (const k of [1, 2, 3]) {
+        rmSync(join(root, "eval-1", "old_skill", `run-${k}`, "grading.json"));
+      }
+      const { status, stdout } = spawnSync("python3", ["-B", AGGREGATE, root], {
+        encoding: "utf8",
+      });
+      expect(status).toBe(0);
+      const benchmark = JSON.parse(
+        readFileSync(join(root, "benchmark.json"), "utf8"),
+      );
+      const none = { pass_rate: null, time_seconds: null, tokens: null };
+      expect(benchmark.run_summary).toEqual({
+        with_skill: none,
+        old_skill: none,
+        delta: none,
+      });
+      expect(benchmark.comparisons[0].verdict).toBe("not_measured");
+      const markdown = readFileSync(join(root, "benchmark.md"), "utf8");
+      expect(markdown).toContain("| Pass Rate | — | — | — |");
+      expect(markdown).toContain("| Time | — | — | — |");
+      expect(stdout).toMatch(/Old Skill: — pass rate\n +Delta: +—\n/);
+      expect(stdout + markdown).not.toContain("0%");
+    });
+
+    test("an ungraded third configuration leaves the other two summarised", () => {
+      const root = workspace([
+        {
+          id: 1,
+          runs: {
+            old_skill: times(3, [F]),
+            with_skill: times(3, [T]),
+            without_skill: [[F]],
+          },
+        },
+      ]);
+      rmSync(join(root, "eval-1", "without_skill", "run-1", "grading.json"));
+      expect(
+        spawnSync("python3", ["-B", AGGREGATE, root], { encoding: "utf8" })
+          .status,
+      ).toBe(0);
+      const { run_summary } = JSON.parse(
+        readFileSync(join(root, "benchmark.json"), "utf8"),
+      );
+      expect(run_summary.delta.pass_rate).toBe("+1.00");
+      expect(run_summary.without_skill.pass_rate).toBeNull();
+    });
+
+    test("tokens come from timing.json even when grading.json has the duration", () => {
+      const root = workspace([{ id: 1, runs: { with_skill: [[T]] } }]);
+      const runDir = join(root, "eval-1", "with_skill", "run-1");
+      const grading = JSON.parse(
+        readFileSync(join(runDir, "grading.json"), "utf8"),
+      );
+      writeFileSync(
+        join(runDir, "grading.json"),
+        JSON.stringify({
+          ...grading,
+          execution_metrics: { output_chars: 12450 },
+          timing: { total_duration_seconds: 191 },
+        }),
+      );
+      writeFileSync(
+        join(runDir, "timing.json"),
+        JSON.stringify({ total_tokens: 84852, total_duration_seconds: 23.3 }),
+      );
+      expect(
+        spawnSync("python3", ["-B", AGGREGATE, root], { encoding: "utf8" })
+          .status,
+      ).toBe(0);
+      const { runs } = JSON.parse(
+        readFileSync(join(root, "benchmark.json"), "utf8"),
+      );
+      expect(runs[0].result).toMatchObject({
+        tokens: 84852,
+        time_seconds: 191,
+      });
+    });
+
     test("no graded run: exit 1 and say which layout is expected", () => {
       const root = workspace([]);
       mkdirSync(join(root, "eval-1", "with_skill", "outputs"), {
