@@ -78,8 +78,9 @@ class wins. State your classification and the evidence before bumping.
 3. Commit as `release: v<X.Y.Z>`. Check: `git show --stat HEAD` lists only the
    version file and CHANGELOG.md
 4. Tag `v<X.Y.Z>`. Check: `git rev-parse v<X.Y.Z>^{commit}` prints HEAD's SHA
-5. Push branch + tag, only after the user confirms, unless they asked for the
-   full cut up front. Check: `git ls-remote --tags origin v<X.Y.Z>` prints the tag
+5. Run `git push --atomic origin <branch> v<X.Y.Z>`, only after the user confirms,
+   unless they asked for the full cut up front. Check: it exits 0, and
+   `git ls-remote origin` shows the branch and the tag at the release commit
 
 ## Step 4 — Report
 
@@ -101,7 +102,7 @@ Result: PASS
 | 3    | Push rejected, remote moved  | Delete the local tag (`git tag -d v<X.Y.Z>`), undo the release commit (`git reset --keep HEAD~1`), sync, then restart at Step 1: the tests must pass on the new base |
 ```
 
-> ✎ Each numbered step carries its own check, so the agent notices a failure where it happens. The table answers the failures that really occur, and no row says "try again": the rejected push changes the base first, and each "stop" row names what to report and who acts next (`error-recovery.md`).
+> ✎ Each numbered step carries its own check, so the agent notices a failure where it happens. The table answers the failures that really occur, and no row says "try again": the rejected push changes the base first (`--atomic` keeps the tag off the remote when the branch is refused), and each "stop" row names what to report and who acts next (`error-recovery.md`).
 
 > ✎ The push — the one irreversible step — is gated on user confirmation _unless already authorized_, matching how approval actually flows in a session. The Step Completion Report names checks specific to this skill, not boilerplate rows.
 

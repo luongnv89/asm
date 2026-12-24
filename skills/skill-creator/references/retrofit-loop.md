@@ -88,7 +88,7 @@ Run the Frontmatter Audit (`frontmatter-rules.md` → _Frontmatter Audit on Revi
 
 Read the JSON and note `overallScore`, `grade`, every `categories[].score`, and `topSuggestions`. Each category's `findings` carry the measured numbers behind its score — body word count among them. Use those; never approximate by hand.
 
-Inspect the target with `human-review-audit.md` and save the five checks to `.asm-improver/baseline-human-review.md`. Walk the rest of Gate 1 (`skill-standard.md`). **Early exit:** if both full gates pass, run Phase 2b without edits, copy the human-review baseline as the latest state, write the report, and stop. No instruction changed, so Subpath B1 needs no behaviour run; on Path A and Subpath B2 the verdict follows the evals already run, and a regression there cancels this exit (`behaviour-evidence.md`). Otherwise continue to Phase 1, even if the numeric scores pass.
+Inspect the target with `human-review-audit.md` and save the five checks to `.asm-improver/baseline-human-review.md`. Walk the rest of Gate 1 (`skill-standard.md`). **Early exit:** if both full gates pass, run Phase 2b without edits, copy the human-review baseline as the latest state, write the report, and stop. No instruction changed, so Subpath B1 needs no behaviour run, unless the user asked whether the skill is still worth having: then run the ablation in `behaviour-evidence.md` before the report; on Path A and Subpath B2 the verdict follows the evals already run, and a regression there cancels this exit (`behaviour-evidence.md`). Otherwise continue to Phase 1, even if the numeric scores pass.
 
 ### Phase 1 — Apply deterministic fixes, then normalize frontmatter
 
@@ -169,7 +169,7 @@ Save every iteration to `.asm-improver/iter-N.json`, with a one-line gate summar
 
 ### Phase 6b — Behaviour run (before PASS)
 
-Follow `behaviour-evidence.md`: which runs this change needs, the eval floor, the verdict each result gives, and the ablation on a major bump. The baseline is the snapshot as `old_skill` on Path B, and `without_skill` on Path A. Edits made in this loop came after any earlier runs, so those runs no longer count. If only frontmatter changed, record `Behaviour: not needed (no instruction change)` and go on.
+Follow `behaviour-evidence.md`: which runs this change needs, the eval floor, the verdict each result gives, and the ablation on a major bump. The baseline is the snapshot as `old_skill` on Path B, and `without_skill` on Path A. An instruction edit made in this loop came after any earlier runs, so those runs no longer count; after frontmatter-only edits their verdict stands. Record `Behaviour: not needed (no instruction change)` only when the whole change since the baseline is frontmatter or typo fixes, never for a new skill or a Subpath B2 revision of the instructions.
 
 If an eval regressed beyond noise, repair the instruction behind it as a new Phase 6 iteration, under the same caps, then run this phase again. If the runs are declined or cannot run, the verdict is `PASS (static only — behaviour not tested)`.
 
@@ -227,7 +227,7 @@ Walk this before writing the Phase 7 report.
 
 ## Edge cases
 
-- **Skill already passes both gates**: do not edit it. Run Phase 2b read-only, report any advisory findings, then stop. A gate-passing skill with heavy non-delegable steps is a **Subpath B3** candidate: offer the conversion, never edit it under Subpath B1.
+- **Skill already passes both gates**: do not edit it. Run Phase 2b read-only, run the ablation if the user asked whether the skill is still worth having, report any advisory findings, then stop. A gate-passing skill with heavy non-delegable steps is a **Subpath B3** candidate: offer the conversion, never edit it under Subpath B1.
 - **SKILL.md has no frontmatter**: `asm eval --fix` cannot add it. Ask the user whether to scaffold one (`scripts/init_skill.py` template) or abort.
 - **Iterating regresses either gate**: revert the last edit (`cp SKILL.md.bak SKILL.md` if available, or undo via git) and try a different pattern from `category-playbook.md`.
 - **`asm eval --fix` writes a key `quick_validate.py` rejects**: expected — Phase 1's normalization handles it. Do not skip it.
