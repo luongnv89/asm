@@ -64,7 +64,7 @@ Before Phase 0 — the fork is the first public action, and a miss found after i
 asm deps acquire skill-creator --session <caller-session-id> --json
 ```
 
-`<caller-session-id>` is a unique id the main agent picks once per run, e.g. `skill-upstream-pr-<epoch-seconds>`; reuse it for the release. Set `SKILL_CREATOR_DIR` to the directory holding the returned `skillMdPath`. If the acquire fails, stop before Phase 0 and report its error.
+`<caller-session-id>` is `skill-upstream-pr-<epoch-seconds>`, set once per run; reuse it for the release. Keep the prefix: _Cleanup_ finds stale leases by it. Set `SKILL_CREATOR_DIR` to the directory holding the returned `skillMdPath`. If the acquire fails, stop before Phase 0 and report its error.
 
 The main agent releases the lease from its own `finally`/shutdown handling, as part of _Cleanup_ — after Phase 6, or at any earlier stop:
 

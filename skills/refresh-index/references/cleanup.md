@@ -8,7 +8,7 @@ Everything this skill writes outside the repo sits in one run folder, `refresh-i
 
 ## 2. Delete or keep the run folder
 
-**Keep it when `preindex.exit` holds anything but `0`.** The log is the only full record of what failed. Otherwise delete it with this block, unchanged except for the path:
+**Keep it when `preindex.log` exists and `preindex.exit` does not hold `0`**: `preindex` failed, or was killed before it could write the file. The log is the only full record of what happened. Otherwise delete it with this block, unchanged except for the path:
 
 ```bash
 RUN_DIR="<run folder>"   # the literal path Step 2 printed

@@ -55,4 +55,4 @@ graph TD
 
 ## Output
 
-A rewritten `SKILL.md` under the 500-line and 3000-word caps, new files under `references/` and `scripts/`, and a bumped `metadata.version`. Each run works in its own `.skill-shortener/run-<epoch>/` folder, which holds the baseline, the manifest, and a snapshot of the original. The folder is removed once you accept the result, or at once if the skill was not changed; until then the report gives its path and size, because the snapshot may be your only undo.
+A rewritten `SKILL.md` under the 500-line and 3000-word caps, new files under `references/` and `scripts/`, and a bumped `metadata.version`. Each run works in its own `.skill-shortener/run-<epoch>/` folder. When it shortens a skill, the folder holds the baseline, the manifest, and a snapshot of the original; it is removed once you accept the result, or at once if the skill was not changed. An audit-only run takes no snapshot; its folder keeps the plan until you say you no longer need it. While a folder stays, the report gives its path and size.

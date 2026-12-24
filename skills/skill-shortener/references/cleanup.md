@@ -16,7 +16,9 @@ if [ -n "$RUN_DIR" ] && [ -O "$RUN_DIR" ] && [ "$(cd "$RUN_DIR" && pwd -P)" = "$
   case "${RUN_DIR##*/}" in run- | snapshot- | run-*[!0-9]* | snapshot-*[!0-9]*) false ;; run-* | snapshot-*) ;; *) false ;; esac; then
   if [ "$ACCEPTED" = yes ] ||
     { held="$(command ls -A "$RUN_DIR")" && case "$held" in "" | baseline.json) ;; *) false ;; esac; } ||
-    { [ -d "$RUN_DIR/snapshot" ] && command diff -r -x .git "$RUN_DIR/snapshot" "$SKILL_PATH" >/dev/null 2>&1; }; then
+    { [ -d "$RUN_DIR/snapshot" ] && REAL="$(cd "${SKILL_PATH:?}" && pwd -P)" &&
+      # Some diffs lack the first form, which compares links as links
+      { command diff -r --no-dereference -x .git "$RUN_DIR/snapshot" "$REAL" || command diff -r -x .git "$RUN_DIR/snapshot" "$REAL"; } >/dev/null 2>&1; }; then
     rm -rf "$RUN_DIR" && echo "removed $RUN_DIR"
     rmdir "${RUN_DIR%/*}" 2>/dev/null || true   # only succeeds when no other run is in it
   else
@@ -62,7 +64,7 @@ else
 fi
 ```
 
-If it prints `NOT restored`, keep the run folder and report the message with the paths in it. Never delete or empty the skill folder by hand. If the command was killed and the skill folder is missing, both versions are in the staging folder: move its `new` to the skill's path.
+If it prints `NOT restored`, keep the run folder and report the message with the paths in it. Never delete or empty the skill folder by hand. If the command was killed and the skill folder is missing, both versions are in the staging folder: move its `new` to the path in `<run folder>/snapshot.ok`, which is the real folder even when the skill is a link.
 
 ## Leftovers from earlier runs
 
@@ -72,8 +74,9 @@ List them before creating this run's folder. This only reads. It finds runs star
 SKILL_PATH="<target skill folder>"   # literal absolute path
 { [ ! -d .skill-shortener ] || find "$(cd .skill-shortener && pwd -P)" -mindepth 1 -maxdepth 1 -user "$(id -un)" \
     \( -name 'run-*' -o -name 'snapshot-*' -o -name baseline.json -o -name manifest.json \)
-  REAL="$(cd "${SKILL_PATH:?}" 2>/dev/null && pwd -P)" || REAL="$SKILL_PATH"   # the skill itself may be the missing one
-  find "${REAL%/*}" -maxdepth 1 -type d -name '.skill-shortener-restore.??????' -user "$(id -un)"; } |
+  # realpath also resolves a link whose target is the missing folder
+  REAL="$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "${SKILL_PATH:?}")" &&
+    find "${REAL%/*}" -maxdepth 1 -type d -name '.skill-shortener-restore.??????' -user "$(id -un)"; } |
   while IFS= read -r p; do
     if [ -d "$p/old" ] && [ -d "$p/new" ]; then age=unswapped
     elif [ -n "$(find "$p" -ctime -7 | head -1)" ]; then age=recent; else age=idle; fi
@@ -86,8 +89,8 @@ asm deps cleanup --json --dry-run --stale-before \
 - **`idle`** (nothing changed for 7 days): offer to remove it, with its path and size. For a folder with a snapshot, name the skill (the path in its `snapshot.ok`, or the `name` in the copied `SKILL.md`) and say it may be the only copy of the original. Ask next to the Phase 2 approval, or in the final report if the run ends earlier. It needs its own yes; approving the plan does not cover it.
 - **`recent`**: mention it as possibly in use by another run. Do not offer it.
 - **`unswapped`** (a staging folder with both `old` and `new`): a restore stopped between its two moves, so this may hold the only copy of an installed skill. While that skill's own folder is missing, never offer to delete it: offer to move `new` back to where the skill was, and show that path. If the folder exists again, say so and offer removal as for `idle`.
-- **Any staging folder**: say which skill it belongs to, from the `name` in the `SKILL.md` inside its `new` or `old`. The skill's own folder is the one beside the staging folder with that name.
+- **Any staging folder**: say which skill it belongs to, from the `name` in the `SKILL.md` inside its `new` or `old`. The skill's own folder is the one beside the staging folder with that name; a link to it elsewhere is not.
 - **Stale leases**: offer only the ids that start with `skill-shortener-`.
 - **No user present**: list them in the final report and delete nothing.
 
-After a yes, run the section 1 block once per folder with `ACCEPTED=yes`, and `asm deps release --session <id> --json` once per lease. `snapshot-*` folders and a `baseline.json` or `manifest.json` directly in `.skill-shortener/` come from versions before 1.2.0; remove such a file with `rm -f` and the path the listing printed. Remove a `.skill-shortener-restore.*` folder with `rm -rf` and the literal path the listing printed. To move a skill back, first check that its path does not exist, then `mv "<staging folder>/new" "<skill path>"`. Never run `asm deps cleanup` without `--dry-run`: it also releases other skills' leases.
+After a yes, run the section 1 block once per folder with `ACCEPTED=yes`, and `asm deps release --session <id> --json` once per lease. `snapshot-*` folders and a `baseline.json` or `manifest.json` directly in `.skill-shortener/` come from versions before 1.2.0; remove such a file with `rm -f` and the path the listing printed. Remove a `.skill-shortener-restore.*` folder with `rm -rf` and the literal path the listing printed. To move a skill back, first check that its path does not exist, then `mv "<staging folder>/new" "<that folder>"`, never onto a link to it. Never run `asm deps cleanup` without `--dry-run`: it also releases other skills' leases.

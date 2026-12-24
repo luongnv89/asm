@@ -4,9 +4,9 @@
 
 ## 1. Delete or keep `$WORK`
 
-**Keep it when it holds the only improved copy and nothing was installed**: `asm install` failed, or the user declined the collision or the overwrite. Tell them they can install from `$SKILL_PATH` later, or say so when it can go.
+**Keep it when it holds the only improved copy and nothing was installed**: `asm install` failed, the user declined the collision or the overwrite, or they aborted after BLOCKER, where the copy holds the partial edits. Tell them they can install from `$SKILL_PATH` later, or say so when it can go. Once they say so, delete it.
 
-Delete it at every other end: a verified install; no search result; no skill chosen; a clone or copy failure; the acquire failure; the no-frontmatter abort; and an abort after BLOCKER. The user's own files and the source repo are elsewhere. Use this block, unchanged except for the path:
+Delete it at every other end: a verified install; no search result; no skill chosen; a clone or copy failure; the acquire failure; and the no-frontmatter abort. The user's own files and the source repo are elsewhere. Use this block, unchanged except for the path:
 
 ```bash
 RUN_DIR="<WORK>"   # the literal path Phase 0 printed
@@ -24,7 +24,7 @@ The check and the delete stay in one command because a fresh shell has no variab
 
 ## 2. Release the lease
 
-If this run acquired `skill-creator`, release it now (SKILL.md → _Dependency Preflight_), whether `$WORK` was deleted or kept.
+If this run tried to acquire `skill-creator`, release the lease now (SKILL.md → _Dependency Preflight_), whether `$WORK` was deleted or kept. Do it after a failed acquire too: that can leave a lease behind, and releasing one that does not exist is harmless. Report a release error.
 
 ## 3. Report
 

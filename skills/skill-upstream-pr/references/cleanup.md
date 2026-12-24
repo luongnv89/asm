@@ -12,7 +12,7 @@ The run folder, `skill-upstream-pr.XXXXXX` in the system temp folder, holds the 
 
 In every other case, run the block with `MODE=delete`. It deletes the folder only when nothing in it can be lost, and otherwise prints why it stays:
 
-- **Pushed**: the improvement branch on the fork is at the same commit as the clone, even while the PR is open. No stash, no commits on other branches, no uncommitted, untracked or ignored files (`__pycache__` aside).
+- **Pushed**: the improvement branch on the fork is at the same commit as the clone, even while the PR is open. No stash, no commits on other branches that the fork or upstream lacks, no uncommitted, untracked or ignored files (`.pyc` files in a `__pycache__` folder aside).
 - **Nothing changed** (the skill already passes, or the run stopped before an edit): `HEAD` is still an upstream commit, and the only extra files are this skill's `.asm-improver/`.
 
 ```bash
@@ -28,18 +28,22 @@ if [ -n "$T" ] && [ "${RUN_DIR%/*}" = "$T" ] && [ -O "$RUN_DIR" ] &&
   if [ "$listed" = no ]; then why="its contents cannot be listed"
   elif [ -z "$name" ]; then :   # nothing was cloned
   elif ! { [ -d "$clone/.git" ] && head="$(clone_git rev-parse --verify -q HEAD)" && branch="$(clone_git rev-parse --abbrev-ref HEAD)" &&
-    files="$(clone_git status --porcelain --ignored --untracked-files=normal 2>&1)"; }; then why="it is not one complete clone"
+    files="$(clone_git status --porcelain --ignored --untracked-files=all 2>&1)"; }; then why="it is not one complete clone"
   else
-    skip='__pycache__/$'
+    skip='^(\?\?|!!) (.*/)?__pycache__/[^/]*\.py[co]$'
+    # Ask the fork itself: the clone's origin/* refs can name branches it no longer has. `perl` ends a stalled call after 30 s
+    fork="$(GIT_TERMINAL_PROMPT=0 perl -e 'alarm 30; exec @ARGV' git -C "$clone" ls-remote --heads origin 2>/dev/null | tr '\t' ' ')"
     if [ -n "$(clone_git branch -r --list 'upstream/*' --contains HEAD)" ]; then   # no commit was added
-      skip="$skip"'|^(\?\?|!!) \.asm-improver/$'
-    elif [ "$(clone_git ls-remote origin "refs/heads/$branch" | cut -f1)" != "$head" ]; then why="$branch is not on the fork at $head"
+      skip="$skip"'|^(\?\?|!!) \.asm-improver/'
+    elif ! printf '%s\n' "$fork" | command grep -qxF "$head refs/heads/$branch"; then why="$branch is not on the fork at $head"
     fi
     # Each check passes only on success without output: a failed command keeps the clone
     files="$(printf '%s\n' "$files" | command grep -Ev "$skip")"
-    [ $? -le 1 ] && [ -z "$files" ] || why="uncommitted, untracked or ignored files: $files"
+    [ $? -le 1 ] && [ -z "$files" ] || why="uncommitted, untracked or ignored files: $(printf '%s\n' "$files" | head -5)"
     out="$(clone_git for-each-ref refs/stash 2>&1)" && [ -z "$out" ] || why="it has a stash: $out"
-    out="$(clone_git log --oneline --branches --not HEAD --remotes 2>&1)" && [ -z "$out" ] ||
+    out="$(printf '%s\n' "$fork" | cut -d ' ' -f1 | while IFS= read -r sha; do
+      if clone_git cat-file -e "$sha^{commit}" 2>/dev/null; then echo "^$sha"; fi
+    done | clone_git log --oneline --branches --stdin --not HEAD --remotes=upstream 2>&1)" && [ -z "$out" ] ||
       why="another branch has unpushed commits, or git cannot read it: $out"
   fi
   if [ "$MODE" = check ]; then echo "$RUN_DIR: ${why:-nothing to lose}"

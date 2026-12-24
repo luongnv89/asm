@@ -113,7 +113,7 @@ If the baseline already cleared both gates, skill-creator's retrofit loop stops 
   Evidence:      baseline.json · install --json success
   Untested:      the skill was not run on a real task
   Next:          No approval needed
-  Cleanup:       temp folder removed
+  Cleanup:       temp folder removed | kept <path> (<size>) — <reason>
 ```
 
 ### When the retrofit loop ended in BLOCKER
@@ -128,7 +128,7 @@ Print this, then **ask** whether to install the partially-improved variant or ab
   Evidence:       baseline.json → iter-<N>.json · report.md
   Untested:       the skill was not run on a real task
   Next:           install the partially improved copy, or abort — your call
-  Cleanup:        <path> (<size>) stays until you choose; an abort removes it
+  Cleanup:        <path> (<size>) holds the partial copy; it stays until you say it can go
 ```
 
-If the user chooses to install, run Phase 3 and print the main template with the first line `◆ Installed a partially improved variant of <skill-name> (below the 85/8 floor)` and the `Blockers:` line kept. If the user aborts, run SKILL.md → _Cleanup_ and close with a one-line `Cleanup:` result. Never install a blocker result silently, and never describe it as improved-to-standard when it is not.
+If the user chooses to install, run Phase 3 and print the main template with the first line `◆ Installed a partially improved variant of <skill-name> (below the 85/8 floor)` and the `Blockers:` line kept. If the user aborts, run SKILL.md → _Cleanup_, which keeps the partial copy, and close with a one-line `Cleanup:` result that gives its path and size. Never install a blocker result silently, and never describe it as improved-to-standard when it is not.

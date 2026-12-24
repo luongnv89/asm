@@ -80,11 +80,14 @@ END_OF_BLOCK
 )"`;
 
 /** Runs a block where `tool` always fails without output, as on an I/O error. */
-function withFailing(tool: string, block: string): string {
+const withFailing = (tool: string, block: string) =>
+  `PATH="${failingBin(tool)}:$PATH"\n${block}`;
+
+function failingBin(tool: string): string {
   const bin = join(root, "failing-bin");
   mkdirSync(bin);
   writeFileSync(join(bin, tool), "#!/bin/sh\nexit 2\n", { mode: 0o755 });
-  return `PATH="${bin}:$PATH"\n${block}`;
+  return bin;
 }
 
 let root: string; // canonical path of this test's own folder
@@ -364,6 +367,14 @@ describe.each(SHELLS)("skill-shortener keeps the undo copy, in %s", (shell) => {
     expect(clean("no").out).toContain("removed ");
     expect(existsSync(join(work, ".skill-shortener"))).toBe(false);
     expect(existsSync(join(skill, "sentinel"))).toBe(true);
+  });
+
+  it("compares links as links, so an unchanged dangling one is no change", () => {
+    snapshot();
+    symlinkSync("missing", join(skill, "optional"));
+    expect(clean("no").err).toContain("KEPT");
+    symlinkSync("missing", join(run, "snapshot", "optional"));
+    expect(clean("no").out).toContain("removed ");
   });
 
   it("keeps the snapshot of a changed skill until the user accepts", () => {
@@ -711,6 +722,37 @@ describe.each(SHELLS)(
       },
     );
 
+    it.each([
+      ["a folder whose name only ends in __pycache__", "my__pycache__"],
+      ["a user's file inside __pycache__", "__pycache__"],
+    ])("keeps %s", (_name, dir) => {
+      mkdirSync(join(clone, dir));
+      writeFileSync(join(clone, dir, "notes.txt"), "user's text");
+      expectKept("notes.txt");
+    });
+
+    it("trusts the fork, not the clone's record of it, for other branches", () => {
+      git("checkout", "-q", "-b", "side");
+      commit("side-work");
+      git("push", "-q", "-u", "origin", "side");
+      git("checkout", "-q", BRANCH);
+      expect(clean("check").out).toContain("nothing to lose");
+      sh("bash", `git -C '${join(root, "fork.git")}' branch -D side`);
+      expectKept("another branch");
+    });
+
+    it("stops a stalled call to the fork and keeps the clone", () => {
+      commit("change");
+      git("push", "-q", "-u", "origin", BRANCH);
+      git("config", "remote.origin.url", "ssh://example.invalid/x.git");
+      git("config", "core.sshCommand", "sleep 20; :");
+      const started = Date.now();
+      const { err } = sh(shell, script().replace("alarm 30", "alarm 1"));
+      expect(err).toContain("is not on the fork");
+      expect(Date.now() - started).toBeLessThan(10_000);
+      expect(existsSync(clone)).toBe(true);
+    });
+
     it("removes an empty run folder, left when the clone failed", () => {
       rmSync(clone, { recursive: true });
       expect(clean().out).toContain(`removed ${run}`);
@@ -935,13 +977,16 @@ describe("leftovers are offered, never swept", () => {
         `unswapped ${staging("Killed", "old", "new")}`, // killed inside it
       ].sort();
       const skill = folder(join(skills, "my-skill"));
-      const listing = () =>
+      mkdirSync(join(root, "links"));
+      const link = join(root, "links", "my-skill");
+      symlinkSync("../skills/my-skill", link);
+      const listing = (path = skill) =>
         sh(
           shell,
           assign(
             oneBlock(cleanupDoc("skill-shortener"), "-ctime -7"),
             "SKILL_PATH",
-            skill,
+            path,
           ).split("\nasm deps")[0],
         )
           .out.trimEnd()
@@ -952,6 +997,7 @@ describe("leftovers are offered, never swept", () => {
       expect(listing()).toEqual(rows);
       rmSync(skill, { recursive: true }); // the target itself is the one missing
       expect(listing()).toEqual(rows);
+      expect(listing(link)).toEqual(rows); // now a dangling link
       expect(cleanupDoc("skill-shortener")).toMatch(
         /^- \*\*`unswapped`\*\*[^\n]*never offer to delete it[^\n]*move `new` back/im,
       );
@@ -1092,7 +1138,8 @@ describe("the repo's verify skill", () => {
       const mine = folder(join(root, ".verify", "tmp-123"));
       const otherRun = folder(join(root, ".verify", "tmp-456"));
       const block = deleteBlock(read(`${VERIFY}/SKILL.md`));
-      const clean = (path: string) => sh(shell, assign(block, "RUN_DIR", path));
+      const clean = (path: string, prefix = "") =>
+        sh(shell, prefix + assign(block, "RUN_DIR", path));
 
       const wrong = folder(join(runs, "notes"));
       folder(join(wrong, "cache"));
@@ -1101,10 +1148,40 @@ describe("the repo's verify skill", () => {
       }
       expect(existsSync(join(wrong, "cache", "sentinel"))).toBe(true);
 
-      expect(clean(run).out).toContain(run);
+      const failed = clean(run, `PATH="${failingBin("rm")}:$PATH"\n`);
+      expect(failed.err).toContain("delete failed");
+      const done = clean(run);
+      expect(done.out).toContain(run);
+      expect(done.err).toBe("");
       expect(readdirSync(run).sort()).toEqual(["logs", "sentinel"]);
       expect(existsSync(mine)).toBe(false);
       expect(existsSync(join(otherRun, "sentinel"))).toBe(true);
+    },
+  );
+
+  it.each(SHELLS)(
+    "gives two runs from one shell their own temp folders, in %s",
+    (shell) => {
+      sh("bash", "git init -q");
+      const doc = read(`${VERIFY}/SKILL.md`);
+      const setup = oneBlock(doc, 'echo "RUN_DIR=$RUN_DIR"');
+      // Subshells share $$, the id earlier versions used.
+      const { out } = sh(
+        shell,
+        [1, 2]
+          .map(() => `(\n${setup}\nprintf 'TMPDIR=%s\\n' "$TMPDIR"\n)`)
+          .join("\n"),
+      );
+      const values = (name: string) =>
+        [...out.matchAll(new RegExp(`^${name}=(.*)$`, "gm"))].map((m) => m[1]);
+      const [first, second] = values("TMPDIR");
+      expect(existsSync(first)).toBe(true);
+      expect(second).not.toBe(first);
+      const run = values("RUN_DIR")[0];
+      const cleaned = sh(shell, assign(deleteBlock(doc), "RUN_DIR", run));
+      expect(cleaned.err).toBe("");
+      expect(existsSync(first)).toBe(false);
+      expect(existsSync(second)).toBe(true);
     },
   );
 });

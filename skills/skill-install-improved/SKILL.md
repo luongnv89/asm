@@ -58,7 +58,7 @@ When execution reaches Phase 1, the main agent runs:
 asm deps acquire skill-creator --session <caller-session-id> --json
 ```
 
-`<caller-session-id>` is a unique id the main agent picks once per run, e.g. `skill-install-improved-<epoch-seconds>`; reuse it for the release.
+`<caller-session-id>` is `skill-install-improved-<epoch-seconds>`, set once per run; reuse it for the release. Keep the prefix: _Cleanup_ finds stale leases by it.
 
 Set `SKILL_CREATOR_DIR` to the directory holding the returned `skillMdPath`, and use it immediately; do not wait for a provider catalog rescan. The retrofit loop is `$SKILL_CREATOR_DIR/references/retrofit-loop.md`; its validator is `$SKILL_CREATOR_DIR/scripts/quick_validate.py`. If the acquire fails, stop before Phase 1 and report the error — this skill cannot improve anything without it.
 
@@ -160,7 +160,7 @@ Harvest every value the report needs, then run _Cleanup_, then print the report 
 
 ## Cleanup
 
-Read `references/cleanup.md` and follow it at **every** end of the run: a verified install, a stop in Phase 0, an acquire or clone failure, the no-frontmatter abort, a BLOCKER abort, a declined collision, or a failed `asm install`. It deletes `$WORK` after a target check, keeps it when it holds the only improved copy (install failed, or the user declined the overwrite), releases the lease, and covers older leftovers, which are removed only with the user's own yes.
+Read `references/cleanup.md` and follow it at **every** end of the run: a verified install, a stop in Phase 0, an acquire or clone failure, the no-frontmatter abort, a BLOCKER abort, a declined collision, or a failed `asm install`. It deletes `$WORK` after a target check, keeps it when it holds the only improved copy (install failed, the user declined the overwrite, or a BLOCKER abort), releases the lease, and covers older leftovers, which are removed only with the user's own yes.
 
 ## Step Completion Reports (mandatory)
 
@@ -206,7 +206,7 @@ An agent's own review cannot confirm human understanding. A reviewer who receive
 ## Edge Cases
 
 - **Baseline already passes both gates** — the retrofit loop stops without editing, but it has already written `.asm-improver/`. Still run Phase 2's cleanup and Phase 3's probe. Install the original, unchanged, and report that no improvement was needed, naming the baseline score. Never imply a delta that did not happen.
-- **Retrofit loop ends in BLOCKER** — show the blocker list and ask whether to install the partial result or abort. Never install one silently. Abort → _Cleanup_.
+- **Retrofit loop ends in BLOCKER** — show the blocker list and ask whether to install the partial result or abort. Never install one silently. Abort → _Cleanup_, which keeps the partial copy until the user says it can go.
 - **`skill-creator` cannot be acquired** — stop before Phase 1, run _Cleanup_, and report the `asm deps acquire` error.
 - **Several `SKILL.md` files in a clone** — list them and ask. Never batch, never guess.
 - **`asm search` returns nothing, or several equally-plausible matches** — show the candidates and ask; never install the first hit. Nothing chosen → _Cleanup_, then stop.
