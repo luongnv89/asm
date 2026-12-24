@@ -220,6 +220,37 @@ describe("App smoke", () => {
     expect(screen.getByText("No skills match your filters")).toBeTruthy();
   });
 
+  it("keeps a tag chosen while a typed search is still being debounced", async () => {
+    // Fake timers put the debounce after the tag click however slow the
+    // machine is. The timer SearchBox arms on mount runs the same effect.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      window.history.replaceState(null, "", "/#/skills");
+      render(
+        <HashRouter>
+          <App />
+        </HashRouter>,
+      );
+      // The mocked fetches settle without timers, so loop turns are enough.
+      for (let i = 0; i < 100 && !screen.queryByText("hello-world"); i++) {
+        await act(() => new Promise((resolve) => setImmediate(resolve)));
+      }
+
+      fireEvent.change(
+        screen.getByRole("searchbox", { name: "Search skills" }),
+        { target: { value: "friendly" } },
+      );
+      fireEvent.click(screen.getByRole("button", { name: "cli" }));
+      act(() => vi.advanceTimersByTime(1000));
+
+      const params = new URLSearchParams(window.location.hash.split("?")[1]);
+      expect(params.get("q")).toBe("friendly");
+      expect(params.get("tag")).toBe("cli");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("parses the search index once and preserves search results", async () => {
     window.history.replaceState(null, "", "/#/skills");
     const indexText = buildIndexJson();
