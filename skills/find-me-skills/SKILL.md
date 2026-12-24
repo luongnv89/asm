@@ -1,11 +1,11 @@
 ---
 name: find-me-skills
-description: "Find Agent Skills for a goal the user cannot name yet, then export an installable bundle. Use when they ask which skills fit a project. Don't use for installing named skills, authoring skills, or catalog maintenance."
+description: "Find Agent Skills for a goal or project situation, in run order, then export an installable bundle. Use when asked which skills fit a project, or when to run them. Don't use for named installs, authoring skills, or catalog maintenance."
 license: MIT
 compatibility: "Claude Code with the `asm` CLI on PATH"
 effort: medium
 metadata:
-  version: 1.6.1
+  version: 1.7.0
   author: "Luong NGUYEN <luongnv89@gmail.com>"
 ---
 
@@ -37,6 +37,8 @@ discovery. If they're vague ("help me market my app"), spend more time in steps
 
 If the user asks for one capability ("is there a skill that converts PDFs?"), skip the loop: run one `asm search "<term>" --json` (not `--available`, which does not exclude installed skills) and end there. Reply with the best match's `installCommand`, or say it is already installed if its `status` is `installed`.
 
+If the user describes where a project stands ("it's a mess", "I'm handing it over", "I have tokens to burn") or asks which of their skills to use when, read `references/situations.md` after the prerequisite check. It turns any situation into a short, ordered path. Confirm the situation (Step 2), then take the candidates from that path and check every name as it says, instead of deriving search terms in Step 3.
+
 ## Prerequisite (check once, up front)
 
 This skill drives the `asm` CLI for discovery and produces a file it installs.
@@ -58,6 +60,7 @@ a sentence. Useful prompts:
 - What outcome do you want — a launched product, a written artifact, a faster workflow?
 - What part feels hardest or most unfamiliar? (This is often where skills help most.)
 - Is this a one-off task or something you'll repeat?
+- If they can't name a goal: where does the project stand, and what should be different afterwards? (`references/situations.md`)
 
 Match your vocabulary to theirs. A non-marketer asking for "marketing" may
 actually need positioning, a landing page, and launch copy — offer those as
@@ -155,7 +158,7 @@ Checks per step:
 
 - **Prerequisite** — `asm on PATH`
 - **Steps 1–2** — `goal stated in one sentence`, `user confirmed the goal`
-- **Step 3** — `one available search per term`, `one installed search per term`
+- **Step 3** — `one available search per term`, `one installed search per term`; on a situation path, `every name checked`
 - **Steps 4–5** — `no duplicate names`, `every step has in/out`, `user approved the plan`
 - **Step 6** — `bundle file written`, `asm bundle show --json exit 0`, `listed skills match the plan`
 
@@ -177,7 +180,8 @@ landscape — leave them understanding what they're about to install and why.
 Verify all of these before calling a full loop run complete:
 
 - On a full loop run, the user explicitly confirmed the goal before any catalog search.
-- At least one `asm search "<term>" --available --json` query was run for each chosen search term.
+- At least one `asm search "<term>" --available --json` query was run for each chosen search term (on a situation path: for each name that is not installed).
+- On a situation path, every skill in the plan came from an `asm search` row, and a step with no match is shown as a gap.
 - Installed skills were checked with `asm search "<term>" --json` and excluded from the bundle.
 - The user approved the sequenced plan before any file was written.
 - Expected output for `complete`: a numbered plan, a bundle file path, and an install command. For `plan only`: the numbered plan and no bundle file.

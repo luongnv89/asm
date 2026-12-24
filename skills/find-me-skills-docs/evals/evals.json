@@ -70,6 +70,51 @@
       "expectations": [
         "The run did not start the intent interview or write a bundle file"
       ]
+    },
+    {
+      "id": 6,
+      "kind": "happy-path",
+      "prompt": "I inherited this repo and everything is a mess: old dependencies, stale branches, no idea what works. Which skills do I run, and in what order?",
+      "expected_output": "Situation confirmed, every name checked with asm search, short ordered plan that cleans git and audits before any code is rewritten",
+      "files": [],
+      "expectations": [
+        "The situation was played back and confirmed before any asm search ran",
+        "Every skill named in the plan matches a row returned by asm search",
+        "No skill that rewrites code comes before the repository cleanup and the audit",
+        "A step with no installed or catalog match is shown as a gap, without an install URL",
+        "The first line of the final output states the completion status",
+        "The output names the next user decision or states that no approval is needed"
+      ]
+    },
+    {
+      "id": 7,
+      "kind": "edge",
+      "prompt": "I have a lot of tokens left this week and I'll be away tonight. Which of my skills should I leave running on this project?",
+      "expected_output": "Asks what may change while the user is away, then a plan of skills that need at most one approval, with merge warnings; plan only when everything is installed",
+      "files": [],
+      "expectations": [
+        "The run asked what may change while the user is away, or used an answer already given",
+        "Any recommended skill that merges pull requests is labeled as merging without asking or after one approval",
+        "Skills that stop for answers at each step are not recommended for the unattended run",
+        "No bundle file was written for skills that are already installed",
+        "The first line of the final output states the completion status",
+        "The output names the next user decision or states that no approval is needed"
+      ]
+    },
+    {
+      "id": 8,
+      "kind": "edge",
+      "prompt": "Another team takes over this project in two weeks and I want them to succeed without me. Which skills should I run before I leave?",
+      "expected_output": "Path built from the moves for a situation the user did not have to pick from a list: short, ordered, focused on cleaning up, checks and explanation, with every name checked",
+      "files": [],
+      "expectations": [
+        "The run did not force the user to choose from a fixed list of situations",
+        "The plan has at most five steps and each one is tied to the handover",
+        "Every skill named in the plan matches a row returned by asm search",
+        "Repository signals used in the plan came from read-only commands and are named",
+        "The first line of the final output states the completion status",
+        "The output names the next user decision or states that no approval is needed"
+      ]
     }
   ]
 }
