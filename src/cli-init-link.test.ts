@@ -11,10 +11,40 @@ import {
   readlink,
   realpath,
   symlink,
+  chmod,
+  readdir,
 } from "fs/promises";
+import { execFileSync } from "child_process";
 import { tmpdir, homedir } from "os";
 import { runCLI, runCliInProcess } from "./cli-test-harness";
+import { plantDeepPath } from "./utils/test-deep-path";
 import { snapshotTree } from "./utils/test-tree-snapshot";
+
+// Making a link at `noLinkAt` fails, as on a file system without links; with
+// `keepBackup`, removing a link's backup fails, as with an immutable file.
+const mock = vi.hoisted(() => ({ noLinkAt: "", keepBackup: false }));
+
+vi.mock("fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("fs/promises")>();
+  return {
+    ...actual,
+    symlink: (async (target, path, type) => {
+      if (path === mock.noLinkAt)
+        throw Object.assign(new Error("EPERM: operation not permitted"), {
+          code: "EPERM",
+        });
+      return actual.symlink(target, path, type);
+    }) as typeof actual.symlink,
+    rm: (async (path, options) => {
+      if (mock.keepBackup && String(path).includes(".link-backup-"))
+        throw Object.assign(
+          new Error(`EPERM: operation not permitted, unlink '${path}'`),
+          { code: "EPERM" },
+        );
+      return actual.rm(path, options);
+    }) as typeof actual.rm,
+  };
+});
 
 // `asm init`/`asm link` CLI tests — split from cli.test.ts (issue #678).
 // ─── CLI integration: init ──────────────────────────────────────────────────
@@ -850,3 +880,161 @@ describe("CLI integration: link results per call site (#1055)", () => {
     });
   });
 });
+
+// ─── CLI integration: link -f over an installed folder (#1103) ──────────────
+
+describe.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "CLI integration: link -f over an installed folder (#1103)",
+  () => {
+    // The name holds a control byte, which human output must not print.
+    const dirName = "w4\u001b";
+    let base: string;
+    let home: string;
+    let collection: string;
+    let skills: string;
+
+    const writeSkill = async (dir: string, text: string) => {
+      await mkdir(join(dir, "ro"), { recursive: true });
+      await writeFile(
+        join(dir, "SKILL.md"),
+        `---\nname: w4\nversion: 1.0.0\n---\n${text}\n`,
+      );
+      await writeFile(join(dir, "ro", "f"), text);
+    };
+
+    beforeEach(async () => {
+      base = await realpath(await mkdtemp(join(tmpdir(), "asm-1103-link-")));
+      home = join(base, "home");
+      collection = join(base, "collection");
+      skills = join(home, ".claude", "skills");
+      await writeSkill(join(collection, dirName), "new");
+      await writeSkill(join(skills, dirName), "old");
+    });
+
+    afterEach(() => {
+      mock.noLinkAt = "";
+      mock.keepBackup = false;
+      execFileSync("chmod", ["-R", "u+rwX", base]);
+      // Not fs.rm: it cannot reach the end of plantDeepPath's folder.
+      execFileSync("rm", ["-rf", base]);
+    });
+
+    const link = (...args: string[]) =>
+      runCliInProcess(["link", ...args, "-p", "claude", "-f"], {
+        cwd: base,
+        env: { HOME: home, ASM_CONFIG_DIR: join(base, "cfg") },
+      });
+
+    // [title, the path to link, the exit status of a failed link]
+    const paths: Array<[string, () => string, number]> = [
+      ["one skill", () => join(collection, dirName), 2],
+      ["a folder of skills", () => collection, 1],
+    ];
+
+    describe.each(paths)("%s", (_title, pathOf, failedExit) => {
+      test.each([
+        [
+          "the link cannot be made",
+          "EPERM",
+          async () => {
+            mock.noLinkAt = join(skills, dirName);
+          },
+        ],
+        [
+          "the skills folder is not writable",
+          "EACCES",
+          () => chmod(skills, 0o555),
+        ],
+      ])("%s: the installed folder is as it was", async (_why, code, spoil) => {
+        await spoil();
+        const before = await snapshotTree(skills);
+        const res = await link(pathOf());
+        expect(res.exitCode).toBe(failedExit);
+        expect(res.stderr).toContain(code);
+        expect(res.stderr).not.toContain("Done!");
+        expect(await snapshotTree(skills)).toEqual(before);
+      });
+
+      test.each([
+        ["read-only", 0o555],
+        ["closed", 0o000],
+      ])(
+        "a %s folder in the installed one does not stop the link",
+        async (_what, mode) => {
+          await chmod(join(skills, dirName, "ro"), mode);
+          const res = await link(pathOf());
+          expect(res.exitCode).toBe(0);
+          expect(res.stderr).not.toContain("warning:");
+          expect(await readdir(skills)).toEqual([dirName]);
+          expect(await readlink(join(skills, dirName))).toBe(
+            join(collection, dirName),
+          );
+        },
+      );
+
+      test("an old folder that cannot be removed is refused, nothing changed", async () => {
+        const planted = join(skills, dirName, "c");
+        // snapshotTree cannot walk the planted path either: compare the rest.
+        const before = await snapshotTree(skills);
+        expect(plantDeepPath(join(skills, dirName))).toBe(0);
+        const { ino } = await lstat(planted);
+        const res = await link(pathOf());
+        const json = await link(pathOf(), "--json");
+        expect(await readdir(skills)).toEqual([dirName]);
+        expect((await lstat(planted)).ino).toBe(ino);
+        execFileSync("rm", ["-rf", planted]);
+        expect(await snapshotTree(skills)).toEqual(before);
+
+        const refusal = (dir: string) =>
+          `Cannot replace ${dir}, nothing was changed: asm could not`;
+        expect(res.exitCode).toBe(failedExit);
+        expect(res.stderr).toContain(
+          refusal(join(skills, dirName).replaceAll("\u001b", "?")),
+        );
+        expect(res.stderr).toContain("(ENAMETOOLONG).");
+        expect(res.stderr).not.toContain("\u001b");
+        expect(res.stderr).not.toContain("Done!");
+        expect(json.exitCode).toBe(failedExit);
+        const out = JSON.parse(json.stdout);
+        expect(out.success).toBe(false);
+        expect(out.failures ? out.failures[0].error : out.error).toContain(
+          refusal(join(skills, dirName)),
+        );
+      });
+
+      const leftover = async () => {
+        const left = (await readdir(skills)).filter((n) => n !== dirName);
+        expect(left).toHaveLength(1);
+        return `The old copy could not be removed and is left at ${join(skills, left[0])}; `;
+      };
+
+      test("an old folder that turns out not to be removable is named in a warning", async () => {
+        mock.keepBackup = true;
+        const res = await link(pathOf());
+        expect(res.exitCode).toBe(0);
+        expect(res.stderr).toContain(
+          `  warning: ${(await leftover()).replaceAll("\u001b", "?")}`,
+        );
+        expect(res.stderr).not.toContain("\u001b");
+      });
+
+      test("--json holds that warning, and only then", async () => {
+        const resultOf = (stdout: string) => {
+          const out = JSON.parse(stdout);
+          return out.linked ? out.linked[0] : out;
+        };
+        mock.keepBackup = true;
+        const res = await link(pathOf(), "--json");
+        expect(res.exitCode).toBe(0);
+        expect(resultOf(res.stdout).warning).toContain(await leftover());
+        expect(res.stderr).not.toContain("warning:");
+
+        mock.keepBackup = false;
+        // The second run replaces the link the first one made.
+        const again = await link(pathOf(), "--json");
+        expect(again.exitCode).toBe(0);
+        expect(resultOf(again.stdout)).not.toHaveProperty("warning");
+      });
+    });
+  },
+);

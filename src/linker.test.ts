@@ -1,5 +1,5 @@
 import { createDirSymlink } from "./utils/fs";
-import { describe, expect, it, beforeEach, afterEach } from "vitest";
+import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
 import {
   validateLinkSource,
   createLink,
@@ -11,12 +11,33 @@ import {
   mkdir,
   rm,
   lstat,
+  readdir,
   readlink,
   realpath,
   symlink,
+  chmod,
 } from "fs/promises";
+import { execFileSync } from "child_process";
 import { join } from "path";
 import { tmpdir } from "os";
+import { snapshotTree } from "./utils/test-tree-snapshot";
+
+// Making a link at `noLinkAt` fails, as on a file system without links.
+const mock = vi.hoisted(() => ({ noLinkAt: "" }));
+
+vi.mock("fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("fs/promises")>();
+  return {
+    ...actual,
+    symlink: (async (target, path, type) => {
+      if (path === mock.noLinkAt)
+        throw Object.assign(new Error("EPERM: operation not permitted"), {
+          code: "EPERM",
+        });
+      return actual.symlink(target, path, type);
+    }) as typeof actual.symlink,
+  };
+});
 
 let tempDir: string;
 
@@ -234,6 +255,70 @@ describe.skipIf(process.platform === "win32")(
       await createLink(real, join(base, "provider"), "w4", true);
       expect(await readlink(join(base, "provider", "w4"))).toBe(real);
     });
+  },
+);
+
+describe.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "createLink --force keeps what was there until the link is made (#1103)",
+  () => {
+    let base: string;
+    let source: string;
+    let provider: string;
+    let target: string;
+
+    // Everything `asm link -f` can find at the link path.
+    const entries: Array<[string, () => Promise<void>]> = [
+      [
+        "a folder that holds a read-only folder",
+        async () => {
+          await mkdir(join(target, "ro"), { recursive: true });
+          await writeFile(join(target, "SKILL.md"), "old\n");
+          await writeFile(join(target, "ro", "f"), "old\n");
+          await chmod(join(target, "ro"), 0o555);
+        },
+      ],
+      ["a link", () => symlink(base, target)],
+      ["a dangling link", () => symlink("gone", target)],
+      ["a file", () => writeFile(target, "old\n")],
+    ];
+
+    beforeEach(async () => {
+      base = await realpath(await mkdtemp(join(tmpdir(), "linker-1103-")));
+      source = join(base, "source");
+      provider = join(base, "provider");
+      target = join(provider, "w4");
+      await mkdir(source);
+      await mkdir(provider);
+    });
+
+    afterEach(async () => {
+      mock.noLinkAt = "";
+      execFileSync("chmod", ["-R", "u+rwX", base]);
+      await rm(base, { recursive: true, force: true });
+    });
+
+    it.each(entries)(
+      "replaces %s and leaves only the link",
+      async (_what, plant) => {
+        await plant();
+        expect(await createLink(source, provider, "w4", true)).toBeUndefined();
+        expect(await readdir(provider)).toEqual(["w4"]);
+        expect(await readlink(target)).toBe(source);
+      },
+    );
+
+    it.each(entries)(
+      "a link that cannot be made leaves %s as it was",
+      async (_what, plant) => {
+        await plant();
+        const before = await snapshotTree(provider);
+        mock.noLinkAt = target;
+        await expect(createLink(source, provider, "w4", true)).rejects.toThrow(
+          /^EPERM: operation not permitted$/,
+        );
+        expect(await snapshotTree(provider)).toEqual(before);
+      },
+    );
   },
 );
 

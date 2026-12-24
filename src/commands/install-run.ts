@@ -895,7 +895,7 @@ export async function cmdInstall(args: ParsedArgs) {
           console.info(
             `${progress}Linking ${ansi.bold(stripControlBytes(inspection.metadata.name))} from ${ct.existingProviderLabel}...`,
           );
-          const targetPath = await linkExistingSkill(
+          const { path: targetPath, warning } = await linkExistingSkill(
             inspection.skillName,
             ct.existingPath,
             provider.name,
@@ -910,10 +910,16 @@ export async function cmdInstall(args: ParsedArgs) {
             version: inspection.metadata.version,
             provider: `Linked from ${ct.existingProviderLabel}`,
             source: `link:${ct.existingPath}`,
+            warning,
           });
           console.info(
             `${progress}${ansi.green("✓")} ${stripControlBytes(inspection.metadata.name)} linked to ${ansi.dim(stripControlBytes(targetPath))}`,
           );
+          if (warning) {
+            console.error(
+              `${progress}  ${ansi.yellow("warning:")} ${stripControlBytes(warning)}`,
+            );
+          }
 
           // Write lock entry for tracking
           try {
