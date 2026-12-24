@@ -1,5 +1,5 @@
 import { createDirSymlink } from "./utils/fs";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // ─── Module mocks for EXDEV cp fallback test (issue #283) ────────────────────
 // `vi.mock` is hoisted and file-level, so route through `vi.hoisted` so we can
@@ -1911,6 +1911,152 @@ describe.skipIf(process.platform === "win32")(
           buildFullRemovalPlan("w4", [skill], config).directories[0].scope,
         ).toBe(scope);
       }
+    });
+  },
+);
+
+// ─── A real folder another tool reaches through a link (#1104) ─────────────
+//
+// The TUI calls executeRemoval without `asm uninstall`'s pre-check, so the
+// plan itself carries the other tools' folders.
+
+describe.skipIf(process.platform === "win32")(
+  "executeRemoval keeps a skill another tool reaches through a linked skills folder (#1104)",
+  () => {
+    let base: string;
+    let config: AppConfig;
+    const skillOf = (tool: string) => join(base, tool, "skills", "x");
+    const instance = (provider: string, label: string) =>
+      makeSkill({
+        dirName: "x",
+        provider,
+        providerLabel: label,
+        originalPath: skillOf(provider),
+      });
+
+    beforeEach(async () => {
+      base = await realpath(await mkdtemp(join(tmpdir(), "asm-1104-ex-")));
+      await mkdir(skillOf("claude"), { recursive: true });
+      await writeFile(join(skillOf("claude"), "SKILL.md"), "claude's copy");
+      await mkdir(join(base, "codex"));
+      await symlink("../claude/skills", join(base, "codex", "skills"));
+      config = makeConfig({
+        providers: makeConfig().providers.map((p) => ({
+          ...p,
+          global: join(base, p.name, "skills"),
+          project: join(base, "proj", p.name, "skills"),
+        })),
+      });
+    });
+
+    afterEach(async () => {
+      await rm(base, { recursive: true, force: true });
+    });
+
+    const expectKept = async (plan: RemovalPlan, symlinkTo?: string) => {
+      const log = await executeRemoval(plan, symlinkTo);
+      expect(log).toEqual([
+        expect.stringMatching(
+          /^Refused to remove: .*claude\/skills\/x is also used by Codex through the linked folder .*codex\/skills -> \.\.\/claude\/skills/,
+        ),
+      ]);
+      expect(await readFile(join(skillOf("codex"), "SKILL.md"), "utf-8")).toBe(
+        "claude's copy",
+      );
+    };
+
+    it("returns the refusal and removes nothing when the scan saw only one tool", async () => {
+      await expectKept(
+        buildFullRemovalPlan("x", [instance("claude", "Claude Code")], config),
+      );
+    });
+
+    it("counts a tool that is disabled in asm", async () => {
+      config.providers[1].enabled = false;
+      await expectKept(
+        buildRemovalPlan(instance("claude", "Claude Code"), config),
+      );
+    });
+
+    it("counts a custom path", async () => {
+      config.providers.pop();
+      config.customPaths = [
+        {
+          path: join(base, "codex", "skills"),
+          label: "Codex",
+          scope: "global",
+        },
+      ];
+      await expectKept(
+        buildRemovalPlan(instance("claude", "Claude Code"), config),
+      );
+    });
+
+    it("refuses a replacement that is the same folder under its linked name", async () => {
+      await expectKept(
+        buildRemovalPlan(instance("claude", "Claude Code"), config),
+        skillOf("codex"),
+      );
+    });
+
+    it("removes the folder when a copy elsewhere takes its place", async () => {
+      await mkdir(skillOf("agents"), { recursive: true });
+      await writeFile(join(skillOf("agents"), "SKILL.md"), "agents' copy");
+      await executeRemoval(
+        buildRemovalPlan(instance("claude", "Claude Code"), config),
+        skillOf("agents"),
+      );
+      expect(await readFile(join(skillOf("codex"), "SKILL.md"), "utf-8")).toBe(
+        "agents' copy",
+      );
+    });
+
+    it("ignores the same tool's project folder that links to its global one (#806)", async () => {
+      await rm(join(base, "codex"), { recursive: true });
+      await mkdir(join(base, "proj", "claude"), { recursive: true });
+      await symlink(
+        join(base, "claude", "skills"),
+        join(base, "proj", "claude", "skills"),
+      );
+      expect(
+        await findRemovalRefusals(
+          buildRemovalPlan(instance("claude", "Claude Code"), config),
+        ),
+      ).toEqual([]);
+    });
+
+    it("ignores a folder that is the same one only through a linked home", async () => {
+      await rm(join(base, "codex"), { recursive: true });
+      await symlink(base, `${base}-home`);
+      vi.stubEnv("HOME", `${base}-home`);
+      try {
+        config.customPaths = [
+          {
+            path: join(`${base}-home`, "claude", "skills"),
+            label: "Mine",
+            scope: "global",
+          },
+        ];
+        expect(
+          await findRemovalRefusals(
+            buildRemovalPlan(instance("claude", "Claude Code"), config),
+          ),
+        ).toEqual([]);
+      } finally {
+        vi.unstubAllEnvs();
+        await rm(`${base}-home`);
+      }
+    });
+
+    it("gives one reason when the plan names both tools' entries", async () => {
+      const refusals = await findRemovalRefusals(
+        buildFullRemovalPlan(
+          "x",
+          [instance("claude", "Claude Code"), instance("codex", "Codex")],
+          config,
+        ),
+      );
+      expect(refusals.map((r) => r.path)).toEqual([skillOf("codex")]);
     });
   },
 );

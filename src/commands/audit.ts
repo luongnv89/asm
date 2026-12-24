@@ -219,7 +219,7 @@ export async function cmdAudit(args: ParsedArgs) {
           continue;
         }
         const plan = buildRemovalPlan(skill, config);
-        const refusals = await findRemovalRefusals(plan);
+        const refusals = await findRemovalRefusals(plan, kept.path);
         if (refusals.length > 0) {
           skipped++;
           refused++;

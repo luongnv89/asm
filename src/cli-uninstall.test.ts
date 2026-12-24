@@ -969,3 +969,135 @@ describe.skipIf(process.platform === "win32")(
     });
   },
 );
+
+// ─── CLI integration: uninstall -p keeps a folder another tool links to (#1104) ───
+//
+// With `~/.codex/skills -> ~/.claude/skills` the scan lists one physical
+// folder twice, as a real folder both times. `-p claude` took the codex entry
+// for a separate copy and deleted the only one.
+
+describe.skipIf(process.platform === "win32")(
+  "CLI integration: uninstall -p keeps a skill another tool reaches through a linked skills folder (#1104)",
+  () => {
+    let base: string;
+    let home: string;
+    let proj: string;
+
+    const skillsOf = (tool: string) => join(home, tool, "skills");
+
+    const writeCopy = async (tool: string) => {
+      const dir = join(skillsOf(tool), "x");
+      await mkdir(dir, { recursive: true });
+      await writeFile(
+        join(dir, "SKILL.md"),
+        `---\nname: x\ndescription: demo\nversion: 1.0.0\n---\n# x\n`,
+      );
+      await writeFile(join(dir, "notes.md"), `own content of ${tool}\n`);
+    };
+
+    /** Make `link`, with its parent folders, a link to `target`. */
+    const linkTo = async (target: string, link: string) => {
+      await mkdir(dirname(link), { recursive: true });
+      await symlink(target, link);
+    };
+
+    beforeEach(async () => {
+      base = await realpath(await mkdtemp(join(tmpdir(), "asm-1104-un-")));
+      home = join(base, "home");
+      proj = join(base, "proj");
+      await mkdir(home);
+      await mkdir(proj);
+      await writeCopy(".claude");
+    });
+
+    afterEach(async () => {
+      await rm(base, { recursive: true, force: true });
+    });
+
+    const asm = (...args: string[]) =>
+      runCliInProcess(args, { cwd: proj, env: { HOME: home } });
+
+    /** Everything on disk but asm's own config folder. */
+    const snapshot = async () =>
+      Object.fromEntries(
+        Object.entries(await snapshotTree(base)).filter(
+          ([path]) => !path.startsWith(join("home", ".config")),
+        ),
+      );
+
+    /** Run the uninstall; it must refuse, name `user`, and change nothing. */
+    const expectRefused = async (user: string, ...args: string[]) => {
+      const before = await snapshot();
+      const res = await asm("uninstall", "x", "-p", "claude", "-y", ...args);
+      expect(res.exitCode).toBe(1);
+      expect(res.stderr).toContain(`is also used by ${user}`);
+      expect(res.stderr).toContain("Nothing was removed");
+      expect(res.stdout + res.stderr).not.toContain("Done.");
+      expect(await snapshot()).toEqual(before);
+    };
+
+    test("~/.codex/skills links to ~/.claude/skills: refused, both skills folders kept", async () => {
+      await linkTo("../.claude/skills", skillsOf(".codex"));
+      await expectRefused("Codex");
+      expect(await realpath(join(skillsOf(".codex"), "x"))).toBe(
+        join(skillsOf(".claude"), "x"),
+      );
+    });
+
+    test("the whole tool folder is the link (~/.codex -> ~/.claude): refused", async () => {
+      await linkTo(".claude", join(home, ".codex"));
+      await expectRefused("Codex");
+    });
+
+    test("a third tool's link to the copy still resolves", async () => {
+      await linkTo("../.claude/skills", skillsOf(".codex"));
+      const third = join(skillsOf(".agents"), "x");
+      await linkTo("../../.claude/skills/x", third);
+      await expectRefused("Codex");
+      expect(await readFile(join(third, "notes.md"), "utf-8")).toBe(
+        "own content of .claude\n",
+      );
+    });
+
+    test("a separate copy elsewhere does not help the tool that shares the folder: refused", async () => {
+      await linkTo("../.claude/skills", skillsOf(".codex"));
+      await writeCopy(".agents");
+      await expectRefused("Codex");
+    });
+
+    test("-s global still sees a project skills folder that links to the global one", async () => {
+      await linkTo(skillsOf(".claude"), join(proj, ".codex", "skills"));
+      await expectRefused("Codex", "-s", "global");
+    });
+
+    test("the other tool has its own separate copy: the claude copy is removed", async () => {
+      await writeCopy(".codex");
+
+      const res = await asm("uninstall", "x", "-p", "claude", "-y");
+
+      expect(res.exitCode).toBe(0);
+      expect(res.stderr).toContain("Done.");
+      await expect(lstat(join(skillsOf(".claude"), "x"))).rejects.toMatchObject(
+        { code: "ENOENT" },
+      );
+      expect(
+        await readFile(join(skillsOf(".codex"), "x", "notes.md"), "utf-8"),
+      ).toBe("own content of .codex\n");
+    });
+
+    test("the other tool's linked skills folder leads elsewhere: the claude copy is removed", async () => {
+      await writeCopy(".agents");
+      await linkTo("../.agents/skills", skillsOf(".codex"));
+
+      const res = await asm("uninstall", "x", "-p", "claude", "-y");
+
+      expect(res.exitCode).toBe(0);
+      await expect(lstat(join(skillsOf(".claude"), "x"))).rejects.toMatchObject(
+        { code: "ENOENT" },
+      );
+      expect(
+        await readFile(join(skillsOf(".codex"), "x", "notes.md"), "utf-8"),
+      ).toBe("own content of .agents\n");
+    });
+  },
+);
