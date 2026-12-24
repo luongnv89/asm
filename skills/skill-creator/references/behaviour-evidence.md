@@ -15,23 +15,43 @@ The eval floor is the test set of at least 5 prompts in `writing-guide.md` → _
 
 ## The run
 
-1. **Before the first edit** on Path B, copy the skill to `<workspace>/skill-snapshot/` (`retrofit-loop.md` → _Phase 1_ has the command). Check: `SKILL.md` in the copy still carries the baseline version. An edited skill gives no `old_skill` to compare with.
+1. On Path B, take the snapshot below before the first edit. Path A has no old version: its baseline is `without_skill`.
 2. When both gates pass, count the runs and tell the user the number: a 5-case floor with 3 happy-path evals is 18 happy-path runs, 2 edge runs, 1 negative-trigger run and 1 clean-machine run. The user may decline.
 3. Run the floor with `eval-loop.md`, Steps 1–4. Check: `benchmark.json` holds a `comparisons` entry whose `baseline` is `old_skill` (Path A: `without_skill`).
 4. Read that entry's `verdict` and take the row below.
 
 Runs are evidence only for the state they ran on. If you edit an instruction afterwards, run the floor again.
 
-| `verdict`                  | Skill verdict when both gates pass                                                                                    | `Benchmarks improved` |
-| -------------------------- | --------------------------------------------------------------------------------------------------------------------- | --------------------- |
-| `improved`                 | PASS                                                                                                                  | `√`                   |
-| `within_noise`             | PASS. State that the change has no measured effect                                                                    | `×` — within noise    |
-| `mixed` or `regressed`     | Not PASS. Repair the instruction behind the worse eval and run again. At the loop cap: BLOCKER naming each worse eval | `×` — names the eval  |
-| `not_measured`, or no runs | `PASS (static only — behaviour not tested)`                                                                           | `—` not measured      |
+| `verdict`                  | Skill verdict when both gates pass                                                                               | `Benchmarks improved` |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------- | --------------------- |
+| `improved`                 | PASS                                                                                                             | `√`                   |
+| `within_noise`             | PASS. State that the change has no measured effect                                                               | `×` — within noise    |
+| `mixed` or `regressed`     | Not PASS. Repair the instruction behind the worse eval and run again (_No way out through an early exit_, below) | `×` — names the eval  |
+| `not_measured`, or no runs | `PASS (static only — behaviour not tested)`                                                                      | `—` not measured      |
 
-Use the static-only text exactly, in the report and in the step report, whatever the reason: the user declined, the host has no subagents, or the retrofit loop is working on another skill's throwaway copy. That last caller skips the runs, since its user asked for something else. Never write a bare PASS there.
+**No way out through an early exit.** A `mixed` or `regressed` result cancels the Phase 0 early exit on Path A and Subpath B2: go on to Phase 1 of `retrofit-loop.md` and repair under its caps. When a cap stops the loop, the verdict is BLOCKER, naming each worse eval. Subpath B3 has no loop: try one targeted repair, then revert the conversion, as it does for a gate that got worse.
+
+Use the static-only text exactly, in the report and in the step report, whatever the reason: the user declined, the host has no subagents, or a calling skill skips the runs (_The snapshot_). Never write a bare PASS there.
 
 A failed edge, negative-trigger or clean-machine run has no noise band. Name it under **Uncertainty**, and repair the cause when the output shows one.
+
+## The snapshot
+
+`old_skill` is the version the user came in with, so copy it **before the first edit of the run**: on Subpath B1 at the start of Phase 1, on B2 before the revision, on B3 before the conversion. Take it once. A closing check that follows a B2 revision uses the copy made before that revision, never a new one.
+
+```bash
+if SKILL_PATH="$(cd "<skill folder>" && pwd -P)" && [ -f "$SKILL_PATH/SKILL.md" ]; then   # the real folder, not a link to it
+  WS="$SKILL_PATH-workspace"; SNAP="$WS/skill-snapshot"
+  [ -e "$SNAP" ] && SNAP="$SNAP-$(date +%Y%m%dT%H%M%S)"   # keep an earlier run's snapshot
+  mkdir -p "$WS" && cp -RL "$SKILL_PATH" "$SNAP" && [ -f "$SNAP/SKILL.md" ] && echo "SNAP=$SNAP"
+else
+  echo "STOP: no SKILL.md in the skill folder" >&2
+fi
+```
+
+Check: it prints `SNAP=`, and `SKILL.md` in that folder carries the baseline version. Note the path: a later shell has no `$SNAP`.
+
+**Two callers skip the snapshot and the runs:** `skill-install-improved` and `skill-upstream-pr` run the retrofit loop on their own temporary copy or clone. Their users asked for something else, and a workspace folder inside the clone would end up in the upstream pull request. Their verdict is the static-only one.
 
 ## Ablation: is the skill still worth it?
 

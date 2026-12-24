@@ -39,7 +39,7 @@ Execute this task:
 **Baseline run** (same prompt, but the baseline depends on context):
 
 - **Creating a new skill**: no skill at all. Same prompt, no skill path, save to `without_skill/run-<k>/outputs/`.
-- **Improving an existing skill**: the old version. Before editing, snapshot the skill to `<workspace>/skill-snapshot/` (`retrofit-loop.md` → _Phase 1_ has the command), then point the baseline subagent at the snapshot. Save to `old_skill/run-<k>/outputs/`.
+- **Improving an existing skill**: the old version. Before editing, snapshot the skill to `<workspace>/skill-snapshot/` (command: `behaviour-evidence.md` → _The snapshot_), then point the baseline subagent at the snapshot. Save to `old_skill/run-<k>/outputs/`.
 - **Checking whether the skill is still worth it**: both. Run `without_skill` next to `old_skill` (`behaviour-evidence.md` → _Ablation_).
 
 **Negative-trigger evals** (`kind: negative-trigger`) run with-skill only — no baseline; the comparison is meaningless when the skill shouldn't fire. Their assertions check that the run did _not_ apply the skill's workflow (no skill scripts invoked, no skill report format, the adjacent task handled on its own merits). Because they have no baseline counterpart, they're excluded from the comparison in Step 4.
@@ -94,7 +94,7 @@ This is the only opportunity to capture this data — it comes through the task 
 
 Once all runs are done:
 
-1. **Grade each run** — spawn a grader subagent (or grade inline) that reads `agents/grader.md` and evaluates each assertion against the outputs. Save results to `grading.json` in each run directory. The grading.json expectations array must use the fields `text`, `passed`, and `evidence` (not `name`/`met`/`details` or other variants) — the viewer depends on these exact field names. For assertions that can be checked programmatically, write and run a script rather than eyeballing it — scripts are faster, more reliable, and can be reused across iterations.
+1. **Grade each run** — spawn a grader subagent (or grade inline) that reads `agents/grader.md` and evaluates each assertion against the outputs. Save results to `grading.json` in each run directory. `grading.json` needs `summary.pass_rate` as well as `expectations` (`references/schemas.md`). The expectations array must use the fields `text`, `passed`, and `evidence` (not `name`/`met`/`details` or other variants) — the viewer depends on these exact field names. For assertions that can be checked programmatically, write and run a script rather than eyeballing it — scripts are faster, more reliable, and can be reused across iterations.
 
 2. **Aggregate into benchmark** — run the aggregation script from the skill-creator directory:
 

@@ -284,6 +284,47 @@ describe.skipIf(!pythonAvailable)(
       ]);
     });
 
+    test("a missing pass rate is computed from the assertions, never read as 0%", () => {
+      const root = workspace([
+        {
+          id: 1,
+          runs: { old_skill: times(3, [T, T]), with_skill: times(3, [F, T]) },
+        },
+      ]);
+      const run = (config: string, k: number) =>
+        join(root, "eval-1", config, `run-${k}`, "grading.json");
+      for (const config of ["old_skill", "with_skill"]) {
+        for (const k of [1, 2, 3]) {
+          const { expectations } = JSON.parse(
+            readFileSync(run(config, k), "utf8"),
+          );
+          writeFileSync(run(config, k), JSON.stringify({ expectations }));
+        }
+      }
+      const go = () => {
+        const { status, stderr } = spawnSync(
+          "python3",
+          ["-B", AGGREGATE, root],
+          { encoding: "utf8" },
+        );
+        const { comparisons } = JSON.parse(
+          readFileSync(join(root, "benchmark.json"), "utf8"),
+        );
+        return { status, stderr, comparison: comparisons[0] };
+      };
+      const computed = go();
+      expect(computed.stderr).toBe("");
+      expect(computed.comparison.verdict).toBe("regressed");
+      expect(computed.comparison.evals[0].delta).toBe(-0.5);
+
+      // Nothing to compute from: the run is left out, so 3 runs become 2.
+      writeFileSync(run("with_skill", 2), "{}");
+      const dropped = go();
+      expect(dropped.status).toBe(0);
+      expect(dropped.stderr).toContain("the run is left out");
+      expect(dropped.comparison.verdict).toBe("not_measured");
+    });
+
     test("no graded run: exit 1 and say which layout is expected", () => {
       const root = workspace([]);
       mkdirSync(join(root, "eval-1", "with_skill", "outputs"), {

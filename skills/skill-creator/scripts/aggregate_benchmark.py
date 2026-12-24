@@ -117,7 +117,7 @@ def load_run_results(benchmark_dir: Path) -> dict:
                 eval_id = eval_idx
 
         # Discover config directories dynamically rather than hardcoding names
-        for config_dir in sorted(eval_dir.iterdir(), key=config_rank):
+        for config_dir in sorted(eval_dir.iterdir()):
             if not config_dir.is_dir():
                 continue
             # Skip non-config directories (inputs, outputs, etc.)
@@ -142,15 +142,34 @@ def load_run_results(benchmark_dir: Path) -> dict:
                     print(f"Warning: Invalid JSON in {grading_file}: {e}")
                     continue
 
+                raw_expectations = grading.get("expectations", [])
+                summary = grading.get("summary", {})
+                if not isinstance(summary.get("pass_rate"), (int, float)):
+                    # Never read a missing rate as 0%: a verdict rests on it.
+                    marks = [e["passed"] for e in raw_expectations if isinstance(e.get("passed"), bool)]
+                    if not marks:
+                        print(
+                            f"Warning: {grading_file} has neither summary.pass_rate nor graded "
+                            "expectations; the run is left out. Grade it again (agents/grader.md).",
+                            file=sys.stderr,
+                        )
+                        continue
+                    summary = {
+                        "pass_rate": sum(marks) / len(marks),
+                        "passed": sum(marks),
+                        "failed": len(marks) - sum(marks),
+                        "total": len(marks),
+                    }
+
                 # Extract metrics
                 result = {
                     "eval_id": eval_id,
                     "kind": kind,
                     "run_number": run_number,
-                    "pass_rate": grading.get("summary", {}).get("pass_rate", 0.0),
-                    "passed": grading.get("summary", {}).get("passed", 0),
-                    "failed": grading.get("summary", {}).get("failed", 0),
-                    "total": grading.get("summary", {}).get("total", 0),
+                    "pass_rate": summary["pass_rate"],
+                    "passed": summary.get("passed", 0),
+                    "failed": summary.get("failed", 0),
+                    "total": summary.get("total", 0),
                 }
 
                 # Extract timing — check grading.json first, then sibling timing.json
@@ -173,8 +192,7 @@ def load_run_results(benchmark_dir: Path) -> dict:
                     result["tokens"] = metrics.get("output_chars", 0)
                 result["errors"] = metrics.get("errors_encountered", 0)
 
-                # Extract expectations — viewer requires fields: text, passed, evidence
-                raw_expectations = grading.get("expectations", [])
+                # Expectations — viewer requires fields: text, passed, evidence
                 for exp in raw_expectations:
                     if "text" not in exp or "passed" not in exp:
                         print(f"Warning: expectation in {grading_file} missing required fields (text, passed, evidence): {exp}")
@@ -190,7 +208,7 @@ def load_run_results(benchmark_dir: Path) -> dict:
 
                 results[config].append(result)
 
-    # An eval that lacks a configuration can put a baseline first.
+    # Put the skill before its baselines, whatever order the folders came in.
     return dict(sorted(results.items(), key=lambda item: config_rank(Path(item[0]))))
 
 

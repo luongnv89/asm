@@ -110,7 +110,7 @@ deliberate pass, with its gates checked once at the end:
 
 ## Version bump
 
-A conversion rewrites instructions, so take the `old_skill` snapshot before the first edit and
+A conversion rewrites instructions, so take the `old_skill` snapshot (_The snapshot_) before the first edit and
 close with the runs and the ablation in `behaviour-evidence.md`. Without them the verdict is
 `PASS (static only — behaviour not tested)`.
 

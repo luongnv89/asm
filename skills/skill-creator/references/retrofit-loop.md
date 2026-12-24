@@ -88,17 +88,11 @@ Run the Frontmatter Audit (`frontmatter-rules.md` → _Frontmatter Audit on Revi
 
 Read the JSON and note `overallScore`, `grade`, every `categories[].score`, and `topSuggestions`. Each category's `findings` carry the measured numbers behind its score — body word count among them. Use those; never approximate by hand.
 
-Inspect the target with `human-review-audit.md` and save the five checks to `.asm-improver/baseline-human-review.md`. Walk the rest of Gate 1 (`skill-standard.md`). **Early exit:** if both full gates pass, run Phase 2b without edits, copy the human-review baseline as the latest state, write the report, and stop. No instruction changed, so Subpath B1 needs no behaviour run; on Path A and Subpath B2 the verdict follows the evals already run (`behaviour-evidence.md`). Otherwise continue to Phase 1, even if the numeric scores pass.
+Inspect the target with `human-review-audit.md` and save the five checks to `.asm-improver/baseline-human-review.md`. Walk the rest of Gate 1 (`skill-standard.md`). **Early exit:** if both full gates pass, run Phase 2b without edits, copy the human-review baseline as the latest state, write the report, and stop. No instruction changed, so Subpath B1 needs no behaviour run; on Path A and Subpath B2 the verdict follows the evals already run, and a regression there cancels this exit (`behaviour-evidence.md`). Otherwise continue to Phase 1, even if the numeric scores pass.
 
 ### Phase 1 — Apply deterministic fixes, then normalize frontmatter
 
-**Snapshot first.** Phase 6b compares the edited skill with this copy, and it cannot be made after an edit. Skip it only when a calling skill handed over its throwaway copy:
-
-```bash
-WS="$SKILL_PATH-workspace"; SNAP="$WS/skill-snapshot"
-[ -e "$SNAP" ] && SNAP="$SNAP-$(date +%Y%m%dT%H%M%S)"   # keep an earlier run's snapshot
-mkdir -p "$WS" && cp -R "$SKILL_PATH" "$SNAP" && [ -f "$SNAP/SKILL.md" ] && echo "SNAP=$SNAP"
-```
+**Snapshot first (Subpath B1).** Phase 6b compares the edited skill with a copy taken before any edit. Take the `old_skill` snapshot now, with the command in `behaviour-evidence.md` → _The snapshot_ (it writes `skill-snapshot/` in the workspace). Do not take one on Path A, which has no old version, or after a Subpath B2 revision, which took its own. Skip it when `skill-install-improved` or `skill-upstream-pr` runs this loop.
 
 Run the evaluator's auto-fixer for free wins:
 
@@ -175,7 +169,7 @@ Save every iteration to `.asm-improver/iter-N.json`, with a one-line gate summar
 
 ### Phase 6b — Behaviour run (before PASS)
 
-Follow `behaviour-evidence.md` with `$SNAP` as `old_skill`: which runs this change needs, the eval floor, the verdict each result gives, and the ablation on a major bump. If only frontmatter changed, record `Behaviour: not needed (no instruction change)` and go on.
+Follow `behaviour-evidence.md`: which runs this change needs, the eval floor, the verdict each result gives, and the ablation on a major bump. The baseline is the snapshot as `old_skill` on Path B, and `without_skill` on Path A. Edits made in this loop came after any earlier runs, so those runs no longer count. If only frontmatter changed, record `Behaviour: not needed (no instruction change)` and go on.
 
 If an eval regressed beyond noise, repair the instruction behind it as a new Phase 6 iteration, under the same caps, then run this phase again. If the runs are declined or cannot run, the verdict is `PASS (static only — behaviour not tested)`.
 
@@ -221,7 +215,7 @@ Walk this before writing the Phase 7 report.
 - Each Gate 1 check addressed at least once **before** any Gate 2 work; each category below 8 addressed at least once
 - A target that invokes another skill declares it in frontmatter and carries caller-owned first-use acquire, direct-path use, and idempotent release; a target that invokes none gains no empty dependency list or preflight
 - Both gates re-evaluated after every iteration; `metadata.version` bumped exactly once per iteration that produced edits
-- `SNAP` was taken before the first edit, and Phase 6b ran on the final state, or the verdict says `static only`
+- On Path B the snapshot was taken before the first edit. Phase 6b ran on the final state, or the verdict says `static only`
 - The loop stopped on one of the 4 conditions in Phase 6, or both full gates passed at baseline
 - All applicable human-review requirements repaired in the target's instructions, templates, references, and evaluation guidance; understanding stays unconfirmed without responsive human feedback
 
