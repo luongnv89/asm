@@ -34,21 +34,37 @@ One of: a local skill path (`skills/foo`, `/abs/path/to/skill`), a `SKILL.md` fi
 
 ## Resolve the validator
 
-`$QV` is the `quick_validate.py` that ships with this skill-creator — never acquired through `asm deps`, since skill-creator does not depend on itself — and `$PY` is a Python 3 interpreter with `PyYAML` installed:
+`$QV` is the `quick_validate.py` that ships with this skill-creator — never acquired through `asm deps`, since skill-creator does not depend on itself — and `PY` is a Python 3 command with `PyYAML` available (falling back to `uv run --no-project --quiet --with pyyaml python3` when no interpreter on `PATH` has `yaml` and `uv` is installed):
 
 ```bash
 SKILL_CREATOR_DIR="<directory holding this skill-creator's SKILL.md>"
 QV="$SKILL_CREATOR_DIR/scripts/quick_validate.py"
 [ -f "$QV" ] || QV="$HOME/.claude/skills/skill-creator/scripts/quick_validate.py"
 [ -f "$QV" ] || { echo "Error: quick_validate.py not found beside skill-creator's SKILL.md or under ~/.claude/skills/skill-creator/scripts/. Reinstall skill-creator, then re-run." >&2; exit 1; }
-PY=""
+PY=()
 for p in python3 python3.14 /opt/homebrew/bin/python3.14 /usr/bin/python3 python; do
-  command -v "$p" >/dev/null 2>&1 && "$p" -c "import yaml" 2>/dev/null && { PY="$p"; break; }
+  if command -v "$p" >/dev/null 2>&1 && "$p" -c "import sys, yaml; sys.exit(0 if sys.version_info[0] >= 3 else 1)" 2>/dev/null; then
+    PY=("$p")
+    break
+  fi
 done
-[ -n "$PY" ] || { echo "Error: no Python 3 interpreter with PyYAML ('yaml') found. Install PyYAML, then re-run." >&2; exit 1; }
+UV_ERR=""
+if [ -z "${PY[*]-}" ] && command -v uv >/dev/null 2>&1; then
+  if UV_ERR="$(uv run --no-project --quiet --with pyyaml python3 -c "import sys, yaml; sys.exit(0 if sys.version_info[0] >= 3 else 1)" 2>&1)"; then
+    PY=(uv run --no-project --quiet --with pyyaml python3)
+  fi
+fi
+if [ -z "${PY[*]-}" ]; then
+  if command -v uv >/dev/null 2>&1; then
+    echo "Error: no Python 3 interpreter with PyYAML ('yaml') found, and the uv fallback failed${UV_ERR:+: $UV_ERR}. Install PyYAML for Python 3 or fix uv, then re-run." >&2
+  else
+    echo "Error: no Python 3 interpreter with PyYAML ('yaml') found. Install PyYAML, or install uv and run: uv run --no-project --quiet --with pyyaml python3 \"\$QV\" \"\$SKILL_PATH\"" >&2
+  fi
+  exit 1
+fi
 ```
 
-Use `"$PY" "$QV" "$SKILL_PATH"` everywhere this loop invokes `quick_validate.py`. If either `$QV` or `$PY` fails to resolve, stop as a failed prerequisite and print the Run stats block.
+Use `"${PY[@]}" "$QV" "$SKILL_PATH"` everywhere this loop invokes `quick_validate.py`. If either `$QV` or `PY` fails to resolve, stop as a failed prerequisite and print the Run stats block.
 
 ## Repo Sync Before Edits (mandatory)
 
@@ -74,11 +90,11 @@ Save the starting state so the before/after diff is auditable:
 
 ```bash
 if SKILL_PATH="$(cd "$SKILL_PATH" && pwd -P)" &&   # resolve `.` and `./`
-   DOCS="$("$PY" "$(dirname "$QV")/docs_folder.py" "$SKILL_PATH")"; then
+   DOCS="$("${PY[@]}" "$(dirname "$QV")/docs_folder.py" "$SKILL_PATH")"; then
   ART="${ASM_IMPROVER_ART:-$DOCS/.asm-improver}"; unset ASM_IMPROVER_ART   # one-shot caller preset
   mkdir -p "$ART" && echo "ART=$ART"
   asm eval "$SKILL_PATH" --json > "$ART"/baseline.json
-  "$PY" "$QV" "$SKILL_PATH" > "$ART"/baseline-quickvalidate.txt 2>&1 || true
+  "${PY[@]}" "$QV" "$SKILL_PATH" > "$ART"/baseline-quickvalidate.txt 2>&1 || true
 else
   echo "STOP: cannot resolve the skill folder or its docs folder" >&2
 fi
@@ -105,7 +121,7 @@ It handles trailing whitespace, CRLF normalization, and a missing `effort`. A dr
 
 ```bash
 asm eval "$SKILL_PATH" --json > "$ART"/iter-1.json
-"$PY" "$QV" "$SKILL_PATH"
+"${PY[@]}" "$QV" "$SKILL_PATH"
 ```
 
 Many skills jump 5–15 points here without touching the body.
@@ -114,7 +130,7 @@ Many skills jump 5–15 points here without touching the body.
 
 `quick_validate.py` and the Frontmatter Audit come first because they gate publish. Walk the Gate 1 table in `skill-standard.md` top to bottom and repair each failing item from the reference that owns its rule. Look deliberately for the one check no validator catches: **Skill invokes another skill without dependency metadata and a first-use lease lifecycle** (`skill-standard.md` → _Dependency preflight_).
 
-Re-run `"$PY" "$QV" "$SKILL_PATH"` after every Gate 1 edit. Do not enter Phase 2b until Gate 1 is clean.
+Re-run `"${PY[@]}" "$QV" "$SKILL_PATH"` after every Gate 1 edit. Do not enter Phase 2b until Gate 1 is clean.
 
 Fix each failed writing and human-review check using `human-review-audit.md`, and save the re-check to `.asm-improver/human-review-audit.md`. Fixes belong in the target skill, not just the report.
 
@@ -132,7 +148,7 @@ For each category below 8:
 
 1. Read `category-playbook.md` for that category's fix patterns
 2. Apply them with `Edit`, or `Write` when restructuring a whole section
-3. Re-run `asm eval "$SKILL_PATH" --json` and `"$PY" "$QV" "$SKILL_PATH"`, checking **every** category's delta, not just the one you edited
+3. Re-run `asm eval "$SKILL_PATH" --json` and `"${PY[@]}" "$QV" "$SKILL_PATH"`, checking **every** category's delta, not just the one you edited
 
 **Never batch-edit categories blindly.** Fixes interact: expanding the body for `testability` can tank `context-efficiency` or breach the 500-line cap. One at a time; keep what helps, revert what regresses either gate.
 
