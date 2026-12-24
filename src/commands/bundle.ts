@@ -16,6 +16,7 @@ import {
   validateSkill,
   executeInstall,
   executeInstallAllProviders,
+  interruptInstall,
   cleanupTemp,
   resolveProvider,
   formatSkippedProviders,
@@ -383,6 +384,12 @@ export async function cmdBundle(args: ParsedArgs) {
         providersSkipped?: SkippedProvider[];
       }> = [];
 
+      // Leave no unfinished copy beside an installed skill (#1082).
+      const onSignal = () =>
+        void interruptInstall().finally(() => process.exit(1));
+      process.on("SIGINT", onSignal);
+      process.on("SIGTERM", onSignal);
+
       for (const skill of skillsToInstall) {
         const shownName = stripControlBytes(skill.name);
         console.error(`\n  Installing ${ansi.bold(shownName)}...`);
@@ -512,6 +519,9 @@ export async function cmdBundle(args: ParsedArgs) {
           );
         }
       }
+
+      process.removeListener("SIGINT", onSignal);
+      process.removeListener("SIGTERM", onSignal);
 
       // Summary
       const installed = results.filter((r) => r.status === "installed").length;

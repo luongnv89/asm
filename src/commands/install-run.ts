@@ -35,6 +35,7 @@ import {
   validateSkill,
   discoverSkills,
   cleanupTemp,
+  interruptInstall,
   resolveProvider,
   formatSkippedProviders,
   resolveSubpath,
@@ -140,11 +141,10 @@ export async function cmdInstall(args: ParsedArgs) {
 
   // SIGINT/SIGTERM cleanup handler
   const cleanup = () => {
-    if (tempDir) {
-      cleanupTemp(tempDir).finally(() => process.exit(1));
-    } else {
-      process.exit(1);
-    }
+    // First: the install under way may still be reading tempDir (#1082).
+    void interruptInstall()
+      .then(() => (tempDir ? cleanupTemp(tempDir) : undefined))
+      .finally(() => process.exit(1));
   };
   process.on("SIGINT", cleanup);
   process.on("SIGTERM", cleanup);

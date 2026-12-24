@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
   chmod,
   mkdir,
@@ -13,8 +13,26 @@ import {
 import { execFileSync } from "child_process";
 import { join } from "path";
 import { tmpdir } from "os";
-import { removeFolder, replaceFolder } from "./replace-folder";
 import { snapshotTree } from "./test-tree-snapshot";
+
+// Renaming `exdev` fails as overlayfs refuses a folder of a lower image layer.
+const mock = vi.hoisted(() => ({ exdev: "" }));
+
+vi.mock("fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("fs/promises")>();
+  return {
+    ...actual,
+    rename: (async (from: string, to: string) => {
+      if (from === mock.exdev)
+        throw Object.assign(new Error("EXDEV: cross-device link"), {
+          code: "EXDEV",
+        });
+      return actual.rename(from, to);
+    }) as typeof actual.rename,
+  };
+});
+
+const { removeFolder, replaceFolder } = await import("./replace-folder");
 
 describe.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
   "replaceFolder and removeFolder (#1082)",
@@ -38,6 +56,7 @@ describe.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     });
 
     afterEach(async () => {
+      mock.exdev = "";
       execFileSync("chmod", ["-R", "u+rwX", base]);
       await rm(base, { recursive: true, force: true });
     });
@@ -88,6 +107,37 @@ describe.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
       await replaceFolder(link, "t", () => writeSkill(link, "new"));
       expect((await readdir(base)).sort()).toEqual(["link", "skill"]);
       expect(await snapshotTree(target)).toEqual(before);
+    });
+
+    test("a folder that cannot be renamed (EXDEV) is replaced through a copy", async () => {
+      await symlink("ro/f", join(target, "in"));
+      mock.exdev = target;
+      await replaceFolder(target, "t", () => writeSkill(target, "new"));
+      expect(await readdir(base)).toEqual(["skill"]);
+      expect((await readdir(target)).sort()).toEqual(["SKILL.md", "ro"]);
+    });
+
+    test("EXDEV and a failed copy: the old folder is as it was", async () => {
+      await symlink("ro/f", join(target, "in"));
+      const before = await snapshotTree(base);
+      mock.exdev = target;
+      await expect(
+        replaceFolder(target, "t", async () => {
+          await writeSkill(target, "new");
+          throw new Error("copy failed");
+        }),
+      ).rejects.toThrow(/^copy failed$/);
+      expect(await snapshotTree(base)).toEqual(before);
+    });
+
+    test("EXDEV and an old folder that cannot be copied: untouched, nothing beside it", async () => {
+      execFileSync("mkfifo", [join(target, "ro", "..", "pipe")]);
+      const before = await snapshotTree(base);
+      mock.exdev = target;
+      await expect(replaceFolder(target, "t", async () => {})).rejects.toThrow(
+        /FIFO/,
+      );
+      expect(await snapshotTree(base)).toEqual(before);
     });
 
     test("removing what is not there is fine", async () => {

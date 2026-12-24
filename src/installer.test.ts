@@ -4082,6 +4082,29 @@ describe.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
       });
     }
 
+    // Without -f a folder whose SKILL.md has another name is not known to be
+    // this skill, and the new files go over its own.
+    test("no force, a folder there already: as it was when the copy fails, else its own files stay", async () => {
+      const unforced = { ...plan(), force: false };
+      await writeFile(join(source, "z.md"), "z\n");
+      await chmod(join(source, "z.md"), 0o000);
+      await expect(executeInstall(unforced)).rejects.toThrow(/EACCES/);
+      expect(await snapshotTree(skills)).toEqual(before);
+
+      await chmod(join(source, "z.md"), 0o644);
+      await executeInstall(unforced);
+      expect(await readdir(skills)).toEqual(["w"]);
+      expect((await readdir(target)).sort()).toEqual([
+        "SKILL.md",
+        "locked",
+        "scripts",
+        "z.md",
+      ]);
+      expect(await readFile(join(target, "SKILL.md"), "utf-8")).toContain(
+        "# new",
+      );
+    });
+
     test("a skills folder that cannot be written: the old copy is as it was", async () => {
       await chmod(skills, 0o555);
       await expect(executeInstall(plan())).rejects.toThrow(/EACCES/);

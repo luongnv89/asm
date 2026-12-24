@@ -2,7 +2,7 @@
  * Install pipeline core: source parsing, cloning, validation, and execution.
  * Split from installer.ts (issue #455).
  */
-import { execFile } from "child_process";
+import { execFile, type ChildProcess } from "child_process";
 import { promisify } from "util";
 import {
   mkdtemp,
@@ -68,7 +68,11 @@ import {
   type LineRule,
 } from "./security-auditor-scan";
 import { clipText } from "./utils/control-chars";
-import { removeFolder, replaceFolder } from "./utils/replace-folder";
+import {
+  copyFolderAsIs,
+  removeFolder,
+  replaceFolder,
+} from "./utils/replace-folder";
 import {
   readSkillMd,
   skillMdOutside,
@@ -799,7 +803,8 @@ export async function installScriptDependencies(
     // --global=false --location=user: a skill's .npmrc (global=true or
     // location=global) could otherwise turn this into a global install that
     // links its bins, e.g. a fake `git`, into the user's prefix on PATH.
-    await runner(
+    stopIfInterrupted();
+    const running = runner(
       "npm",
       [
         "install",
@@ -823,6 +828,8 @@ export async function installScriptDependencies(
         }),
       },
     );
+    npmInstall = running.child;
+    await running;
   } catch (err: unknown) {
     const execErr = err as ExecError;
     const detail = execErr.stderr || execErr.message;
@@ -833,6 +840,8 @@ export async function installScriptDependencies(
       `${outcome} failed to install dependencies in scripts/${hint}: ${detail}`,
       { cause: err },
     );
+  } finally {
+    npmInstall = undefined;
   }
 }
 
@@ -1471,16 +1480,46 @@ export async function executeInstall(
   return installAndLink(plan, async () => {});
 }
 
+// The install under way, so a signal can stop it cleanly (#1082).
+let interrupted = false;
+let npmInstall: ChildProcess | undefined;
+let installing: Promise<unknown> = Promise.resolve();
+
 /**
- * Install `plan`, then run `link` (the `-p all` links). What is replaced, an
- * installed copy with force or a dangling link, stays in place until the new
- * copy is complete beside it, and comes back if the swap or `link` fails
- * (#1082). A fresh install is written straight to the target.
+ * For a command's SIGINT/SIGTERM handler: stop the install under way and wait
+ * until it has removed its unfinished copy. A swap already begun is finished
+ * or undone, and no later install starts. The process must exit after this.
  */
-async function installAndLink(
+export async function interruptInstall(): Promise<void> {
+  interrupted = true;
+  npmInstall?.kill("SIGKILL");
+  await installing.catch(() => {});
+}
+
+function stopIfInterrupted(): void {
+  if (interrupted) throw new Error("Interrupted");
+}
+
+/**
+ * Install `plan`, then run `link` (the `-p all` links). What is at the target
+ * stays in place until the new copy is complete beside it, and comes back if
+ * the swap or `link` fails (#1082). A fresh install is written straight to
+ * the target.
+ */
+function installAndLink(
   plan: InstallPlan,
   link: () => Promise<void>,
 ): Promise<InstallResult> {
+  const run = stageAndSwap(plan, link);
+  installing = run;
+  return run;
+}
+
+async function stageAndSwap(
+  plan: InstallPlan,
+  link: () => Promise<void>,
+): Promise<InstallResult> {
+  stopIfInterrupted();
   // Refuse a SKILL.md that links out of the source folder before anything
   // is removed or copied (#869).
   const outside = await skillMdOutside(join(plan.sourceDir, SKILL_MD));
@@ -1493,12 +1532,14 @@ async function installAndLink(
   if (linked) throw new Error(linked);
   // A link there that leads nowhere is unlinked, never followed, -f or not,
   // as a live one is. Taken for a missing target, it met the copy (#1027).
-  const exists = await lstat(plan.targetDir).then(
-    () => true,
-    () => false,
-  );
+  const existing = await lstat(plan.targetDir).catch(() => null);
+  // Without force, a folder there is not known to be this skill (its SKILL.md
+  // has another name, or there is none): the new files go over its own.
+  const merging = !plan.force && existing?.isDirectory() === true;
   const replacing =
-    exists && (plan.force || (await isDanglingLink(plan.targetDir)));
+    merging ||
+    (existing !== null &&
+      (plan.force || (await isDanglingLink(plan.targetDir))));
   if (!replacing) {
     const result = await writeInstall(plan, plan.targetDir, false);
     await link();
@@ -1508,7 +1549,9 @@ async function installAndLink(
   // In the same folder, so the swap below is two renames.
   const stagedDir = `${plan.targetDir}.installing-${Date.now()}`;
   try {
+    if (merging) await copyFolderAsIs(plan.targetDir, stagedDir);
     const result = await writeInstall(plan, stagedDir, true);
+    stopIfInterrupted();
     const warning = await replaceFolder(
       plan.targetDir,
       "install-backup",

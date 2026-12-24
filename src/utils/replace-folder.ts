@@ -4,6 +4,7 @@
  */
 import {
   chmod,
+  cp,
   lstat,
   open,
   readdir,
@@ -33,8 +34,9 @@ export async function replaceFolder(
   apply: () => Promise<void>,
 ): Promise<string | undefined> {
   const backupDir = `${targetDir}.${tag}-${Date.now()}`;
-  await rename(targetDir, backupDir);
+  const moved = await moveAside(targetDir, backupDir);
   try {
+    if (!moved) await removeFolder(targetDir);
     await apply();
   } catch (err) {
     try {
@@ -54,6 +56,37 @@ export async function replaceFolder(
   } catch (err) {
     return `The old copy could not be removed and is left at ${backupDir}; agents will load it as a second skill, so remove it by hand (${errorMessage(err)}).`;
   }
+}
+
+/**
+ * Rename `path` to `backupDir`, or copy it there when it cannot be renamed:
+ * overlayfs refuses that (EXDEV) for a folder from a lower image layer, such
+ * as a skill baked into a Docker image. Returns false after a copy: `path` is
+ * then still there. A failed copy is removed and `path` was not touched.
+ */
+async function moveAside(path: string, backupDir: string): Promise<boolean> {
+  try {
+    await rename(path, backupDir);
+    return true;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code !== "EXDEV") throw err;
+  }
+  try {
+    await copyFolderAsIs(path, backupDir);
+    return false;
+  } catch (err) {
+    await removeFolder(backupDir).catch(() => {});
+    throw err;
+  }
+}
+
+/** Copy a folder with its links' own text, its modes and its times. */
+export async function copyFolderAsIs(src: string, dest: string): Promise<void> {
+  await cp(src, dest, {
+    recursive: true,
+    verbatimSymlinks: true,
+    preserveTimestamps: true,
+  });
 }
 
 /**
