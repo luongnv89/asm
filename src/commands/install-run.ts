@@ -139,7 +139,7 @@ export async function cmdInstall(args: ParsedArgs) {
     return `\n${ansi.cyan(`[Step ${currentStep}/${totalSteps}]`)} ${ansi.bold(label)}`;
   };
 
-  // SIGINT/SIGTERM cleanup handler
+  // SIGINT/SIGTERM/SIGHUP (closed terminal) cleanup handler
   const cleanup = () => {
     // First: the install under way may still be reading tempDir (#1082).
     void interruptInstall()
@@ -148,6 +148,7 @@ export async function cmdInstall(args: ParsedArgs) {
   };
   process.on("SIGINT", cleanup);
   process.on("SIGTERM", cleanup);
+  process.on("SIGHUP", cleanup);
 
   try {
     // Disambiguate path-shaped inputs that look like scoped names: if
@@ -1030,6 +1031,7 @@ export async function cmdInstall(args: ParsedArgs) {
     // Remove signal handlers
     process.removeListener("SIGINT", cleanup);
     process.removeListener("SIGTERM", cleanup);
+    process.removeListener("SIGHUP", cleanup);
 
     // Any skill that failed here fails the command, in every output mode
     // (#1027); the others stay installed.
@@ -1119,6 +1121,7 @@ export async function cmdInstall(args: ParsedArgs) {
     // Remove signal handlers
     process.removeListener("SIGINT", cleanup);
     process.removeListener("SIGTERM", cleanup);
+    process.removeListener("SIGHUP", cleanup);
 
     const message = errorMessage(err);
     const duplicates = (err as { duplicates?: unknown } | null)?.duplicates;

@@ -1486,9 +1486,10 @@ let npmInstall: ChildProcess | undefined;
 let installing: Promise<unknown> = Promise.resolve();
 
 /**
- * For a command's SIGINT/SIGTERM handler: stop the install under way and wait
- * until it has removed its unfinished copy. A swap already begun is finished
- * or undone, and no later install starts. The process must exit after this.
+ * For a command's SIGINT/SIGTERM/SIGHUP handler: stop the install under way and
+ * wait until it has removed its unfinished copy. A swap already begun is
+ * finished or undone, and no later install starts. The process must exit after
+ * this.
  */
 export async function interruptInstall(): Promise<void> {
   interrupted = true;

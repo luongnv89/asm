@@ -1,11 +1,13 @@
-// Ctrl-C during a reinstall (#1082), in a real child process: asm must stop
-// the `npm install` under way, remove its unfinished copy and keep the old one.
+// Ctrl-C, a kill or a closed terminal during a reinstall (#1082), in a real
+// child process: asm must stop the `npm install` under way, remove its
+// unfinished copy and keep the old one.
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "fs/promises";
 import { existsSync } from "fs";
 import { spawn } from "child_process";
 import { join } from "path";
 import { tmpdir } from "os";
+import { pathToFileURL } from "url";
 import { CLI_BIN } from "./cli-test-harness";
 import { snapshotTree } from "./utils/test-tree-snapshot";
 
@@ -64,12 +66,25 @@ describe.skipIf(process.platform === "win32")(
         "SIGTERM",
         () => ["bundle", "install", bundle, "--force"],
       ],
+      ["install", "SIGHUP", () => ["install", source]],
     ] as const) {
       test(`${label}, ${signal}: the old copy is as it was, nothing beside it, non-zero exit`, async () => {
         const before = await snapshotTree(skills);
+        const nodeModules = join(process.cwd(), "node_modules");
+        // The tsx command passes SIGINT and SIGTERM on to asm, but dies on
+        // SIGHUP: for that one, run asm in the child itself.
+        const [command, ...loader] =
+          signal === "SIGHUP"
+            ? [
+                process.execPath,
+                "--import",
+                pathToFileURL(join(nodeModules, "tsx", "dist", "loader.mjs"))
+                  .href,
+              ]
+            : [join(nodeModules, ".bin", "tsx")];
         const child = spawn(
-          join(process.cwd(), "node_modules", ".bin", "tsx"),
-          [CLI_BIN, ...args(), "-p", "claude", "-s", "global", "-y"],
+          command,
+          [...loader, CLI_BIN, ...args(), "-p", "claude", "-s", "global", "-y"],
           {
             cwd: base,
             env: {

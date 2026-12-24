@@ -389,6 +389,7 @@ export async function cmdBundle(args: ParsedArgs) {
         void interruptInstall().finally(() => process.exit(1));
       process.on("SIGINT", onSignal);
       process.on("SIGTERM", onSignal);
+      process.on("SIGHUP", onSignal);
 
       for (const skill of skillsToInstall) {
         const shownName = stripControlBytes(skill.name);
@@ -522,6 +523,7 @@ export async function cmdBundle(args: ParsedArgs) {
 
       process.removeListener("SIGINT", onSignal);
       process.removeListener("SIGTERM", onSignal);
+      process.removeListener("SIGHUP", onSignal);
 
       // Summary
       const installed = results.filter((r) => r.status === "installed").length;
