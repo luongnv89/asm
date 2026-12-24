@@ -549,19 +549,41 @@ function clip(s: string, max = MAX_LINT_TEXT): string {
 }
 
 /**
+ * `text` with the folder of the private copy `filePath` replaced by the
+ * script's folder in the skill, so it names the script by `relPath` and not
+ * by a path that is new on each run (#1069). Only the folder is replaced: a
+ * linter may quote the name itself in an escaped form. Python's repr also
+ * doubles the backslashes of a Windows path.
+ */
+function nameInSkill(text: string, filePath: string, relPath: string): string {
+  const folderOf = (p: string) => p.slice(0, p.length - basename(p).length);
+  const copyFolder = folderOf(filePath);
+  const skillFolder = folderOf(relPath);
+  return text
+    .replaceAll(copyFolder.replaceAll("\\", "\\\\"), () => skillFolder)
+    .replaceAll(copyFolder, () => skillFolder);
+}
+
+/**
  * The single warning for a linter that ran but exited non-zero without
- * output we could parse: reported, never counted as clean (#884).
+ * output we could parse: reported, never counted as clean (#884). The text
+ * is clipped after the copy's path is replaced, so where it is cut does not
+ * depend on that path.
  */
 function exitedWarning(
   filePath: string,
   result: { exitCode: number; stdout: string; stderr: string },
+  relPath?: string,
 ): LintFinding[] {
+  const raw = result.stderr || result.stdout;
+  const output =
+    relPath === undefined ? raw : nameInSkill(raw, filePath, relPath);
   return [
     {
       file: filePath,
       line: 0,
       severity: "warning",
-      message: `Linter exited with code ${result.exitCode}: ${clip(result.stderr || result.stdout)}`,
+      message: `Linter exited with code ${result.exitCode}: ${clip(output)}`,
     },
   ];
 }
@@ -665,6 +687,7 @@ function matchErrorLine(
 function pythonFindings(
   filePath: string,
   result: { exitCode: number; stdout: string; stderr: string },
+  relPath?: string,
 ): LintFinding[] {
   // Python compile errors are multi-line:
   //   File "path", line N
@@ -735,7 +758,9 @@ function pythonFindings(
   }
   // A bad flag (exit 2), a signal (-1) or a broken interpreter prints
   // no SyntaxError line; report it rather than call the file clean.
-  return findings.length > 0 ? findings : exitedWarning(filePath, result);
+  return findings.length > 0
+    ? findings
+    : exitedWarning(filePath, result, relPath);
 }
 
 /** Spawn failures that mean the linter is there but this user cannot run it. */
@@ -754,6 +779,11 @@ export interface RunLinterOptions {
    * skill ships in the caller's cwd (#890). Omitted: the caller's cwd.
    */
   cwd?: string;
+  /**
+   * The script's path in the skill, when `filePath` is a private copy: the
+   * "Linter exited with code" warning names this path instead (#1069).
+   */
+  relPath?: string;
 }
 
 /** resolveLinter(command), asked once per `paths` memo (#890). */
@@ -779,7 +809,7 @@ function linterPath(
 export async function runLinter(
   filePath: string,
   ext: string,
-  { paths = new Map(), cwd }: RunLinterOptions = {},
+  { paths = new Map(), cwd, relPath }: RunLinterOptions = {},
 ): Promise<LintFinding[] | LintSkip> {
   const config = LINTER_CONFIG[ext];
   if (!config) return { skipped: `no linter for ${ext || "this file"}` };
@@ -799,7 +829,7 @@ export async function runLinter(
     if (result.exitCode === 127) return notInstalled;
     if (result.exitCode !== 0) {
       // Parse output based on linter type
-      if (ext === ".py") return pythonFindings(filePath, result);
+      if (ext === ".py") return pythonFindings(filePath, result, relPath);
 
       // Shellcheck JSON output — shellcheck --format=json1 emits the report
       // on stdout as {"comments": [...]} (the legacy json format is a bare
@@ -831,7 +861,7 @@ export async function runLinter(
         return findings;
       } catch {
         // If JSON parsing fails, fall back to stderr text
-        return exitedWarning(filePath, result);
+        return exitedWarning(filePath, result, relPath);
       }
     }
     return [];
@@ -860,6 +890,7 @@ export async function runLinter(
 /**
  * Check `files` with one python3 process (PY_SYNTAX_CHECK_BATCH) and return
  * the findings of each file it reported, keyed by the file's index.
+ * `relPaths` holds each file's path in the skill (see RunLinterOptions).
  *
  * A file is in the map only when stdout holds a complete, valid record for
  * its index, whatever the exit code. A process that did not start, was
@@ -871,6 +902,7 @@ export async function runLinter(
 async function runPythonBatch(
   linter: string,
   files: string[],
+  relPaths: string[],
   cwd: string,
 ): Promise<Map<number, LintFinding[]>> {
   const reported = new Map<number, LintFinding[]>();
@@ -909,7 +941,11 @@ async function runPythonBatch(
       i,
       code === 0
         ? []
-        : pythonFindings(files[i], { exitCode: code, stdout: "", stderr }),
+        : pythonFindings(
+            files[i],
+            { exitCode: code, stdout: "", stderr },
+            relPaths[i],
+          ),
     );
   }
   return reported;
@@ -1015,6 +1051,7 @@ export async function scoreScriptLint(
         results[idx] = await runLinter(copy, ext, {
           paths: linterPaths,
           cwd: dir,
+          relPath: file.relPath,
         });
       };
       // Two or more python scripts share one python3 process (#1052); a
@@ -1036,6 +1073,7 @@ export async function scoreScriptLint(
         const reported = await runPythonBatch(
           linter,
           copied.map((c) => c.copy),
+          copied.map((c) => scriptEntries[c.idx].file.relPath),
           dir,
         );
         const unreported: typeof copied = [];
@@ -1048,6 +1086,7 @@ export async function scoreScriptLint(
           results[idx] = await runLinter(copy, ".py", {
             paths: linterPaths,
             cwd: dir,
+            relPath: scriptEntries[idx].file.relPath,
           });
         });
       };
