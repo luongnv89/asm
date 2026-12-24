@@ -79,7 +79,8 @@ After the preflight (and the acquire in Mode 1), list leftovers from earlier run
 ```bash
 : "${SKILL_PATH:?set SKILL_PATH to the target skill directory}"
 : "${RUN_EPOCH:?reuse the epoch captured in the preflight}"
-case "$PWD/" in "$SKILL_PATH"/*) echo "cwd is inside $SKILL_PATH — run from outside it, or the workdir is copied into itself" >&2; exit 1;; esac
+REAL="$(cd "$SKILL_PATH" && pwd -P)" || exit 1
+case "$(pwd -P)/" in "$REAL"/*) echo "cwd is inside $REAL — run from outside it, or the workdir is copied into itself" >&2; exit 1;; esac
 mkdir -p .skill-shortener && mkdir ".skill-shortener/run-$RUN_EPOCH" && (cd ".skill-shortener/run-$RUN_EPOCH" && pwd -P)
 ```
 
@@ -92,8 +93,11 @@ From here on, every stop, decline or failure still runs _Cleanup_.
 ```bash
 : "${SKILL_PATH:?}"; : "${RUN_DIR:?set RUN_DIR to the run folder}"
 SNAP="$RUN_DIR/snapshot"
-mkdir "$SNAP" && cp -R "$SKILL_PATH/." "$SNAP/"
+REAL="$(cd "$SKILL_PATH" && pwd -P)" && mkdir "$SNAP" && cp -R "$REAL/." "$SNAP/" &&
+  printf '%s\n' "$REAL" > "$RUN_DIR/snapshot.ok" || { echo "snapshot incomplete" >&2; exit 1; }
 ```
+
+`snapshot.ok` marks a complete copy and names its skill; a restore needs it. If the block fails, stop and run _Cleanup_.
 
 Then sync **only if** the target directory itself is a git work tree root — `rev-parse --git-dir` succeeds for any nested path inside a larger repo, and must not trigger fetch/pull of that tree:
 
@@ -213,12 +217,7 @@ PYTHONDONTWRITEBYTECODE=1 python3 "$QV" "$SKILL_PATH"
 
 Then do the **read-back**, which no script can do for you: open every file the plan created and confirm the material arrived complete and reads as instructions rather than as an excerpt. The script proves the manifest is exhaustive and the wiring is sound; only the read-back proves the content survived the move.
 
-On a failure, fix and re-run — up to 3 rounds, then report what still fails instead of looping. If the result is worse than the original, restore — guarding both variables, because an empty `$RUN_DIR` leaves a deleted skill and nothing to put back. The trailing slashes keep a linked skill folder a link:
-
-```bash
-: "${SKILL_PATH:?}"; : "${RUN_DIR:?}"; SNAP="$RUN_DIR/snapshot"; test -d "$SNAP" || { echo "no snapshot at $SNAP" >&2; exit 1; }
-find "$SKILL_PATH/" -mindepth 1 -delete && cp -R "$SNAP/." "$SKILL_PATH/" && diff -r "$SNAP" "$SKILL_PATH" && echo restored
-```
+On a failure, fix and re-run — up to 3 rounds, then report what still fails instead of looping. If the result is worse than the original, restore it with the block in `references/cleanup.md` → _Restore the original_, never by hand.
 
 **Done when:** `verify_shorten.py` exits 0, `quick_validate.py` exits 0, and every created file has been read back.
 
@@ -307,4 +306,4 @@ Fields are fixed and in this order: `elapsed`, `tokens`, `cost`, `agents`, `skil
 | `references/behavior-preservation.md` | you are assigning `KEEP` — it names the blocks that may never be cut, whatever they cost |
 | `references/cut-list.md`              | you are assigning `CUT` — what is safe to delete and how to word the reason              |
 | `references/split-patterns.md`        | you are assigning `MOVE` — choosing the destination, writing the pointer, flattening     |
-| `references/cleanup.md`               | you list leftovers, and at every end of the run                                          |
+| `references/cleanup.md`               | you list leftovers, restore the original, and at every end of the run                    |

@@ -344,7 +344,7 @@ describe.each(SHELLS)("skill-shortener keeps the undo copy, in %s", (shell) => {
   });
 
   function script(accepted: "yes" | "no", target = run) {
-    let block = deleteBlock(cleanupDoc("skill-shortener"));
+    let block = oneBlock(cleanupDoc("skill-shortener"), "ACCEPTED=no");
     block = assign(block, "ACCEPTED", accepted);
     block = assign(block, "RUN_DIR", target);
     return assign(block, "SKILL_PATH", skill);
@@ -397,31 +397,6 @@ describe.each(SHELLS)("skill-shortener keeps the undo copy, in %s", (shell) => {
     },
   );
 
-  it.each([
-    ["a folder", false],
-    ["a link to a shared folder", true],
-  ])("restores the original into %s", (_name, linked) => {
-    const path = linked ? join(root, "linked-skill") : skill;
-    if (linked) symlinkSync(skill, path);
-    snapshot();
-    mkdirSync(join(run, "snapshot", ".hidden"));
-    writeFileSync(join(skill, "sentinel"), "worse");
-    folder(join(skill, "references"));
-    const restore = oneBlock(
-      read("skills/skill-shortener/SKILL.md"),
-      "echo restored",
-    );
-    const { out } = sh(
-      shell,
-      `SKILL_PATH="${path}"; RUN_DIR="${run}"\n${restore}`,
-      work,
-    );
-    expect(out).toContain("restored");
-    expect(lstatSync(path).isSymbolicLink()).toBe(linked);
-    expect(readdirSync(skill).sort()).toEqual([".hidden", "sentinel"]);
-    expect(readFileSync(join(skill, "sentinel"), "utf8")).toBe("x");
-  });
-
   it("keeps an audit-only plan, and removes a run that holds only a baseline", () => {
     writeFileSync(join(run, "manifest.json"), "{}");
     expect(clean("no").err).toContain("KEPT");
@@ -455,6 +430,177 @@ describe.each(SHELLS)("skill-shortener keeps the undo copy, in %s", (shell) => {
     expect(existsSync(run)).toBe(true);
   });
 });
+
+describe.each(SHELLS)(
+  "skill-shortener restores the original, in %s",
+  (shell) => {
+    const SKILL_MD = read("skills/skill-shortener/SKILL.md");
+    const CREATE = oneBlock(
+      SKILL_MD,
+      'mkdir ".skill-shortener/run-$RUN_EPOCH"',
+    );
+    const SNAPSHOT = oneBlock(SKILL_MD, 'mkdir "$SNAP"');
+    const RESTORE = oneBlock(cleanupDoc("skill-shortener"), "restored $REAL");
+    let skills: string;
+    let skill: string; // the real folder
+    let link: string;
+    let work: string;
+
+    beforeEach(() => {
+      skills = join(root, "skills");
+      skill = folder(join(skills, "my-skill"));
+      writeFileSync(join(skill, "sentinel"), "original");
+      folder(join(skill, ".hidden"));
+      link = join(root, "linked-skill");
+      symlinkSync(skill, link);
+      work = join(root, "cwd");
+      mkdirSync(work);
+    });
+
+    const create = (path: string, cwd = work) =>
+      sh(shell, `SKILL_PATH="${path}"; RUN_EPOCH=1\n${CREATE}`, cwd);
+
+    /** Puts a stand-in for `tool` first in PATH; `body` is its script. */
+    function fake(tool: string, body: string): string {
+      const bin = join(root, `fake-${tool}`);
+      mkdirSync(bin);
+      writeFileSync(join(bin, tool), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+      return `PATH="${bin}:$PATH"\n`;
+    }
+    // Copies one file, then fails, as on a full disk.
+    const HALF_CP =
+      'for to; do :; done; mkdir -p "$to"; echo partial >"$to/sentinel"; exit 1';
+
+    const snapshot = (run: string, path: string, prefix = "", cwd = work) =>
+      sh(
+        shell,
+        `${prefix}SKILL_PATH="${path}"; RUN_DIR="${run}"\n${SNAPSHOT}`,
+        cwd,
+      );
+
+    const restore = (run: string, path: string, prefix = "", cwd = work) =>
+      sh(
+        shell,
+        prefix + assign(assign(RESTORE, "RUN_DIR", run), "SKILL_PATH", path),
+        cwd,
+      );
+
+    /** Snapshots the skill as documented, then replaces it with a worse one. */
+    function shortened(path = skill): string {
+      const run = create(path).out.trim();
+      expect(snapshot(run, path).status).toBe(0);
+      makeWorse();
+      return run;
+    }
+
+    function makeWorse() {
+      writeFileSync(join(skill, "sentinel"), "worse");
+      folder(join(skill, "references"));
+    }
+
+    const content = (dir: string) =>
+      readFileSync(join(dir, "sentinel"), "utf8");
+
+    function expectUntouched(run: string) {
+      expect(content(skill)).toBe("worse");
+      expect(existsSync(join(skill, "references", "sentinel"))).toBe(true);
+      expect(content(join(run, "snapshot"))).toBe("original");
+      expect(readdirSync(skills)).toEqual(["my-skill"]);
+    }
+
+    it("creates no run folder inside the skill, however its path is written", () => {
+      const inner = join(skill, ".hidden");
+      for (const [path, cwd] of [
+        [skill, skill],
+        [link, skill],
+        [link, inner],
+        [link, link],
+        [`${skill}/`, skill],
+        [".", skill],
+        ["..", inner],
+        [join(root, "missing"), work],
+      ]) {
+        const { status } = create(path, cwd);
+        expect(status, `${path} from ${cwd}`).not.toBe(0);
+        expect(existsSync(join(cwd, ".skill-shortener")), path).toBe(false);
+      }
+    });
+
+    it.each([
+      ["a folder", () => skill],
+      ["a link to a shared folder", () => link],
+      ["a path with a trailing slash", () => `${link}/`],
+      ["a relative path", () => "../skills/my-skill"],
+    ])("restores %s and leaves nothing else behind", (_name, path) => {
+      const run = shortened(path());
+      expect(restore(run, path()).out).toMatch(/^restored/m);
+      expect(lstatSync(link).isSymbolicLink()).toBe(true);
+      expect(lstatSync(skill).isDirectory()).toBe(true);
+      expect(readdirSync(skill).sort()).toEqual([".hidden", "sentinel"]);
+      expect(content(skill)).toBe("original");
+      expect(readdirSync(skills)).toEqual(["my-skill"]);
+    });
+
+    it("refuses when the run folder is inside the skill", () => {
+      const run = join(skill, ".skill-shortener", "run-1");
+      folder(join(run, "snapshot"));
+      writeFileSync(join(run, "snapshot", "sentinel"), "original");
+      writeFileSync(join(run, "snapshot.ok"), `${skill}\n`);
+      makeWorse();
+      for (const [path, cwd] of [
+        [skill, work],
+        [link, work],
+        [`${skill}/`, work],
+        [".", skill],
+      ]) {
+        expect(restore(run, path, "", cwd).out).not.toContain("restored");
+        expectUntouched(run);
+      }
+    });
+
+    it("refuses a snapshot whose copy failed, and changes nothing", () => {
+      const run = create(skill).out.trim();
+      expect(snapshot(run, skill, fake("cp", HALF_CP)).status).not.toBe(0);
+      expect(content(join(run, "snapshot"))).toBe("partial\n");
+      expect(restore(run, skill).out).not.toMatch(/^restored/m);
+      expect(content(skill)).toBe("original");
+      expect(existsSync(join(skill, ".hidden", "sentinel"))).toBe(true);
+    });
+
+    it("refuses another existing folder than the one in the snapshot", () => {
+      const run = shortened();
+      const other = folder(join(root, "other-skill"));
+      for (const path of [skills, other, root, join(root, "missing"), ""]) {
+        expect(restore(run, path).out, path).not.toMatch(/^restored/m);
+        expectUntouched(run);
+      }
+      expect(content(other)).toBe("x");
+    });
+
+    it("keeps the current skill and the snapshot when the copy fails midway", () => {
+      const run = shortened(link);
+      expect(restore(run, link, fake("cp", HALF_CP)).out).not.toMatch(
+        /^restored/m,
+      );
+      expectUntouched(run);
+      expect(restore(run, link).out).toMatch(/^restored/m); // a retry works
+      expect(content(skill)).toBe("original");
+    });
+
+    it("puts the current skill back when the swap fails", () => {
+      const run = shortened(link);
+      const mv = fake(
+        "mv",
+        'case "$1" in */new) exit 1 ;; esac; exec /bin/mv "$@"',
+      );
+      const { out, err } = restore(run, link, mv);
+      expect(out).not.toMatch(/^restored/m);
+      expect(err).toContain(join(run, "snapshot"));
+      expect(content(skill)).toBe("worse");
+      expect(content(join(run, "snapshot"))).toBe("original");
+    });
+  },
+);
 
 describe.each(SHELLS)(
   "skill-upstream-pr keeps unpushed work, in %s",
@@ -740,11 +886,20 @@ describe("leftovers are offered, never swept", () => {
         folder(join(base, "notes")),
         folder(join(root, "run-1787948450")), // not in .skill-shortener/
       ];
-      const block = oneBlock(cleanupDoc("skill-shortener"), "-ctime -7");
+      // A killed restore leaves its staging folder beside the real skill folder.
+      const link = join(root, "linked-skill");
+      symlinkSync(folder(join(root, "skills", "my-skill")), link);
+      own.push(folder(join(root, "skills", ".skill-shortener-restore.Abc123")));
+      others.push(folder(join(root, "skills", "other")));
+      const block = assign(
+        oneBlock(cleanupDoc("skill-shortener"), "-ctime -7"),
+        "SKILL_PATH",
+        link,
+      );
       for (const paths of listed(shell, block.split("\nasm deps")[0])) {
         expect(paths).toEqual([...own].sort());
       }
-      for (const dir of [...own.slice(0, 2), ...others]) {
+      for (const dir of [...own.slice(0, 2), own[4], ...others]) {
         expect(existsSync(join(dir, "sentinel")), dir).toBe(true);
       }
       for (const file of own.slice(2)) expect(existsSync(file)).toBe(true);
