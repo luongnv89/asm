@@ -14,10 +14,12 @@ import {
   rm,
   writeFile,
   mkdir,
+  readdir,
   readFile,
   lstat,
   readlink,
   realpath,
+  rename,
   symlink,
 } from "fs/promises";
 import { tmpdir } from "os";
@@ -922,6 +924,26 @@ describe.skipIf(process.platform === "win32")(
       expect(await realpath(copyOf(".agents"))).toBe(copyOf(".codex"));
     });
 
+    test("a link also reached through a linked skills folder at another depth still resolves (#1104)", async () => {
+      await writeCopy(".agents");
+      await writeCopy(".hermes");
+      await mkdir(dirname(copyOf(".claude")), { recursive: true });
+      await symlink("../../.agents/skills/x", copyOf(".claude"));
+      const opencode = join(home, ".config", "opencode", "skills");
+      await mkdir(dirname(opencode), { recursive: true });
+      await symlink(dirname(copyOf(".claude")), opencode);
+
+      const res = await asm("uninstall", "x", "-p", "agents", "-y");
+
+      expect(res.exitCode).toBe(0);
+      await expect(lstat(copyOf(".agents"))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      expect(await realpath(copyOf(".claude"))).toBe(copyOf(".hermes"));
+      expect(await realpath(join(opencode, "x"))).toBe(copyOf(".hermes"));
+      await expectOwnCopy(".hermes");
+    });
+
     test("a real folder that appears in the relocation slot after the scan: exit 1, both folders kept (#1059)", async () => {
       await writeCopy(".claude");
       await mkdir(dirname(copyOf(".codex")), { recursive: true });
@@ -1068,6 +1090,23 @@ describe.skipIf(process.platform === "win32")(
     test("-s global still sees a project skills folder that links to the global one", async () => {
       await linkTo(skillsOf(".claude"), join(proj, ".codex", "skills"));
       await expectRefused("Codex", "-s", "global");
+    });
+
+    test("the claude entry is itself a link: it is removed, the emptied folder Codex links to stays", async () => {
+      const source = join(home, "src", "x");
+      await mkdir(dirname(source));
+      await rename(join(skillsOf(".claude"), "x"), source);
+      await symlink(source, join(skillsOf(".claude"), "x"));
+      await linkTo("../.claude/skills", skillsOf(".codex"));
+
+      const res = await asm("uninstall", "x", "-p", "claude", "-y");
+
+      expect(res.exitCode).toBe(0);
+      expect(await readdir(skillsOf(".claude"))).toEqual([]);
+      expect(await realpath(skillsOf(".codex"))).toBe(skillsOf(".claude"));
+      expect(await readFile(join(source, "notes.md"), "utf-8")).toBe(
+        "own content of .claude\n",
+      );
     });
 
     test("the other tool has its own separate copy: the claude copy is removed", async () => {

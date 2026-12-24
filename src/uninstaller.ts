@@ -16,7 +16,11 @@ import { homedir } from "os";
 import { legacyGlobalDir, resolveProviderPath } from "./config";
 import { stripControlBytes } from "./utils/control-chars";
 import { createDirSymlink } from "./utils/fs";
-import { linkedAncestorOf, linkedRemovalRefusal } from "./utils/path-overlap";
+import {
+  linkedAncestorOf,
+  linkedRemovalRefusal,
+  realEntryPath,
+} from "./utils/path-overlap";
 import type {
   SkillInfo,
   RemovalPlan,
@@ -348,6 +352,15 @@ export interface RemovalRefusal {
   reason: string;
 }
 
+/** The link that makes `other` the real folder `folder`, or null. */
+async function linkToFolder(
+  other: SkillsFolder,
+  folder: string,
+): Promise<string | null> {
+  if ((await realpath(other.dir).catch(() => null)) !== folder) return null;
+  return linkedAncestorOf(join(other.dir, "skill"), other.scope);
+}
+
 /**
  * Why the real folder `dir` must stay: another tool's skills folder is a link
  * to the folder it is in, so that tool would lose the skill too (#1104). Null
@@ -367,8 +380,7 @@ async function sharedFolderRefusal(
   for (const other of dir.otherFolders ?? []) {
     const entry = join(other.dir, basename(dir.path));
     if (planned.has(resolve(entry))) continue;
-    if ((await realpath(other.dir).catch(() => null)) !== folder) continue;
-    const link = await linkedAncestorOf(entry, other.scope);
+    const link = await linkToFolder(other, folder);
     if (!link) continue;
     const to = await readlink(link).catch(() => "?");
     users.add(`${other.toolLabel} through the linked folder ${link} -> ${to}`);
@@ -423,9 +435,10 @@ export async function findRemovalRefusals(
 /**
  * Remove the emptied parent folder of each removed path. A bare string is
  * judged as a global entry; pass `{ path, scope }` for a project one (#1021).
+ * A folder one of `otherFolders` links to stays, or that link dangles (#1104).
  */
 export async function cleanEmptyParentDirs(
-  paths: Array<string | { path: string; scope?: "global" | "project" }>,
+  paths: Array<string | Omit<RemovalPlan["directories"][number], "isSymlink">>,
 ): Promise<string[]> {
   const cleaned: string[] = [];
   const seen = new Set<string>();
@@ -433,6 +446,7 @@ export async function cleanEmptyParentDirs(
   for (const item of paths) {
     const p = typeof item === "string" ? item : item.path;
     const scope = typeof item === "string" ? undefined : item.scope;
+    const others = typeof item === "string" ? [] : (item.otherFolders ?? []);
     const parent = dirname(p);
     if (seen.has(parent)) continue;
     seen.add(parent);
@@ -447,6 +461,11 @@ export async function cleanEmptyParentDirs(
       // deliberate placeholder and must keep the directory alive.
       const filtered = entries.filter((e) => e !== ".DS_Store");
       if (filtered.length === 0) {
+        const folder = await realpath(parent);
+        const links = await Promise.all(
+          others.map((other) => linkToFolder(other, folder)),
+        );
+        if (links.some((link) => link !== null)) continue;
         await rm(parent, { recursive: true, force: true });
         cleaned.push(parent);
       }
@@ -567,7 +586,12 @@ export async function executeRemoval(
     // failures log the from/to so the user can recreate the symlink.
     for (const repointPath of relocation.repointPaths || []) {
       const parentDir = dirname(repointPath);
-      const relTarget = relative(parentDir, relocation.toPath);
+      // Between real locations: a link is read from the folder it is really
+      // in, which a linked skills folder can put at another depth (#1104).
+      const relTarget = relative(
+        dirname(await realEntryPath(repointPath)),
+        await realEntryPath(relocation.toPath),
+      );
       try {
         // lstat now, not the scan's view: only a link is replaced. A real
         // folder here is another tool's own copy (#1049).

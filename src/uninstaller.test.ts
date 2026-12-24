@@ -56,6 +56,7 @@ import {
   realpath,
   rm,
   readdir,
+  rename,
   symlink,
 } from "fs/promises";
 
@@ -1990,6 +1991,70 @@ describe.skipIf(process.platform === "win32")(
       await expectKept(
         buildRemovalPlan(instance("claude", "Claude Code"), config),
       );
+    });
+
+    describe("an entry that is a link leaves its folder empty", () => {
+      const skills = () => join(base, "claude", "skills");
+      const removeEntry = () =>
+        executeRemoval(
+          buildRemovalPlan(
+            { ...instance("claude", "Claude Code"), isSymlink: true },
+            config,
+          ),
+        );
+
+      beforeEach(async () => {
+        await rename(skillOf("claude"), join(base, "source"));
+        await symlink(join(base, "source"), skillOf("claude"));
+      });
+
+      it.each<[string, () => Promise<void> | void]>([
+        ["a global folder", () => {}],
+        [
+          "a tool disabled in asm",
+          () => {
+            config.providers[1].enabled = false;
+          },
+        ],
+        [
+          "a custom path",
+          () => {
+            config.providers.pop();
+            config.customPaths = [
+              {
+                path: join(base, "codex", "skills"),
+                label: "Mine",
+                scope: "global",
+              },
+            ];
+          },
+        ],
+        [
+          "a project folder",
+          async () => {
+            await rm(join(base, "codex"), { recursive: true });
+            await mkdir(join(base, "proj", "codex"), { recursive: true });
+            await symlink(skills(), join(base, "proj", "codex", "skills"));
+          },
+        ],
+      ])("keeps it when %s links to it", async (_name, arrange) => {
+        await arrange();
+        expect(await removeEntry()).toEqual([
+          `Removed symlink: ${skillOf("claude")}`,
+        ]);
+        expect(await readdir(skills())).toEqual([]);
+      });
+
+      it("removes it when another tool uses the same path without a link", async () => {
+        await rm(join(base, "codex"), { recursive: true });
+        config.customPaths = [
+          { path: skills(), label: "Mine", scope: "global" },
+        ];
+        expect(await removeEntry()).toContain(
+          `Removed empty parent directory: ${skills()}`,
+        );
+        await expect(lstat(skills())).rejects.toMatchObject({ code: "ENOENT" });
+      });
     });
 
     it("does not count the skill's own custom path, only the others", async () => {
