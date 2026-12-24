@@ -16,6 +16,10 @@
 - Three ways to update a skill: B1 retrofit to the standard (default), B2 iterate on eval feedback, B3 opt-in delegation conversion
 - B1 retrofit loop: baseline, `asm eval --fix`, Gate 1 fixes, lowest categories first, capped at 8 iterations; artifacts saved to `<skill>-docs/.asm-improver/` (`baseline.json`, `iter-N.json`, `report.md`)
 - New skills close with the same check, so they ship publish-ready
+- Behaviour evidence: when an instruction changed, PASS needs eval runs against the old version; without them the verdict reads `PASS (static only — behaviour not tested)`
+- Noise band: each happy-path eval runs at least 3 times per configuration, and only a difference larger than the spread between identical runs counts as an improvement
+- Error-recovery tables: a skill with ordered steps carries a failure→fix table, and each step names its check
+- No-skill comparison on a major version or on request, judged blind; it can mark the skill a `RETIRE candidate`
 - Self-Improve section in every created or updated skill: at the end of a run, the agent may propose one edit that adapts the skill to your style, environment, and behavior — optional, and applied only when you approve
 - Iterative skill loop: draft, test prompts, evaluate, refine
 - Controlled instructions: one action at a time, consistent terms, explicit conditions, and observable checks
@@ -38,6 +42,7 @@
 | "Improve this skill"               | Retrofit it to the standard: baseline both gates, fix, loop, report |
 | "Iterate on my eval results"       | Read feedback, revise, re-run evals into a new iteration            |
 | "Run evals for my skill"           | Execute test prompts, grade results, show benchmark                 |
+| "Is this skill still worth it?"    | Compare it blind with no skill; report keep or `RETIRE candidate`   |
 | "Optimize skill triggering"        | Generate trigger eval queries, run optimization loop                |
 | "This skill is too slow / bloated" | Analyze for subagent refactoring opportunities                      |
 
@@ -87,18 +92,20 @@ Python 3 for `scripts/quick_validate.py`; `asm` on PATH for the Gate 2 score che
 
 ## Resources
 
-| Path                              | Description                                                                                                    |
-| --------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `scripts/`                        | Eval loop, benchmarking, packaging, validation utilities                                                       |
-| `references/`                     | Evals schema, subagent patterns, workflow patterns                                                             |
-| `references/skill-standard.md`    | The two gates every created or updated skill clears                                                            |
-| `references/retrofit-loop.md`     | Subpath B1 retrofit loop and the Path A closing check                                                          |
-| `references/self-improve.md`      | The Self-Improve template every created or updated skill carries, and how an approved change is applied        |
-| `references/subagent-patterns.md` | Subagent architecture, plus per-step context delegation: a step names the `references/` slice its worker needs |
-| `references/exemplars.md`         | Three annotated exemplars; the orchestrator one carries a per-step delegation trace                            |
-| `eval-viewer/`                    | Generate/view review pages for eval results                                                                    |
-| `agents/`                         | Analyzer, comparator, and grader agent prompts                                                                 |
-| `assets/`                         | Viewer template assets                                                                                         |
+| Path                               | Description                                                                                                    |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `scripts/`                         | Eval loop, benchmarking, packaging, validation utilities                                                       |
+| `references/`                      | Evals schema, subagent patterns, workflow patterns                                                             |
+| `references/skill-standard.md`     | The two gates every created or updated skill clears                                                            |
+| `references/retrofit-loop.md`      | Subpath B1 retrofit loop and the Path A closing check                                                          |
+| `references/behaviour-evidence.md` | When a PASS needs eval runs, the verdicts, and the no-skill comparison                                         |
+| `references/error-recovery.md`     | The failure→fix table rule, its template, and skill-creator's own table                                        |
+| `references/self-improve.md`       | The Self-Improve template every created or updated skill carries, and how an approved change is applied        |
+| `references/subagent-patterns.md`  | Subagent architecture, plus per-step context delegation: a step names the `references/` slice its worker needs |
+| `references/exemplars.md`          | Three annotated exemplars; the orchestrator one carries a per-step delegation trace                            |
+| `eval-viewer/`                     | Generate/view review pages for eval results                                                                    |
+| `agents/`                          | Analyzer, comparator, and grader agent prompts                                                                 |
+| `assets/`                          | Viewer template assets                                                                                         |
 
 ## Output
 

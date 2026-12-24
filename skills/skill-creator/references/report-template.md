@@ -7,7 +7,8 @@ Keep these sections visually distinct:
 1. **Gate status** — the two hard gates of `skill-standard.md` (Gate 1 = must-pass floor, Gate 2 = asm-eval 85/8). These decide PASS vs BLOCKER.
 2. **Predictability findings** — the advisory Phase 2b audit. Listed in rubric order (items 1–7), never pass/fail; an open finding here is _not_ a gate failure.
 3. **Target writing and human-review checks (Gate 1)** — five checks with before/after target locations, applied edits, and re-check results. An unresolved applicable requirement fails Gate 1. Report behavioral testing and human feedback separately from instruction compliance.
-4. **Unresolved blockers** — present only on BLOCKER, and only ever a failed **hard gate**.
+4. **Behaviour** — what running the skill showed: the comparison verdict per eval, or why there is none. It sets the verdict text (`behaviour-evidence.md`).
+5. **Unresolved blockers** — present only on BLOCKER, and only ever a failed **hard gate** or an eval that regressed beyond noise.
 
 For PASS, BLOCKER, Subpath B3, and early exits, lead with **Result**, **Evidence**, **Uncertainty**, and **Decision**. Link material claims to the saved checks or source locations. State “No approval needed” when applicable; list any remaining user action separately. Never infer confirmed understanding from a numeric score or blank feedback. Every report also carries the `Kept` line: each of `$ART`, `SKILL.md.bak` and `<skill>-workspace/` that exists, with its path and size (`cleanup.md`). Keep blockers and material uncertainty visible in the initial view of an interactive report.
 
@@ -18,17 +19,18 @@ For PASS, BLOCKER, Subpath B3, and early exits, lead with **Result**, **Evidence
 
 Skill: skills/my-skill
 Path: B1   (A (closing check) | B1)
-Verdict: PASS
+Verdict: PASS (static only — behaviour not tested)
 Result: Added the target's output contract and clarified its validation steps.
 Evidence: baseline-quickvalidate.txt and iter-3-gates.txt record the validator results; baseline.json and iter-3.json record the scores.
-Uncertainty: Target behavior was not executed. Human understanding is unconfirmed.
+Uncertainty: Target behavior was not executed: the user declined the 22 runs. Human understanding is unconfirmed.
 Decision: No approval needed.
+Behaviour: not tested (runs declined)
 Gate 1 (skill standard): √ pass
 Target requirements: 4 pass, interactive-report check not applicable (quick operation)
 Gate 2 (asm-eval): overallScore 94, min category 8
 Predictability audit: 6/7 pass, 1 advisory (non-blocking)
 Iterations: 3 of 8
-Target version: 0.2.0 → 1.0.0
+Target version: 0.2.0 → 0.3.0
 Kept: skills/my-skill-docs/.asm-improver/ (48K, audit record); skills/my-skill/SKILL.md.bak (12K, undo for asm eval --fix — delete it before publishing)
 
 ## Gate 1 — skill standard
@@ -45,6 +47,7 @@ Kept: skills/my-skill-docs/.asm-improver/ (48K, audit record); skills/my-skill/S
 | docs-folder README AI-skip notice    | √           | √     |
 | Bundled scripts have descriptive errors | n/a      | n/a   |
 | Dependency preflight (invokes 1 skill)  | ×        | √     |
+| Error recovery table, checked steps  | × (warning) | √     |
 | Self-Improve section                 | × (warning) | √     |
 
 ## Gate 2 — asm-eval categories
@@ -101,6 +104,18 @@ Replace these illustrative locations with actual target evidence. No behavioral 
               agents 0 · skills 1 · tool calls 63
 ```
 
+**Behaviour lines.** The example above changed instructions and ran nothing, so its verdict says `static only`. With runs, the header reads like this, and a **Behaviour** section lists each eval's delta, noise band and verdict from `benchmark.json`, any assertion flagged as not discriminating, and the edge, negative-trigger and clean-machine results:
+
+```
+Verdict: PASS
+Behaviour: improved vs old_skill — 3 happy-path evals × 3 runs; eval 2 +0.33 (noise band 0.17), evals 1 and 3 within noise
+Ablation: RETIRE candidate — no skill took 1 of 3 evals, 2 tied; the skill added 40s and 21,000 tokens per run
+```
+
+`Behaviour` always appears; for a frontmatter-only change it reads `not needed (no instruction change)` and the verdict stays PASS. `Ablation` appears on a MAJOR bump or when the user asked: `keep`, `RETIRE candidate` or `not measured`. A `RETIRE candidate` puts its question under **Decision**: retire the skill, cut it down, or keep it.
+
+The `Error recovery` row reads `n/a` for a knowledge skill (`error-recovery.md`).
+
 The `Dependency preflight` row always appears; its label is **conditional**. A target that invokes another skill carries the count (`invokes 1 skill`); a target that invokes none reads `n/a` in both columns — exactly like the `Bundled scripts` row above it — and no preflight section is added to it.
 
 The **Run stats** block closes the report and the printed summary at every terminal outcome — PASS, BLOCKER, the Phase 0 early exit, and a failed prerequisite. `elapsed`, `agents`, `skills`, and `tool calls` always print (`n/a` when undetermined); `tokens` and `cost` print only where the host reported a figure and are left out entirely otherwise, never invented and never suppressing the rest of the block. Field definitions live in SKILL.md → _Run stats (mandatory)_.
@@ -119,6 +134,9 @@ Result: Converted the listed steps to context delegation.
 Evidence: The step contracts and saved before/after gate checks support this result.
 Uncertainty: Worker execution and human understanding remain untested.
 Decision: No further approval needed for the authorized conversion.
+Verdict: PASS (static only — behaviour not tested)
+Behaviour: not tested (no subagents on this host)
+Ablation: not measured
 
 ## Steps converted
 
@@ -144,7 +162,7 @@ Include the five target instruction checks in the conversion report's Gate 1 res
 
 ## BLOCKER example
 
-Same layout as PASS — including the advisory **Predictability findings** section — plus an `## Unresolved blockers` section listing every **hard gate** check still failing with a one-line reason. Only failed gates appear here; open predictability findings stay in the advisory section and are never promoted to blockers.
+Same layout as PASS — including the advisory **Predictability findings** section — plus an `## Unresolved blockers` section listing every **hard gate** check still failing and every eval that regressed beyond noise, each with a one-line reason. Only those appear here; open predictability findings stay in the advisory section and are never promoted to blockers.
 
 ```
 ## Unresolved blockers
@@ -152,6 +170,7 @@ Same layout as PASS — including the advisory **Predictability findings** secti
 - **Gate 1 — quick_validate.py**: still rejecting top-level key `architecture`. Field encodes no runtime info; author decision needed: drop it or move under metadata.
 - **Gate 1 — target output contract**: success evidence is undefined; the author must specify which observation confirms the target's requested outcome.
 - **Gate 2 — testability** (stuck at 6/10): evaluator wants verifiable outputs; skill output is subjective prose. Author decision needed.
+- **Behaviour — eval 2**: regressed vs old_skill, -0.33 (noise band 0.17); the shortened Step 3 dropped the totals check.
 - **Gate 2 — safety** (stuck at 7/10): no destructive-action guardrail; add a dry-run or confirmation step.
 ```
 
@@ -161,6 +180,7 @@ The verdict line on a blocker reads:
 Verdict: BLOCKER
 Gate 1 (skill standard): × failing 1 check
 Gate 2 (asm-eval): overallScore 86, min category 6 (below floor)
+Behaviour: regressed vs old_skill — eval 2
 Predictability audit: 4/7 pass, 3 advisory (non-blocking)
 ```
 

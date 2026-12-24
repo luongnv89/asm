@@ -2,11 +2,28 @@
 
 Run Steps 1–5 as one sequence. Use this flow rather than `/skill-test` or another testing skill — it is the one this skill's scripts and viewer expect.
 
-Put results in `<skill-name>-workspace/` as a sibling to the skill directory. Within the workspace, organize results by iteration (`iteration-1/`, `iteration-2/`, etc.) and within that, each test case gets a directory (`eval-0/`, `eval-1/`, etc.). Don't create all of this upfront — just create directories as you go.
+Put results in `<skill-name>-workspace/` as a sibling to the skill directory. Within the workspace, organize results by iteration (`iteration-1/`, `iteration-2/`, etc.) and within that, each test case gets a directory (`eval-0/`, `eval-1/`, etc.). Inside an eval directory, each configuration has a folder and each run of it a `run-<k>/` folder, the layout `aggregate_benchmark.py` reads:
+
+```
+<skill-name>-workspace/
+├── skill-snapshot/                 # the old version, for old_skill runs
+└── iteration-1/
+    ├── eval-0/
+    │   ├── eval_metadata.json
+    │   ├── with_skill/run-1/       # outputs/, grading.json, timing.json
+    │   ├── with_skill/run-2/
+    │   └── old_skill/run-1/        # or without_skill/
+    ├── clean-machine/              # Step 1, not aggregated
+    └── benchmark.json
+```
+
+Don't create all of this upfront — just create directories as you go.
 
 ## Step 1: Spawn all runs (with-skill AND baseline) in the same turn
 
-For each test case, spawn two subagents in the same turn — one with the skill, one without. This is important: don't spawn the with-skill runs first and then come back for baselines later. Launch everything at once so it all finishes around the same time.
+Run each **happy-path** eval **at least 3 times per configuration**. One run cannot tell an improvement from luck: the spread between identical runs is the noise band, and Step 4 needs 3 runs on each side to measure it. Run each edge eval at least once per configuration.
+
+Spawn the with-skill and baseline runs in the same turn, one fresh subagent per run. This is important: don't spawn the with-skill runs first and then come back for baselines later. Launch everything at once so it all finishes around the same time. If the host limits parallel agents, send batches that each hold both configurations.
 
 **With-skill run:**
 
@@ -15,23 +32,33 @@ Execute this task:
 - Skill path: <path-to-skill>
 - Task: <eval prompt>
 - Input files: <eval files if any, or "none">
-- Save outputs to: <workspace>/iteration-<N>/eval-<ID>/with_skill/outputs/
+- Save outputs to: <workspace>/iteration-<N>/eval-<ID>/with_skill/run-<k>/outputs/
 - Outputs to save: <what the user cares about — e.g., "the .docx file", "the final CSV">
 ```
 
 **Baseline run** (same prompt, but the baseline depends on context):
 
-- **Creating a new skill**: no skill at all. Same prompt, no skill path, save to `without_skill/outputs/`.
-- **Improving an existing skill**: the old version. Before editing, snapshot the skill (`cp -r <skill-path> <workspace>/skill-snapshot/`), then point the baseline subagent at the snapshot. Save to `old_skill/outputs/`.
+- **Creating a new skill**: no skill at all. Same prompt, no skill path, save to `without_skill/run-<k>/outputs/`.
+- **Improving an existing skill**: the old version. Before editing, snapshot the skill to `<workspace>/skill-snapshot/` (command: `behaviour-evidence.md` → _The snapshot_), then point the baseline subagent at the snapshot. Save to `old_skill/run-<k>/outputs/`.
+- **Checking whether the skill is still worth it**: both. Run `without_skill` next to `old_skill` (`behaviour-evidence.md` → _Ablation_).
 
-**Negative-trigger evals** (`kind: negative-trigger`) run with-skill only — no baseline; the comparison is meaningless when the skill shouldn't fire. Their assertions check that the run did _not_ apply the skill's workflow (no skill scripts invoked, no skill report format, the adjacent task handled on its own merits). Because they have no baseline counterpart, they're excluded from the with_skill vs without_skill delta in Step 4.
+**Negative-trigger evals** (`kind: negative-trigger`) run with-skill only — no baseline; the comparison is meaningless when the skill shouldn't fire. Their assertions check that the run did _not_ apply the skill's workflow (no skill scripts invoked, no skill report format, the adjacent task handled on its own merits). Because they have no baseline counterpart, they're excluded from the comparison in Step 4.
 
-Write an `eval_metadata.json` for each test case (assertions can be empty for now). Give each eval a descriptive name based on what it's testing — not just "eval-0". Use this name for the directory too. If this iteration uses new or modified eval prompts, create these files for each new eval directory — don't assume they carry over from previous iterations.
+**Clean-machine run** — run at least one happy-path case once more, with the skill, where nothing of the author's machine is reachable. It finds what the other runs hide: a tool, config file, login or path that only the author has.
+
+1. Create `<workspace>/iteration-<N>/clean-machine/run-1/home/` and copy the skill folder into it. Copy the eval's `eval_metadata.json` to `clean-machine/`, where the viewer looks for the prompt. If the task needs a repository, clone it fresh there too. Check: the copy holds no symlink that leads out of it.
+2. Add this to the run's prompt: `Start every shell command with "export HOME=<that home folder>;". Read no file under the real home folder.` Save outputs to `clean-machine/run-1/outputs/`.
+3. Compare the result with the eval's assertions. If the run needed something the skill does not name as a prerequisite, that is a finding: declare it, bundle it, or remove the need.
+
+A run that stops for want of a prerequisite the skill does declare, and says so, passes.
+
+Write an `eval_metadata.json` for each test case (assertions can be empty for now). Give each eval a descriptive `eval_name` based on what it's testing — not just "eval-0". Keep the directory name `eval-<ID>`: the aggregator reads only `eval-*`. Copy `kind` from `evals.json`, since it decides which evals the comparison needs. If this iteration uses new or modified eval prompts, create these files for each new eval directory — don't assume they carry over from previous iterations.
 
 ```json
 {
   "eval_id": 0,
   "eval_name": "descriptive-name-here",
+  "kind": "happy-path",
   "prompt": "The user's task prompt",
   "assertions": []
 }
@@ -67,7 +94,7 @@ This is the only opportunity to capture this data — it comes through the task 
 
 Once all runs are done:
 
-1. **Grade each run** — spawn a grader subagent (or grade inline) that reads `agents/grader.md` and evaluates each assertion against the outputs. Save results to `grading.json` in each run directory. The grading.json expectations array must use the fields `text`, `passed`, and `evidence` (not `name`/`met`/`details` or other variants) — the viewer depends on these exact field names. For assertions that can be checked programmatically, write and run a script rather than eyeballing it — scripts are faster, more reliable, and can be reused across iterations.
+1. **Grade each run** — spawn a grader subagent (or grade inline) that reads `agents/grader.md` and evaluates each assertion against the outputs. Save results to `grading.json` in each run directory. `grading.json` holds `expectations`, each `passed` true or false, and a `summary` (`references/schemas.md`); the benchmark computes the pass rate from the expectations. The expectations array must use the fields `text`, `passed`, and `evidence` (not `name`/`met`/`details` or other variants) — the viewer depends on these exact field names. For assertions that can be checked programmatically, write and run a script rather than eyeballing it — scripts are faster, more reliable, and can be reused across iterations.
 
 2. **Aggregate into benchmark** — run the aggregation script from the skill-creator directory:
 
@@ -76,9 +103,12 @@ Once all runs are done:
    ```
 
    This produces `benchmark.json` and `benchmark.md` with pass_rate, time, and tokens for each configuration, with mean ± stddev and the delta. If generating benchmark.json manually, see `references/schemas.md` for the exact schema the viewer expects.
-   Put each with_skill version before its baseline counterpart.
 
-   **Exclude negative-trigger runs from the delta.** They run with-skill only (Step 1), so they have no baseline counterpart — and the aggregation script pools every run it finds per configuration, which would silently bias the with_skill summary and the delta. Aggregate the with_skill vs without_skill comparison only over evals present in both configurations (e.g., run the script with the negative-trigger eval directories moved aside or omitted), and report negative-trigger pass/fail separately in the analyst notes.
+   **Read `comparisons` before the delta.** For each baseline, the script gives every eval a **noise band** (the largest minus the smallest pass rate among identical runs, from whichever configuration spreads more) and a verdict: `improved` or `regressed` when the delta is larger than the band, else `within_noise`. Until every happy-path eval has 3 graded runs on each side, the overall verdict is `not_measured`, unless an eval already regressed. **Benchmarks improved** is `√` only when the overall verdict is `improved`; what each verdict means for the skill is in `behaviour-evidence.md`.
+
+   **Replace assertions flagged `not discriminating`.** They pass in every run of both configurations, so they say nothing about the skill and pull both pass rates toward 100%. Write one that a run without the change would fail. A set that passes 70–90% of the time shows more than one that always passes.
+
+   **Report negative-trigger runs separately.** They have no baseline (Step 1), so the script leaves them out of the summary and the comparison. Put their pass/fail in the analyst notes.
 
 3. **Do an analyst pass** — read the benchmark data and surface patterns the aggregate stats might hide. See `agents/analyzer.md` (the "Analyzing Benchmark Results" section) for what to look for — things like assertions that always pass regardless of skill (non-discriminating), high-variance evals (possibly flaky), and time/token tradeoffs.
 
@@ -93,7 +123,7 @@ Once all runs are done:
    echo "viewer PID: $!"   # note the number; a later shell has no $!
    ```
 
-   For iteration 2+, also pass `--previous-workspace <workspace>/iteration-<N-1>`.
+   The page also lists the clean-machine run. For iteration 2+, also pass `--previous-workspace <workspace>/iteration-<N-1>`.
 
    **Cowork / headless environments:** If `webbrowser.open()` is not available or the environment has no display, use `--static <output_path>` to write a standalone HTML file instead of starting a server. Feedback will be downloaded as a `feedback.json` file when the user clicks "Submit All Reviews". After download, copy `feedback.json` into the workspace directory for the next iteration to pick up.
 
@@ -127,7 +157,7 @@ When the user tells you they're done, read `feedback.json`:
 {
   "reviews": [
     {
-      "run_id": "eval-0-with_skill",
+      "run_id": "eval-0-with_skill-run-1",
       "feedback": "the chart is missing axis labels",
       "understanding": {
         "main_result": "yes",
@@ -138,7 +168,7 @@ When the user tells you they're done, read `feedback.json`:
       "timestamp": "..."
     },
     {
-      "run_id": "eval-1-with_skill",
+      "run_id": "eval-1-with_skill-run-1",
       "feedback": "",
       "understanding": {
         "main_result": null,
