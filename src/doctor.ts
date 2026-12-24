@@ -19,7 +19,7 @@ import {
 } from "fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "path";
 import { homedir } from "os";
-import { constants as fsConstants } from "fs";
+import { constants as fsConstants, type Stats } from "fs";
 import {
   loadConfig,
   getConfigPath,
@@ -695,8 +695,23 @@ type LegacyEntry =
   | { name: string; kind: "link"; target: string }
   | { name: string; kind: "covered-link"; target: string; via: string }
   | { name: string; kind: "broken-link" }
-  | { name: string; kind: "duplicate" }
-  | { name: string; kind: "behind-broken-link"; file?: true };
+  | { name: string; kind: "duplicate"; neededBy?: string[] }
+  | { name: string; kind: "blocked"; is: string; remove: string }
+  | {
+      name: string;
+      kind: "waiting-link";
+      target: string;
+      sibling: string;
+      /** Where the agent's copy of a duplicate `sibling` lacks the target. */
+      copyTo?: string;
+    };
+
+/** What a path that exists and is not a folder is, as a noun. */
+function nonFolderNoun(info: Stats): string {
+  if (info.isFile()) return "file";
+  if (info.isFIFO()) return "FIFO";
+  return info.isSocket() ? "socket" : "device";
+}
 
 /** The code of a filesystem error that is not "there is nothing here". */
 function unreadableCode(err: unknown): string | null {
@@ -740,12 +755,8 @@ async function readLegacyEntries(
     }
     if (!info.isDirectory() && !info.isSymbolicLink()) continue;
     const to = join(current, name);
-    if (
-      await lstat(to).then(
-        () => true,
-        () => false,
-      )
-    ) {
+    const entry = await lstat(to).catch(() => null);
+    if (entry) {
       // The same entry under both names (one folder links to the other, or
       // the agent's entry links here): the agent reads it, and deleting it
       // here would delete the only copy.
@@ -753,20 +764,29 @@ async function readLegacyEntries(
         [from, to].map((p) => realpath(p).catch(() => null)),
       );
       if (a !== null && a === b) continue;
-      // The agent's entry is a link that leads nowhere: this may be the only
-      // copy, so it is never called a duplicate to delete.
-      // The same holds when the agent's entry is a file, not a folder.
-      const file =
-        b !== null &&
-        !(await stat(to).then(
-          (s) => s.isDirectory(),
-          () => true,
-        ));
-      entries.push(
-        a !== null && (b === null || file)
-          ? { name, kind: "behind-broken-link", ...(file ? { file } : {}) }
-          : { name, kind: "duplicate" },
-      );
+      // The agent's entry is a link that leads nowhere, or leads to or is
+      // something other than a folder: this may be the only copy, so it is
+      // never called a duplicate to delete.
+      const isLink = entry.isSymbolicLink();
+      const found = b === null ? null : await stat(to).catch(() => null);
+      if (a !== null && b === null) {
+        entries.push({
+          name,
+          kind: "blocked",
+          is: "a broken link",
+          remove: "link",
+        });
+      } else if (a !== null && found && !found.isDirectory()) {
+        const noun = nonFolderNoun(found);
+        entries.push({
+          name,
+          kind: "blocked",
+          is: `a ${isLink ? "link to a " : ""}${noun}, not a skill folder`,
+          remove: isLink ? "link" : noun,
+        });
+      } else {
+        entries.push({ name, kind: "duplicate" });
+      }
     } else if (!info.isSymbolicLink()) {
       entries.push({ name, kind: "folder" });
     } else {
@@ -781,27 +801,70 @@ async function readLegacyEntries(
       );
     }
   }
-  // A link to a folder that is itself moved must follow it: made last, to
-  // where its target will be.
+  return settleSiblingLinks(entries, legacy, current);
+}
+
+/**
+ * `entries` with each link into another entry of `legacy` set by what becomes
+ * of that entry, since a link to its old place would break once it is gone:
+ * - moved: the link is made last, to where its target will be;
+ * - a duplicate, to be deleted: the link is made to the agent's copy, or
+ *   waits while that copy lacks the target;
+ * - blocked, so moved only by a later run: the link waits for that run.
+ */
+async function settleSiblingLinks(
+  entries: LegacyEntry[],
+  legacy: string,
+  current: string,
+): Promise<LegacyEntry[]> {
   const legacyReal = await realpath(legacy).catch(() => null);
-  const moved = new Set(
-    entries.filter((e) => e.kind === "folder").map((e) => e.name),
-  );
-  // The target's path below `legacy`, when it is (or is inside) a moved folder.
-  const inMoved = (target: string): string | null => {
+  // The path of `target` below `legacy`, or null when it is not inside.
+  const below = (target: string): string | null => {
     if (legacyReal === null) return null;
     const rel = relative(legacyReal, target);
-    if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) return null;
-    return moved.has(rel.split(sep)[0]) ? rel : null;
+    return rel === "" || rel.startsWith("..") || isAbsolute(rel) ? null : rel;
   };
-  const follows = (e: LegacyEntry): e is LegacyEntry & { kind: "link" } =>
-    e.kind === "link" && inMoved(e.target) !== null;
-  return [
-    ...entries.filter((e) => !follows(e)),
-    ...entries
-      .filter(follows)
-      .map((e) => ({ ...e, target: join(current, inMoved(e.target)!) })),
-  ];
+  const byName = new Map(entries.map((e) => [e.name, e]));
+  const settled: LegacyEntry[] = [];
+  const last: LegacyEntry[] = [];
+  for (const e of entries) {
+    const rel = e.kind === "link" ? below(e.target) : null;
+    const sibling = rel === null ? undefined : byName.get(rel.split(sep)[0]);
+    if (e.kind !== "link" || rel === null || !sibling) {
+      settled.push(e);
+      continue;
+    }
+    const { name, target } = e;
+    const moved = join(current, rel);
+    if (sibling.kind === "folder") {
+      last.push({ ...e, target: moved });
+    } else if (sibling.kind === "blocked") {
+      settled.push({
+        name,
+        kind: "waiting-link",
+        target,
+        sibling: sibling.name,
+      });
+    } else if (sibling.kind === "duplicate") {
+      const copy = await realpath(moved).catch(() => null);
+      // A copy that itself leads back into `legacy` would go with it.
+      if (copy !== null && below(copy) === null) {
+        settled.push({ ...e, target: moved });
+      } else {
+        (sibling.neededBy ??= []).push(name);
+        settled.push({
+          name,
+          kind: "waiting-link",
+          target,
+          sibling: sibling.name,
+          copyTo: moved,
+        });
+      }
+    } else {
+      settled.push(e);
+    }
+  }
+  return [...settled, ...last];
 }
 
 /**
@@ -865,14 +928,23 @@ function legacyMoveAdvice(
         lines.push(removeLink(from));
         notes.push(`${e.name}: a broken link; only the link is removed`);
         break;
-      case "behind-broken-link":
+      case "blocked":
         notes.push(
-          `${e.name}: ${to} is ${e.file ? "a file, not a skill folder" : "a broken link"}, so ${label} does not load it; remove that ${e.file ? "file" : "link"}, then run asm doctor again`,
+          `${e.name}: ${to} is ${e.is}, so ${label} does not load it; remove that ${e.remove}, then run asm doctor again`,
+        );
+        break;
+      case "waiting-link":
+        notes.push(
+          e.copyTo
+            ? `${e.name}: links to ${e.target}, but ${label}'s ${e.sibling} has no copy of it; copy it to ${e.copyTo}, then run asm doctor again`
+            : `${e.name}: links into ${e.sibling}, which is not moved yet; follow the note for ${e.sibling}, then run asm doctor again`,
         );
         break;
       case "duplicate":
         notes.push(
-          `${e.name}: already in ${current}; compare the two, then delete ${from}`,
+          e.neededBy
+            ? `${e.name}: already in ${current}; compare the two, but keep ${from} for now, since ${e.neededBy.join(", ")} lead${e.neededBy.length === 1 ? "s" : ""} into it`
+            : `${e.name}: already in ${current}; compare the two, then delete ${from}`,
         );
         break;
     }
