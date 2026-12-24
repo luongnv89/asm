@@ -1208,6 +1208,111 @@ const batchRecord = (i: number, code: number, stderr: string): string =>
 const pyTraceback = (file: string, line: number, message: string): string =>
   `  File "${file}", line ${line}\n    x = (\nSyntaxError: ${message}\n`;
 
+// Issue #1069 — the "Linter exited with code" warning quotes the linter's
+// output, which names the private copy it was given, in a new folder per run.
+describe("scoreScriptLint names the script in a linter-exit warning (#1069)", () => {
+  let base: string;
+  let dir: string;
+
+  beforeEach(async () => {
+    base = await mkdtemp(join(tmpdir(), "lint-1069-"));
+    dir = join(base, "p1069");
+    await mkdir(join(dir, "scripts", "$&"), { recursive: true });
+    await writeFile(join(dir, "SKILL.md"), "# P1069\n");
+    runCommandMock.mockReset();
+    await fakeLinterPath(base);
+  });
+
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    await rm(base, { recursive: true, force: true });
+  });
+
+  /** The findings of two runs, which must be the same, for `script`. */
+  async function lintTwice(
+    script: string,
+    output: (copy: string) => string,
+  ): Promise<string[]> {
+    await writeFile(join(dir, script), "x\n");
+    runCommandMock.mockImplementation(async (argv: string[]) => ({
+      exitCode: 1,
+      stdout: "",
+      stderr: output(argv[argv.length - 1]),
+    }));
+    const first = await scoreScriptLint(dir);
+    const second = await scoreScriptLint(dir);
+    expect(second.findings).toEqual(first.findings);
+    return first.findings;
+  }
+
+  it.each(["scripts/a.py", "scripts/a.sh", "scripts/$&/a.py", "a.py"])(
+    "names %s by its path in the skill, everywhere it is quoted",
+    async (script) => {
+      const findings = await lintTwice(script, (c) => `${c}: '${c}': denied`);
+
+      expect(findings[0]).toBe(
+        `[WARNING] ${script}:* — Linter exited with code 1: ${script}: '${script}': denied`,
+      );
+    },
+  );
+
+  it("replaces the path before the text is cut to 200 characters", async () => {
+    const findings = await lintTwice(
+      "scripts/a.py",
+      (c) => `${"x".repeat(170)} ${c} ${"y".repeat(100)}`,
+    );
+
+    expect(findings[0]).toBe(
+      `[WARNING] scripts/a.py:* — Linter exited with code 1: ${"x".repeat(170)} scripts/a.py ${"y".repeat(16)}`,
+    );
+  });
+
+  it.each(["scripts/a.sh", "scripts/a.bash"])(
+    "warns when shellcheck cannot read %s and reports no comments",
+    async (script) => {
+      // What shellcheck 0.11 does: exit 2, an empty report, the reason on
+      // stderr. Read as a report, the script counted as linted and clean.
+      await writeFile(join(dir, script), "x\n");
+      runCommandMock.mockImplementation(async (argv: string[]) => {
+        const copy = argv[argv.length - 1];
+        return {
+          exitCode: 2,
+          stdout: '{"comments":[]}\n',
+          stderr: `${copy}: ${copy}: openBinaryFile: permission denied (Permission denied)`,
+        };
+      });
+
+      const first = await scoreScriptLint(dir);
+      const second = await scoreScriptLint(dir);
+
+      expect(first.findings).toEqual([
+        `[WARNING] ${script}:* — Linter exited with code 2: ${script}: ${script}: openBinaryFile: permission denied (Permission denied)`,
+        "Found 0 error(s) and 1 warning(s) across 1 script(s).",
+      ]);
+      expect(first.score).toBe(9);
+      expect(second).toEqual(first);
+    },
+  );
+
+  it("replaces a Windows path whose backslashes python's repr doubled", async () => {
+    // The mock cannot make a Windows temp folder, so call runLinter with one.
+    const copy = "C:\\Temp\\asm-lint-Ab12Cd\\0/a.py";
+    runCommandMock.mockResolvedValue({
+      exitCode: 1,
+      stdout: "",
+      stderr: `denied: '${copy.replaceAll("\\", "\\\\")}'`,
+    });
+
+    const findings = await runLinter(copy, ".py", { relPath: "scripts/a.py" });
+
+    expect(findings).toEqual([
+      expect.objectContaining({
+        message: "Linter exited with code 1: denied: 'scripts/a.py'",
+      }),
+    ]);
+  });
+});
+
 describe("scoreScriptLint checks python scripts in one process (#1052)", () => {
   let base: string;
   let dir: string;
@@ -1816,19 +1921,12 @@ describe.skipIf(!HAS_PYTHON)(
         expect(
           runCommandMock.mock.calls.map((c) => typeof c[1]?.input),
         ).toEqual(["string"]);
-        // locked.py's finding names its private copy, a new folder each run.
-        const sameCopy = (r: typeof result) => ({
-          ...r,
-          findings: r.findings.map((f) =>
-            f.replace(/asm-lint-[^/\\]+[/\\]\d+/, "<copy>"),
-          ),
-        });
-        expect(sameCopy(result)).toEqual(sameCopy(eachOnItsOwn));
+        // Equal as they are: locked.py's finding names the script, not its
+        // private copy in a new folder each run (#1069).
+        expect(result).toEqual(eachOnItsOwn);
         expect(result.findings).toEqual(
           expect.arrayContaining([
-            expect.stringMatching(
-              /^\[WARNING\] scripts\/locked\.py:\* — Linter exited with code 1: \[Errno 13\] Permission denied: /,
-            ),
+            "[WARNING] scripts/locked.py:* — Linter exited with code 1: [Errno 13] Permission denied: 'scripts/locked.py'",
             "[ERROR] scripts/euro.py:1 — SyntaxError: invalid character '€' (U+20AC)",
             "[ERROR] scripts/naïve tabs.py:3 — TabError: inconsistent use of tabs and spaces in indentation",
           ]),
