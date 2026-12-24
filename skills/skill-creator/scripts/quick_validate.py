@@ -64,6 +64,28 @@ def _strip_fenced_code(body):
             fence = None
     return '\n'.join(kept)
 
+
+def _missing_error_recovery(body):
+    """True when a body runs ordered steps but has no failure -> fix table.
+
+    Two or more "Step N" / "Phase N" headings mark ordered steps; a knowledge
+    skill has none, so it is exempt. The "## Error recovery" section counts
+    when it holds a table with a data row, or points to one in references/.
+    The body must already be free of fenced code.
+    """
+    if len(re.findall(r'^#{2,4}[ \t]+(?:Step|Phase)[ \t]+\d', body, re.IGNORECASE | re.MULTILINE)) < 2:
+        return False
+    section = re.search(
+        r'^##[ \t]+Error recovery\b[^\n]*\n(.*?)(?=^#{1,2}[ \t]|\Z)',
+        body,
+        re.IGNORECASE | re.MULTILINE | re.DOTALL,
+    )
+    if not section:
+        return True
+    rows = re.findall(r'^[ \t]*\|', section.group(1), re.MULTILINE)
+    return len(rows) < 3 and 'references/' not in section.group(1)
+
+
 def validate_skill(skill_path):
     """Basic validation of a skill"""
     # Resolve so `.` and `./` give the real folder name (docs folder naming).
@@ -252,6 +274,15 @@ def validate_skill(skill_path):
             "closing check that adapts the skill to the user's style, environment, "
             "and behavior. Copy the template from skill-creator "
             "references/self-improve.md and place it after the skill's final step.",
+            file=sys.stderr,
+        )
+
+    # Warn (non-fatal) if a skill that runs ordered steps has no recovery table.
+    if _missing_error_recovery(body_outside_fences):
+        print(
+            f"WARNING: {skill_md} runs ordered steps but has no '## Error recovery' "
+            "failure -> fix table. Add one row per step that can fail, with a fix "
+            "other than trying again. See skill-creator references/error-recovery.md.",
             file=sys.stderr,
         )
 

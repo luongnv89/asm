@@ -515,15 +515,25 @@ export interface InstalledOverlapReport {
   highConfidenceCount: number;
 }
 
+/** A folder one tool reads skills from. */
+export interface SkillsFolder {
+  dir: string;
+  scope: "global" | "project";
+  toolLabel: string;
+}
+
 export interface RemovalPlan {
   /**
    * `scope` is the install scope of the skill the folder belongs to; absent
-   * is judged as global, the stricter case (#1021).
+   * is judged as global, the stricter case (#1021). `otherFolders` are the
+   * skills folders of every other tool, in both scopes, whatever the scan was
+   * limited to: one may be a link to the folder this entry is in (#1104).
    */
   directories: Array<{
     path: string;
     isSymlink: boolean;
     scope?: "global" | "project";
+    otherFolders?: SkillsFolder[];
   }>;
   ruleFiles: string[];
   agentsBlocks: Array<{ file: string; skillName: string }>;

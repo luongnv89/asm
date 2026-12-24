@@ -8,12 +8,19 @@ import {
   readdir,
   mkdir,
   unlink,
+  readlink,
+  realpath,
 } from "fs/promises";
-import { join, resolve, dirname, relative } from "path";
+import { basename, join, resolve, dirname, relative } from "path";
 import { homedir } from "os";
-import { resolveProviderPath } from "./config";
+import { legacyGlobalDir, resolveProviderPath } from "./config";
+import { stripControlBytes } from "./utils/control-chars";
 import { createDirSymlink } from "./utils/fs";
-import { linkedAncestorOf, linkedRemovalRefusal } from "./utils/path-overlap";
+import {
+  linkedAncestorOf,
+  linkedRemovalRefusal,
+  realEntryPath,
+} from "./utils/path-overlap";
 import type {
   SkillInfo,
   RemovalPlan,
@@ -21,9 +28,42 @@ import type {
   RelocationInfo,
   AppConfig,
   Scope,
+  SkillsFolder,
 } from "./utils/types";
 
 const HOME = homedir();
+
+/**
+ * The skills folders, global and project, of every tool but the one `skill`
+ * belongs to (#1104). A tool disabled in asm counts: it still reads its
+ * folder. The skill's own tool does not: a project folder that links to the
+ * same tool's global one is that global install (#806).
+ */
+function otherSkillsFolders(
+  skill: SkillInfo,
+  config: AppConfig,
+): SkillsFolder[] {
+  const folders: SkillsFolder[] = [];
+  for (const p of config.providers) {
+    if (p.name === skill.provider) continue;
+    const add = (dir: string, scope: SkillsFolder["scope"]) =>
+      folders.push({ dir, scope, toolLabel: p.label });
+    add(resolveProviderPath(p.global), "global");
+    const legacy = legacyGlobalDir(p);
+    if (legacy) add(legacy, "global");
+    add(resolveProviderPath(p.project), "project");
+  }
+  for (const custom of config.customPaths) {
+    if (skill.provider === "custom" && custom.label === skill.providerLabel)
+      continue;
+    folders.push({
+      dir: resolveProviderPath(custom.path),
+      scope: custom.scope,
+      toolLabel: custom.label,
+    });
+  }
+  return folders;
+}
 
 export function buildRemovalPlan(
   skill: SkillInfo,
@@ -44,6 +84,7 @@ export function buildRemovalPlan(
     path: skill.originalPath,
     isSymlink: skill.isSymlink,
     scope: skill.scope,
+    otherFolders: otherSkillsFolders(skill, config),
   });
 
   const name = skill.dirName;
@@ -311,22 +352,81 @@ export interface RemovalRefusal {
   reason: string;
 }
 
+/** The link that makes `other` the real folder `folder`, or null. */
+async function linkToFolder(
+  other: SkillsFolder,
+  folder: string,
+): Promise<string | null> {
+  if ((await realpath(other.dir).catch(() => null)) !== folder) return null;
+  return linkedAncestorOf(join(other.dir, "skill"), other.scope);
+}
+
 /**
- * Each folder in `plan` that must not be removed (#1021), decided from the
- * disk alone; the lock is not trusted. An entry that is a link is never
- * refused: only the link is removed. A real folder reached through a linked
- * ancestor (`.claude/skills -> ../skills`, `~/.claude -> ~/dot/claude`) is
- * refused, even one asm installed there: deleting it deletes what the link
- * leads to, such as the user's collection (`linkedRemovalRefusal`).
+ * Why the real folder `dir` must stay: another tool's skills folder is a link
+ * to the folder it is in, so that tool would lose the skill too (#1104). Null
+ * when no tool does, or when `dir` is a link: only the link is removed. Paths
+ * in `planned` are skipped, since the plan already names that tool's entry.
+ */
+async function sharedFolderRefusal(
+  dir: RemovalPlan["directories"][number],
+  planned: ReadonlySet<string>,
+): Promise<string | null> {
+  const info = await lstat(dir.path).catch(() => null);
+  if (!info || info.isSymbolicLink()) return null;
+  const folder = await realpath(dirname(dir.path)).catch(() => null);
+  if (folder === null) return null;
+
+  const users = new Set<string>();
+  for (const other of dir.otherFolders ?? []) {
+    const entry = join(other.dir, basename(dir.path));
+    if (planned.has(resolve(entry))) continue;
+    const link = await linkToFolder(other, folder);
+    if (!link) continue;
+    const to = await readlink(link).catch(() => "?");
+    users.add(`${other.toolLabel} through the linked folder ${link} -> ${to}`);
+  }
+  if (users.size === 0) return null;
+  return stripControlBytes(
+    `${dir.path} is also used by ${[...users].join(" and by ")}: it is the ` +
+      `same folder. asm does not delete a skill another tool still uses. ` +
+      `Delete it yourself if you want it gone from every tool.`,
+  );
+}
+
+/** Whether both paths lead to the same place on disk. */
+async function sameRealPath(a: string, b: string): Promise<boolean> {
+  const [ra, rb] = await Promise.all(
+    [a, b].map((p) => realpath(p).catch(() => resolve(p))),
+  );
+  return ra === rb;
+}
+
+/**
+ * Each folder in `plan` that must not be removed, decided from the disk
+ * alone; the lock is not trusted. An entry that is a link is never refused:
+ * only the link is removed. Refused are:
+ *
+ * - a real folder reached through a linked ancestor (`.claude/skills ->
+ *   ../skills`, `~/.claude -> ~/dot/claude`), even one asm installed there:
+ *   deleting it deletes what the link leads to, such as the user's collection
+ *   (#1021, `linkedRemovalRefusal`);
+ * - a real folder another tool reaches through such a link
+ *   (`~/.codex/skills -> ~/.claude/skills`): both tools would lose it (#1104).
+ *   Not when `symlinkTo`, a copy elsewhere, takes its place: the other tool
+ *   then finds that copy.
  *
  * Empty when the plan may run.
  */
 export async function findRemovalRefusals(
   plan: RemovalPlan,
+  symlinkTo?: string,
 ): Promise<RemovalRefusal[]> {
   const refusals: RemovalRefusal[] = [];
+  const planned = new Set(plan.directories.map((d) => resolve(d.path)));
   for (const dir of plan.directories) {
-    const reason = await linkedRemovalRefusal(dir.path, dir.scope);
+    let reason = await linkedRemovalRefusal(dir.path, dir.scope);
+    if (!reason && !(symlinkTo && !(await sameRealPath(symlinkTo, dir.path))))
+      reason = await sharedFolderRefusal(dir, planned);
     if (reason) refusals.push({ path: dir.path, reason });
   }
   return refusals;
@@ -335,9 +435,10 @@ export async function findRemovalRefusals(
 /**
  * Remove the emptied parent folder of each removed path. A bare string is
  * judged as a global entry; pass `{ path, scope }` for a project one (#1021).
+ * A folder one of `otherFolders` links to stays, or that link dangles (#1104).
  */
 export async function cleanEmptyParentDirs(
-  paths: Array<string | { path: string; scope?: "global" | "project" }>,
+  paths: Array<string | Omit<RemovalPlan["directories"][number], "isSymlink">>,
 ): Promise<string[]> {
   const cleaned: string[] = [];
   const seen = new Set<string>();
@@ -345,6 +446,7 @@ export async function cleanEmptyParentDirs(
   for (const item of paths) {
     const p = typeof item === "string" ? item : item.path;
     const scope = typeof item === "string" ? undefined : item.scope;
+    const others = typeof item === "string" ? [] : (item.otherFolders ?? []);
     const parent = dirname(p);
     if (seen.has(parent)) continue;
     seen.add(parent);
@@ -359,6 +461,11 @@ export async function cleanEmptyParentDirs(
       // deliberate placeholder and must keep the directory alive.
       const filtered = entries.filter((e) => e !== ".DS_Store");
       if (filtered.length === 0) {
+        const folder = await realpath(parent);
+        const links = await Promise.all(
+          others.map((other) => linkToFolder(other, folder)),
+        );
+        if (links.some((link) => link !== null)) continue;
         await rm(parent, { recursive: true, force: true });
         cleaned.push(parent);
       }
@@ -377,9 +484,10 @@ export async function executeRemoval(
 ): Promise<string[]> {
   const log: string[] = [];
 
-  // Nothing runs when any folder is reached through a link (#1021): `asm
-  // uninstall` and `asm audit -y` check first; the TUI gets the log.
-  const refusals = await findRemovalRefusals(plan);
+  // Nothing runs when any folder is reached through a link (#1021) or used by
+  // another tool through one (#1104): `asm uninstall` and `asm audit -y` check
+  // first; the TUI gets the log.
+  const refusals = await findRemovalRefusals(plan, symlinkTo);
   if (refusals.length > 0) {
     for (const r of refusals) log.push(`Refused to remove: ${r.reason}`);
     return log;
@@ -478,7 +586,13 @@ export async function executeRemoval(
     // failures log the from/to so the user can recreate the symlink.
     for (const repointPath of relocation.repointPaths || []) {
       const parentDir = dirname(repointPath);
-      const relTarget = relative(parentDir, relocation.toPath);
+      // Between real locations: a link is read from the folder it is really
+      // in, which a linked skills folder can put at another depth (#1104).
+      const linkAt = await realEntryPath(repointPath);
+      const relTarget = relative(
+        dirname(linkAt),
+        await realEntryPath(relocation.toPath),
+      );
       try {
         // lstat now, not the scan's view: only a link is replaced. A real
         // folder here is another tool's own copy (#1049).
@@ -493,7 +607,7 @@ export async function executeRemoval(
         }
         if (now) await unlink(repointPath);
         await mkdir(parentDir, { recursive: true });
-        await createDirSymlink(relTarget, repointPath);
+        await createDirSymlink(relTarget, linkAt);
         log.push(`Repointed symlink: ${repointPath} -> ${relTarget}`);
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);

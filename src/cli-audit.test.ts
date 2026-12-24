@@ -1726,3 +1726,43 @@ describe.skipIf(process.platform === "win32")(
     });
   },
 );
+
+// ─── audit -y replaces a copy another tool reaches through a link (#1104) ───
+
+describe.skipIf(process.platform === "win32")(
+  "CLI integration: audit -y with a skills folder two tools share (#1104)",
+  () => {
+    test("the duplicate becomes a link to the kept copy, and the sharing tool still finds the skill", async () => {
+      const base = await realpath(
+        await mkdtemp(join(tmpdir(), "asm-1104-audit-")),
+      );
+      try {
+        const skillsOf = (tool: string) => join(base, "home", tool, "skills");
+        for (const tool of [".agents", ".claude"]) {
+          await mkdir(join(skillsOf(tool), "x"), { recursive: true });
+          await writeFile(
+            join(skillsOf(tool), "x", "SKILL.md"),
+            "---\nname: x\nversion: 1.0.0\ndescription: test skill\n---\n# x\n",
+          );
+        }
+        await mkdir(join(base, "home", ".codex"));
+        await symlink("../.claude/skills", skillsOf(".codex"));
+        await mkdir(join(base, "work"));
+
+        const res = await runCliInProcess(["audit", "-y"], {
+          cwd: join(base, "work"),
+          env: { HOME: join(base, "home") },
+        });
+
+        expect(res.exitCode).toBe(0);
+        expect(res.stderr).toContain("Removed 1 duplicate copy");
+        const kept = join(skillsOf(".agents"), "x");
+        expect((await lstat(kept)).isDirectory()).toBe(true);
+        expect(await realpath(join(skillsOf(".claude"), "x"))).toBe(kept);
+        expect(await realpath(join(skillsOf(".codex"), "x"))).toBe(kept);
+      } finally {
+        await rm(base, { recursive: true, force: true });
+      }
+    });
+  },
+);
