@@ -1146,6 +1146,56 @@ describe("the repo's verify skill", () => {
     }
   });
 
+  // F10 without a scope also removed the repository's own hello-world (#1068).
+  it("changes no project skill when it links and uninstalls one", () => {
+    sh("bash", "git init -q");
+    const projectFiles = [
+      ".agents/skills/hello-world/SKILL.md",
+      ".claude/skills/hello-world/SKILL.md",
+      ".cursor/rules/hello-world.mdc",
+      "AGENTS.md",
+    ];
+    const content =
+      "---\nname: hello-world\ndescription: Project copy.\n---\n" +
+      "<!-- agent-skill-manager: hello-world -->\nx\n<!-- /agent-skill-manager: hello-world -->\n";
+    for (const file of projectFiles) {
+      mkdirSync(join(root, file, ".."), { recursive: true });
+      writeFileSync(join(root, file), content);
+    }
+
+    const setup = oneBlock(
+      read(`${VERIFY}/SKILL.md`),
+      'echo "RUN_DIR=$RUN_DIR"',
+    );
+    const command = (id: string) => {
+      const row = read(`${VERIFY}/feature-map.md`).match(
+        new RegExp("^\\| " + id + " +\\|[^|]*\\| `([^`]+)`", "m"),
+      );
+      expect(row, `the command of ${id}`).not.toBeNull();
+      return row![1];
+    };
+    // The setup's asm runs dist/, which a unit test cannot expect; run src/.
+    const { status, out, err } = sh(
+      "bash",
+      `${setup}
+asm() { TMPDIR='${tmpdir()}' '${join(REPO, "node_modules/.bin/tsx")}' '${join(REPO, "bin/agent-skill-manager.ts")}' "$@"; }
+cp -R '${join(REPO, "tests/fixtures/skills/hello-world")}' "$RUN_DIR/hello-world"
+set -e
+${command("F8")}
+${command("F9")}
+[ -L "$HOME/.claude/skills/hello-world" ]; echo linked
+${command("F10")}
+[ ! -L "$HOME/.claude/skills/hello-world" ]; echo unlinked
+[ -f "$RUN_DIR/hello-world/SKILL.md" ]; echo source kept`,
+    );
+    expect(status, err).toBe(0);
+    expect(out).toMatch(/linked[^]*unlinked[^]*source kept/);
+    for (const file of projectFiles) {
+      expect(existsSync(join(root, file)), `${file} is kept`).toBe(true);
+      expect(readFileSync(join(root, file), "utf8")).toBe(content);
+    }
+  }, 60_000);
+
   it.each(SHELLS)(
     "deletes temp files and keeps the evidence, in %s",
     (shell) => {
