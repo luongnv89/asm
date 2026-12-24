@@ -6,8 +6,7 @@ If a repo is enabled but has no existing index file, treat the pre-count as `0`.
 
 ```bash
 ROOT="$(git rev-parse --show-toplevel)"; RES="$ROOT/data/skill-index-resources.json"
-mkdir -p /tmp/refresh-index
-SNAPSHOT="/tmp/refresh-index/pre-snapshot.json"
+SNAPSHOT="<run folder>/pre-snapshot.json"   # the literal path SKILL.md Step 2 printed
 echo "{}" > "$SNAPSHOT"
 for entry in $(jq -r '.repos[] | select(.enabled == true) | "\(.owner)_\(.repo)"' "$RES"); do
   file="$ROOT/data/skill-index/${entry}.json"
@@ -18,4 +17,4 @@ for entry in $(jq -r '.repos[] | select(.enabled == true) | "\(.owner)_\(.repo)"
 done
 ```
 
-Do not invent a different snapshot path — Cleanup deletes `/tmp/refresh-index`.
+Write the snapshot only inside this run's folder: Cleanup deletes that folder and nothing else.

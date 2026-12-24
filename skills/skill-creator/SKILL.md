@@ -3,7 +3,7 @@ name: "skill-creator"
 description: "Create a skill or bring an existing one up to the same standard (validate + asm eval fix loop); run evals, tune triggering. Use when authoring, fixing, or retrofitting a skill. Don't use for invoking skills, writing prose, or Python scaffolds."
 license: MIT
 metadata:
-  version: 2.5.3
+  version: 2.6.0
   author: "Luong NGUYEN <luongnv89@gmail.com>"
   effort: "max"
   compatibility: "Python 3 for scripts/quick_validate.py; `asm` on PATH for the Gate 2 score check"
@@ -11,7 +11,7 @@ metadata:
 
 # Skill Creator
 
-A skill for creating new skills and iteratively improving them. The agent's context budget is the primary constraint, so this SKILL.md links out to focused reference files.
+A skill for creating new skills and iteratively improving them. This SKILL.md links out to focused reference files to save context budget.
 
 The core loop:
 
@@ -26,7 +26,7 @@ Pick the entry path below first; Path A starts at step 1. User wants to vibe-ite
 
 ## Two entry paths
 
-The skill supports two distinct workflows. **Identify which one the user is on before you do anything else** — they don't share a starting step.
+**Identify which one the user is on before you do anything else** — they don't share a starting step.
 
 - **Path A — Create a new skill from scratch.** The user wants to capture a workflow, codify a pattern, or build a new capability. Start at **"Creating a skill"** below (Capture Intent → Interview → Write SKILL.md → Test → Eval).
 - **Path B — Improve an existing skill.** The user points to a skill that already exists and wants it brought up to standard, fixed, optimized, or iterated based on eval feedback. **Do not start with Capture Intent** — the intent is already encoded in the existing SKILL.md. Start at **"Improving an existing skill"** below.
@@ -68,9 +68,13 @@ Fields are fixed and in this order — never reordered, renamed, or added to: `e
 
 Print it on **every** path that finishes a create or update — Path A, Subpath B1, Subpath B2, and Subpath B3 — and at **every** terminal outcome: a PASS, a BLOCKER, the Phase 0 early exit, a failed prerequisite, an aborted run. Only a run that produced no output at all has no block.
 
+## Cleanup (mandatory)
+
+At **every** end of a run, before the Run stats block, follow `references/cleanup.md`: delete this run's temp folder, report what stays (path, size, reason), and offer older leftovers.
+
 ## Communicating with the user
 
-Users span a wide range of technical familiarity. Match jargon to context cues — terms like "JSON" or "assertion" need evidence the user knows them; briefly define terms when in doubt.
+Match jargon to context cues; briefly define terms like "JSON" or "assertion" when in doubt.
 
 ---
 
@@ -107,7 +111,7 @@ Read `references/frontmatter-rules.md` for the full mandatory rules:
 
 - **Version Management** — set `metadata.version: 1.0.0` on creation; bump patch/minor/major on every edit.
 - **YAML Frontmatter Safety** — double-quote any string value containing YAML-special characters (full list in the reference).
-- **Frontmatter Audit on Review/Evaluation** — required-field check, name/dir match, allowed top-level keys, `metadata.version`, `metadata.author`, YAML safety, and README consistency. Run `python scripts/quick_validate.py <skill-path>` first; it catches mechanical issues without LLM reasoning.
+- **Frontmatter Audit on Review/Evaluation** — required-field check, name/dir match, allowed top-level keys, `metadata.version`, `metadata.author`, YAML safety, and README consistency. Run `PYTHONDONTWRITEBYTECODE=1 python scripts/quick_validate.py <skill-path>` first; it catches mechanical issues without LLM reasoning.
 
 These rules apply on every write. Always confirm them before saving.
 
@@ -122,7 +126,7 @@ Read `references/intent-interview.md` and work it top to bottom. It carries:
 - **Interview and research** — edge cases, example files, success criteria, available MCPs.
 - **Branch mapping before drafting** — name the distinct modes the skill runs in, so branch-specific material is disclosed only on the branch that uses it.
 
-Extract what the conversation already answers before asking the user anything; they fill the gaps and confirm.
+Extract what the conversation already answers before asking the user anything.
 
 ### Write the SKILL.md
 
@@ -150,7 +154,7 @@ For skill-creator's own final response, state the skill changes, checks actually
 
 ### Make it predictable (publish-ready by construction)
 
-The goal of creating a skill here is a **predictable process** — the agent follows the same reliable path every run — and a skill that ships **publish-ready** and clears the skill standard (below) on its first closing check. Read `references/predictability-rubric.md` for the full standard and its checkable pass/fail bar. The hooks you apply _while writing_:
+The goal of creating a skill here is a **predictable process** and a skill that ships **publish-ready** and clears the skill standard (below) on its first closing check. Read `references/predictability-rubric.md` for the full standard and its checkable pass/fail bar. The hooks you apply _while writing_:
 
 - **Demanding completion criteria.** End every major step with a bar the agent can _check_, not vibe — tied to a command, file state, or count. The Step Completion Reports format above is the vehicle. Strong criteria are what stop the agent declaring success early.
 - **Progressive disclosure for non-universal material.** Anything branch-specific, long, or not needed on every run goes to `references/` behind a one-line pointer — this keeps context load low and SKILL.md under the caps. Its step-level analogue is **per-step context delegation**: a delegable step names the slice of `references/` its worker needs and hands that slice over as the worker's `Input`, so the main agent never holds the whole tree (`references/subagent-patterns.md` → _Per-Step Context Delegation_, which also says when the slice isn't worth taking).
@@ -233,6 +237,7 @@ Optional and propose-only. Before the Run stats block, check how skill-creator i
 | `description-optimization.md` | 4-step description-tuning workflow                                      |
 | `environment-modes.md`        | Claude.ai and Cowork adaptations                                        |
 | `readme-template.md`          | AI-skip notice and template for `<skill>-docs/README.md`                |
+| `cleanup.md`                  | Temp folder, kept records, older leftovers                              |
 | `run-stats.md`                | Run-stats field definitions and the start-epoch capture                 |
 
 ---

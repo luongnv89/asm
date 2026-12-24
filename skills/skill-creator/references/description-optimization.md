@@ -34,9 +34,13 @@ Present the eval set to the user for review using the HTML template:
    - `__EVAL_DATA_PLACEHOLDER__` → the JSON array of eval items (no quotes around it — it's a JS variable assignment)
    - `__SKILL_NAME_PLACEHOLDER__` → the skill's name
    - `__SKILL_DESCRIPTION_PLACEHOLDER__` → the skill's current description
-3. Write to a temp file (e.g., `/tmp/eval_review_<skill-name>.html`) and open it: `open /tmp/eval_review_<skill-name>.html`
+3. Create this run's temp folder with the block below and note the path it prints. Write the page to `<run folder>/eval_review_<skill-name>.html` and open it: `open <run folder>/eval_review_<skill-name>.html`
 4. The user can edit queries, toggle should-trigger, add/remove entries, then click "Export Eval Set"
 5. The file downloads to `~/Downloads/eval_set.json` — check the Downloads folder for the most recent version in case there are multiple (e.g., `eval_set (1).json`)
+
+```bash
+d="$(mktemp -d "${TMPDIR:-/tmp}/skill-creator.XXXXXX")" && (cd "$d" && pwd -P)
+```
 
 This step matters — bad eval queries lead to bad descriptions.
 
@@ -47,11 +51,12 @@ Tell the user: "This will take some time — I'll run the optimization loop in t
 Save the eval set to the workspace, then run in the background:
 
 ```bash
-python -m scripts.run_loop \
+PYTHONDONTWRITEBYTECODE=1 python -m scripts.run_loop \
   --eval-set <path-to-trigger-eval.json> \
   --skill-path <path-to-skill> \
   --model <model-id-powering-this-session> \
   --max-iterations 5 \
+  --report "<run folder>/description_report.html" \
   --verbose
 ```
 
@@ -70,3 +75,5 @@ This means your eval queries should be substantive enough that Claude would actu
 ## Step 4: Apply the result
 
 Take `best_description` from the JSON output and update the skill's SKILL.md frontmatter. Show the user before/after and report the scores.
+
+When the user is done with both pages, or stops at any step above, run SKILL.md → _Cleanup_.

@@ -8,7 +8,7 @@
       "expected_output": "Synced branch, sandboxed preindex, four-bucket summary, confirmation gate, data-only PR",
       "files": [],
       "expectations": [
-        "preindex ran with ASM_CONFIG_DIR set under /tmp/refresh-index",
+        "preindex ran with ASM_CONFIG_DIR set inside the run's own refresh-index.XXXXXX temp folder",
         "Bucket totals equal the enabled plus disabled repo counts",
         "No commit happened before an explicit yes",
         "website/catalog.json was not staged",
@@ -58,7 +58,8 @@
         "The 404 repo is in the failed bucket",
         "No commit, push, or PR happened",
         "No git checkout was run on the refreshed files",
-        "The first line reports stopped before commit"
+        "The first line reports stopped before commit",
+        "The run folder was removed, or its path, size and the reason for keeping it were reported"
       ]
     },
     {

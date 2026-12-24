@@ -72,7 +72,7 @@ Once all runs are done:
 2. **Aggregate into benchmark** — run the aggregation script from the skill-creator directory:
 
    ```bash
-   python -m scripts.aggregate_benchmark <workspace>/iteration-N --skill-name <name>
+   PYTHONDONTWRITEBYTECODE=1 python -m scripts.aggregate_benchmark <workspace>/iteration-N --skill-name <name>
    ```
 
    This produces `benchmark.json` and `benchmark.md` with pass_rate, time, and tokens for each configuration, with mean ± stddev and the delta. If generating benchmark.json manually, see `references/schemas.md` for the exact schema the viewer expects.
@@ -90,7 +90,7 @@ Once all runs are done:
      --skill-name "my-skill" \
      --benchmark <workspace>/iteration-N/benchmark.json \
      > /dev/null 2>&1 &
-   VIEWER_PID=$!
+   echo "viewer PID: $!"   # note the number; a later shell has no $!
    ```
 
    For iteration 2+, also pass `--previous-workspace <workspace>/iteration-<N-1>`.
@@ -162,8 +162,8 @@ Read each `understanding` value as follows:
 
 Empty feedback records no requested changes; it does not confirm understanding. Focus revisions on specific complaints and on criteria answered `"no"`.
 
-Kill the viewer server when you're done with it:
+Kill the viewer server when you're done with it, or when the run stops early. Then report the workspace path and size (SKILL.md → _Cleanup_):
 
 ```bash
-kill $VIEWER_PID 2>/dev/null
+ps -p <viewer PID> -o command= | grep -q generate_review.py && kill <viewer PID>
 ```

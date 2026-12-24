@@ -38,5 +38,5 @@ Cowork has subagents but no browser, so test execution works but result viewing 
 Package the skill and present the resulting `.skill` file path so the user can install it. The package holds the skill folder only; the sibling `<skill>-docs/` never ships.
 
 ```bash
-python -m scripts.package_skill <path/to/skill-folder>
+PYTHONDONTWRITEBYTECODE=1 python -m scripts.package_skill <path/to/skill-folder>
 ```

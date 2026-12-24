@@ -59,6 +59,7 @@ Run it inside the `agent-skill-manager` repo with `node`, `npm`, `git`, `jq`, an
 | `references/summary-template.md` | Markdown template for the refresh summary                      |
 | `references/commit-and-pr.md`    | Branch step, commit message, and `gh pr create` body           |
 | `references/edge-cases.md`       | Failure conditions and the required response for each          |
+| `references/cleanup.md`          | Run-folder deletion, what is kept, and older leftovers         |
 
 ## Output
 

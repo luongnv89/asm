@@ -6,7 +6,7 @@ compatibility: "Claude Code"
 allowed-tools: Bash Read Write Edit Grep Glob
 effort: high
 metadata:
-  version: 1.4.4
+  version: 1.5.0
   author: luongnv89
 ---
 
@@ -59,7 +59,7 @@ Verify each before any ingest. Stop and tell the user if any fails.
 
 ## Pipeline
 
-Follow these steps in order. Each step has a verification check — do not proceed if the check fails. Long scripts and templates live in `references/`; read the linked file when you reach that step.
+Follow these steps in order. Each step has a verification check — do not proceed if the check fails. From Step 2 on, every stop, decline or failure still runs _Cleanup_ before the final report. Long scripts and templates live in `references/`; read the linked file when you reach that step.
 
 Many agent hosts start each command in a fresh shell. Start every code block with `ROOT="$(git rev-parse --show-toplevel)"; RES="$ROOT/data/skill-index-resources.json"` instead of relying on variables from an earlier step.
 
@@ -84,26 +84,34 @@ Verification: `enabled[]` is non-empty, every per-repo JSON parses, and `git sta
 
 ### Step 2: Snapshot pre-run skill counts
 
+List leftovers from earlier runs (`references/cleanup.md` → _Leftovers_), then create this run's folder and note the path it prints:
+
+```bash
+d="$(mktemp -d "${TMPDIR:-/tmp}/refresh-index.XXXXXX")" && (cd "$d" && pwd -P)
+```
+
+Use that literal path wherever `<run folder>` appears below. Each run has its own, so two runs cannot overwrite each other's files.
+
 Record current `skillCount` for each enabled repo so Step 7 can report deltas. Run the loop in `references/snapshot.md`. Missing index file → pre-count `0`.
 
 ### Step 3: Run `npm run preindex`
 
 Re-ingest every enabled repo. Capture stdout and the exit code — `preindex` exits 1 if any repo fails, but **do not abort**. Partial results still classify.
 
-`preindex` writes each ingest to `getIndexDir()` before copying it into `data/skill-index/`. Without an override that is the user's real `~/.config/agent-skill-manager/skill-index/`, a change no git diff shows. Always set `ASM_CONFIG_DIR` to a scratch directory:
+`preindex` writes each ingest to `getIndexDir()` before copying it into `data/skill-index/`. Without an override that is the user's real `~/.config/agent-skill-manager/skill-index/`, a change no git diff shows. Always set `ASM_CONFIG_DIR` to a folder inside the run folder:
 
 ```bash
 ROOT="$(git rev-parse --show-toplevel)"
-mkdir -p /tmp/refresh-index/asm-config
-LOG="/tmp/refresh-index/preindex.log"
-rm -f /tmp/refresh-index/preindex.exit
+RUN_DIR="<run folder>"; LOG="$RUN_DIR/preindex.log"
+mkdir -p "$RUN_DIR/asm-config"
+rm -f "$RUN_DIR/preindex.exit"
 cd "$ROOT"
-ASM_CONFIG_DIR=/tmp/refresh-index/asm-config npm run preindex > "$LOG" 2>&1
-echo $? > /tmp/refresh-index/preindex.exit.tmp && mv /tmp/refresh-index/preindex.exit.tmp /tmp/refresh-index/preindex.exit
+ASM_CONFIG_DIR="$RUN_DIR/asm-config" npm run preindex > "$LOG" 2>&1
+echo $? > "$RUN_DIR/preindex.exit.tmp" && mv "$RUN_DIR/preindex.exit.tmp" "$RUN_DIR/preindex.exit"
 cat "$LOG"
 ```
 
-`preindex` clones every enabled repo in sequence and can run for many minutes. If the host's command timeout is shorter, run the whole block in the background and wait until `/tmp/refresh-index/preindex.exit` exists; it holds the exit code. The `Done:` line prints only on a normal return, so don't wait for it.
+`preindex` clones every enabled repo in sequence and can run for many minutes. If the host's command timeout is shorter, run the whole block in the background and wait until `<run folder>/preindex.exit` exists; it holds the exit code. The `Done:` line prints only on a normal return, so don't wait for it.
 
 Verification: the log exists and contains one line per enabled repo: `  {source} ... {N} skills` or `  {source} ... FAILED: {error}`. If the log is empty or no line matches, stop — that is environmental, not a per-repo failure.
 
@@ -160,7 +168,8 @@ End the run with the Step 7 summary, preceded by a short header the user can rea
 1. **Result** — first line: `PR opened`, `stopped before commit` (declined gate or empty diff), or `blocked at Step N` with the reason.
 2. **Evidence** — the checks that ran and their results: `preindex` exit code, `build-catalog` exit, diff-scope check, and the PR URL.
 3. **Uncertainty** — `build-catalog` proves the index is structurally valid, not that every upstream skill installs. Failed repos keep their old index data. Name any repo whose bucket was inferred from a missing log line.
-4. **Decision** — what the user must still do: review and merge the PR, or re-run after fixing the named failure. Approval to commit was the Step 8 `yes`; no other approval is needed.
+4. **Decision** — what the user must still do: review and merge the PR, or re-run after fixing the named failure. Approval to commit was the Step 8 `yes`; no other approval is needed, except to remove leftovers from earlier runs.
+5. **Cleanup** — `run folder removed`, or each kept path with its size and reason; then any leftovers found.
 
 ## Step Completion Reports
 
@@ -178,13 +187,14 @@ Use `√` for pass, `×` for fail, `—` for context. Checks per step:
 
 - **Repo sync** — `branch up to date`, `stash restored (if dirty)`
 - **Step 1** — `enabled[] non-empty`, `per-repo JSON parseable`, `website/ and data/ clean`
-- **Step 2** — `snapshot written`
+- **Step 2** — `leftovers listed`, `run folder created`, `snapshot written`
 - **Step 3** — `log exists`, `one line per enabled source`
 - **Step 4** — `every repo in exactly one bucket`, `totals add up`
 - **Step 5** — `build-catalog exit 0`, `catalog.json valid JSON`
 - **Step 6** — `diff scope contained`
 - **Step 7** — `summary printed`, `X+Y+Z+W matches list sizes`
 - **Step 8** — `user confirmed yes`, `PR URL returned` (skip this block if the user declined)
+- **Cleanup** — `run folder removed or kept with reason`
 
 ## Expected Output
 
@@ -204,7 +214,8 @@ If any of items 1–5 fails, stop before the Step 8 confirmation gate: no commit
 
 - Exactly the files under `data/skill-index/` and `data/skill-search-index.json` (and optionally `data/skill-index-resources.json`) are staged
 - `website/catalog.json` was rebuilt as a check and was **not** staged
-- `preindex` ran with `ASM_CONFIG_DIR` pointing under `/tmp/refresh-index/`
+- `preindex` ran with `ASM_CONFIG_DIR` pointing inside this run's folder
+- The run folder was removed, or the report gives its path, size and the reason it was kept
 - Four-bucket totals equal `len(enabled) + len(disabled)`
 - Commit message matches the template in `references/commit-and-pr.md`
 - `gh pr view --json url` returns a URL
@@ -247,11 +258,7 @@ Read `references/edge-cases.md` for the full list (empty enabled set, unreachabl
 
 ## Cleanup
 
-After the PR is opened (or the pipeline aborts), remove temporary artifacts:
-
-```bash
-rm -rf /tmp/refresh-index
-```
+Read `references/cleanup.md` and follow it at **every** end of the run after Step 2: PR opened, gate declined, empty diff, or a stop at any step. It confirms `preindex` has ended, deletes the run folder after a target check (or keeps it when `preindex` failed, for the log), and covers the offer to remove older leftovers. Never delete a leftover without its own yes.
 
 Leave the working tree as the user left it. Do not `git checkout` anything they did not stage.
 
@@ -261,7 +268,7 @@ Optional and propose-only. After the run's result is delivered, run this check:
 
 1. Look for a lasting mismatch this run exposed — a correction the user made twice, a standing preference they stated, or a failed assumption a workaround fixed. A choice about this task's content does not count.
    - **Style** — the user reshaped the four-bucket summary, the result header, or the PR body.
-   - **Environment** — `npm run preindex`, `gh`, `jq`, or the `/tmp/refresh-index/` scratch path failed and a workaround worked.
+   - **Environment** — `npm run preindex`, `gh`, `jq`, or the temp folder failed and a workaround worked.
    - **Behavior** — the user always asks for a draft PR, a reviewer, or the same extra check before the confirmation gate.
 2. Nothing found, already proposed in this conversation, or no user present to approve (a subagent, unattended, or test run) → print nothing.
 3. Found → print one short proposal, marked optional, for the mismatch most likely to recur. Place it after the result, before any block this skill must print last, and never alongside another question. State what you observed and the exact edit (file, old → new).
@@ -278,3 +285,4 @@ Optional and propose-only. After the run's result is delivered, run this check:
 - `references/summary-template.md` — Step 7 four-bucket markdown
 - `references/commit-and-pr.md` — Step 8 confirmation, commit, and PR commands
 - `references/edge-cases.md` — edge cases and error handling
+- `references/cleanup.md` — run-folder deletion, what is kept, leftovers from earlier runs

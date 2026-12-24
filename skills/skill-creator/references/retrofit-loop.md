@@ -48,7 +48,7 @@ done
 [ -n "$PY" ] || { echo "Error: no Python 3 interpreter with PyYAML ('yaml') found. Install PyYAML, then re-run." >&2; exit 1; }
 ```
 
-Use `"$PY" "$QV" "$SKILL_PATH"` everywhere this loop invokes `quick_validate.py`. If either `$QV` or `$PY` fails to resolve, stop as a failed prerequisite and print the Run stats block.
+Use `PYTHONDONTWRITEBYTECODE=1 "$PY" "$QV" "$SKILL_PATH"` everywhere this loop invokes `quick_validate.py`. The prefix keeps `__pycache__` out of skill-creator's own folder. If either `$QV` or `$PY` fails to resolve, stop as a failed prerequisite and print the Run stats block.
 
 ## Repo Sync Before Edits (mandatory)
 
@@ -78,7 +78,7 @@ if SKILL_PATH="$(cd "$SKILL_PATH" && pwd -P)" &&   # resolve `.` and `./`
   ART="${ASM_IMPROVER_ART:-$DOCS/.asm-improver}"; unset ASM_IMPROVER_ART   # one-shot caller preset
   mkdir -p "$ART" && echo "ART=$ART"
   asm eval "$SKILL_PATH" --json > "$ART"/baseline.json
-  "$PY" "$QV" "$SKILL_PATH" > "$ART"/baseline-quickvalidate.txt 2>&1 || true
+  PYTHONDONTWRITEBYTECODE=1 "$PY" "$QV" "$SKILL_PATH" > "$ART"/baseline-quickvalidate.txt 2>&1 || true
 else
   echo "STOP: cannot resolve the skill folder or its docs folder" >&2
 fi
@@ -105,7 +105,7 @@ It handles trailing whitespace, CRLF normalization, and a missing `effort`. A dr
 
 ```bash
 asm eval "$SKILL_PATH" --json > "$ART"/iter-1.json
-"$PY" "$QV" "$SKILL_PATH"
+PYTHONDONTWRITEBYTECODE=1 "$PY" "$QV" "$SKILL_PATH"
 ```
 
 Many skills jump 5–15 points here without touching the body.
@@ -114,7 +114,7 @@ Many skills jump 5–15 points here without touching the body.
 
 `quick_validate.py` and the Frontmatter Audit come first because they gate publish. Walk the Gate 1 table in `skill-standard.md` top to bottom and repair each failing item from the reference that owns its rule. Look deliberately for the one check no validator catches: **Skill invokes another skill without dependency metadata and a first-use lease lifecycle** (`skill-standard.md` → _Dependency preflight_).
 
-Re-run `"$PY" "$QV" "$SKILL_PATH"` after every Gate 1 edit. Do not enter Phase 2b until Gate 1 is clean.
+Re-run `PYTHONDONTWRITEBYTECODE=1 "$PY" "$QV" "$SKILL_PATH"` after every Gate 1 edit. Do not enter Phase 2b until Gate 1 is clean.
 
 Fix each failed writing and human-review check using `human-review-audit.md`, and save the re-check to `.asm-improver/human-review-audit.md`. Fixes belong in the target skill, not just the report.
 
@@ -132,7 +132,7 @@ For each category below 8:
 
 1. Read `category-playbook.md` for that category's fix patterns
 2. Apply them with `Edit`, or `Write` when restructuring a whole section
-3. Re-run `asm eval "$SKILL_PATH" --json` and `"$PY" "$QV" "$SKILL_PATH"`, checking **every** category's delta, not just the one you edited
+3. Re-run `asm eval "$SKILL_PATH" --json` and `PYTHONDONTWRITEBYTECODE=1 "$PY" "$QV" "$SKILL_PATH"`, checking **every** category's delta, not just the one you edited
 
 **Never batch-edit categories blindly.** Fixes interact: expanding the body for `testability` can tank `context-efficiency` or breach the 500-line cap. One at a time; keep what helps, revert what regresses either gate.
 
@@ -226,4 +226,4 @@ Walk this before writing the Phase 7 report.
 - **Body over 500 lines or 3000 words**: split into `references/` until it clears both with margin. Over 3000 words the body fails Gate 1; `context-efficiency` then falls below Gate 2's floor of 8, even with every other point earned, from 3376 words, and caps at 6 from 4126; the evaluator's count is in `baseline.json` under the Context efficiency findings.
 - **The target's content is pinned by a test**: grep the repo for the skill name before editing. Keep pinned phrasing verbatim or update the test in the same commit.
 - **Loop caps out at 8 iterations**: the skill has structural issues the loop cannot solve. Write the blocker report and hand back to the user.
-- **Destructive action**: never `rm -rf` the skill directory. `asm eval --fix` creates `SKILL.md.bak` — leave it until the user explicitly cleans up.
+- **Destructive action**: never `rm -rf` the skill directory. `asm eval --fix` creates `SKILL.md.bak` — leave it until the user explicitly cleans up, and name it on the report's `Kept` line.

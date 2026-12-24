@@ -8,7 +8,7 @@ effort: high
 dependencies:
   - skill-creator
 metadata:
-  version: 1.1.2
+  version: 1.2.0
   author: luongnv89
 ---
 
@@ -35,13 +35,14 @@ Pick one before Phase 0; they diverge at Phase 2.
 
 ## Run variables
 
-Every snippet below uses these four. **Bash tool calls do not share shell state**, so re-declare them at the top of each call that needs them — an empty `$SKILL_PATH` turns `cp -R "$SKILL_PATH/."` into a copy of the filesystem root. Capture `RUN_EPOCH` once and reuse the _number_; never re-stamp it.
+Every snippet below uses these five. **Bash tool calls do not share shell state**, so re-declare them at the top of each call that needs them — an empty `$SKILL_PATH` turns `cp -R "$SKILL_PATH/."` into a copy of the filesystem root. Capture `RUN_EPOCH` once and reuse the _number_; never re-stamp it.
 
 ```bash
 SS="<this-skill-dir>"                                                # this skill: absolute path of the dir holding this SKILL.md
 SKILL_PATH="$HOME/.claude/skills/<target>"                           # the target: the dir holding SKILL.md
 QV="<SKILL_CREATOR_DIR>/scripts/quick_validate.py"                   # the Phase 4 gate: literal path from the acquire
 # RUN_EPOCH: reuse the number the preflight printed, e.g. RUN_EPOCH=1787948450
+RUN_DIR="<run folder>"                                               # the literal absolute path printed under Run folder
 ```
 
 ## Dependency Preflight (mandatory)
@@ -65,23 +66,38 @@ asm deps acquire skill-creator --session "skill-shortener-$RUN_EPOCH" --json
 
 Set `QV` to `scripts/quick_validate.py` under the directory holding the returned `skillMdPath`, and reuse that literal path. If the acquire fails, stop before the snapshot and report its error — never continue with a partial run. Mode 2 never acquires.
 
-The main agent releases the lease from its own `finally`/shutdown handling — after Phase 4, or at any earlier stop:
+The main agent releases the lease from its own `finally`/shutdown handling, as part of _Cleanup_ — after Phase 4, or at any earlier stop:
 
 ```bash
 asm deps release --session "skill-shortener-$RUN_EPOCH" --json
 ```
+
+## Run folder (both modes)
+
+After the preflight (and the acquire in Mode 1), list leftovers from earlier runs (`references/cleanup.md` → _Leftovers_). Then create this run's own folder, so two runs never overwrite each other, and note the path it prints as `RUN_DIR`:
+
+```bash
+: "${SKILL_PATH:?set SKILL_PATH to the target skill directory}"
+: "${RUN_EPOCH:?reuse the epoch captured in the preflight}"
+REAL="$(cd "$SKILL_PATH" && pwd -P)" || exit 1
+case "$(pwd -P)/" in "$REAL"/*) echo "cwd is inside $REAL — run from outside it, or the workdir is copied into itself" >&2; exit 1;; esac
+mkdir -p .skill-shortener && mkdir ".skill-shortener/run-$RUN_EPOCH" && (cd ".skill-shortener/run-$RUN_EPOCH" && pwd -P)
+```
+
+From here on, every stop, decline or failure still runs _Cleanup_.
 
 ## Snapshot and Repo Sync Before Edits (mandatory)
 
 **Always snapshot first.** The most common target — `~/.claude/skills/<name>/` — is _not_ a git repository, so git is not a guaranteed undo path, and this skill rewrites a whole directory rather than one file:
 
 ```bash
-: "${SKILL_PATH:?set SKILL_PATH to the target skill directory}"
-: "${RUN_EPOCH:?reuse the epoch captured in the preflight}"
-case "$PWD/" in "$SKILL_PATH"/*) echo "cwd is inside $SKILL_PATH — run from outside it, or the workdir is copied into itself" >&2; exit 1;; esac
-SNAP=".skill-shortener/snapshot-$RUN_EPOCH"
-mkdir -p "$SNAP" && cp -R "$SKILL_PATH/." "$SNAP/"
+: "${SKILL_PATH:?}"; : "${RUN_DIR:?set RUN_DIR to the run folder}"
+SNAP="$RUN_DIR/snapshot"
+REAL="$(cd "$SKILL_PATH" && pwd -P)" && mkdir "$SNAP" && cp -R "$REAL/." "$SNAP/" &&
+  printf '%s\n' "$REAL" > "$RUN_DIR/snapshot.ok" || { echo "no new snapshot; keep any snapshot.ok" >&2; exit 1; }
 ```
+
+`snapshot.ok` marks a complete copy and names its skill; a restore needs it. If the block fails, stop and run _Cleanup_.
 
 Then sync **only if** the target directory itself is a git work tree root — `rev-parse --git-dir` succeeds for any nested path inside a larger repo, and must not trigger fetch/pull of that tree:
 
@@ -91,7 +107,7 @@ if [ -n "$toplevel" ] && [ "$(cd "$SKILL_PATH" && pwd -P)" = "$toplevel" ]; then
   branch="$(git -C "$SKILL_PATH" rev-parse --abbrev-ref HEAD)"
   git -C "$SKILL_PATH" fetch origin && git -C "$SKILL_PATH" pull --rebase origin "$branch"
 else
-  echo "note: $SKILL_PATH is not a git work tree root — $SNAP is the only undo path; skip fetch/pull"
+  echo "note: $SKILL_PATH is not a git work tree root — $RUN_DIR/snapshot is the only undo path; skip fetch/pull"
 fi
 ```
 
@@ -111,12 +127,12 @@ Every section of the body gets exactly one, and each has one reference behind it
 
 ### Phase 0 — Baseline
 
-**Mode 2 — skip snapshot and git sync.** Audit-only must not reach `fetch` / `pull --rebase`. Run the preflight and the two `measure_skill.py` commands below, then continue to Phase 1. Do not acquire `skill-creator`, do not create `$SNAP`, and do not run the repo-sync block.
+**Mode 2 — skip snapshot and git sync.** Audit-only must not reach `fetch` / `pull --rebase`. Run the preflight, create the run folder, run the two `measure_skill.py` commands below, then continue to Phase 1. Do not acquire `skill-creator`, do not create a snapshot, and do not run the repo-sync block.
 
-**Mode 1.** Run the preflight, acquire `skill-creator`, take the snapshot, sync only when `$SKILL_PATH` is itself the git work tree root (see above), then measure:
+**Mode 1.** Run the preflight, acquire `skill-creator`, create the run folder, take the snapshot, sync only when `$SKILL_PATH` is itself the git work tree root (see above), then measure:
 
 ```bash
-python3 "$SS/scripts/measure_skill.py" "$SKILL_PATH" --json --out .skill-shortener/baseline.json
+python3 "$SS/scripts/measure_skill.py" "$SKILL_PATH" --json --out "${RUN_DIR:?}/baseline.json"
 python3 "$SS/scripts/measure_skill.py" "$SKILL_PATH"   # the human-readable section table
 ```
 
@@ -124,11 +140,11 @@ The section table, largest first, is where the fat is — read it before reading
 
 **Early exit.** If the verdict is `WITHIN_CAP`, stop: print the current footprint and say no shortening is warranted — splitting a body that already fits costs a pointer hop for no saving. The one exception is an existing `references/` tree that is chained or orphaned; see _Edge cases_. The user can override.
 
-**Done when:** `.skill-shortener/baseline.json` exists with a non-empty `sections` array, and the verdict is recorded.
+**Done when:** `$RUN_DIR/baseline.json` exists with a non-empty `sections` array, and the verdict is recorded.
 
 ### Phase 1 — Classify every section (the manifest)
 
-Read the body, then assign every heading from `baseline.json` exactly one disposition. Write `.skill-shortener/manifest.json`:
+Read the body, then assign every heading from `baseline.json` exactly one disposition. Write `$RUN_DIR/manifest.json`:
 
 ```json
 {
@@ -194,27 +210,26 @@ When the plan extracts three or more reference files and the Agent tool is avail
 
 ```bash
 python3 "$SS/scripts/verify_shorten.py" "$SKILL_PATH" \
-  --manifest .skill-shortener/manifest.json \
-  --baseline .skill-shortener/baseline.json
-python3 "$QV" "$SKILL_PATH"
+  --manifest "${RUN_DIR:?}/manifest.json" \
+  --baseline "$RUN_DIR/baseline.json"
+PYTHONDONTWRITEBYTECODE=1 python3 "$QV" "$SKILL_PATH"
 ```
 
 Then do the **read-back**, which no script can do for you: open every file the plan created and confirm the material arrived complete and reads as instructions rather than as an excerpt. The script proves the manifest is exhaustive and the wiring is sound; only the read-back proves the content survived the move.
 
-On a failure, fix and re-run — up to 3 rounds, then report what still fails instead of looping. If the result is worse than the original, restore — guarding both variables, because an empty `$SNAP` leaves a deleted skill and nothing to put back:
-
-```bash
-: "${SKILL_PATH:?}"; : "${SNAP:?}"; test -d "$SNAP" || { echo "no snapshot at $SNAP" >&2; exit 1; }
-rm -rf "$SKILL_PATH" && cp -R "$SNAP" "$SKILL_PATH"
-```
+On a failure, fix and re-run — up to 3 rounds, then report what still fails instead of looping. If the result is worse than the original, restore it with the block in `references/cleanup.md` → _Restore the original_, never by hand.
 
 **Done when:** `verify_shorten.py` exits 0, `quick_validate.py` exits 0, and every created file has been read back.
+
+## Cleanup
+
+At **every** end of the run — shortened, plan only, declined, early exit, restored, or blocked — follow `references/cleanup.md` before the final report. It deletes the run folder after a target check, but keeps the snapshot until the user accepts the result, and removes older leftovers only after a separate yes.
 
 ## Edge cases
 
 Only the ones where judgment reliably goes wrong — everything else, handle on the merits.
 
-- **Already within both caps** → take the Phase 0 early exit. Splitting a body that fits adds a pointer hop and saves nothing.
+- **Already within both caps** → take the Phase 0 early exit.
 - **The target already has `references/`** → measure it too. A chained or orphaned existing tree is in scope even when the body fits, and it is the one case where a `WITHIN_CAP` verdict still warrants work.
 - **The path is a collection** (no `SKILL.md` at the root, children have one) → ask which skill. Never span two skills in one manifest.
 - **The user asks to cut a never-cut block** → say in one sentence why it stays, then pursue the size target through the other dispositions. Do not silently comply, and do not refuse the whole task.
@@ -235,7 +250,7 @@ After each phase, print:
   Result:             PASS | FAIL | PARTIAL
 ```
 
-Per-phase checks: Phase 0 `Preflight`, `Lease acquired` (Mode 1), `Snapshot`, `Baseline measured`, `Cap verdict`. Phase 1 `Every section classified`, `Reasons given`, `Load conditions written`. Phase 2 `Plan presented`, `Approval received`. Phase 3 `Destinations written`, `Pointers conditional`, `Version bumped`. Phase 4 `verify_shorten`, `quick_validate`, `Read-back`, `Lease released`.
+Per-phase checks: Phase 0 `Preflight`, `Lease acquired` (Mode 1), `Leftovers listed`, `Run folder created`, `Snapshot`, `Baseline measured`, `Cap verdict`. Phase 1 `Every section classified`, `Reasons given`, `Load conditions written`. Phase 2 `Plan presented`, `Approval received`. Phase 3 `Destinations written`, `Pointers conditional`, `Version bumped`. Phase 4 `verify_shorten`, `quick_validate`, `Read-back`. Cleanup `Run folder removed or kept with reason`, `Lease released`.
 
 ## Final output
 
@@ -244,7 +259,8 @@ End every run with a short report the user can read without scrolling back, ahea
 1. **Result** — first line: `shortened`, `plan only` (Mode 2, or the plan was declined), `no change` (the `WITHIN_CAP` early exit), `restored` (the result was worse than the original), or `blocked at Phase N` with the reason.
 2. **Evidence** — body lines and words before → after from `measure_skill.py`, the `verify_shorten.py` and `quick_validate.py` exit codes, and every file created.
 3. **Uncertainty** — the checks prove the manifest and the wiring, not behavior: the shortened skill was not run. Name any section whose read-back raised a doubt.
-4. **Decision** — in Mode 1, the Phase 2 go-ahead was the approval; no other approval is needed. For `plan only`, the user decides whether to apply the plan.
+4. **Decision** — for `shortened`, ask whether the result is good; the snapshot stays until they say so. For `plan only`, the user decides whether to apply the plan.
+5. **Cleanup** — run folder removed, or its path, size and why it stays; any leftovers found.
 
 When reviewing a run's output (by eval or by a human), also check that a reader can:
 
@@ -290,3 +306,4 @@ Fields are fixed and in this order: `elapsed`, `tokens`, `cost`, `agents`, `skil
 | `references/behavior-preservation.md` | you are assigning `KEEP` — it names the blocks that may never be cut, whatever they cost |
 | `references/cut-list.md`              | you are assigning `CUT` — what is safe to delete and how to word the reason              |
 | `references/split-patterns.md`        | you are assigning `MOVE` — choosing the destination, writing the pointer, flattening     |
+| `references/cleanup.md`               | you list leftovers, restore the original, and at every end of the run                    |

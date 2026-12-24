@@ -48,7 +48,7 @@ While tailoring, do not:
 
 | Situation                                                                                     | Action                                                                                                                                                              |
 | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Path A — creating a skill                                                                     | Include the tailored template in the first draft. `scripts/init_skill.py` scaffolds it.                                                                             |
+| Path A — creating a skill                                                                     | Include the tailored template in the first draft. `PYTHONDONTWRITEBYTECODE=1 python3 scripts/init_skill.py` scaffolds it.                                           |
 | Path B — the section is missing                                                               | Add the tailored template. B1 and the closing loop repair it as a Gate 1 finding in Phase 2. B3 starts only on a Gate 1 pass, so route the target through B1 first. |
 | Path B — the section is present (tailored, or the opt-out line `Off — the user opted out.`)   | Keep it as it is. Never restore the template over an opt-out.                                                                                                       |
 | Path B — present, not the opt-out line, but a line outside the bullets is missing or weakened | Restore that line from the template. Keep the tailored bullets.                                                                                                     |
@@ -65,7 +65,7 @@ Skill-creator applies its own approved proposals this way; the template's step 6
 2. **Edit skill-creator's own SKILL.md or `references/`** — the directory holding the SKILL.md the run followed. If that directory is an installed copy (a symlink, or a skills directory a package manager writes to), tell the user before editing, and offer the source repository instead when you know it.
 3. **Change, don't append.** Rewrite the instruction that caused the mismatch. Add a new line only when no existing instruction covers the case. Move long or branch-specific material to `references/`.
 4. **Bump `metadata.version`** — PATCH, as the template does; skill-creator uses MINOR when its own edit adds a step or an option (`frontmatter-rules.md` → _Version Management_).
-5. **Re-check the skill.** Run `python scripts/quick_validate.py <skill-path>` and confirm it adds no error or `WARNING` line. Confirm the body stays under 500 lines and 3000 words. If a test pins the skill's content (grep the repo for the skill name), run it.
+5. **Re-check the skill.** Run `PYTHONDONTWRITEBYTECODE=1 python scripts/quick_validate.py <skill-path>` and confirm it adds no error or `WARNING` line. Confirm the body stays under 500 lines and 3000 words. If a test pins the skill's content (grep the repo for the skill name), run it.
 6. **Report in one line** — file, old → new, version.
 
 Commit or push only when the user asks.
