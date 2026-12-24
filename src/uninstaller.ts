@@ -398,21 +398,20 @@ export async function executeRemoval(
         const targetParent = dirname(relocation.toPath);
         await mkdir(targetParent, { recursive: true });
 
-        // The target slot is currently a symlink (or stale entry) pointing
-        // back at fromPath. Unlink it so rename has a clean destination.
-        try {
-          await unlink(relocation.toPath);
-        } catch (err: unknown) {
-          if (
-            !(err instanceof Error) ||
-            !("code" in err) ||
-            err.code !== "ENOENT"
-          ) {
-            // Best-effort: if it's a non-empty dir we can't move over, fall
-            // back to a full remove so rename can proceed.
-            await rm(relocation.toPath, { recursive: true, force: true });
-          }
+        // The target slot is a symlink pointing back at fromPath. Unlink it
+        // so rename has a clean destination. lstat now, not the scan's view:
+        // anything else found there is not asm's to remove (#1059).
+        const slot = await lstat(relocation.toPath).catch((err: unknown) => {
+          if (err instanceof Error && "code" in err && err.code === "ENOENT")
+            return null;
+          throw err;
+        });
+        if (slot && !slot.isSymbolicLink()) {
+          throw new Error(
+            `${relocation.toPath} is not a symlink, so it was not replaced`,
+          );
         }
+        if (slot) await unlink(relocation.toPath);
 
         try {
           await rename(relocation.fromPath, relocation.toPath);
