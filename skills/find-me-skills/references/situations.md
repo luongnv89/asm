@@ -55,7 +55,7 @@ Pick one skill per move, two at most. An umbrella skill replaces its parts: neve
 | Many tokens, nobody at the keyboard | skills with no question, or one at the start: `codebase-modernizer`, `code-review` `mode:slop`, `user-test`, `codebase-optimizer`, `auto-pilot`†. Leave out `comment-audit`, `agent-text-audit` and `automation-ready`, which stop for answers |
 | Few tokens                          | one narrow skill on one folder or diff; no whole-codebase skill                                                                                                                                                                                |
 | Other people in the repo            | skills that end in a branch or pull request; none that merges or deletes branches                                                                                                                                                              |
-| No GitHub                           | leave out † skills                                                                                                                                                                                                                             |
+| No GitHub                           | leave out † skills and `issue-resolver-all`                                                                                                                                                                                                    |
 
 Before the user approves a path, say what is hard to undo:
 
@@ -72,6 +72,8 @@ Skills are renamed, and new ones reach the catalog late. For each step in the pa
 2. Not installed → run `asm search "<name>" --available --json`. A row with that exact `name` → use it. If several repos have it, prefer `luongnv89/skills`, or `luongnv89/idd` for a name marked †, because this reference was written for those versions.
 3. No exact row → search for the job in plain words, both ways, and use the best match, or an installed skill that does the same job.
 4. Still nothing → keep the step as a gap and say no skill was found. Never write an install URL for it.
+
+Sections 2 and 3 describe the `luongnv89` versions. A skill with the same name from another author, or a replacement from item 3, may behave differently. Before you say it fits a limit, read its description, and its SKILL.md if it is installed, for what it writes, merges, publishes or asks. If that doesn't settle it, say the limit is unconfirmed for that step.
 
 The searches don't depend on each other: run them in parallel, a few at a time. Drop steps whose result the user already has.
 
