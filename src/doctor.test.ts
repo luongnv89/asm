@@ -1053,7 +1053,7 @@ describe("checkLegacySkillFolders (#770)", () => {
         await skill(current(), "dup");
         const oldReal = target(legacy(), "dup");
         const cases = {
-          back: `but ${join(mine, "back")} is a link into the old folder; remove that link`,
+          back: `but ${join(mine, "back")} is a link into the old folder; follow the note for ${join(mine, "back")}`,
           broken: `but ${join(mine, "broken")} is a broken link; remove that link`,
           file: `but ${join(mine, "file")} is a file; move that away`,
           // The whole missing folder, not only the part this link leads to.
@@ -1088,15 +1088,17 @@ describe("checkLegacySkillFolders (#770)", () => {
         }
 
         expect(first.commands).toBeUndefined();
-        expect(first.notes).toEqual(
-          [
+        expect(first.notes).toEqual([
+          ...[
             ...Object.entries(cases).flatMap(([name, what]) => [
               `${name}-sub: links to ${join(oldReal, name, "sub")}, ${what}, then run asm doctor again`,
-              `to-${name}: links to ${join(oldReal, name)}, ${what.split("; ")[0]}; follow the note for ${name}-sub, then run asm doctor again`,
+              `to-${name}: links to ${join(oldReal, name)}, ${what.split("; ")[0]}; follow the note for ${name === "back" ? join(mine, name) : `${name}-sub`}, then run asm doctor again`,
             ]),
-            `dup: already in ${current()}; compare the two, but keep ${old} for now, since ${links.join(", ")} lead into it`,
+            `dup: already in ${current()}; compare the two, but keep ${old} for now, since ${[join(mine, "back"), ...links].join(", ")} lead into it`,
           ].sort(),
-        );
+          // Another link can lead through this one, so it is not removed.
+          `${join(mine, "back")}: links to ${join(oldReal, "back")}; replace this link with a copy of ${join(oldReal, "back")}, then run asm doctor again`,
+        ]);
       });
     }
 
@@ -1399,6 +1401,96 @@ describe("checkLegacySkillFolders (#770)", () => {
           expect(await piSkills()).toEqual(["dup", "mine"]);
           expect(await nameAt("mine")).toBe("mine");
           expect(await nameAt("dup", "sub")).toBe("sub");
+        });
+
+        // "zalias" sorts after the duplicate, "alias" before it.
+        test.for([
+          ["Pi's link alias", current, "alias"],
+          ["Pi's link zalias", current, "zalias"],
+          ["the old link alias", legacy, "alias"],
+          ["the old link zalias", legacy, "zalias"],
+        ] as const)(
+          "in Pi's copy is not removed while %s leads through it",
+          async ([, folder, name], ctx) => {
+            skipWithoutSh(ctx);
+            await dupWithSub();
+            const link = join(current(), "dup", "sub");
+            await symlink(join(legacy(), "dup", "sub"), link);
+            await symlink(link, join(folder(), name));
+
+            const [first] = await followAdvice(oneNote);
+            expect(first.commands).toBeUndefined();
+            expect(first.notes).toContain(
+              `${link}: links to ${oldSub()}; replace this link with a copy of ${oldSub()}, then run asm doctor again`,
+            );
+            expect(first.notes!.join()).not.toContain("remove that link");
+            expect(await piSkills()).toEqual([name, "dup"].sort());
+            expect(await nameAt("dup", "sub")).toBe("sub");
+            expect(await nameAt(name)).toBe("sub");
+          },
+        );
+
+        test("in an old skill is not made again before one that leads through it has a copy", async (ctx) => {
+          skipWithoutSh(ctx);
+          await dupWithSub();
+          await skill(legacy(), "f");
+          await symlink(join(legacy(), "dup"), inner());
+          await symlink(join(inner(), "sub"), mine());
+
+          await followAdvice(oneNote);
+          expect(await piSkills()).toEqual(["dup", "f", "mine"]);
+          expect(await nameAt("dup", "sub")).toBe("sub");
+          expect(await nameAt("mine")).toBe("sub");
+        });
+
+        test("in an old skill is not made again while Pi's entry of that skill leads through it", async (ctx) => {
+          skipWithoutSh(ctx);
+          await skill(legacy(), "b");
+          await skill(current(), "b");
+          await skill(legacy(), "a");
+          await symlink(join(legacy(), "b"), join(legacy(), "a", "s"));
+          await symlink(join(legacy(), "a", "s"), join(current(), "a"));
+
+          const [first] = await followAdvice(oneNote);
+          expect(first.notes).toContain(
+            `a: ${join(current(), "a")} is a link to ${join(target(homedir(), ".pi"), "skills", "b")}; remove that link, then run asm doctor again`,
+          );
+          expect(await piSkills()).toEqual(["a", "b"]);
+          expect(await nameAt("a")).toBe("a");
+        });
+
+        test("in Pi's folder to another skill there is no copy of the old one", async (ctx) => {
+          skipWithoutSh(ctx);
+          await dupWithSub();
+          await skill(legacy(), "a");
+          await symlink("dup", join(current(), "a"));
+
+          const [first] = await followAdvice(oneNote);
+          expect(first.notes).toContain(
+            `a: ${join(current(), "a")} is a link to ${join(realpathSync(current()), "dup")}; remove that link, then run asm doctor again`,
+          );
+          expect(await piSkills()).toEqual(["a", "dup"]);
+          expect(await nameAt("a")).toBe("a");
+        });
+
+        // Not duplicates: the commands move the skill, or make the link again.
+        test.for([
+          ["a skill that is moved", "b"],
+          ["an old link that is made again", "ext"],
+        ] as const)("in Pi's folder still leads to %s", async ([, to], ctx) => {
+          skipWithoutSh(ctx);
+          await skill(legacy(), "b");
+          const outside = join(homedir(), ".pi", "elsewhere");
+          await skill(outside, "ext");
+          await symlink(join(outside, "ext"), join(legacy(), "ext"));
+          await skill(current(), "own");
+          await symlink(join(legacy(), to), mine());
+          await symlink(join(legacy(), to), join(current(), "own", "in"));
+
+          await followAdvice(oneNote);
+          expect(await piSkills()).toEqual(["b", "ext", "mine", "own"]);
+          expect(await nameAt("mine")).toBe(to);
+          expect(await nameAt("own", "in")).toBe(to);
         });
 
         test("in Pi's copy gives way to what the old copy has there", async (ctx) => {

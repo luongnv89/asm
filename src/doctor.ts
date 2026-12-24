@@ -842,30 +842,34 @@ async function linksBelow(folder: string): Promise<string[]> {
 }
 
 /**
- * The entries of `folder` (a real path) that following the link at `path`
- * (in a real folder) passes through, in order; none when it leads nowhere
- * (links in a loop would be followed forever). The path may lead through
- * several links.
+ * Every path that following the link at `path` (in a real folder) passes
+ * through, `path` first; none when it leads nowhere (links in a loop would be
+ * followed forever). The path may lead through several links.
  */
-async function entriesOnPath(folder: string, path: string): Promise<string[]> {
+async function pathsOn(path: string): Promise<string[]> {
   const passed: string[] = [];
   const leads = await stat(path).catch(() => null);
   if (leads === null) return passed;
   let at = dirname(path);
   const rest = [basename(path)];
   while (rest.length > 0) {
-    const part = rest.shift()!;
-    const path = join(at, part);
-    if (dirname(path) === folder) passed.push(basename(path));
-    const link = await readlink(path).catch(() => null);
+    const next = join(at, rest.shift()!);
+    passed.push(next);
+    const link = await readlink(next).catch(() => null);
     if (link === null) {
-      at = path;
+      at = next;
       continue;
     }
     if (isAbsolute(link)) at = parse(link).root;
     rest.unshift(...link.slice(isAbsolute(link) ? at.length : 0).split(sep));
   }
   return passed;
+}
+
+/** The entries of `folder` (a real path) that `pathsOn(path)` includes. */
+async function entriesOnPath(folder: string, path: string): Promise<string[]> {
+  const passed = await pathsOn(path);
+  return passed.filter((p) => dirname(p) === folder).map((p) => basename(p));
 }
 
 /**
@@ -880,9 +884,10 @@ async function entriesOnPath(folder: string, path: string): Promise<string[]> {
  * duplicates from being deleted before the user compares it: its own note may
  * have to wait, so an entry waiting for it could wait forever.
  *
- * A link in the agent's folder, or inside an old skill folder, can lead into a
- * duplicate too. No command makes it again, so it gets a note of its own, and
- * what it leads through stays until the user has followed that.
+ * A link in the agent's folder, or inside an old skill folder, can need an old
+ * entry too. No command makes it again, so it gets a note of its own, and what
+ * it leads through stays until the user has followed that. One such link can
+ * lead through another, so none is changed before all they need has a copy.
  */
 async function settleSiblingLinks(
   entries: LegacyEntry[],
@@ -899,10 +904,15 @@ async function settleSiblingLinks(
     return byName.has(rel.split(sep)[0]) ? rel : null;
   };
   const siblingAt = (rel: string) => byName.get(rel.split(sep)[0])!;
+  const currentReal = await realpath(current).catch(() => current);
   for (const { name, ...e } of entries) {
-    // The agent's entry leads into an entry here, so it is not a second copy:
-    // deleting this one, or moving that one, would break it.
-    if (e.kind === "duplicate" && e.linkTo && inEntry(e.linkTo) !== null) {
+    if (e.kind !== "duplicate" || !e.linkTo) continue;
+    // The agent's entry leads through an entry here or another one of the
+    // agent, so it is not a second copy: deleting this one could lose the only
+    // one, and moving what the link leads through would break it.
+    const passes = await pathsOn(join(currentReal, name));
+    const folders = passes.slice(1).map((p) => dirname(p));
+    if (folders.includes(legacyReal) || folders.includes(currentReal)) {
       byName.set(name, {
         name,
         kind: "blocked",
@@ -949,62 +959,68 @@ async function settleSiblingLinks(
     const step = first ? `follow the note for ${first}` : gap.step;
     return `links to ${target}, ${gap.problem}; ${step}`;
   };
-  // A link that waits can make another one wait, so repeat until none does.
-  const settleWaits = async () => {
-    let waits = true;
-    while (waits) {
-      waits = false;
-      for (const e of byName.values()) {
-        const rel = e.kind === "link" ? inEntry(e.target) : null;
-        if (e.kind !== "link" || rel === null) continue;
-        const why = await whyWait(e.name, e.target, rel);
-        if (why === null) continue;
-        byName.set(e.name, { name: e.name, kind: "waiting", why });
-        await keepPathOf(e.name);
-        waits = true;
-      }
-    }
-  };
-  const inner = new Map(
-    (await linksIntoDuplicates(legacy, current, byName, inEntry)).map((l) => [
-      l.path,
-      l,
-    ]),
-  );
-  // The old folder has something of its own where this link is, and what the
-  // link leads to has a copy, or gets one where another such link is now.
-  const inPlace = ({ old, gap }: InnerLink) =>
-    old !== null && (gap === null || inner.has(gap.path));
-  // An old link may ask to remove a link of that kind, but no other one.
-  for (const l of inner.values()) {
-    if (!inPlace(l)) askedBy.set(l.path, l.path);
+  const inner = await innerLinks(legacyReal, legacy, current, byName, inEntry);
+  const toRemove: { path: string; real: string; passes: string[] }[] = [];
+  for (const e of byName.values()) {
+    if (inner.size === 0 || e.kind !== "blocked" || !e.loaded) continue;
+    const real = join(currentReal, e.name);
+    toRemove.push({ path: e.name, real, passes: await pathsOn(real) });
   }
-  await settleWaits();
-  for (const l of inner.values()) {
-    const { path, real, target, rel, gap, holder } = l;
-    const held = holder === null ? undefined : byName.get(holder);
-    let why: string;
-    if (inPlace(l)) {
-      if (askedBy.has(path)) continue;
-      askedBy.set(path, path);
-      why = `links to ${target}; replace this link with a copy of ${l.old}`;
-    } else if (gap !== null) {
-      why = whyGap(path, target, gap);
-    } else {
-      why = `links to ${target}; make this link again to ${join(current, rel)}`;
-    }
+  // First everything these links need gets a copy, which changes none of them.
+  // Next come those that stand where the old folder has something of its own,
+  // then the rest; a link that leads through another one goes before it.
+  const all = [...inner.values()];
+  const lacksCopy = (l: InnerLink) => l.gap !== null && !inner.has(l.gap.path);
+  const inPlace = all.filter((l) => l.old !== null);
+  const next = [...(inPlace.length > 0 ? inPlace : all), ...toRemove];
+  const now = all.some(lacksCopy)
+    ? all.filter(lacksCopy)
+    : next.filter(
+        (l) => !next.some((o) => o !== l && o.passes.includes(l.real)),
+      );
+  const isNow = new Set(now.map((l) => l.path));
+  // No other note may say to remove one of these links.
+  for (const l of all) askedBy.set(l.path, l.path);
+  for (const l of all) {
+    const { path, real, target, gap, old, holder } = l;
+    let why = `links to ${target}; `;
+    if (!isNow.has(path)) why += `follow the note for ${now[0].path}`;
+    else if (lacksCopy(l)) why = whyGap(path, target, gap!);
+    else if (old !== null) why += `replace this link with a copy of ${old}`;
+    else why += `make this link again to ${l.copy}`;
     byName.set(path, { name: path, kind: "inner-link", why });
     await keepPathOf(path, real);
-    // Its own note would move or remove the link, or what replaces it.
-    if (held && held.kind !== "waiting") {
-      byName.set(held.name, {
-        name: held.name,
-        kind: "waiting",
-        why: `${path} leads into ${rel.split(sep)[0]}; follow the note for ${path}`,
-      });
+    // Its own note would move or remove the link, or what replaces it; not so
+    // when that is about the agent's entry and comes before this one.
+    const held = holder === null ? undefined : byName.get(holder);
+    if (held && held.kind !== "waiting" && !isNow.has(held.name)) {
+      const into = inEntry(target)!.split(sep)[0];
+      const why = `${path} leads into ${into}; follow the note for ${path}`;
+      byName.set(held.name, { name: held.name, kind: "waiting", why });
     }
   }
-  await settleWaits();
+  for (const { path: name, real } of toRemove) {
+    const e = byName.get(name)!;
+    if (e.kind === "blocked" && !isNow.has(name)) {
+      const why = `${join(current, name)} is ${e.is}; follow the note for ${now[0].path}`;
+      byName.set(name, { name, kind: "waiting", why });
+    }
+    await keepPathOf(name, real);
+  }
+  // A link that waits can make another one wait, so repeat until none does.
+  let waits = true;
+  while (waits) {
+    waits = false;
+    for (const e of byName.values()) {
+      const rel = e.kind === "link" ? inEntry(e.target) : null;
+      if (e.kind !== "link" || rel === null) continue;
+      const why = await whyWait(e.name, e.target, rel);
+      if (why === null) continue;
+      byName.set(e.name, { name: e.name, kind: "waiting", why });
+      await keepPathOf(e.name);
+      waits = true;
+    }
+  }
   const settled: LegacyEntry[] = [];
   const last: LegacyEntry[] = [];
   for (const e of byName.values()) {
@@ -1019,75 +1035,98 @@ async function settleSiblingLinks(
   return [...settled, ...last];
 }
 
-/** A link that is not an entry of the old folder and ends in a duplicate. */
+/** A link the commands do not make again and that needs an old entry. */
 interface InnerLink {
   path: string;
   /** `path` with its folder resolved. */
   real: string;
   target: string;
-  /** `target` below the old folder. */
-  rel: string;
+  /** Where the agent's own copy of `target` is, or goes. */
+  copy: string;
   gap: CopyGap | null;
   /** What the old folder itself has where a link in an agent's skill is. */
   old: string | null;
   /** The old entry whose own note would move or remove the link or `old`. */
   holder: string | null;
+  /** Every path the link leads through. */
+  passes: string[];
 }
 
 /**
- * The links in `current`, and inside the skill folders of `legacy`, that end
- * in a duplicate of `entries` other than the one they are in. Left out are
- * those for which nothing is to be done: the agent has a copy of the target,
- * and the link leads there once its folder is moved, or is one to remove.
+ * By path, the links in `current` that end in or lead through one of
+ * `entries`, and those inside the skill folders of `legacy` that end in a
+ * duplicate other than the one they are in. Left out are those for which
+ * nothing is to be done, since the link leads to the agent's copy once its
+ * folder is moved. A link with a note of its own as one of `entries` (an old
+ * link, or the agent's under the same name) is here only while its target
+ * needs a copy; an old one, only when it leads through one of the others.
  */
-async function linksIntoDuplicates(
+async function innerLinks(
+  legacyReal: string,
   legacy: string,
   current: string,
   entries: ReadonlyMap<string, LegacyEntry>,
   inEntry: (target: string) => string | null,
-): Promise<InnerLink[]> {
-  const links: InnerLink[] = [];
-  if (![...entries.values()].some((e) => e.kind === "duplicate")) return links;
-  const legacyReal = await realpath(legacy);
+): Promise<Map<string, InnerLink>> {
+  const links = new Map<string, InnerLink>();
+  const noted: InnerLink[] = [];
   for (const folder of [current, legacy]) {
     const folderReal = await realpath(folder).catch(() => null);
     if (folderReal === null) continue;
     for (const below of await linksBelow(folderReal)) {
       const top = below.split(sep)[0];
-      // An old link itself is one of the entries.
-      if (folder === legacy && top === below) continue;
+      const isEntry = top === below && entries.has(top);
       const real = join(folderReal, below);
+      const path = join(folder, below);
       const target = await realpath(real).catch(() => null);
-      const rel = target === null ? null : inEntry(target);
-      if (target === null || rel === null) continue;
+      if (target === null) continue;
+      const passes = await pathsOn(real);
+      const link = { path, real, target, passes, old: null, holder: null };
+      const rel = inEntry(target);
+      if (rel === null) {
+        // It leads out of the old folder, maybe through a link there.
+        const needs = passes.some(
+          (p) => dirname(p) === legacyReal && entries.has(basename(p)),
+        );
+        if (folder === legacy || isEntry || !needs) continue;
+        links.set(path, { ...link, copy: target, gap: null });
+        continue;
+      }
       const into = rel.split(sep)[0];
-      if (entries.get(into)!.kind !== "duplicate") continue;
+      const { kind } = entries.get(into)!;
+      if (kind !== "duplicate" && (kind !== "folder" || folder === legacy)) {
+        continue;
+      }
       if (folder === legacy && top === into) continue;
+      const copy = join(current, rel);
       const gap = await findCopyGap(target, current, rel, inEntry);
-      if (gap === null) {
-        if (top === below && entries.has(top)) continue;
-        const moved = dirname(join(current, below));
-        const leads = resolve(moved, await readlink(real));
-        if (leads === join(current, rel)) continue;
+      if (top === below && (isEntry || folder === legacy)) {
+        // A folder is moved, so its content stays.
+        if (gap === null || kind === "folder") continue;
+        const holder = folder === legacy ? null : top;
+        noted.push({ ...link, copy, gap, holder });
+        continue;
+      }
+      const moved = dirname(join(current, below));
+      if (gap === null && resolve(moved, await readlink(real)) === copy) {
+        continue;
       }
       const same = join(legacyReal, below);
-      const hasOld =
+      const old =
         folder === current &&
         top !== below &&
-        (await realpath(same).catch(() => null)) === same;
-      links.push({
-        path: join(folder, below),
-        real,
-        target,
-        rel,
-        gap,
-        old: hasOld ? same : null,
-        holder:
-          folder === legacy || top === below || (hasOld && top !== into)
-            ? top
-            : null,
-      });
+        (await realpath(same).catch(() => null)) === same
+          ? same
+          : null;
+      const holds = folder === legacy || (old && top !== into);
+      links.set(path, { ...link, copy, gap, old, holder: holds ? top : null });
     }
+  }
+  const others = [...links.values()].map((l) => l.real);
+  for (const l of noted) {
+    if (links.has(l.gap!.path)) continue;
+    const through = l.passes.some((p) => others.includes(p));
+    if (l.holder !== null || through) links.set(l.path, l);
   }
   return links;
 }
