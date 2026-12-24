@@ -193,11 +193,12 @@ async function fileExists(path: string): Promise<boolean> {
   }
 }
 
+/** Returns whether a block was removed from the file. */
 async function removeAgentsMdBlock(
   filePath: string,
   skillName: string,
-): Promise<void> {
-  if (!(await fileExists(filePath))) return;
+): Promise<boolean> {
+  if (!(await fileExists(filePath))) return false;
 
   let content = await readFile(filePath, "utf-8");
   let modified = false;
@@ -227,8 +228,9 @@ async function removeAgentsMdBlock(
     modified = true;
   }
 
-  if (!modified) return;
+  if (!modified) return false;
   await writeFile(filePath, content, "utf-8");
+  return true;
 }
 
 export function findRelocationTarget(
@@ -398,21 +400,20 @@ export async function executeRemoval(
         const targetParent = dirname(relocation.toPath);
         await mkdir(targetParent, { recursive: true });
 
-        // The target slot is currently a symlink (or stale entry) pointing
-        // back at fromPath. Unlink it so rename has a clean destination.
-        try {
-          await unlink(relocation.toPath);
-        } catch (err: unknown) {
-          if (
-            !(err instanceof Error) ||
-            !("code" in err) ||
-            err.code !== "ENOENT"
-          ) {
-            // Best-effort: if it's a non-empty dir we can't move over, fall
-            // back to a full remove so rename can proceed.
-            await rm(relocation.toPath, { recursive: true, force: true });
-          }
+        // The target slot is a symlink pointing back at fromPath. Unlink it
+        // so rename has a clean destination. lstat now, not the scan's view:
+        // anything else found there is not asm's to remove (#1059).
+        const slot = await lstat(relocation.toPath).catch((err: unknown) => {
+          if (err instanceof Error && "code" in err && err.code === "ENOENT")
+            return null;
+          throw err;
+        });
+        if (slot && !slot.isSymbolicLink()) {
+          throw new Error(
+            `${relocation.toPath} is not a symlink, so it was not replaced`,
+          );
         }
+        if (slot) await unlink(relocation.toPath);
 
         try {
           await rename(relocation.fromPath, relocation.toPath);
@@ -572,8 +573,9 @@ export async function executeRemoval(
   // Remove AGENTS.md blocks
   for (const block of plan.agentsBlocks) {
     try {
-      await removeAgentsMdBlock(block.file, block.skillName);
-      log.push(`Cleaned AGENTS.md block in: ${block.file}`);
+      if (await removeAgentsMdBlock(block.file, block.skillName)) {
+        log.push(`Cleaned AGENTS.md block in: ${block.file}`);
+      }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       log.push(`Failed to clean AGENTS.md block: ${msg}`);

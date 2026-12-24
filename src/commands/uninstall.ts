@@ -220,7 +220,11 @@ export async function cmdUninstall(args: ParsedArgs) {
   console.error(`  ${ansi.dim("Scope:")} ${options.scopeFilter || "both"}`);
   if (targetProvider) {
     console.error(`  ${ansi.dim("Tool:")} ${targetProvider}`);
-    if (relocationInfo?.needed) {
+    if (relocationInfo?.repointOnly) {
+      console.error(
+        `  ${ansi.yellow("⚠ Links will be repointed to the kept copy:")} ${relocationInfo.toPath} (${relocationInfo.toProvider})`,
+      );
+    } else if (relocationInfo?.needed) {
       console.error(
         `  ${ansi.yellow("⚠ Real folder relocation:")} ${relocationInfo.fromPath} → ${relocationInfo.toPath} (${relocationInfo.toProvider})`,
       );
