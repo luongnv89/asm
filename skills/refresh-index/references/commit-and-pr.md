@@ -71,4 +71,4 @@ Fill the `<X>` / `<Y>` / `<Z>` / `<W>` placeholders and the per-bucket tables wi
 
 Verification: `gh pr view --json url` returns the new PR URL. Print it back to the user.
 
-If the user declines, stop cleanly. Leave the refreshed `data/skill-index/*.json` files in the working tree. Do not `git checkout --` anything.
+If the user declines, stop cleanly and run SKILL.md → _Cleanup_. Leave the refreshed `data/skill-index/*.json` files in the working tree. Do not `git checkout --` anything.
