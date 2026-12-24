@@ -94,7 +94,7 @@ From here on, every stop, decline or failure still runs _Cleanup_.
 : "${SKILL_PATH:?}"; : "${RUN_DIR:?set RUN_DIR to the run folder}"
 SNAP="$RUN_DIR/snapshot"
 REAL="$(cd "$SKILL_PATH" && pwd -P)" && mkdir "$SNAP" && cp -R "$REAL/." "$SNAP/" &&
-  printf '%s\n' "$REAL" > "$RUN_DIR/snapshot.ok" || { echo "snapshot incomplete" >&2; exit 1; }
+  printf '%s\n' "$REAL" > "$RUN_DIR/snapshot.ok" || { echo "no new snapshot; keep any snapshot.ok" >&2; exit 1; }
 ```
 
 `snapshot.ok` marks a complete copy and names its skill; a restore needs it. If the block fails, stop and run _Cleanup_.

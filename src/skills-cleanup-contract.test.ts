@@ -567,6 +567,20 @@ describe.each(SHELLS)(
       expect(existsSync(join(skill, ".hidden", "sentinel"))).toBe(true);
     });
 
+    it("keeps the first snapshot when the step runs again after the edit", () => {
+      const run = shortened();
+      const again = snapshot(run, skill);
+      expect(again.status).not.toBe(0);
+      expect(again.err).toContain("keep any snapshot.ok");
+      expect(content(join(run, "snapshot"))).toBe("original");
+      expect(readFileSync(join(run, "snapshot.ok"), "utf8")).toBe(`${skill}\n`);
+      // The one case where a failed step allows the delete needs the marker gone.
+      expect(cleanupDoc("skill-shortener")).toMatch(
+        /has no `snapshot\.ok`[^.]*ACCEPTED=yes/,
+      );
+      expect(restore(run, skill).out).toMatch(/^restored/m);
+    });
+
     it("refuses another existing folder than the one in the snapshot", () => {
       const run = shortened();
       const other = folder(join(root, "other-skill"));
@@ -903,6 +917,44 @@ describe("leftovers are offered, never swept", () => {
         expect(existsSync(join(dir, "sentinel")), dir).toBe(true);
       }
       for (const file of own.slice(2)) expect(existsSync(file)).toBe(true);
+    },
+  );
+
+  it.each(SHELLS)(
+    "in %s, skill-shortener marks a staging folder that may hold the only copy",
+    (shell) => {
+      const skills = join(root, "skills");
+      const staging = (id: string, ...parts: string[]) => {
+        const path = join(skills, `.skill-shortener-restore.${id}`);
+        for (const part of parts) folder(join(path, part));
+        return path;
+      };
+      const rows = [
+        `recent ${staging("Copied", "new")}`, // killed before the swap
+        `recent ${staging("Swappd", "old")}`, // killed after it
+        `unswapped ${staging("Killed", "old", "new")}`, // killed inside it
+      ].sort();
+      const skill = folder(join(skills, "my-skill"));
+      const listing = () =>
+        sh(
+          shell,
+          assign(
+            oneBlock(cleanupDoc("skill-shortener"), "-ctime -7"),
+            "SKILL_PATH",
+            skill,
+          ).split("\nasm deps")[0],
+        )
+          .out.trimEnd()
+          .split("\n")
+          .map((line) => line.split("\t"))
+          .map(([state, , path]) => `${state} ${path}`)
+          .sort();
+      expect(listing()).toEqual(rows);
+      rmSync(skill, { recursive: true }); // the target itself is the one missing
+      expect(listing()).toEqual(rows);
+      expect(cleanupDoc("skill-shortener")).toMatch(
+        /^- \*\*`unswapped`\*\*[^\n]*never offer to delete it[^\n]*move `new` back/im,
+      );
     },
   );
 

@@ -6,7 +6,7 @@ The run folder, `.skill-shortener/run-<epoch>/`, holds `baseline.json`, the plan
 
 Run the block with `ACCEPTED=no` first. It deletes the folder only when nothing in it is needed: the target is identical to the snapshot (declined plan, early exit, a stop before Phase 3, or a restore that worked), or the folder holds only a baseline. Otherwise it keeps the folder.
 
-Set `ACCEPTED=yes` only after the user has seen the final report and said the result is good, or has said that a Mode 2 plan is no longer needed. Approving the plan in Phase 2 is not acceptance. No answer means no. If the snapshot step itself failed, nothing was edited: use `ACCEPTED=yes`, because that copy is of no use.
+Set `ACCEPTED=yes` only after the user has seen the final report and said the result is good, or has said that a Mode 2 plan is no longer needed. Approving the plan in Phase 2 is not acceptance. No answer means no. One exception: when the snapshot step failed and the run folder has no `snapshot.ok`, nothing was edited and the partial copy is of no use, so use `ACCEPTED=yes`. With a `snapshot.ok`, only a repeated step failed: the first snapshot is good and may be the only copy of the original, so it stays under the rules above.
 
 ```bash
 ACCEPTED=no
@@ -66,16 +66,17 @@ If it prints `NOT restored`, keep the run folder and report the message with the
 
 ## Leftovers from earlier runs
 
-List them before creating this run's folder. This only reads. It finds runs started from the same folder as this one, and staging folders that a killed restore of this skill left beside it:
+List them before creating this run's folder. This only reads. It finds runs started from the same folder as this one, and staging folders that a stopped restore left in the folder that holds this skill. Those can belong to any skill in that folder:
 
 ```bash
 SKILL_PATH="<target skill folder>"   # literal absolute path
 { [ ! -d .skill-shortener ] || find "$(cd .skill-shortener && pwd -P)" -mindepth 1 -maxdepth 1 -user "$(id -un)" \
     \( -name 'run-*' -o -name 'snapshot-*' -o -name baseline.json -o -name manifest.json \)
-  REAL="$(cd "${SKILL_PATH:?}" && pwd -P)" &&
-    find "${REAL%/*}" -maxdepth 1 -type d -name '.skill-shortener-restore.??????' -user "$(id -un)"; } |
+  REAL="$(cd "${SKILL_PATH:?}" 2>/dev/null && pwd -P)" || REAL="$SKILL_PATH"   # the skill itself may be the missing one
+  find "${REAL%/*}" -maxdepth 1 -type d -name '.skill-shortener-restore.??????' -user "$(id -un)"; } |
   while IFS= read -r p; do
-    if [ -n "$(find "$p" -ctime -7 | head -1)" ]; then age=recent; else age=idle; fi
+    if [ -d "$p/old" ] && [ -d "$p/new" ]; then age=unswapped
+    elif [ -n "$(find "$p" -ctime -7 | head -1)" ]; then age=recent; else age=idle; fi
     printf '%s\t%s\n' "$age" "$(du -sh "$p")"
   done
 asm deps cleanup --json --dry-run --stale-before \
@@ -84,7 +85,9 @@ asm deps cleanup --json --dry-run --stale-before \
 
 - **`idle`** (nothing changed for 7 days): offer to remove it, with its path and size. For a folder with a snapshot, name the skill (the path in its `snapshot.ok`, or the `name` in the copied `SKILL.md`) and say it may be the only copy of the original. Ask next to the Phase 2 approval, or in the final report if the run ends earlier. It needs its own yes; approving the plan does not cover it.
 - **`recent`**: mention it as possibly in use by another run. Do not offer it.
+- **`unswapped`** (a staging folder with both `old` and `new`): a restore stopped between its two moves, so this may hold the only copy of an installed skill. While that skill's own folder is missing, never offer to delete it: offer to move `new` back to where the skill was, and show that path. If the folder exists again, say so and offer removal as for `idle`.
+- **Any staging folder**: say which skill it belongs to, from the `name` in the `SKILL.md` inside its `new` or `old`. The skill's own folder is the one beside the staging folder with that name.
 - **Stale leases**: offer only the ids that start with `skill-shortener-`.
 - **No user present**: list them in the final report and delete nothing.
 
-After a yes, run the section 1 block once per folder with `ACCEPTED=yes`, and `asm deps release --session <id> --json` once per lease. `snapshot-*` folders and a `baseline.json` or `manifest.json` directly in `.skill-shortener/` come from versions before 1.2.0; remove such a file with `rm -f` and the path the listing printed. Remove a `.skill-shortener-restore.*` folder with `rm -rf` and the literal path the listing printed. Never run `asm deps cleanup` without `--dry-run`: it also releases other skills' leases.
+After a yes, run the section 1 block once per folder with `ACCEPTED=yes`, and `asm deps release --session <id> --json` once per lease. `snapshot-*` folders and a `baseline.json` or `manifest.json` directly in `.skill-shortener/` come from versions before 1.2.0; remove such a file with `rm -f` and the path the listing printed. Remove a `.skill-shortener-restore.*` folder with `rm -rf` and the literal path the listing printed. To move a skill back, first check that its path does not exist, then `mv "<staging folder>/new" "<skill path>"`. Never run `asm deps cleanup` without `--dry-run`: it also releases other skills' leases.
