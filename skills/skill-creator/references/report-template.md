@@ -9,7 +9,7 @@ Keep these sections visually distinct:
 3. **Target writing and human-review checks (Gate 1)** — five checks with before/after target locations, applied edits, and re-check results. An unresolved applicable requirement fails Gate 1. Report behavioral testing and human feedback separately from instruction compliance.
 4. **Unresolved blockers** — present only on BLOCKER, and only ever a failed **hard gate**.
 
-For PASS, BLOCKER, Subpath B3, and early exits, lead with **Result**, **Evidence**, **Uncertainty**, and **Decision**. Link material claims to the saved checks or source locations. State “No approval needed” when applicable; list any remaining user action separately. Never infer confirmed understanding from a numeric score or blank feedback. Keep blockers and material uncertainty visible in the initial view of an interactive report.
+For PASS, BLOCKER, Subpath B3, and early exits, lead with **Result**, **Evidence**, **Uncertainty**, and **Decision**. Link material claims to the saved checks or source locations. State “No approval needed” when applicable; list any remaining user action separately. Never infer confirmed understanding from a numeric score or blank feedback. Every report also carries the `Kept` line: each of `$ART`, `SKILL.md.bak` and `<skill>-workspace/` that exists, with its path and size (`cleanup.md`). Keep blockers and material uncertainty visible in the initial view of an interactive report.
 
 ## PASS example
 
@@ -29,6 +29,7 @@ Gate 2 (asm-eval): overallScore 94, min category 8
 Predictability audit: 6/7 pass, 1 advisory (non-blocking)
 Iterations: 3 of 8
 Target version: 0.2.0 → 1.0.0
+Kept: skills/my-skill-docs/.asm-improver/ (48K, audit record); skills/my-skill/SKILL.md.bak (12K, undo for asm eval --fix — delete it before publishing)
 
 ## Gate 1 — skill standard
 
