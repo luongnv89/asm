@@ -751,6 +751,8 @@ export interface InstallResult {
   licenseNotCarried?: LicenseNotCarried;
   /** Set when links out of the skill were left out of the copy (#1019). */
   linksDropped?: DroppedLink[];
+  /** The replaced copy could not be removed and was left beside it (#1082). */
+  warning?: string;
   /** `-p all` providers left alone: their folder is the source (#1019). */
   providersSkipped?: SkippedProvider[];
 }

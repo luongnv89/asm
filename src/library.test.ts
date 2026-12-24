@@ -63,6 +63,7 @@ import {
   writeFile,
   readdir,
 } from "fs/promises";
+import { execFileSync } from "child_process";
 import { tmpdir } from "os";
 import { dirname, join, relative, resolve } from "path";
 import {
@@ -76,6 +77,7 @@ import {
   writeLibraryLock,
   type LibraryUpdateResult,
 } from "./library";
+import { snapshotTree } from "./utils/test-tree-snapshot";
 
 function deferred<T = void>() {
   let resolve!: (value: T | PromiseLike<T>) => void;
@@ -293,6 +295,43 @@ describe("installLibrarySkill", () => {
       libraryPath: result.libraryPath,
     });
   });
+
+  // A plain recursive delete cannot empty the read-only folder (#1082).
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "replaces a copy holding a read-only folder and leaves nothing beside it, also when the lock write fails",
+    async () => {
+      await mkdir(join(sourceDir, "ro"));
+      await writeFile(join(sourceDir, "ro", "f"), "f");
+      await chmod(join(sourceDir, "ro"), 0o555);
+      const input = {
+        sourceDir,
+        libraryName: "brainstorming",
+        source: "github:obra/superpowers",
+        sourceType: "github" as const,
+        commitHash: "abc123",
+        ref: "main",
+        skillPath: "skills/brainstorming",
+        force: true,
+      };
+      try {
+        for (let i = 0; i < 2; i++)
+          await installLibrarySkill(input, { skillsDir, lockPath });
+        expect(await readdir(skillsDir)).toEqual(["brainstorming"]);
+
+        const before = await snapshotTree(skillsDir);
+        await writeFile(join(sourceDir, "new.md"), "new");
+        await expect(
+          installLibrarySkill(input, {
+            skillsDir,
+            lockPath: join(sourceDir, "SKILL.md", "lock.json"),
+          }),
+        ).rejects.toThrow();
+        expect(await snapshotTree(skillsDir)).toEqual(before);
+      } finally {
+        execFileSync("chmod", ["-R", "u+rwX", tempDir]);
+      }
+    },
+  );
 
   test.each(["open", "sync", "close"] as const)(
     "keeps fresh-install lock metadata and files aligned after directory %s fails post-rename",

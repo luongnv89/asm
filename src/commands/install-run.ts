@@ -974,6 +974,11 @@ export async function cmdInstall(args: ParsedArgs) {
             `${progress}  ${ansi.dim(formatProviderSkipped(skipped))}`,
           );
         }
+        if (result.warning) {
+          console.error(
+            `${progress}  ${ansi.yellow("warning:")} ${stripControlBytes(result.warning)}`,
+          );
+        }
 
         // Write lock entry for tracking
         if (!args.flags.library) {
@@ -1056,6 +1061,7 @@ export async function cmdInstall(args: ParsedArgs) {
         license_carried: r.licenseCarried ?? null,
         license_not_carried: r.licenseNotCarried ?? null,
         links_dropped: r.linksDropped ?? null,
+        warning: r.warning ?? null,
         providers_skipped: r.providersSkipped ?? null,
       }));
       console.log(

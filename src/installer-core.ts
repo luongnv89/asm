@@ -13,6 +13,7 @@ import {
   lstat,
   mkdir,
   realpath,
+  rename,
   writeFile,
 } from "fs/promises";
 
@@ -67,6 +68,7 @@ import {
   type LineRule,
 } from "./security-auditor-scan";
 import { clipText } from "./utils/control-chars";
+import { removeFolder, replaceFolder } from "./utils/replace-folder";
 import {
   readSkillMd,
   skillMdOutside,
@@ -768,6 +770,7 @@ export async function discoverSkills(
 export async function installScriptDependencies(
   skillDir: string,
   runner: typeof execFileAsync = execFileAsync,
+  outcome = "Installed skill, but",
 ): Promise<void> {
   const scriptsDir = join(skillDir, "scripts");
   const packageJson = join(scriptsDir, "package.json");
@@ -827,7 +830,7 @@ export async function installScriptDependencies(
       ? " (git dependencies in scripts/package.json are not allowed)"
       : "";
     throw new Error(
-      `Installed skill, but failed to install dependencies in scripts/${hint}: ${detail}`,
+      `${outcome} failed to install dependencies in scripts/${hint}: ${detail}`,
       { cause: err },
     );
   }
@@ -1465,6 +1468,19 @@ async function isDanglingLink(path: string): Promise<boolean> {
 export async function executeInstall(
   plan: InstallPlan,
 ): Promise<InstallResult> {
+  return installAndLink(plan, async () => {});
+}
+
+/**
+ * Install `plan`, then run `link` (the `-p all` links). What is replaced, an
+ * installed copy with force or a dangling link, stays in place until the new
+ * copy is complete beside it, and comes back if the swap or `link` fails
+ * (#1082). A fresh install is written straight to the target.
+ */
+async function installAndLink(
+  plan: InstallPlan,
+  link: () => Promise<void>,
+): Promise<InstallResult> {
   // Refuse a SKILL.md that links out of the source folder before anything
   // is removed or copied (#869).
   const outside = await skillMdOutside(join(plan.sourceDir, SKILL_MD));
@@ -1477,21 +1493,52 @@ export async function executeInstall(
   if (linked) throw new Error(linked);
   // A link there that leads nowhere is unlinked, never followed, -f or not,
   // as a live one is. Taken for a missing target, it met the copy (#1027).
-  if (await isDanglingLink(plan.targetDir)) await rm(plan.targetDir);
+  const exists = await lstat(plan.targetDir).then(
+    () => true,
+    () => false,
+  );
+  const replacing =
+    exists && (plan.force || (await isDanglingLink(plan.targetDir)));
+  if (!replacing) {
+    const result = await writeInstall(plan, plan.targetDir, false);
+    await link();
+    return result;
+  }
 
+  // In the same folder, so the swap below is two renames.
+  const stagedDir = `${plan.targetDir}.installing-${Date.now()}`;
+  try {
+    const result = await writeInstall(plan, stagedDir, true);
+    const warning = await replaceFolder(
+      plan.targetDir,
+      "install-backup",
+      async () => {
+        await rename(stagedDir, plan.targetDir);
+        await link();
+      },
+    );
+    return warning ? { ...result, warning } : result;
+  } catch (err) {
+    // Gone already when the swap was made and undone.
+    await removeFolder(stagedDir).catch((cleanupErr: unknown) => {
+      debug(`install: could not remove ${stagedDir}: ${cleanupErr}`);
+    });
+    throw err;
+  }
+}
+
+/**
+ * Write the complete copy of `plan` to `dir`: the target itself, or a folder
+ * beside it when the copy there is being replaced (`replacing`).
+ */
+async function writeInstall(
+  plan: InstallPlan,
+  dir: string,
+  replacing: boolean,
+): Promise<InstallResult> {
   const sourceStr = plan.source.isLocal
     ? `local:${plan.source.localPath}`
     : `github:${plan.source.owner}/${plan.source.repo}${plan.source.ref ? `#${plan.source.ref}` : ""}${plan.source.subpath ? `:${plan.source.subpath}` : ""}`;
-
-  // Handle force removal of existing
-  if (plan.force) {
-    try {
-      await access(plan.targetDir);
-      await rm(plan.targetDir, { recursive: true, force: true });
-    } catch {
-      // doesn't exist, fine
-    }
-  }
 
   // Use sourceDir (may be a subdirectory of tempDir for multi-skill repos)
   const installSource = plan.sourceDir;
@@ -1500,7 +1547,7 @@ export async function executeInstall(
   // Links out of the skill are left out and named (#1019).
   let linksDropped: DroppedLink[];
   try {
-    linksDropped = await copySkillTree(installSource, plan.targetDir);
+    linksDropped = await copySkillTree(installSource, dir);
   } catch (cpErr: unknown) {
     const msg = cpErr instanceof Error ? cpErr.message : String(cpErr);
     throw new Error(`Failed to install: ${msg}`, { cause: cpErr });
@@ -1509,28 +1556,28 @@ export async function executeInstall(
   // Remove .git from the installed copy (a repo-root skill). A target that is
   // a link (a linked skill folder is copied as that link) is the source
   // folder: nothing is removed through it (#1019).
-  const targetIsLink = await lstat(plan.targetDir).then(
+  const targetIsLink = await lstat(dir).then(
     (info) => info.isSymbolicLink(),
     () => true,
   );
   if (!targetIsLink) {
     try {
-      await rm(join(plan.targetDir, ".git"), { recursive: true, force: true });
+      await rm(join(dir, ".git"), { recursive: true, force: true });
     } catch {
       // .git might not exist, that's fine
     }
   }
 
-  debug(`install: copied files to ${plan.targetDir}`);
+  debug(`install: copied files to ${dir}`);
 
   // Verify SKILL.md at target, read bound to the copy: a source swapped for
   // an outside link after the check above copies as that link, and is
   // refused here and removed before anything runs in it (#869).
   let content: string | null;
   try {
-    content = await readSourceSkillMd(join(plan.targetDir, SKILL_MD));
+    content = await readSourceSkillMd(join(dir, SKILL_MD));
   } catch (err) {
-    await rm(plan.targetDir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true });
     throw err;
   }
   if (content === null) {
@@ -1548,9 +1595,13 @@ export async function executeInstall(
       plan.sourceDir,
       plan.source.isLocal ? undefined : plan.tempDir,
     ));
-  const licenseCarried = await carryLicense(plan.targetDir, lookup.license);
+  const licenseCarried = await carryLicense(dir, lookup.license);
 
-  await installScriptDependencies(plan.targetDir);
+  await installScriptDependencies(
+    dir,
+    undefined,
+    replacing ? "Kept the installed copy:" : undefined,
+  );
   const fm = parseFrontmatter(content);
 
   return {
@@ -1566,18 +1617,14 @@ export async function executeInstall(
   };
 }
 
-export async function executeInstallAllProviders(
+/**
+ * Link the installed copy of `plan` into every other provider of a `-p all`
+ * install. Returns the providers left alone because they hold the source.
+ */
+async function linkOtherProviders(
   plan: InstallPlan,
   allProviders: ProviderConfig[],
-): Promise<InstallResult> {
-  // Checked before the primary install removes or copies anything (#1019).
-  const blocker = await findInstallBlocker(plan, allProviders);
-  if (blocker) throw new TargetIsSourceError(blocker);
-
-  // Step 1: Install to the "agents" provider as primary (the canonical location)
-  const primaryResult = await executeInstall(plan);
-
-  // Step 2: Create symlinks in all other enabled providers
+): Promise<SkippedProvider[]> {
   const providersSkipped: SkippedProvider[] = [];
   for (const {
     provider,
@@ -1631,6 +1678,23 @@ export async function executeInstallAllProviders(
     await createDirSymlink(relTarget, linkAt);
     debug(`install: symlinked ${targetPath} -> ${relTarget}`);
   }
+  return providersSkipped;
+}
+
+export async function executeInstallAllProviders(
+  plan: InstallPlan,
+  allProviders: ProviderConfig[],
+): Promise<InstallResult> {
+  // Checked before the primary install removes or copies anything (#1019).
+  const blocker = await findInstallBlocker(plan, allProviders);
+  if (blocker) throw new TargetIsSourceError(blocker);
+
+  // Install to the "agents" provider as primary (the canonical location),
+  // then create symlinks in all other enabled providers.
+  let providersSkipped: SkippedProvider[] = [];
+  const primaryResult = await installAndLink(plan, async () => {
+    providersSkipped = await linkOtherProviders(plan, allProviders);
+  });
   if (providersSkipped.length > 0)
     primaryResult.providersSkipped = providersSkipped;
 

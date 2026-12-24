@@ -1,0 +1,174 @@
+/**
+ * Replace a skill folder without losing the old one (#1082): shared by
+ * install, import and update.
+ */
+import {
+  chmod,
+  lstat,
+  open,
+  readdir,
+  rename,
+  rm,
+  type FileHandle,
+} from "fs/promises";
+import { constants, type Stats } from "fs";
+import { join } from "path";
+import { errorMessage } from "./errors";
+
+/**
+ * Replace the folder (or link) at `targetDir` by backup-and-swap: rename it
+ * aside to `<targetDir>.<tag>-<time>`, run `apply` to put the replacement in
+ * its place, then drop the backup. When `apply` fails, whatever it wrote is
+ * removed, the old entry is renamed back untouched and its error is thrown;
+ * if that fails too, the error says where the old copy is.
+ *
+ * Once `apply` is done, a backup that cannot be removed never rolls back over
+ * the new copy (#978). It is a whole skill folder beside the install, which
+ * agents load as a second skill, so it is returned as a warning for the
+ * result rather than only logged.
+ */
+export async function replaceFolder(
+  targetDir: string,
+  tag: string,
+  apply: () => Promise<void>,
+): Promise<string | undefined> {
+  const backupDir = `${targetDir}.${tag}-${Date.now()}`;
+  await rename(targetDir, backupDir);
+  try {
+    await apply();
+  } catch (err) {
+    try {
+      await removeFolder(targetDir);
+      await rename(backupDir, targetDir);
+    } catch (restoreErr) {
+      throw new Error(
+        `${errorMessage(err)}. Restore also failed; backup preserved at ${backupDir}: ${errorMessage(restoreErr)}`,
+        { cause: restoreErr },
+      );
+    }
+    throw err;
+  }
+  try {
+    await removeFolder(backupDir);
+    return undefined;
+  } catch (err) {
+    return `The old copy could not be removed and is left at ${backupDir}; agents will load it as a second skill, so remove it by hand (${errorMessage(err)}).`;
+  }
+}
+
+/**
+ * Remove `path` (nothing there is fine), making the folders in it writable
+ * first so `rm` can empty them. Links are removed, never followed.
+ */
+export async function removeFolder(path: string): Promise<void> {
+  const makeWritable = async (dir: string): Promise<void> => {
+    if (!(await ownerRwx(dir))) return;
+    for (const name of await readdir(dir)) await makeWritable(join(dir, name));
+  };
+  try {
+    await lstat(path);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === "ENOENT") return;
+    throw err;
+  }
+  await makeWritable(path);
+  await rm(path, { recursive: true, force: true });
+}
+
+// Linux's O_PATH, which fs.constants does not export: it opens a folder
+// without read permission, so a 000 folder can be opened too.
+const O_PATH_LINUX = 0o10000000;
+
+/**
+ * Give the owner rwx on one folder without following a link put in its
+ * place. Returns false for anything that is not a real folder. A folder that
+ * already has u+rwx is left alone, so the common case needs no handle and no
+ * /proc. Otherwise the folder is opened with O_NOFOLLOW | O_DIRECTORY and
+ * changed through that handle, so a link swapped in after the lstat is never
+ * chmodded through (chmod(path) would follow it).
+ *
+ * When no such handle can change it — off Linux a folder without the read bit
+ * cannot be opened O_RDONLY (EACCES), and on Linux /proc may be missing — it
+ * falls back to chmod(path) for that folder only, between two lstats that
+ * must each show the same real folder (dev and ino) as the first one. A link
+ * swapped in between the second lstat and the chmod is still followed: the
+ * folder it names gets this folder's mode plus u+rwx. The window is two
+ * awaits wide, versus the whole cleanup for a bare chmod(path). If the link
+ * is still there, the lstat after the chmod stops the cleanup and keeps the
+ * backup with a warning. If the original folder was put back first, nothing
+ * detects it.
+ *
+ * A link swapped in for a folder higher up still redirects the next open,
+ * readdir or chmod by path; only someone who can already write the user's
+ * skills folder, while asm runs, can do that.
+ */
+async function ownerRwx(path: string): Promise<boolean> {
+  if (process.platform === "win32") {
+    // No O_NOFOLLOW there, and chmod only flips the read-only attribute.
+    const s = await lstat(path);
+    if (!s.isDirectory()) return false;
+    await chmod(path, (s.mode & 0o777) | 0o700);
+    return true;
+  }
+  const first = await lstat(path);
+  if (!first.isDirectory()) return false;
+  if ((first.mode & 0o700) === 0o700) return true;
+  const mode = (first.mode & 0o777) | 0o700;
+  const linux = process.platform === "linux";
+  let handle: FileHandle;
+  try {
+    handle = await open(
+      path,
+      (linux ? O_PATH_LINUX : constants.O_RDONLY) |
+        constants.O_DIRECTORY |
+        constants.O_NOFOLLOW,
+    );
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code === "ENOTDIR" || code === "ELOOP") return false;
+    if (code !== "EACCES") throw err;
+    await chmodSameFolder(path, first, mode);
+    return true;
+  }
+  try {
+    const s = await handle.stat();
+    if (!s.isDirectory()) return false;
+    const fdMode = (s.mode & 0o777) | 0o700;
+    if (!linux) {
+      await handle.chmod(fdMode);
+      return true;
+    }
+    // An O_PATH handle cannot fchmod; its /proc/self/fd entry names the
+    // opened folder itself, with no path to look up again. The fd is held,
+    // so ENOENT there means /proc itself is missing.
+    try {
+      await chmod(`/proc/self/fd/${handle.fd}`, fdMode);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") throw err;
+      await chmodSameFolder(path, first, fdMode);
+    }
+    return true;
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
+ * chmod(path) for the fallback in `ownerRwx`: path must be the same real
+ * folder as `first` just before and just after, or the cleanup stops.
+ */
+async function chmodSameFolder(
+  path: string,
+  first: Stats,
+  mode: number,
+): Promise<void> {
+  const check = async (): Promise<void> => {
+    const s = await lstat(path);
+    if (!s.isDirectory() || s.dev !== first.dev || s.ino !== first.ino) {
+      throw new Error(`${path} was replaced while it was being made writable`);
+    }
+  };
+  await check();
+  await chmod(path, mode);
+  await check();
+}

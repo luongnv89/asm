@@ -24,6 +24,7 @@ import { getLibraryLockPath, getLibrarySkillsDir } from "./config";
 import { debug } from "./logger";
 import { parseFrontmatter, resolveVersion } from "./utils/frontmatter";
 import { copySkillTree, createDirSymlink } from "./utils/fs";
+import { removeFolder } from "./utils/replace-folder";
 import { untrustedRepoGitEnv } from "./utils/spawn";
 import {
   AtomicWritePostRenameError,
@@ -490,7 +491,7 @@ export async function stageLibraryCopy(
     await rm(join(stagedDir, ".git"), { recursive: true, force: true });
     return { stagedDir, linksDropped };
   } catch (err) {
-    await rm(stagedDir, { recursive: true, force: true });
+    await removeFolder(stagedDir);
     throw err;
   }
 }
@@ -527,7 +528,7 @@ export async function replaceDirectoryAtomically(input: {
           };
         }
 
-        await rm(input.targetDir, { recursive: true, force: true });
+        await removeFolder(input.targetDir);
         if (backupDir) {
           try {
             await rename(backupDir, input.targetDir);
@@ -569,9 +570,9 @@ export async function replaceDirectoryAtomically(input: {
       };
     }
   } finally {
-    await rm(input.stagedDir, { recursive: true, force: true });
+    await removeFolder(input.stagedDir);
     if (backupDir && !preserveBackup) {
-      await rm(backupDir, { recursive: true, force: true });
+      await removeFolder(backupDir);
     }
   }
 }
@@ -779,6 +780,6 @@ export async function installLibrarySkill(
 
     return { name, version, libraryPath, linksDropped };
   } finally {
-    await rm(stagedDir, { recursive: true, force: true });
+    await removeFolder(stagedDir);
   }
 }

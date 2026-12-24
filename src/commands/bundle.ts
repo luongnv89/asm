@@ -379,6 +379,7 @@ export async function cmdBundle(args: ParsedArgs) {
         licenseCarried?: CarriedLicense;
         licenseNotCarried?: LicenseNotCarried;
         linksDropped?: DroppedLink[];
+        warning?: string;
         providersSkipped?: SkippedProvider[];
       }> = [];
 
@@ -460,6 +461,7 @@ export async function cmdBundle(args: ParsedArgs) {
               licenseNotCarried,
               linksDropped,
               providersSkipped,
+              warning,
             } = allProviders
               ? await executeInstallAllProviders(plan, allProviders)
               : await executeInstall(plan);
@@ -470,6 +472,7 @@ export async function cmdBundle(args: ParsedArgs) {
               ...(licenseNotCarried ? { licenseNotCarried } : {}),
               ...(linksDropped ? { linksDropped } : {}),
               ...(providersSkipped ? { providersSkipped } : {}),
+              ...(warning ? { warning } : {}),
             });
             console.error(`    ${ansi.green("+++")} ${shownName} installed`);
             if (licenseCarried) {
@@ -485,6 +488,11 @@ export async function cmdBundle(args: ParsedArgs) {
             for (const skipped of providersSkipped ?? []) {
               console.error(
                 `        ${ansi.dim(formatProviderSkipped(skipped))}`,
+              );
+            }
+            if (warning) {
+              console.error(
+                `        ${ansi.yellow("warning:")} ${stripControlBytes(warning)}`,
               );
             }
           } finally {

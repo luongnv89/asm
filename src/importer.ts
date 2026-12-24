@@ -1,18 +1,4 @@
-import {
-  access,
-  mkdir,
-  rm,
-  rename,
-  realpath,
-  stat,
-  unlink,
-  lstat,
-  chmod,
-  readdir,
-  open,
-  type FileHandle,
-} from "fs/promises";
-import { constants, type Stats } from "fs";
+import { access, mkdir, realpath, stat, unlink } from "fs/promises";
 import { join, basename, dirname, isAbsolute, resolve } from "path";
 import { resolveProviderPath, loadConfig, getLibraryDir } from "./config";
 import { scanAllSkills } from "./scanner";
@@ -30,6 +16,7 @@ import {
 import { debug } from "./logger";
 import { linkedTargetRefusal } from "./installer-core";
 import { errorMessage } from "./utils/errors";
+import { replaceFolder } from "./utils/replace-folder";
 import {
   applyImportCopy,
   notCopiedReason,
@@ -420,153 +407,6 @@ export async function renderConflictDiff(
 }
 
 /**
- * Replace the existing target directory via backup-and-swap: rename the
- * current version aside, run `apply` to produce the replacement, then drop
- * the backup. On any failure the backup is restored, so the previous install
- * survives. This replaces the old remove-then-copy sequence, which deleted
- * the target before knowing the copy could succeed — and destroyed the skill
- * outright when the copy source was the target itself.
- */
-async function replaceTarget(
-  targetDir: string,
-  apply: () => Promise<void>,
-): Promise<string | undefined> {
-  const backupDir = `${targetDir}.import-backup-${Date.now()}`;
-  await rename(targetDir, backupDir);
-  try {
-    await apply();
-  } catch (err) {
-    try {
-      await rm(targetDir, { recursive: true, force: true });
-      await rename(backupDir, targetDir);
-    } catch {
-      // Rollback failed — surface the original error; the backup dir still
-      // holds the previous version for manual recovery.
-    }
-    throw err;
-  }
-  // The new install is in place: a backup that cannot be removed must never
-  // roll back over it (#978). It is a whole skill folder beside the install,
-  // which agents load as a second skill, so it is returned as a warning for
-  // the result rather than only logged.
-  try {
-    await removeBackup(backupDir);
-    return undefined;
-  } catch (err) {
-    return `The old copy could not be removed and is left at ${backupDir}; agents will load it as a second skill, so remove it by hand (${errorMessage(err)}).`;
-  }
-}
-
-/** Remove a backup, making its folders writable first so `rm` can empty them. */
-async function removeBackup(dir: string): Promise<void> {
-  const makeWritable = async (path: string): Promise<void> => {
-    if (!(await ownerRwx(path))) return;
-    for (const name of await readdir(path))
-      await makeWritable(join(path, name));
-  };
-  await makeWritable(dir);
-  await rm(dir, { recursive: true, force: true });
-}
-
-// Linux's O_PATH, which fs.constants does not export: it opens a folder
-// without read permission, so a 000 folder can be opened too.
-const O_PATH_LINUX = 0o10000000;
-
-/**
- * Give the owner rwx on one backup folder without following a link put in its
- * place. Returns false for anything that is not a real folder. A folder that
- * already has u+rwx is left alone, so the common case needs no handle and no
- * /proc. Otherwise the folder is opened with O_NOFOLLOW | O_DIRECTORY and
- * changed through that handle, so a link swapped in after the lstat is never
- * chmodded through (chmod(path) would follow it).
- *
- * When no such handle can change it — off Linux a folder without the read bit
- * cannot be opened O_RDONLY (EACCES), and on Linux /proc may be missing — it
- * falls back to chmod(path) for that folder only, between two lstats that
- * must each show the same real folder (dev and ino) as the first one. A link
- * swapped in between the second lstat and the chmod is still followed: the
- * folder it names gets this folder's mode plus u+rwx. The window is two
- * awaits wide, versus the whole cleanup for a bare chmod(path). If the link
- * is still there, the lstat after the chmod stops the cleanup and keeps the
- * backup with a warning. If the original folder was put back first, nothing
- * detects it.
- *
- * A link swapped in for a folder higher up still redirects the next open,
- * readdir or chmod by path; only someone who can already write the user's
- * skills folder, while the import runs, can do that.
- */
-async function ownerRwx(path: string): Promise<boolean> {
-  if (process.platform === "win32") {
-    // No O_NOFOLLOW there, and chmod only flips the read-only attribute.
-    const s = await lstat(path);
-    if (!s.isDirectory()) return false;
-    await chmod(path, (s.mode & 0o777) | 0o700);
-    return true;
-  }
-  const first = await lstat(path);
-  if (!first.isDirectory()) return false;
-  if ((first.mode & 0o700) === 0o700) return true;
-  const mode = (first.mode & 0o777) | 0o700;
-  const linux = process.platform === "linux";
-  let handle: FileHandle;
-  try {
-    handle = await open(
-      path,
-      (linux ? O_PATH_LINUX : constants.O_RDONLY) |
-        constants.O_DIRECTORY |
-        constants.O_NOFOLLOW,
-    );
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException)?.code;
-    if (code === "ENOTDIR" || code === "ELOOP") return false;
-    if (code !== "EACCES") throw err;
-    await chmodSameFolder(path, first, mode);
-    return true;
-  }
-  try {
-    const s = await handle.stat();
-    if (!s.isDirectory()) return false;
-    const fdMode = (s.mode & 0o777) | 0o700;
-    if (!linux) {
-      await handle.chmod(fdMode);
-      return true;
-    }
-    // An O_PATH handle cannot fchmod; its /proc/self/fd entry names the
-    // opened folder itself, with no path to look up again. The fd is held,
-    // so ENOENT there means /proc itself is missing.
-    try {
-      await chmod(`/proc/self/fd/${handle.fd}`, fdMode);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") throw err;
-      await chmodSameFolder(path, first, fdMode);
-    }
-    return true;
-  } finally {
-    await handle.close();
-  }
-}
-
-/**
- * chmod(path) for the fallback in `ownerRwx`: path must be the same real
- * folder as `first` just before and just after, or the cleanup stops.
- */
-async function chmodSameFolder(
-  path: string,
-  first: Stats,
-  mode: number,
-): Promise<void> {
-  const check = async (): Promise<void> => {
-    const s = await lstat(path);
-    if (!s.isDirectory() || s.dev !== first.dev || s.ino !== first.ino) {
-      throw new Error(`${path} was replaced while it was being made writable`);
-    }
-  };
-  await check();
-  await chmod(path, mode);
-  await check();
-}
-
-/**
  * Find a provider config by name from the app config.
  */
 function findProvider(config: AppConfig, providerName: string) {
@@ -852,7 +692,7 @@ export async function importSkills(
           continue;
         }
         try {
-          const warning = await replaceTarget(targetDir, () =>
+          const warning = await replaceFolder(targetDir, "import-backup", () =>
             applyImportCopy(plan, targetDir),
           );
           debug(
@@ -1032,7 +872,7 @@ export async function importSkills(
       if (exists) {
         // Overwrite via backup-and-swap so a failed copy can't destroy the
         // existing install (the old code removed it first).
-        warning = await replaceTarget(targetDir, apply);
+        warning = await replaceFolder(targetDir, "import-backup", apply);
       } else {
         await apply();
       }
