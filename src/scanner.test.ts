@@ -7,6 +7,7 @@ const scanFsControl = vi.hoisted(() => ({
   readWaiters: new Map<string, () => void>(),
   completedReadPaths: [] as string[],
   completedReaddirPaths: new Set<string>(),
+  realpathCalls: [] as string[],
   unknownDirentEntries: new Map<string, Set<string>>(),
   failingStatPaths: new Set<string>(),
   failingLstatPaths: new Set<string>(),
@@ -78,6 +79,7 @@ vi.mock("fs/promises", async (importOriginal) => {
       return actual.readlink(...args);
     },
     realpath: async (...args: Parameters<typeof actual.realpath>) => {
+      scanFsControl.realpathCalls.push(String(args[0]));
       if (scanFsControl.failingRealpathPaths.has(String(args[0]))) {
         throw new Error("injected realpath failure");
       }
@@ -120,6 +122,7 @@ import {
   symlink,
   realpath,
   readdir,
+  readFile,
 } from "fs/promises";
 import { spawnSync } from "child_process";
 import { join, resolve } from "path";
@@ -148,6 +151,7 @@ function resetScanFsControl(): void {
   scanFsControl.readWaiters.clear();
   scanFsControl.completedReadPaths.length = 0;
   scanFsControl.completedReaddirPaths.clear();
+  scanFsControl.realpathCalls.length = 0;
   scanFsControl.unknownDirentEntries.clear();
   scanFsControl.failingStatPaths.clear();
   scanFsControl.failingLstatPaths.clear();
@@ -607,7 +611,9 @@ describe("scanAllSkills", () => {
 
   beforeEach(async () => {
     resetScanFsControl();
-    tempDir = await mkdtemp(join(tmpdir(), "scanner-scan-"));
+    // Real, as on macOS tmpdir() is a link: the hooks match the resolved paths
+    // the scanner reads through.
+    tempDir = await realpath(await mkdtemp(join(tmpdir(), "scanner-scan-")));
   });
 
   afterEach(async () => {
@@ -1080,41 +1086,173 @@ describe("scanAllSkills", () => {
     });
   });
 
-  it("re-resolves real paths when the scanned dir is retargeted mid-scan", async () => {
-    const dirA = join(tempDir, "parent-a");
-    const dirB = join(tempDir, "parent-b");
-    for (const [dir, name] of [
-      [dirA, "a"],
-      [dirB, "b"],
-    ]) {
-      await mkdir(join(dir, "s"), { recursive: true });
-      await writeFile(
-        join(dir, "s", "SKILL.md"),
-        `---\nname: ${name}\ndescription: d\n---\n`,
-      );
-    }
-    const scanned = join(tempDir, "parent-link");
-    await symlink(dirA, scanned, "dir");
-    // Retarget after scanDirectory caches the parent's real path.
-    scanFsControl.afterRealpath.set(scanned, async () => {
-      await rm(scanned, { force: true });
-      await symlink(dirB, scanned, "dir");
+  describe("a scanned folder that is a link", () => {
+    let scanned: string;
+    let realA: string;
+    let realB: string;
+
+    /** Parents A and B hold the same entries; each SKILL.md names its parent. */
+    beforeEach(async () => {
+      const dirA = join(tempDir, "parent-a");
+      const dirB = join(tempDir, "parent-b");
+      for (const [dir, parent] of [
+        [dirA, "a"],
+        [dirB, "b"],
+      ]) {
+        for (const folder of [
+          join(dir, "fast"),
+          join(dir, "slow"),
+          join(tempDir, `linked-${parent}`),
+        ]) {
+          await mkdir(folder, { recursive: true });
+          await writeFile(
+            join(folder, "SKILL.md"),
+            `---\nname: ${parent}\ndescription: d\n---\n`,
+          );
+        }
+        await symlink(
+          join(tempDir, `linked-${parent}`),
+          join(dir, "linked"),
+          "dir",
+        );
+      }
+      realA = await realpath(dirA);
+      realB = await realpath(dirB);
+      scanned = join(tempDir, "parent-link");
+      await symlink(dirA, scanned, "dir");
+      scanFsControl.realpathCalls.length = 0;
     });
 
-    const skills = await scanDirectory(
-      {
-        dir: scanned,
-        location: "test",
-        scope: "global",
-        providerName: "test",
-        providerLabel: "Test",
-      },
-      createScanEntryScheduler(),
-    );
+    async function pointAt(dir: string): Promise<void> {
+      await rm(scanned, { force: true });
+      await symlink(dir, scanned, "dir");
+    }
 
-    expect(skills).toHaveLength(1);
-    expect(skills[0].name).toBe("b");
-    expect(skills[0].realPath).toBe(join(await realpath(dirB), "s"));
+    function scanLinked(
+      scheduler = createScanEntryScheduler(),
+    ): Promise<SkillInfo[]> {
+      return scanDirectory(
+        {
+          dir: scanned,
+          location: "test",
+          scope: "global",
+          providerName: "test",
+          providerLabel: "Test",
+        },
+        scheduler,
+      );
+    }
+
+    /** Every row is parent A's, and its content is what its realPath holds. */
+    async function expectRealPathsMatchContent(
+      skills: SkillInfo[],
+    ): Promise<void> {
+      expect(
+        Object.fromEntries(
+          skills.map((skill) => [skill.dirName, [skill.name, skill.realPath]]),
+        ),
+      ).toEqual({
+        fast: ["a", join(realA, "fast")],
+        slow: ["a", join(realA, "slow")],
+        linked: ["a", join(tempDir, "linked-a")],
+      });
+      const onDisk = await Promise.all(
+        skills.map((skill) =>
+          readFile(join(skill.realPath, "SKILL.md"), "utf-8"),
+        ),
+      );
+      expect(skills.map((skill) => skill._skillMdContent)).toEqual(onDisk);
+    }
+
+    /**
+     * Scan while `retarget` runs after the "fast" worker has finished and
+     * before the "slow" one has read its SKILL.md.
+     */
+    async function scanWithRetarget(
+      retarget: () => Promise<void>,
+      afterSlow: () => Promise<void> = async () => {},
+    ): Promise<SkillInfo[]> {
+      for (const parent of [scanned, realA]) {
+        scanFsControl.blockedReadPaths.add(join(parent, "slow", "SKILL.md"));
+      }
+      const inner = createScanEntryScheduler();
+      return scanLinked({
+        run: (items, worker) =>
+          inner.run(items, async (item, index) => {
+            const { name } = item as unknown as Dirent;
+            const result = await worker(item, index);
+            if (name === "fast") {
+              await vi.waitFor(() =>
+                expect(scanFsControl.startedReads).toBe(1),
+              );
+              await retarget();
+              releaseBlockedReads();
+            } else if (name === "slow") {
+              await afterSlow();
+            }
+            return result;
+          }),
+      });
+    }
+
+    it("keeps realPath on the content read when retargeted between two workers (#1012)", async () => {
+      const skills = await scanWithRetarget(() => pointAt(realB));
+
+      await expectRealPathsMatchContent(skills);
+      expect(skills.map((skill) => skill.path).sort()).toEqual(
+        ["fast", "linked", "slow"].map((name) => join(scanned, name)),
+      );
+    });
+
+    it("keeps realPath on the content read when retargeted and put back (#1012)", async () => {
+      const skills = await scanWithRetarget(
+        () => pointAt(realB),
+        () => pointAt(realA),
+      );
+
+      await expectRealPathsMatchContent(skills);
+    });
+
+    it("keeps a linked entry's realPath on the content read when the parent is retargeted (#1012)", async () => {
+      // Runs after the entry's SKILL.md is read, before its link is resolved.
+      for (const parent of [scanned, realA]) {
+        scanFsControl.afterLstat.set(join(parent, "linked"), () =>
+          pointAt(realB),
+        );
+      }
+
+      const skills = await scanLinked();
+
+      await expectRealPathsMatchContent(skills);
+    });
+
+    it("keeps realPath on the content read when retargeted before the first read", async () => {
+      scanFsControl.afterRealpath.set(scanned, () => pointAt(realB));
+
+      const skills = await scanLinked();
+
+      await expectRealPathsMatchContent(skills);
+    });
+
+    it("resolves each entry when the parent's real path cannot be read (#1012)", async () => {
+      scanFsControl.failingRealpathPaths.add(scanned);
+
+      const skills = await scanLinked();
+
+      await expectRealPathsMatchContent(skills);
+    });
+
+    it("resolves the parent once and no typed directory, retargeted or not (#1012)", async () => {
+      await scanLinked();
+      const unchanged = [...scanFsControl.realpathCalls];
+      scanFsControl.realpathCalls.length = 0;
+
+      await scanWithRetarget(() => pointAt(realB));
+
+      for (const calls of [unchanged, scanFsControl.realpathCalls]) {
+        expect(calls.sort()).toEqual([join(realA, "linked"), scanned].sort());
+      }
+    });
   });
 
   it("scans a very large inventory without descriptor exhaustion", async () => {

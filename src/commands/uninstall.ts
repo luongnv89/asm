@@ -196,8 +196,9 @@ export async function cmdUninstall(args: ParsedArgs) {
     process.exit(1);
   }
 
-  // A real folder reached through a link is not asm's to delete: refuse the
-  // whole uninstall before anything is shown, asked or removed (#1021).
+  // A real folder reached through a link is not asm's to delete (#1021), nor
+  // is one another tool reaches through a link (#1104): refuse the whole
+  // uninstall before anything is shown, asked or removed.
   const refusals = await findRemovalRefusals(plan);
   if (refusals.length > 0) {
     for (const r of refusals) console.error(`  ${ansi.red("•")} ${r.reason}`);
