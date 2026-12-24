@@ -76,10 +76,11 @@ graph TD
 
 ## Resources
 
-| Path                                                                                           | Description                                               |
-| ---------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
-| [SKILL.md](../skill-install-improved/SKILL.md)                                                 | The agent workflow                                        |
-| [references/target-resolution.md](../skill-install-improved/references/target-resolution.md)   | The three input forms normalized to one local directory   |
-| [references/install-and-report.md](../skill-install-improved/references/install-and-report.md) | Install flags, collision policy, harvest fields, template |
-| `skill-creator` (declared dependency, acquired at run time)                                    | The retrofit loop this skill delegates to                 |
-| `skills/skill-upstream-pr/`                                                                    | The sibling path for sending improvements upstream        |
+| Path                                                                                           | Description                                                       |
+| ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| [SKILL.md](../skill-install-improved/SKILL.md)                                                 | The agent workflow                                                |
+| [references/target-resolution.md](../skill-install-improved/references/target-resolution.md)   | The three input forms normalized to one local directory           |
+| [references/install-and-report.md](../skill-install-improved/references/install-and-report.md) | Install flags, collision policy, harvest fields, template         |
+| [references/cleanup.md](../skill-install-improved/references/cleanup.md)                       | When the temp copy is deleted or kept, the lease, older leftovers |
+| `skill-creator` (declared dependency, acquired at run time)                                    | The retrofit loop this skill delegates to                         |
+| `skills/skill-upstream-pr/`                                                                    | The sibling path for sending improvements upstream                |
