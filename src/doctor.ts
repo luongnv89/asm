@@ -980,7 +980,15 @@ async function settleSiblingLinks(
   const all = [...inner.values()];
   const lacksCopy = (l: InnerLink) => l.gap !== null && !inner.has(l.gap.path);
   const inPlace = all.filter((l) => l.old !== null);
-  const first = inPlace.length > 0 ? inPlace : all;
+  // One that leads straight to its old target while its copy's place still has
+  // another of these links: making it again now would change nothing, forever.
+  const stuck = new Set<InnerLink>();
+  for (const l of all) {
+    if (l.gap === null || l.old !== null || lacksCopy(l)) continue;
+    const to = resolve(dirname(l.real), await readlink(l.real));
+    if (to === l.target) stuck.add(l);
+  }
+  const first = inPlace.length > 0 ? inPlace : all.filter((l) => !stuck.has(l));
   type Step = { path: string; real: string; passes: string[] };
   const free = (steps: Step[], links: Step[]) =>
     steps.filter(

@@ -1600,6 +1600,32 @@ describe("checkLegacySkillFolders (#770)", () => {
           });
         });
 
+        test("waits while its copy's place has a link that leads elsewhere", async (ctx) => {
+          skipWithoutSh(ctx);
+          await skill(legacy(), "dup");
+          await skill(join(legacy(), "dup"), "s");
+          await skill(join(legacy(), "dup", "s"), "t");
+          const outside = join(homedir(), ".pi", "elsewhere");
+          await skill(outside, "ext");
+          await symlink(join(outside, "ext"), join(legacy(), "b"));
+          await skill(current(), "dup");
+          // It sorts after "in", and leads to a file outside the old folder.
+          const s = join(current(), "dup", "s");
+          await symlink(join(legacy(), "b", "SKILL.md"), s);
+          const link = join(current(), "dup", "in");
+          const oldT = join(target(legacy(), "dup"), "s", "t");
+          await symlink(oldT, link);
+
+          const [first] = await followAdvice(oneNote);
+          expect(first.notes).toContain(
+            `${link}: links to ${oldT}; follow the note for ${s}, then run asm doctor again`,
+          );
+          expect(await piSkills()).toEqual(["b", "dup"]);
+          expect(await nameAt("dup", "in")).toBe("t");
+          expect(await nameAt("dup", "s")).toBe("s");
+          expect(await nameAt("dup", "s", "t")).toBe("t");
+        });
+
         test("is named once as what still needs an old skill", async (ctx) => {
           skipWithoutSh(ctx);
           await skill(legacy(), "c");
