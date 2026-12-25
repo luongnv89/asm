@@ -1534,6 +1534,87 @@ describe("checkLegacySkillFolders (#770)", () => {
           });
         });
 
+        // "y" is not in the place of an old skill, unlike "s" in Pi's copy.
+        describe.for([
+          ["a broken link", "gone"],
+          [
+            "a link to a skill Pi already reads",
+            join("..", "..", ".agents", "skills", "other"),
+          ],
+        ] as const)("through a link to remove, old entry %s", ([, to]) => {
+          /** Old "c" with "s" and "t"; Pi's "c" with a link for "s". */
+          const setUp = async (names: string[]) => {
+            await skill(join(homedir(), ".agents", "skills"), "other");
+            await skill(legacy(), "c");
+            await skill(join(legacy(), "c"), "s");
+            await skill(join(legacy(), "c"), "t");
+            await skill(current(), "c");
+            await symlink(join(legacy(), "c", "t"), join(current(), "c", "s"));
+            for (const name of names) {
+              await skill(legacy(), `z${name}`);
+              await symlink(to, join(legacy(), `y${name}`));
+            }
+          };
+
+          test.for([
+            ["the skill", ["c"], ["z", "t"]],
+            ["a skill in it", ["c", "t"], ["z"]],
+          ] as const)(
+            "keeps that one while it leads to %s",
+            async ([, zTo, yTo], ctx) => {
+              skipWithoutSh(ctx);
+              await setUp([""]);
+              await skill(join(current(), "c"), "t");
+              await symlink(join(legacy(), ...zTo), join(current(), "z"));
+              await symlink(join(current(), ...yTo), join(current(), "y"));
+
+              const [first] = await followAdvice(oneNote);
+              expect(first.notes!.join("\n")).not.toContain("remove that link");
+              expect(await piSkills()).toEqual(["c", "y", "z"]);
+              expect(await nameAt("y")).toBe("t");
+              expect(await nameAt("z")).toBe("z");
+              expect(await nameAt("c", "s")).toBe("s");
+            },
+          );
+
+          // Nothing can go first but "y1" and "y2", whose copies are not there.
+          test("goes first when all others wait for it", async (ctx) => {
+            skipWithoutSh(ctx);
+            await setUp(["1", "2"]);
+            await symlink(join(legacy(), "c", "s"), join(current(), "c", "t"));
+            for (const [name, at] of [
+              ["1", "s"],
+              ["2", "t"],
+            ]) {
+              const z = join(current(), `z${name}`);
+              await symlink(join(current(), "c", at), z);
+              await symlink(z, join(current(), `y${name}`));
+            }
+
+            await followAdvice(oneNote);
+            expect(await piSkills()).toEqual(["c", "y1", "y2", "z1", "z2"]);
+            expect(await nameAt("y1")).toBe("t");
+            expect(await nameAt("y2")).toBe("s");
+            expect(await nameAt("c", "s")).toBe("s");
+            expect(await nameAt("c", "t")).toBe("t");
+          });
+        });
+
+        test("is named once as what still needs an old skill", async (ctx) => {
+          skipWithoutSh(ctx);
+          await skill(legacy(), "c");
+          await skill(join(legacy(), "c"), "s");
+          await skill(current(), "c");
+          await symlink("c", join(legacy(), "d"));
+          await symlink(join(legacy(), "d", "s"), join(current(), "d"));
+
+          const [first] = await followAdvice(oneNote);
+          expect(first.notes).toContain(
+            `c: already in ${current()}; compare the two, but keep ${join(legacy(), "c")} for now, since ${join(current(), "d")}, d lead into it`,
+          );
+          expect(await piSkills()).toEqual(["c", "d"]);
+        });
+
         // Not duplicates: the commands move the skill, or make the link again.
         test.for([
           ["a skill that is moved", "b"],

@@ -899,6 +899,8 @@ async function settleSiblingLinks(
   legacy: string,
   current: string,
 ): Promise<LegacyEntry[]> {
+  // Spares the walk of the agent's folder, which can be large.
+  if (entries.length === 0) return entries;
   const legacyReal = await realpath(legacy).catch(() => null);
   if (legacyReal === null) return entries;
   const byName = new Map(entries.map((e) => [e.name, e]));
@@ -933,7 +935,8 @@ async function settleSiblingLinks(
       const e = byName.get(on);
       if (!e || on === name) continue;
       if (e.kind === "duplicate") {
-        (e.neededBy ??= []).push(name);
+        e.neededBy ??= [];
+        if (!e.neededBy.includes(name)) e.neededBy.push(name);
       } else if (!compared && e.kind !== "blocked" && e.kind !== "waiting") {
         const why = `${name} leads into it; follow the note for ${name}`;
         byName.set(on, { name: on, kind: "waiting", why });
@@ -977,12 +980,26 @@ async function settleSiblingLinks(
   const all = [...inner.values()];
   const lacksCopy = (l: InnerLink) => l.gap !== null && !inner.has(l.gap.path);
   const inPlace = all.filter((l) => l.old !== null);
-  const next = [...(inPlace.length > 0 ? inPlace : all), ...toRemove];
-  const now = all.some(lacksCopy)
+  const first = inPlace.length > 0 ? inPlace : all;
+  type Step = { path: string; real: string; passes: string[] };
+  const free = (steps: Step[], links: Step[]) =>
+    steps.filter(
+      (l) => !links.some((o) => o !== l && o.passes.includes(l.real)),
+    );
+  // A removed link breaks every link through it, also one not in `first`.
+  let now: Step[] = all.some(lacksCopy)
     ? all.filter(lacksCopy)
-    : next.filter(
-        (l) => !next.some((o) => o !== l && o.passes.includes(l.real)),
-      );
+    : [
+        ...free(first, [...first, ...toRemove]),
+        ...free(toRemove, [...all, ...toRemove]),
+      ];
+  if (now.length === 0) {
+    // Those in `first` wait for links to remove, and these for one that is not
+    // in `first`: that one goes before them all.
+    now = free(all, [...all, ...toRemove]).filter((l) =>
+      toRemove.some((r) => l.passes.includes(r.real)),
+    );
+  }
   const isNow = new Set(now.map((l) => l.path));
   // No other note may say to remove one of these links.
   for (const l of all) askedBy.set(l.path, l.path);
@@ -992,7 +1009,8 @@ async function settleSiblingLinks(
     if (!isNow.has(path)) why += `follow the note for ${now[0].path}`;
     else if (lacksCopy(l)) why = whyGap(path, target, gap!);
     else if (old !== null) why += `replace this link with a copy of ${old}`;
-    else why += `make this link again to ${l.copy}`;
+    // The copy's place can still have a link that has to wait for this one.
+    else why += `make this link again to ${gap === null ? l.copy : target}`;
     byName.set(path, { name: path, kind: "inner-link", why });
     await keepPathOf(path, real);
     // Its own note would move or remove the link, or what replaces it; not so
