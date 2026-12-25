@@ -115,6 +115,21 @@
         "The first line of the final output states the completion status",
         "The output names the next user decision or states that no approval is needed"
       ]
+    },
+    {
+      "id": 9,
+      "kind": "edge",
+      "prompt": "This repo is a mess: dependencies from years ago, no tests, uncommitted files. There is no GitHub repo and I want to keep it local. I want it fixed. What do I run, in what order?",
+      "expected_output": "A local path: clean up, audit, a check that can catch a mistake, then the upgrades done by the agent from the plan file, each step tied to a checked skill or marked as having no skill",
+      "files": [],
+      "expectations": [
+        "No recommended step needs GitHub issues or pull requests",
+        "A step that can catch a mistake comes before the dependency upgrades",
+        "A step without a suitable skill is marked as done by the agent, without an invented skill or install URL",
+        "Every mode or option named in the plan exists in the installed copy of that skill, or the plan offers an update first",
+        "The first line of the final output states the completion status",
+        "The output names the next user decision or states that no approval is needed"
+      ]
     }
   ]
 }
