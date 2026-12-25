@@ -1,0 +1,22 @@
+---
+name: release-notes
+description: Writes release notes from merged pull requests. Use when the user asks for release notes, a changelog, or "what shipped".
+allowed-tools: Bash(git log:*), Read, Task, AskUserQuestion
+argument-hint: "[from-tag] [to-tag]"
+---
+
+# Release notes
+
+Range: $ARGUMENTS
+
+1. Read `CLAUDE.md` for the product's name and audience.
+2. Use the Task tool to launch one Explore subagent per top-level package. Each returns the user-visible changes in its package.
+3. If the range is missing, call AskUserQuestion with the last three tags as options.
+4. Run `python ${CLAUDE_SKILL_DIR}/scripts/collect_prs.py <from> <to>` to get the PR list.
+5. Track progress with TodoWrite.
+6. Write clean, readable, well-formatted Markdown. Use tasteful formatting and good coding style in samples.
+7. Save to `docs/releases/<to-tag>.md` with exactly these sections, which the website parser reads: `## Added`, `## Changed`, `## Fixed`, `## Security`.
+8. Never mention a security fix before its advisory is public. If the PR has the label `embargo`, leave it out and tell the user.
+9. Don't publish or push. The release manager does that.
+
+Install with `cp -r release-notes ~/.claude/skills/`, then run `/release-notes v1.2 v1.3`.

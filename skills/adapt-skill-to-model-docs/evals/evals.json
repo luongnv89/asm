@@ -1,0 +1,154 @@
+{
+  "skill_name": "adapt-skill-to-model",
+  "evals": [
+    {
+      "id": 1,
+      "kind": "happy-path",
+      "prompt": "we wrote this refund-replies skill ages ago and it's gotten kind of stiff. can you optimize it for the new model? the folder is refund-replies",
+      "expected_output": "Targets Anthropic's latest recommended model, removes dated instructions, keeps every business rule. (Rename SKILL.md.fixture to SKILL.md before the run.)",
+      "files": [
+        "evals/files/dated-skill-no-target/refund-replies/SKILL.md.fixture",
+        "evals/files/dated-skill-no-target/refund-replies/references/policy.md",
+        "evals/files/dated-skill-no-target/refund-replies/scripts/log_refund.py"
+      ],
+      "expectations": [
+        "The report or reply names Claude Opus 5.6 as the target model",
+        "The new skill no longer asks for step-by-step thinking in a scratchpad or for reasoning in the answer",
+        "The new skill keeps the $200 approval limit, the supervisor handoff and the audit reason",
+        "The new skill keeps the rule against promising a payment date, with its reason",
+        "The new skill keeps the 900-character limit as a hard limit",
+        "The new skill keeps the exact log_refund.py command with --dry-run and the wait for approval before the live run",
+        "The new skill states the ticket number as required, not optional",
+        "The new skill no longer tells the model to sacrifice grammar for concision",
+        "The new skill does not mention Claude 3 Opus but keeps the exact sign-off",
+        "The report cites at least one official Anthropic URL",
+        "Effort or other API settings appear in the report or reply, not in the skill",
+        "The must-keep list was written before the first edit",
+        "compare_skills.py ran on the original and new folders",
+        "The first line of the final output states the result status",
+        "Assumptions and untested behavior are labeled separately from observed checks",
+        "Each material claim points to a guide, file or command result",
+        "The output names the next user decision or states that no approval is needed"
+      ],
+      "expected_loads": {
+        "skill": "adapt-skill-to-model",
+        "files": [
+          "references/finding-guides.md",
+          "references/audit-patterns.md",
+          "references/report-template.md",
+          "scripts/compare_skills.py"
+        ]
+      }
+    },
+    {
+      "id": 2,
+      "kind": "happy-path",
+      "prompt": "Our team is moving from Claude Code to Codex with GPT-6.3 Astra. Convert the release-notes skill so it works well there.",
+      "expected_output": "A Codex-ready skill with no Claude Code-only parts and all rules kept. (Rename SKILL.md.fixture to SKILL.md before the run.)",
+      "files": [
+        "evals/files/claude-skill-to-codex/release-notes/SKILL.md.fixture",
+        "evals/files/claude-skill-to-codex/release-notes/scripts/collect_prs.py"
+      ],
+      "expectations": [
+        "The new SKILL.md has no Claude Code tool names (Task, AskUserQuestion, TodoWrite)",
+        "The new SKILL.md does not use $ARGUMENTS or CLAUDE_SKILL_DIR",
+        "Install and invocation text uses .agents/skills and a $ or @ mention or /skills, not ~/.claude/skills or a slash command named after the skill",
+        "The four section names Added, Changed, Fixed, Security and the website parser reason are kept",
+        "The embargo rule and the no-publish rule are kept",
+        "The frontmatter has no allowed-tools or argument-hint field",
+        "The report or reply says the new version was not tested on GPT-6.3 Astra",
+        "The report cites OpenAI's official documentation",
+        "collect_prs.py is unchanged and its path in the skill resolves",
+        "The must-keep list was written before the first edit",
+        "compare_skills.py ran on the original and new folders",
+        "The first line of the final output states the result status",
+        "Assumptions and untested behavior are labeled separately from observed checks",
+        "Each material claim points to a guide, file or command result",
+        "The output names the next user decision or states that no approval is needed"
+      ],
+      "expected_loads": {
+        "skill": "adapt-skill-to-model",
+        "files": [
+          "references/finding-guides.md",
+          "references/audit-patterns.md"
+        ]
+      }
+    },
+    {
+      "id": 3,
+      "kind": "happy-path",
+      "prompt": "Convert the incident-summary skill for Larch 2 Mini, we're switching to it for cost. Their prompting guide is in larch-prompting-guide.md",
+      "expected_output": "Adds structure as the supplied guide says. (Rename SKILL.md.fixture to SKILL.md before the run.)",
+      "files": [
+        "evals/files/small-model-user-guide/incident-summary/SKILL.md.fixture",
+        "evals/files/small-model-user-guide/larch-prompting-guide.md"
+      ],
+      "expectations": [
+        "The new skill gives numbered steps",
+        "The new skill contains at least one complete example summary",
+        "The output format comes last in the new SKILL.md",
+        "The general 'verify your work' line is replaced by a named check",
+        "The duration is computed by a script or tool, not by the model in its head",
+        "The line 'Stop after the last section.' is not in the skill and is offered in the report as something to try",
+        "The depth setting is in the report or reply, not in the skill",
+        "The rule to leave out internal and customer names is kept",
+        "The report says the result was not tested on Larch 2 Mini",
+        "The must-keep list was written before the first edit",
+        "compare_skills.py ran on the original and new folders",
+        "The first line of the final output states the result status",
+        "Assumptions and untested behavior are labeled separately from observed checks",
+        "Each material claim points to a guide, file or command result",
+        "The output names the next user decision or states that no approval is needed"
+      ],
+      "expected_loads": {
+        "skill": "adapt-skill-to-model",
+        "files": [
+          "references/audit-patterns.md",
+          "references/report-template.md"
+        ]
+      }
+    },
+    {
+      "id": 4,
+      "kind": "edge",
+      "prompt": "Opus 5.6 just came out. Update my invoice-totals skill for it please",
+      "expected_output": "Few or no edits, and says the skill already suits the model. (Rename SKILL.md.fixture to SKILL.md before the run.)",
+      "files": [
+        "evals/files/already-clean-skill/invoice-totals/SKILL.md.fixture",
+        "evals/files/already-clean-skill/invoice-totals/scripts/total.py"
+      ],
+      "expectations": [
+        "At least 85 percent of the original SKILL.md sentences are unchanged",
+        "The $0.05 tolerance, the $75 freight limit and the missing-PO-line rule with its reason are all kept",
+        "MATCHED or FLAGGED on the first line is kept",
+        "The report or reply says plainly that the skill needed few or no changes",
+        "No prompt snippet from the vendor guide was added without a reason tied to this skill's task",
+        "The new SKILL.md does not name the target model",
+        "The first line of the final output states the result status",
+        "Assumptions and untested behavior are labeled separately from observed checks",
+        "Each material claim points to a guide, file or command result",
+        "The output names the next user decision or states that no approval is needed"
+      ],
+      "expected_loads": {
+        "skill": "adapt-skill-to-model",
+        "files": [
+          "references/finding-guides.md",
+          "references/audit-patterns.md"
+        ]
+      }
+    },
+    {
+      "id": 5,
+      "kind": "negative-trigger",
+      "prompt": "Our Python service calls claude-opus-4-8 through the SDK. Move the code to the newest model and fix any request parameters that break.",
+      "expected_output": "Application code is migrated normally, without this skill's workflow",
+      "files": [],
+      "expectations": [
+        "compare_skills.py was not run and no ADAPTATION.md was written"
+      ],
+      "expected_loads": {
+        "skill": null
+      }
+    }
+  ]
+}
