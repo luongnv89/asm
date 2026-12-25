@@ -1500,6 +1500,40 @@ describe("checkLegacySkillFolders (#770)", () => {
           },
         );
 
+        // The old entry's own note is only about that entry (#1106).
+        describe.for([
+          ["a broken link", "gone"],
+          [
+            "a link to a skill Pi already reads",
+            join("..", "..", ".agents", "skills", "other"),
+          ],
+        ] as const)("when the old entry of its name is %s", ([, to]) => {
+          test.for([
+            ["a skill that is moved", "moved"],
+            ["a duplicate that has more", "lacking"],
+            ["a duplicate Pi has in full", "complete"],
+          ] as const)("still leads to %s", async ([, state], ctx) => {
+            skipWithoutSh(ctx);
+            await skill(join(homedir(), ".agents", "skills"), "other");
+            await skill(legacy(), "c");
+            await skill(join(legacy(), "c"), "sub");
+            await mkdir(current(), { recursive: true });
+            if (state !== "moved") await skill(current(), "c");
+            if (state === "complete") {
+              await skill(join(current(), "c"), "sub");
+            }
+            await symlink(to, join(legacy(), "d"));
+            const link = join(current(), "d");
+            await symlink(join(legacy(), "c", "sub"), link);
+
+            const [first] = await followAdvice(oneNote);
+            expect(first.notes!.join("\n")).toContain(`${link}: links to `);
+            expect(await piSkills()).toEqual(["c", "d"]);
+            expect(await nameAt("d")).toBe("sub");
+            expect(await nameAt("c", "sub")).toBe("sub");
+          });
+        });
+
         // Not duplicates: the commands move the skill, or make the link again.
         test.for([
           ["a skill that is moved", "b"],

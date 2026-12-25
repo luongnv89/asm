@@ -1063,8 +1063,9 @@ interface InnerLink {
  * duplicate other than the one they are in. Left out are those for which
  * nothing is to be done, since the link leads to the agent's copy once its
  * folder is moved. A link with a note of its own as one of `entries` (an old
- * link, or the agent's under the same name) is here only while its target
- * needs a copy; an old one, only when it leads through one of the others.
+ * link, or the agent's under the name of one that is not a duplicate) is here
+ * only while its target needs a copy; an old one, only when it leads through
+ * one of the others.
  */
 async function innerLinks(
   legacyReal: string,
@@ -1080,7 +1081,11 @@ async function innerLinks(
     if (folderReal === null) continue;
     for (const below of await linksBelow(folderReal)) {
       const top = below.split(sep)[0];
-      const isEntry = top === below && entries.has(top);
+      // The note for a duplicate is only about the old entry, not this link.
+      const isEntry =
+        top === below &&
+        entries.has(top) &&
+        entries.get(top)!.kind !== "duplicate";
       const real = join(folderReal, below);
       const path = join(folder, below);
       const target = await realpath(real).catch(() => null);
