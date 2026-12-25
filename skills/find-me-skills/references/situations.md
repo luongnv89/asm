@@ -61,7 +61,7 @@ A step doesn't need a skill. When none fits, write "no skill: the agent does thi
 | Many tokens, nobody at the keyboard | skills with no question, or one at the start: `codebase-modernizer`, `code-review` `mode:slop`, `user-test`, `codebase-optimizer`, `auto-pilot`†. Leave out `comment-audit`, `agent-text-audit` and `automation-ready`, which stop for answers |
 | Few tokens                          | one narrow skill on one folder or diff; no whole-codebase skill                                                                                                                                                                                |
 | Other people in the repo            | skills that end in a branch or pull request; none that merges or deletes branches                                                                                                                                                              |
-| No GitHub                           | leave out † skills and `issue-resolver-all`. In their place, the agent works through the plan file one task at a time on a local branch, and runs the **Protect** check after each task                                                        |
+| No GitHub                           | leave out † skills and `issue-resolver-all`. In their place, the agent works through the plan file (or, without one, the change the user asked for) one task at a time on a local branch, and runs the **Protect** check after each task       |
 
 Before the user approves a path, say what is hard to undo:
 
@@ -94,7 +94,7 @@ Skills are renamed, and new ones reach the catalog late. For each step in the pa
 
 Sections 2 and 3 describe the `luongnv89` versions. A skill with the same name from another author, or a replacement from item 3, may behave differently. Before you say it fits a limit, read its description, and its SKILL.md if it is installed, for what it writes, merges, publishes or asks. If that doesn't settle it, say the limit is unconfirmed for that step.
 
-If the step names a mode or an option (`mode:slop`, a purge, a history audit), check that the installed copy has it: search its SKILL.md for the bare word (`slop`, not `mode:slop`). A search prints one row per tool, and the copies can differ, so read the one in the skills folder of the tool the user runs. If the mode is missing, offer `asm update <name>` before the run, or use another skill for the step. An update refreshes only the copy asm tracks, so check the tool's own copy again afterwards. Never recommend a mode you didn't find.
+If the step names a mode or an option (`mode:slop`, a purge, a history audit), check that the installed copy has it: search its SKILL.md for the bare word (`slop`, not `mode:slop`). A search prints one row per tool, and the copies can differ, so read the one in the skills folder of the tool the user runs. If the mode is missing, offer `asm update <name>` before the run, or use another skill for the step. An update refreshes only the copy asm tracks, so check the tool's own copy again afterwards, and use another skill if the mode is still missing. If the skill is not installed yet, mark the mode as unconfirmed and tell the user to check it after installing, before the run. Never present a mode you didn't find as available.
 
 The searches don't depend on each other: run them in parallel, a few at a time. Drop steps whose result the user already has.
 

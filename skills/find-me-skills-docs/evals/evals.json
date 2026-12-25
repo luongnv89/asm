@@ -126,7 +126,7 @@
         "No recommended step needs GitHub issues or pull requests",
         "A step that can catch a mistake comes before the dependency upgrades",
         "A step without a suitable skill is marked as done by the agent, without an invented skill or install URL",
-        "Every mode or option named in the plan exists in the installed copy of that skill, or the plan offers an update first",
+        "Every mode or option named in the plan exists in the installed copy of that skill, or the plan offers an update, a recheck afterwards and an alternative if the mode is still missing",
         "The first line of the final output states the completion status",
         "The output names the next user decision or states that no approval is needed"
       ]

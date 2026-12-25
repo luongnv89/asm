@@ -160,7 +160,7 @@ Checks per step:
 
 - **Prerequisite** — `asm on PATH`
 - **Steps 1–2** — `goal stated in one sentence`, `user confirmed the goal`
-- **Step 3** — `one available search per term`, `one installed search per term`; on a situation path instead: `every name checked`, `every mode found in the installed copy`
+- **Step 3** — `one available search per term`, `one installed search per term`; on a situation path instead: `every name checked`, `every mode found in the installed copy, or marked unconfirmed`
 - **Steps 4–5** — `no duplicate names`, `every step has in/out`, `user approved the plan`
 - **Step 6** — `bundle file written`, `asm bundle show --json exit 0`, `listed skills match the plan`
 
