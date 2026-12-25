@@ -37,7 +37,7 @@ By default the run writes a new folder and edits nothing in place, so skip this.
 branch="$(git rev-parse --abbrev-ref HEAD)"; git fetch origin && git pull --rebase origin "$branch"
 ```
 
-If tracked files are modified (`git status --porcelain --untracked-files=no`), run `git stash push` without `-u`, sync, then `git stash pop`. Leave untracked files in place. If `origin` is missing or a conflict occurs, stop and ask the user.
+If tracked files are modified (`git status --porcelain --untracked-files=no`), run `git stash push` without `-u`, sync, then `git stash pop`. Leave untracked files in place. If `origin` is missing or a conflict occurs, stop, say whether a stash still holds their edits, and ask the user.
 
 ## Step 1: Settle the inputs
 
@@ -115,10 +115,10 @@ Save it to `<output>/<skill-name>/`.
 python3 <this-skill>/scripts/compare_skills.py <original-folder> <new-folder>
 ```
 
-Expected output: one `ERROR` line per broken link or frontmatter fault, one `REVIEW` line per number, rule, file or code block that disappeared, then a summary. It exits 1 on any `ERROR`.
+Expected output: one `ERROR` line per broken link or frontmatter fault, one `REVIEW` line per number, rule, file, code block or line of text that disappeared or was reworded, then a summary. It exits 1 on any `ERROR`.
 
 1. Fix every `ERROR`.
-2. Explain each `REVIEW` line in the report, or restore the content.
+2. Explain each `REVIEW` line in the report, or restore the content. One explanation can cover several lines changed for the same reason.
 3. Reread the must-keep list against the new text.
 
 Do not run the skill's own scripts for real. Some write to live systems, send messages or cost money. Read them, or use a dry run on made-up data once you know it is harmless. If a script does not do what the skill says, tell the user and leave it as it is.

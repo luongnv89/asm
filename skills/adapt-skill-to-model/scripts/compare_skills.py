@@ -48,6 +48,20 @@ def frontmatter(text):
     return out
 
 
+def yaml_faults(text):
+    """Name top-level frontmatter values that a YAML parser would reject."""
+    m = re.match(r"---\n(.*?)\n---[ \t]*(?:\n|$)", text, re.S)
+    faults = []
+    for key, value in re.findall(r"^([A-Za-z][\w-]*):[ \t]*(\S.*(?:\n[ \t]+.*)*)", m.group(1) if m else "", re.M):
+        if value[0] in "\"'":
+            closed = r'"(?:[^"\\]|\\.)*"' if value[0] == '"' else r"'(?:[^']|'')*'"
+            if not re.fullmatch(closed + r"\s*(?:\s#.*)?", value, re.S):
+                faults.append(f"{key} has an unclosed quote, or text after the closing quote")
+        elif value[0] not in "|>[{&*!#" and re.search(r":(?:\s|$)", re.split(r"\s#", value)[0]):
+            faults.append(f"{key} contains a colon followed by a space, so it must be quoted")
+    return faults
+
+
 def norm(s):
     return " ".join(s.split())
 
@@ -67,6 +81,7 @@ def main():
     if nfm is None:
         errors.append("SKILL.md has no frontmatter block")
         nfm = {}
+    errors.extend(yaml_faults(read(nf["SKILL.md"])))
     name, desc = nfm.get("name", ""), nfm.get("description", "")
     if not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", name) or len(name) > 64:
         errors.append(f"name {name!r} must be lowercase words joined by hyphens, 64 characters or fewer")
@@ -110,7 +125,9 @@ def main():
         for m in FENCE.finditer(text):
             if norm(m.group(2)) and norm(m.group(2)) not in new_all:
                 review.append(f"{n}: code block changed or gone: {norm(m.group(2))[:110]}")
-        for line in FENCE.sub("", text).split("\n"):
+        # Frontmatter fields are compared one by one above.
+        prose = re.sub(r"\A---\n.*?\n---[ \t]*(?:\n|$)", "", text, flags=re.S) if n == "SKILL.md" else text
+        for line in FENCE.sub("", prose).split("\n"):
             body = re.sub(r"^\s*(?:\d+[.)]|[-*+]|#+)\s+", "", line).strip()
             if not body or norm(body) in new_all:
                 continue
@@ -119,6 +136,8 @@ def main():
                 review.append(f"{n}: number {', '.join(gone)} gone: {norm(body)[:140]}")
             elif PROHIBITION.search(body):
                 review.append(f"{n}: rule reworded or gone: {norm(body)[:140]}")
+            else:
+                review.append(f"{n}: text reworded or gone: {norm(body)[:140]}")
 
     ow = sum(len(t.split()) for t in old_md.values())
     nw = sum(len(t.split()) for t in new_md.values())

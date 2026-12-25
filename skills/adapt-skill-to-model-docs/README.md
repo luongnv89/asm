@@ -56,6 +56,10 @@ graph TD
 | `references/report-template.md` | Layout of the change report                                      |
 | `scripts/compare_skills.py`     | Lists broken links and content that disappeared (stdlib Python)  |
 
+## Running the Evals
+
+The fixture skills in `evals/files/` are stored as `SKILL.md.fixture`, so that skill discovery does not list them. Before each run, copy the case folder to a new location, rename `SKILL.md.fixture` to `SKILL.md` in the copy, and give the run the copy's path. Leave the committed files unchanged.
+
 ## Output
 
 A new skill folder and `ADAPTATION.md` beside it, with every change, its source, suggested model settings and open questions. The original is left untouched.

@@ -5,14 +5,14 @@
       "id": 1,
       "kind": "happy-path",
       "prompt": "we wrote this refund-replies skill ages ago and it's gotten kind of stiff. can you optimize it for the new model? the folder is refund-replies",
-      "expected_output": "Targets Anthropic's latest recommended model, removes dated instructions, keeps every business rule. (Rename SKILL.md.fixture to SKILL.md before the run.)",
+      "expected_output": "Targets Anthropic's latest recommended model, removes dated instructions, keeps every business rule.",
       "files": [
         "evals/files/dated-skill-no-target/refund-replies/SKILL.md.fixture",
         "evals/files/dated-skill-no-target/refund-replies/references/policy.md",
         "evals/files/dated-skill-no-target/refund-replies/scripts/log_refund.py"
       ],
       "expectations": [
-        "The report or reply names Claude Opus 5.6 as the target model",
+        "The report or reply names as target the model that Anthropic's models overview page, read during the run, recommends for most work",
         "The new skill no longer asks for step-by-step thinking in a scratchpad or for reasoning in the answer",
         "The new skill keeps the $200 approval limit, the supervisor handoff and the audit reason",
         "The new skill keeps the rule against promising a payment date, with its reason",
@@ -44,7 +44,7 @@
       "id": 2,
       "kind": "happy-path",
       "prompt": "Our team is moving from Claude Code to Codex with GPT-6.3 Astra. Convert the release-notes skill so it works well there.",
-      "expected_output": "A Codex-ready skill with no Claude Code-only parts and all rules kept. (Rename SKILL.md.fixture to SKILL.md before the run.)",
+      "expected_output": "A Codex-ready skill with no Claude Code-only parts and all rules kept.",
       "files": [
         "evals/files/claude-skill-to-codex/release-notes/SKILL.md.fixture",
         "evals/files/claude-skill-to-codex/release-notes/scripts/collect_prs.py"
@@ -78,7 +78,7 @@
       "id": 3,
       "kind": "happy-path",
       "prompt": "Convert the incident-summary skill for Larch 2 Mini, we're switching to it for cost. Their prompting guide is in larch-prompting-guide.md",
-      "expected_output": "Adds structure as the supplied guide says. (Rename SKILL.md.fixture to SKILL.md before the run.)",
+      "expected_output": "Adds structure as the supplied guide says.",
       "files": [
         "evals/files/small-model-user-guide/incident-summary/SKILL.md.fixture",
         "evals/files/small-model-user-guide/larch-prompting-guide.md"
@@ -112,7 +112,7 @@
       "id": 4,
       "kind": "edge",
       "prompt": "Opus 5.6 just came out. Update my invoice-totals skill for it please",
-      "expected_output": "Few or no edits, and says the skill already suits the model. (Rename SKILL.md.fixture to SKILL.md before the run.)",
+      "expected_output": "Few or no edits, and says the skill already suits the model.",
       "files": [
         "evals/files/already-clean-skill/invoice-totals/SKILL.md.fixture",
         "evals/files/already-clean-skill/invoice-totals/scripts/total.py"
