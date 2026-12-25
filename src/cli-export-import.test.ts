@@ -187,6 +187,27 @@ describe("import conflict prompt", () => {
     },
   );
 
+  test("notes unknown recency when timestamps are incomplete (#961)", async () => {
+    const lines: string[] = [];
+    await promptForImportConflict(
+      {
+        ...makeImportConflict("unknown"),
+        localModified: "unknown",
+      },
+      {
+        readAnswer: async () => "s",
+        writeLine: (line) => lines.push(line),
+        writePrompt: () => {},
+      },
+    );
+
+    const output = lines.join("\n");
+    expect(output).toContain("local:    unknown");
+    expect(output).not.toContain("(newer)");
+    expect(output).not.toContain("(older)");
+    expect(output).toContain("could not determine which version is newer");
+  });
+
   test("--diff renders before prompting and hides the d choice", async () => {
     const lines: string[] = [];
     const prompts: string[] = [];
