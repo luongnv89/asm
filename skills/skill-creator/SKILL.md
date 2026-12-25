@@ -3,7 +3,7 @@ name: "skill-creator"
 description: "Create a skill or bring an existing one up to the same standard (validate + asm eval fix loop); run evals, tune triggering. Use when authoring, fixing, or retrofitting a skill. Don't use for invoking skills, writing prose, or Python scaffolds."
 license: MIT
 metadata:
-  version: 2.6.0
+  version: 2.7.0
   author: "Luong NGUYEN <luongnv89@gmail.com>"
   effort: "max"
   compatibility: "Python 3 for scripts/quick_validate.py; `asm` on PATH for the Gate 2 score check"
@@ -11,18 +11,9 @@ metadata:
 
 # Skill Creator
 
-A skill for creating new skills and iteratively improving them. This SKILL.md links out to focused reference files to save context budget.
+Create new skills and iteratively improve them. The core loop: decide what the skill does → draft → run test prompts with and without it → evaluate with the user (`eval-viewer/generate_review.py` plus quantitative evals) → revise → repeat until satisfied, then test at scale.
 
-The core loop:
-
-1. Decide what the skill should do and how it should do it
-2. Write a draft
-3. Run test prompts against claude-with-access-to-the-skill
-4. Evaluate results with the user (qualitative review via `eval-viewer/generate_review.py`, plus quantitative evals)
-5. Revise the skill based on feedback and benchmarks
-6. Repeat until satisfied; expand the test set and try again at scale
-
-Pick the entry path below first; Path A starts at step 1. User wants to vibe-iterate without formal evals → support that.
+Pick the entry path below first. User wants to vibe-iterate without formal evals → support that.
 
 ## Two entry paths
 
@@ -39,10 +30,10 @@ Both paths share the mandatory rules below: **Agent Files Only**, **Repo Sync Be
 
 One bar for a created skill and an updated one — `references/skill-standard.md` holds the detail:
 
-- **Gate 1 — must-pass floor.** `quick_validate.py` clean, the Frontmatter Audit, body under 500 lines and 3000 words, a negative-trigger clause, version and author, the README notice, script errors, dependency preflight when another skill is invoked, a `## Self-Improve` section, and the five human-review checks.
+- **Gate 1 — must-pass floor.** `quick_validate.py` clean, an error-recovery table and checked steps when the skill runs ordered steps, the Frontmatter Audit, body under 500 lines and 3000 words, a negative-trigger clause, version and author, the README notice, script errors, dependency preflight when another skill is invoked, a `## Self-Improve` section, and the five human-review checks.
 - **Gate 2 — asm-eval floor.** `overallScore > 85` AND `min(categories) >= 8`.
 
-PASS only when both gates pass; anything else after the loop caps is a BLOCKER naming each failing check. Without `asm` on PATH, Gate 2 is **not measured** and the run never reports PASS. The predictability rubric stays advisory on both paths.
+PASS only when both gates pass; anything else after the loop caps is a BLOCKER naming each failing check. If an instruction changed or the skill is new, PASS also needs eval runs; without them report `PASS (static only — behaviour not tested)`. `references/behaviour-evidence.md` has the runs, the verdicts, and the no-skill comparison for a MAJOR bump or "is this skill still worth it?". Without `asm` on PATH, Gate 2 is **not measured** and the run never reports PASS. The predictability rubric stays advisory.
 
 ## Step Completion Reports
 
@@ -50,9 +41,9 @@ After each major step, print a compact status block — `√` pass, `×` fail, `
 
 ## Run stats (mandatory)
 
-Every run that creates or updates a skill closes its summary with a run-stats block — the last thing printed, after the final Step Completion Report. It reports what the run **cost**, and nothing the run already reported.
+Every run that creates or updates a skill closes its summary with a run-stats block — the last thing printed, after the final Step Completion Report.
 
-Capture `run_started_epoch` **once**, in the same shell as the skill's first command — `cmd; ec=$?; date +%s >&2; exit "$ec"` — reading the epoch off stderr so stdout and the exit code stay intact. Set it there, not later: without the anchor `elapsed` prints `n/a`, and the block still has to print on an early stop.
+Capture `run_started_epoch` **once**, in the same shell as the skill's first command — `cmd; ec=$?; date +%s >&2; exit "$ec"` — reading the epoch off stderr so stdout and the exit code stay intact. Without that anchor `elapsed` prints `n/a`.
 
 ```
   ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄
@@ -90,14 +81,12 @@ When creating or updating any skill that changes files in a git repository (code
 - If tracked files are modified (`git status --porcelain --untracked-files=no`): `git stash push` without `-u`, sync, then pop. Untracked files stay in place; other sessions may own them.
 - If `origin` is missing or conflicts occur: stop and ask the user before continuing.
 
-Do not ship repo-mutating skills without this pre-sync guardrail.
-
 ## Mandatory Rule for Skills That Invoke Other Skills
 
 Establish, for every skill you author or retrofit, whether it invokes, delegates to, or reads **another skill**. Ask it in the interview — _Does this skill invoke other skills?_ is Capture Intent question 6 — and confirm the answer against the draft: prose naming `/another-skill`, or a read under `~/.claude/skills/`, is a dependency even when the author said there were none.
 
 - **It does** → declare each optional dependency in the frontmatter `dependencies` list and ship a `## Dependency Preflight (mandatory)` section above the first step that changes anything. The main agent acquires only a dependency whose branch it reaches with `asm deps acquire ... --session <caller-session-id>`, uses the returned path directly, and releases the session in caller-owned `finally`/shutdown handling.
-- **It does not** → add nothing. No empty preflight section, no "no dependencies" placeholder.
+- **It does not** → add nothing. No empty preflight section.
 
 Read `references/dependency-preflight.md` for the copyable template and the on-miss behavior. The skill standard's Gate 1 checks this same rule on both paths, so a skill that ships without a required gate fails its closing check.
 
@@ -111,9 +100,9 @@ Read `references/frontmatter-rules.md` for the full mandatory rules:
 
 - **Version Management** — set `metadata.version: 1.0.0` on creation; bump patch/minor/major on every edit.
 - **YAML Frontmatter Safety** — double-quote any string value containing YAML-special characters (full list in the reference).
-- **Frontmatter Audit on Review/Evaluation** — required-field check, name/dir match, allowed top-level keys, `metadata.version`, `metadata.author`, YAML safety, and README consistency. Run `PYTHONDONTWRITEBYTECODE=1 python scripts/quick_validate.py <skill-path>` first; it catches mechanical issues without LLM reasoning.
+- **Frontmatter Audit on Review/Evaluation** — required-field check, name/dir match, allowed top-level keys, `metadata.version`, `metadata.author`, YAML safety, and README consistency. Run `PYTHONDONTWRITEBYTECODE=1 python scripts/quick_validate.py <skill-path>` first.
 
-These rules apply on every write. Always confirm them before saving.
+Confirm these rules before every save.
 
 ## Creating a skill
 
@@ -148,24 +137,24 @@ Read `references/writing-guide.md`: anatomy, progressive disclosure, the Princip
 
 ### Write for execution and human review
 
-Apply the controlled-language rules in `references/writing-guide.md` → _Controlled instructions_ when drafting or revising instructions. Define a human-review output contract for every skill using `references/human-review.md`. Read that reference when choosing the output format or evaluating whether the user can understand the result. Apply these standards on both creation and improvement paths.
+Apply the controlled-language rules in `references/writing-guide.md` → _Controlled instructions_ when drafting or revising instructions. Define a human-review output contract for every skill using `references/human-review.md`. Read that reference when choosing the output format or evaluating whether the user can understand the result.
 
-For skill-creator's own final response, state the skill changes, checks actually run, untested behavior, and any decision requiring approval. If no approval is needed, say so. Keep this concise; retain the Step Completion Reports and final Run stats block.
+For skill-creator's own final response, state the skill changes, checks actually run, untested behavior, and any decision requiring approval. If no approval is needed, say so.
 
 ### Make it predictable (publish-ready by construction)
 
-The goal of creating a skill here is a **predictable process** and a skill that ships **publish-ready** and clears the skill standard (below) on its first closing check. Read `references/predictability-rubric.md` for the full standard and its checkable pass/fail bar. The hooks you apply _while writing_:
+The goal is a **predictable process** and a skill that clears the skill standard on its first closing check. `references/predictability-rubric.md` has the full standard and its pass/fail bar. The hooks you apply _while writing_:
 
-- **Demanding completion criteria.** End every major step with a bar the agent can _check_, not vibe — tied to a command, file state, or count. The Step Completion Reports format above is the vehicle. Strong criteria are what stop the agent declaring success early.
+- **Demanding completion criteria.** End every major step with a bar the agent can _check_, not vibe — tied to a command, file state, or count. Strong criteria stop the agent declaring success early.
 - **Progressive disclosure for non-universal material.** Anything branch-specific, long, or not needed on every run goes to `references/` behind a one-line pointer — this keeps context load low and SKILL.md under the caps. Its step-level analogue is **per-step context delegation**: a delegable step names the slice of `references/` its worker needs and hands that slice over as the worker's `Input`, so the main agent never holds the whole tree (`references/subagent-patterns.md` → _Per-Step Context Delegation_, which also says when the slice isn't worth taking).
 - **Leading words.** Name a recurring concept once with a short load-bearing term ("atomic commit", "fail-soft", "publish-ready") and reuse the term, rather than re-explaining it at each use.
-- **Pruning pass — run before finishing.** One explicit pass to cut duplication, stale sediment, sprawl, and no-op instructions ("be careful", "use good judgment"). This pass is what most often separates a skill that clears the standard first time from one that loops in the retrofit.
+- **Pruning pass — run before finishing.** One explicit pass to cut duplication, stale sediment, sprawl, and no-op instructions ("be careful", "use good judgment").
 
-Before finishing, **walk all 7 rubric items** (the four hooks above plus invocation choice, branch mapping, and publish-ready) and emit the result as the `Predictability pass` row of the Skill Writing Step Completion Report. This makes the rubric walk visible instead of silent — a `×` is a fix-before-publish signal, not a blocker.
+Before finishing, **walk all 7 rubric items** (the four hooks above plus invocation choice, branch mapping, and publish-ready) and emit the result as the `Predictability pass` row of the Skill Writing Step Completion Report. A `×` is a fix-before-publish signal, not a blocker.
 
 ### Adversarial review (mandatory before evals)
 
-The drafting context cannot review its own draft — it fills every gap from memory instead of from the page. After the rubric walk, spawn a **fresh subagent** with the draft skill and phases 1–3 of `references/validation-prompts.md` (discovery, logic walk, edge-case attack); it returns trigger misses, ambiguous steps, and breaking prompts. Fix the real findings before running evals; carry the rest into the test set. If no Agent tool is available, run the phases yourself in a fresh session (see `references/environment-modes.md`).
+The drafting context fills its draft's gaps from memory, so it cannot review it. After the rubric walk, spawn a **fresh subagent** with the draft skill and phases 1–3 of `references/validation-prompts.md` (discovery, logic walk, edge-case attack); it returns trigger misses, ambiguous steps, and breaking prompts. Fix the real findings before running evals; carry the rest into the test set. If no Agent tool is available, run the phases yourself in a fresh session (see `references/environment-modes.md`).
 
 ### Close with the skill standard (mandatory)
 
@@ -173,15 +162,13 @@ After the adversarial review and evals, run `references/retrofit-loop.md` Phase 
 
 ## Running and evaluating test cases
 
-Read `references/eval-loop.md` for the full 5-step sequence: spawn with-skill and baseline runs, draft assertions, capture timing, grade/aggregate/view with `generate_review.py`, read `feedback.json`.
-
-Run tests with the flow in `references/eval-loop.md`, not another testing skill: its grader, aggregator, and viewer read the run layout it writes.
+Read `references/eval-loop.md` for the full 5-step sequence: spawn with-skill and baseline runs, draft assertions, capture timing, grade/aggregate/view with `generate_review.py`, read `feedback.json`. Don't use another testing skill: this grader, aggregator, and viewer read the run layout that flow writes.
 
 ## Improving an existing skill
 
-This is **Path B**. Read `references/improving-existing.md` and choose the subpath before Phase 0 — they don't share an opening move. Every subpath ends at `references/skill-standard.md`.
+Read `references/improving-existing.md` and choose the subpath before Phase 0 — they don't share an opening move. Every subpath ends at `references/skill-standard.md`.
 
-- **Subpath B1 — retrofit to the standard (default).** "Fix this skill," "improve," "bring up to standard," any ambiguous request. Follow `references/retrofit-loop.md`: Phases 0–7 measure both gates, apply `asm eval --fix`, repair Gate 1, then lift the lowest categories, capped at 8 iterations, 3 with no movement, or 2 regressions. Artifacts land in `<skill>-docs/.asm-improver/` (`baseline.json`, `iter-N.json`, `report.md`). **Do not interview the user** — purpose and triggers are already encoded. Review-only: run Phase 0 and report, no edits.
+- **Subpath B1 — retrofit to the standard (default).** "Fix this skill," "improve," "bring up to standard," any ambiguous request. Follow `references/retrofit-loop.md`: Phases 0–7 measure both gates, apply `asm eval --fix`, repair Gate 1, lift the lowest categories, then run the evals against the old version, capped at 8 iterations, 3 with no movement, or 2 regressions. Artifacts land in `<skill>-docs/.asm-improver/` (`baseline.json`, `iter-N.json`, `report.md`). **Do not interview the user** — purpose and triggers are already encoded. Review-only: run Phase 0 and report, no edits.
 - **Subpath B2 — iterate on eval feedback.** The user has eval results or wants to run them. The opening move is the **eval loop**, not interviewing: `<skill>-docs/evals/misfires.jsonl` first, then results and `feedback.json`, revise per `references/iteration.md`, audit frontmatter alongside, bump the version, re-run evals into a new `iteration-<N+1>/` directory.
 - **Subpath B3 — delegation conversion (opt-in).** Restructure heavy steps onto per-step context delegation via `references/delegation-conversion.md` — only on a target that clears Gate 1, after user confirmation, outside the Phase 6 loop.
 
@@ -192,6 +179,10 @@ After creating or improving a skill, offer to optimize the description for bette
 ## Environment-specific notes
 
 On Claude.ai (no subagents) or in Cowork (subagents but no browser), or to package a `.skill` file when a `present_files` tool exists, read `references/environment-modes.md`.
+
+## Error recovery
+
+When a step fails, take its row in `references/error-recovery.md` → _skill-creator's own table_. If it has none, stop and report the command, its output, and what the user can do next.
 
 ## Self-Improve
 
@@ -212,6 +203,8 @@ Optional and propose-only. Before the Run stats block, check how skill-creator i
 | File                          | Contents                                                                |
 | ----------------------------- | ----------------------------------------------------------------------- |
 | `skill-standard.md`           | The two gates both paths end at; PASS/BLOCKER; missing-`asm` rule       |
+| `behaviour-evidence.md`       | When PASS needs eval runs; verdicts; no-skill ablation                  |
+| `error-recovery.md`           | Failure→fix table rule and template; skill-creator's own table          |
 | `retrofit-loop.md`            | Subpath B1 and the Path A closing check: Phases 0–7, caps, artifacts    |
 | `improving-existing.md`       | Path B selector: Subpaths B1, B2, B3                                    |
 | `frontmatter-rules.md`        | Version Management, YAML Safety, Frontmatter Audit, `--fix` normalizing |
@@ -233,7 +226,7 @@ Optional and propose-only. Before the Run stats block, check how skill-creator i
 | `subagent-patterns.md`        | Agent tool use, per-step context delegation                             |
 | `validation-prompts.md`       | The 4 validation phases; 1–3 script the adversarial review              |
 | `eval-loop.md`                | The 5-step eval run / grade / viewer flow                               |
-| `iteration.md`                | Revising from feedback; blind comparison                                |
+| `iteration.md`                | Revising from feedback; when blind comparison applies                   |
 | `description-optimization.md` | 4-step description-tuning workflow                                      |
 | `environment-modes.md`        | Claude.ai and Cowork adaptations                                        |
 | `readme-template.md`          | AI-skip notice and template for `<skill>-docs/README.md`                |

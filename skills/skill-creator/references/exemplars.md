@@ -72,10 +72,15 @@ class wins. State your classification and the evidence before bumping.
 ```markdown
 ## Step 3 — Execute
 
-1. Bump the version file; update CHANGELOG.md from the commit log (group by type)
-2. Commit: `release: v<X.Y.Z>` — this commit contains only the bump + changelog
-3. Tag `v<X.Y.Z>` and push branch + tag. Push only after the user confirms,
-   unless they asked for the full cut up front.
+1. Bump the version file. Check: it holds `<X.Y.Z>` and no longer the old version
+2. Update CHANGELOG.md from the commit log, grouped by type. Check: every commit
+   read in Step 2 is covered
+3. Commit as `release: v<X.Y.Z>`. Check: `git show --stat HEAD` lists only the
+   version file and CHANGELOG.md
+4. Tag `v<X.Y.Z>`. Check: `git rev-parse v<X.Y.Z>^{commit}` prints HEAD's SHA
+5. Run `git push --atomic origin <branch> v<X.Y.Z>`, only after the user confirms,
+   unless they asked for the full cut up front. Check: it exits 0, and
+   `git ls-remote origin` shows the branch and the tag at the release commit
 
 ## Step 4 — Report
 
@@ -85,11 +90,23 @@ Preflight gates: √ 3/3
 Changelog updated: √ 14 commits grouped
 Tag pushed: √ v1.3.0
 Result: PASS
+
+## Error recovery
+
+| Step | Failure                      | Fix                                                                                                                                                                  |
+| ---- | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1    | Working tree is dirty        | Stop. Report the files. Next: the user commits or stashes them, then Step 1 again                                                                                    |
+| 1    | Tests fail                   | Stop. Report the command and the failing tests. Next: the user fixes them, then a new cut                                                                            |
+| 2    | No earlier tag               | Read the whole log, propose `0.1.0`, and ask the user to confirm it                                                                                                  |
+| 3    | Tag exists on another commit | Stop. Report both commits. Next: the user picks the next version                                                                                                     |
+| 3    | Push rejected, remote moved  | Delete the local tag (`git tag -d v<X.Y.Z>`), undo the release commit (`git reset --keep HEAD~1`), sync, then restart at Step 1: the tests must pass on the new base |
 ```
+
+> ✎ Each numbered step carries its own check, so the agent notices a failure where it happens. The table answers the failures that really occur, and no row says "try again": the rejected push changes the base first (`--atomic` keeps the tag off the remote when the branch is refused), and each "stop" row names what to report and who acts next (`error-recovery.md`).
 
 > ✎ The push — the one irreversible step — is gated on user confirmation _unless already authorized_, matching how approval actually flows in a session. The Step Completion Report names checks specific to this skill, not boilerplate rows.
 
-**Why this skill is great:** a fixed spine with explicit gates; every completion bar checkable; judgment points (bump class) constrained by criteria and a tiebreak; the irreversible action confirmed; ~60 lines total with nothing to move to `references/` — small skills should stay one file.
+**Why this skill is great:** a fixed spine with explicit gates; every completion bar checkable; judgment points (bump class) constrained by criteria and a tiebreak; the irreversible action confirmed; every likely failure answered in one table; ~90 lines total with nothing to move to `references/` — small skills should stay one file.
 
 ---
 
@@ -184,7 +201,8 @@ you hold the step list and the workers' returns, never the tree.
 ## Phase 1 — Inventory (you)
 
 List manifests (package.json, pyproject.toml, go.mod, …) and split dependencies
-into one batch per ecosystem. This is cheap; do it inline.
+into one batch per ecosystem. This is cheap; do it inline. Check: the batches
+hold as many dependencies as the manifests list.
 
 ## Phase 2 — Fan out (workers, parallel)
 
@@ -196,6 +214,7 @@ Each worker gets the contract in `agents/worker.md`:
 - Output: JSON array — {name, license, last_release, maintainers, risk, why}
 - A worker that can't resolve a package returns it with risk: "unknown" — it
   never silently drops one.
+- Check: one array per ecosystem, as many rows as its batch.
 ```
 
 > ✎ Line one draws the boundary that keeps the orchestrator lean — "you don't read package metadata files yourself." The worker contract pins **input and output shape** (and the no-silent-drop rule), so the merge step can be dumb and reliable. The full worker prompt lives in `agents/worker.md`, keeping SKILL.md orchestration-only.
@@ -203,7 +222,8 @@ Each worker gets the contract in `agents/worker.md`:
 ```markdown
 ## Phase 3 — Merge and flag (you)
 
-Merge worker JSON, sort by risk, and draft the report table.
+Merge worker JSON, sort by risk, and draft the report table. Check: one row per
+dependency in the Phase 1 inventory.
 
 ## Phase 4 — Fresh-context review (reviewer, mandatory)
 
@@ -219,6 +239,14 @@ the stated criteria), and unsupported claims. Fix what it finds, then report.
 
 If the Agent tool is unavailable, degrade gracefully: read the named slices
 yourself, do the phases inline, in order, and say so in the report.
+
+## Error recovery
+
+| Phase | Failure                           | Fix                                                                                                                                         |
+| ----- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1     | No manifest found                 | Stop. Report the folders searched. Next: the user names the project folder                                                                  |
+| 2     | A worker returns no valid JSON    | Split its batch in two and spawn a worker for each half. Still invalid: list those packages with risk "unknown" and name them in the report |
+| 4     | The reviewer lists a coverage gap | Send only the missing packages to a new worker, merge, then repeat Phase 4 once                                                             |
 ```
 
 **Delegation trace — what the main agent actually holds:**
@@ -246,6 +274,7 @@ orchestrator's context is the step list plus the workers' returns, never the
 
 - **Description discipline** — verbs first, one clause per real branch, negative triggers naming keyword-sharing neighbors, ≤250 chars.
 - **Checkable bars** — every "done" is a command exit, file state, count, or table verdict; judgment points come with criteria and a tiebreak.
+- **Failures answered where steps run** — the two skills with ordered steps carry an `## Error recovery` table; the knowledge skill has no steps, so it has none (`error-recovery.md`).
 - **Right-sized structure** — small skill stays one file; conventions split per-topic; orchestration splits per-role into `agents/`. Structure follows the archetype, not habit.
 - **Version, author and effort under `metadata:`**, quoted values where YAML needs it, and an `effort` chosen deliberately.
 - **Nothing decorative** — no section exists to look complete; each survives the pruning pass because removing it would change agent behavior.

@@ -1,4 +1,15 @@
-import { existsSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
@@ -356,6 +367,133 @@ describe("one skill standard for create and update (#721)", () => {
     expect(creatorStandard).toContain(">= 8");
     expect(creatorStandard).toContain("not measured");
     expect(creatorStandard).toContain("never reports PASS");
+  });
+});
+
+describe("behaviour evidence before PASS (#898)", () => {
+  const read = (name: string) =>
+    readRepoFile(`skills/skill-creator/references/${name}.md`);
+  const evidence = read("behaviour-evidence");
+  const evalLoop = read("eval-loop");
+  const STATIC_ONLY = "PASS (static only — behaviour not tested)";
+
+  it.each([
+    "behaviour-evidence",
+    "skill-standard",
+    "retrofit-loop",
+    "improving-existing",
+    "report-template",
+    "writing-guide",
+  ])("%s.md uses the exact static-only verdict", (name) => {
+    expect(read(name)).toContain(STATIC_ONLY);
+  });
+
+  it("the retrofit loop takes the snapshot before its first edit and runs before the report", () => {
+    const at = (text: string) => {
+      expect(creatorRetrofit).toContain(text);
+      return creatorRetrofit.indexOf(text);
+    };
+    expect(at("skill-snapshot")).toBeLessThan(
+      at('asm eval "$SKILL_PATH" --fix  '),
+    );
+    expect(at("### Phase 6 ")).toBeLessThan(at("### Phase 6b "));
+    expect(at("### Phase 6b ")).toBeLessThan(at("### Phase 7 "));
+  });
+
+  it("the snapshot is the version the user came in with, on every path", () => {
+    const snapshot = section(evidence, "## The snapshot", "## Ablation");
+    // A closing check after a B2 revision must not copy the revised skill.
+    expect(snapshot).toContain("before the first edit of the run");
+    expect(snapshot).toContain("never a new one");
+    for (const doc of [snapshot, creatorRetrofit]) {
+      expect(doc).toContain("skill-install-improved");
+      expect(doc).toContain("skill-upstream-pr");
+    }
+    for (const name of ["retrofit-loop", "eval-loop", "improving-existing"]) {
+      expect(read(name)).toContain("_The snapshot_");
+    }
+    expect(creatorConversion).toContain("_The snapshot_");
+  });
+
+  it("the snapshot command copies the skill, not a link to it", () => {
+    const command = evidence.match(/```bash\n([\s\S]*?)\n```/)![1];
+    const root = mkdtempSync(join(tmpdir(), "asm-snapshot-"));
+    try {
+      const real = join(root, "real", "my skill");
+      mkdirSync(real, { recursive: true });
+      writeFileSync(join(real, "SKILL.md"), "old\n");
+      symlinkSync(real, join(root, "link"));
+      const take = (folder: string) =>
+        spawnSync("bash", ["-c", command.replace("<skill folder>", folder)], {
+          encoding: "utf8",
+        }).stdout.match(/^SNAP=(.*)$/m)?.[1];
+
+      const first = take(`${join(root, "link")}/`);
+      expect(first).toMatch(/my skill-workspace\/skill-snapshot$/);
+      const second = take(real);
+      expect(second).toMatch(/skill-snapshot-\d{8}T\d{6}$/);
+      writeFileSync(join(real, "SKILL.md"), "new\n");
+      for (const snap of [first, second]) {
+        expect(readFileSync(join(snap!, "SKILL.md"), "utf8")).toBe("old\n");
+      }
+      expect(take(join(root, "missing"))).toBeUndefined();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("the eval loop writes run-<k>/ folders, 3 per configuration, and a clean-machine run", () => {
+    expect(evalLoop).toContain("at least 3 times per configuration");
+    for (const config of ["with_skill", "without_skill", "old_skill"]) {
+      expect(evalLoop).toContain(`${config}/run-<k>/outputs/`);
+      expect(evalLoop).not.toContain(`${config}/outputs/`);
+    }
+    expect(evalLoop).toContain("**Clean-machine run**");
+  });
+
+  it("no-skill ablation is required on a MAJOR bump and can end in RETIRE candidate", () => {
+    const iteration = read("iteration");
+    expect(iteration).not.toContain("most users won't need it");
+    expect(iteration).toContain("**Required** on a MAJOR bump");
+    expect(evidence).toContain("agents/comparator.md");
+    for (const doc of [evidence, creatorStandard, creatorReport]) {
+      expect(doc).toContain("RETIRE candidate");
+    }
+  });
+
+  it("Phase 3 probes each reported defect class", () => {
+    const phase3 = section(
+      read("validation-prompts"),
+      "## Phase 3",
+      "## Phase 4",
+    );
+    for (const probe of [
+      "Shared temp files",
+      "Units at API boundaries",
+      "Silent fallback",
+      "Polling something that may not exist",
+      "Author-machine dependencies",
+    ]) {
+      expect(phase3).toContain(`**${probe}**`);
+    }
+  });
+
+  it("Gate 1 check 1 owns the error-recovery rule; exemplar and scaffold model it", () => {
+    const check1 = creatorStandard
+      .split("\n")
+      .find((line) => /^\| 1 +\|/.test(line));
+    expect(check1).toContain("## Error recovery");
+    expect(check1).toContain("knowledge skills are exempt");
+    const heading = /^## Error recovery$/m;
+    expect(creatorScaffold).toMatch(heading);
+    const exemplars = read("exemplars");
+    const slice = (start: string, end: string) =>
+      section(exemplars, start, end);
+    expect(slice("## Exemplar 1 ", "## Exemplar 2 ")).toMatch(heading);
+    expect(slice("## Exemplar 2 ", "## Exemplar 3 ")).not.toMatch(heading);
+    expect(slice("## Exemplar 3 ", "## What all three share\n")).toMatch(
+      heading,
+    );
   });
 });
 

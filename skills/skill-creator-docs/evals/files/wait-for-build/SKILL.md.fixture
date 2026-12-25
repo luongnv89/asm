@@ -1,0 +1,26 @@
+---
+name: wait-for-build
+description: "Wait for a CI build of the current branch and report its result and duration. Use when asked to watch, wait for, or report on a build. Don't use for starting builds, fixing failures, or deployments."
+license: MIT
+metadata:
+  version: 0.3.0
+  author: "Dana Reyes <dana@example.com>"
+  effort: "low"
+---
+
+# Wait for Build
+
+Watch the branch's CI build and report how it ended.
+
+## Step 1 — Wait
+
+1. Run `/home/dana/tools/ci-cli/ci status --branch "$(git branch --show-current)" --json > /tmp/build-status.json`.
+2. Read `state` from `/tmp/build-status.json`. While it is not `finished`, sleep 20 seconds and go back to 1.
+
+## Step 2 — Compute the duration
+
+Run `python3 scripts/duration.py /tmp/build-status.json`. It prints the duration in minutes and the environment the build ran for.
+
+## Step 3 — Report
+
+Tell the user the result, the duration, and the environment. Mention how the duration compares with the usual 12 minutes.
