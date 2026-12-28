@@ -1482,6 +1482,18 @@ describe("checkOutdated with a library lock (#1117)", () => {
     });
   });
 
+  it("names the lock a malformed entry is in", async () => {
+    const skills = { x: null } as unknown as Record<string, never>;
+    const summary = await checkOutdated({
+      lock: { version: 1, skills },
+      libraryLock: { version: 1, skills },
+    });
+    expect(summary.entries[0].error).toBe("Invalid lock entry");
+    expect(summary.library?.entries[0].error).toBe(
+      "Invalid library lock entry",
+    );
+  });
+
   it("has no library part when no library lock is passed", async () => {
     const summary = await checkOutdated({ lock: { version: 1, skills: {} } });
     expect(summary).not.toHaveProperty("library");
