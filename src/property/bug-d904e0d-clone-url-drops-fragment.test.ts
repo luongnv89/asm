@@ -7,6 +7,8 @@ import { sourceToCloneUrl } from "../updater-core";
 
 const SEED = 0xd904e0d;
 const name = fc.stringMatching(/^[A-Za-z0-9][A-Za-z0-9._-]{0,10}$/);
+// An owner `asm install` accepts: anything else gives no URL at all (#1118).
+const ownerName = fc.stringMatching(/^[A-Za-z0-9][A-Za-z0-9_-]{0,10}$/);
 const ref = fc.stringMatching(/^[A-Za-z0-9._/-]{1,16}$/);
 const subpath = fc.option(fc.stringMatching(/^[A-Za-z0-9._/-]{1,16}$/), {
   nil: undefined,
@@ -15,7 +17,7 @@ const subpath = fc.option(fc.stringMatching(/^[A-Za-z0-9._/-]{1,16}$/), {
 describe("sourceToCloneUrl (d904e0d)", () => {
   it("gives the same URL with and without a #ref[:subpath] fragment", () => {
     fc.assert(
-      fc.property(name, name, ref, subpath, (owner, repo, r, sub) => {
+      fc.property(ownerName, name, ref, subpath, (owner, repo, r, sub) => {
         const plain = `github:${owner}/${repo}`;
         const withRef = `${plain}#${r}${sub ? `:${sub}` : ""}`;
         const url = sourceToCloneUrl(withRef);

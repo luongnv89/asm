@@ -25,6 +25,8 @@ export interface MachineOutput<T = unknown> {
   status: "ok" | "error";
   data?: T;
   error?: { code: string; message: string; details?: unknown };
+  /** Notices about what `data` does not cover; absent when there is none. */
+  warnings?: string[];
   meta: MachineEnvelopeMeta;
 }
 
@@ -92,12 +94,14 @@ export function formatMachineOutput<T>(
   command: string,
   data: T,
   startTime: number,
+  warnings: string[] = [],
 ): string {
   const envelope: MachineOutput<T> = {
     version: 1,
     command,
     status: "ok",
     data,
+    ...(warnings.length > 0 ? { warnings } : {}),
     meta: buildMeta(startTime),
   };
   const indent = process.stdout.isTTY ? 2 : 0;

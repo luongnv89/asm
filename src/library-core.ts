@@ -31,8 +31,12 @@ import {
   withFileMutationLock,
   writeTextFileAtomically,
 } from "./utils/atomic-file";
-import { sourceToCloneUrl } from "./updater";
-import { sanitizeName } from "./installer-core";
+import { GitTransport, sourceToRemoteUrls } from "./git-transport";
+import {
+  BothTransportsError,
+  formatBothTransportsError,
+  sanitizeName,
+} from "./installer-core";
 import type {
   DroppedLink,
   LibraryLockFile,
@@ -236,6 +240,10 @@ async function resolveLocalSourceIdentity(
 
 export async function readLibraryLockFile(
   path: string,
+  onCorrupt = (backupPath: string) =>
+    console.error(
+      `Warning: library-lock.json was corrupted. Backup saved to ${backupPath}. Starting fresh.`,
+    ),
 ): Promise<LibraryLockFile> {
   let raw: string;
   try {
@@ -269,9 +277,7 @@ export async function readLibraryLockFile(
     } catch {
       // best effort backup
     }
-    console.error(
-      `Warning: library-lock.json was corrupted. Backup saved to ${backupPath}. Starting fresh.`,
-    );
+    onCorrupt(backupPath);
     return emptyLibraryLock();
   }
 }
@@ -391,11 +397,12 @@ export async function cloneRemoteLibrarySource(
   entry: LibrarySkillEntry,
   dirName: string,
   lockPath: string,
+  transport: GitTransport = new GitTransport(),
 ): Promise<
   { tempDir: string; commitHash: string } | { reason: string; tempDir?: string }
 > {
-  const cloneUrl = sourceToCloneUrl(entry.source);
-  if (!cloneUrl) {
+  const urls = sourceToRemoteUrls(entry.source);
+  if (!urls) {
     return { reason: "Cannot determine remote URL" };
   }
 
@@ -408,14 +415,18 @@ export async function cloneRemoteLibrarySource(
   if (ref && !isCommitSha) {
     cloneArgs.push("--branch", ref);
   }
-  cloneArgs.push(cloneUrl, tempDir);
 
   try {
-    await execFileAsync("git", cloneArgs, {
-      timeout: 60_000,
-      env: untrustedRepoGitEnv(),
-    });
+    await transport.run(urls, (url) =>
+      execFileAsync("git", [...cloneArgs, "--", url, tempDir], {
+        timeout: 60_000,
+        env: untrustedRepoGitEnv(),
+      }),
+    );
   } catch (err: unknown) {
+    if (err instanceof BothTransportsError) {
+      return { tempDir, reason: formatBothTransportsError(err) };
+    }
     const execErr = err as { stderr?: string; message?: string };
     return {
       tempDir,

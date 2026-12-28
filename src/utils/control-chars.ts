@@ -53,6 +53,22 @@ export function stripControlBytes(text: string): string {
 }
 
 /**
+ * {@link stripControlBytes} for a message git spreads over several lines: its
+ * line breaks stay, blank lines go, and each continuation line is indented, so
+ * it never starts where a result line does.
+ */
+export function stripControlBytesIndented(
+  text: string,
+  indent = "    ",
+): string {
+  return text
+    .split("\n")
+    .filter((line) => line.trim() !== "")
+    .map(stripControlBytes)
+    .join(`\n${indent}`);
+}
+
+/**
  * `text` cut to at most `max` UTF-16 units, `marker` included, for human
  * output. The cut never lands inside a surrogate pair, so an emoji at the
  * edge is dropped whole instead of printing as U+FFFD (#886).

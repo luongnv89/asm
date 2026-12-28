@@ -15,7 +15,14 @@ import {
   describeTargetSourceOverlap,
   linkedTargetRefusal,
   readSourceLicense,
+  BothTransportsError,
+  formatBothTransportsError,
 } from "./installer-core";
+import {
+  bothTransportsNote,
+  GitTransport,
+  sourceToRemoteUrls,
+} from "./git-transport";
 import { writeLockEntry } from "./utils/lock";
 import { untrustedRepoGitEnv } from "./utils/spawn";
 import type {
@@ -30,7 +37,6 @@ import {
   resolveSourceType,
   shortHash,
   extractOwnerRepo,
-  sourceToCloneUrl,
   createPinnedGitEnv,
   getUpdateSourceDir,
   resolvedLatestCommits,
@@ -284,10 +290,11 @@ export async function updateSkill(
   skipConfirm: boolean,
   _overrides?: _UpdateTestOverrides,
   knownLatestCommit?: string,
-  options: { rollback?: boolean } = {},
+  options: { rollback?: boolean; transport?: GitTransport } = {},
 ): Promise<UpdateResult> {
   const sourceType = resolveSourceType(entry);
   const rollback = options.rollback === true;
+  const transport = options.transport ?? new GitTransport();
 
   // Cannot update local skills
   if (sourceType === "local") {
@@ -306,8 +313,8 @@ export async function updateSkill(
   }
 
   // Need a clone URL
-  const cloneUrl = sourceToCloneUrl(entry.source);
-  if (!cloneUrl) {
+  const urls = sourceToRemoteUrls(entry.source);
+  if (!urls) {
     return { name, status: "failed", reason: "Cannot determine remote URL" };
   }
 
@@ -330,21 +337,23 @@ export async function updateSkill(
           timeout: 10_000,
           env: gitEnv,
         });
-        await execFileAsync(
-          "git",
-          ["fetch", "--depth", "1", cloneUrl, pinnedCommit],
-          { cwd: tempDir, timeout: 60_000, env: gitEnv },
+        await transport.run(urls, (url) =>
+          execFileAsync(
+            "git",
+            ["fetch", "--depth", "1", "--", url, pinnedCommit],
+            { cwd: tempDir, timeout: 60_000, env: gitEnv },
+          ),
         );
         await execFileAsync("git", ["checkout", "--detach", pinnedCommit], {
           cwd: tempDir,
           timeout: 10_000,
           env: gitEnv,
         });
-      } catch {
+      } catch (err: unknown) {
         return {
           name,
           status: "failed",
-          reason: "Resolved commit is unavailable in the shallow fetch",
+          reason: `Resolved commit is unavailable in the shallow fetch${bothTransportsNote(err)}`,
         };
       }
     } else {
@@ -352,14 +361,22 @@ export async function updateSkill(
       if (entry.ref && entry.ref !== "HEAD") {
         cloneArgs.push("--branch", entry.ref);
       }
-      cloneArgs.push(cloneUrl, tempDir);
 
       try {
-        await execFileAsync("git", cloneArgs, {
-          timeout: 60_000,
-          env: untrustedRepoGitEnv(),
-        });
+        await transport.run(urls, (url) =>
+          execFileAsync("git", [...cloneArgs, "--", url, tempDir], {
+            timeout: 60_000,
+            env: untrustedRepoGitEnv(),
+          }),
+        );
       } catch (cloneErr: unknown) {
+        if (cloneErr instanceof BothTransportsError) {
+          return {
+            name,
+            status: "failed",
+            reason: formatBothTransportsError(cloneErr),
+          };
+        }
         const execErr = cloneErr as { stderr?: string; message?: string };
         return {
           name,
@@ -665,6 +682,10 @@ export async function updateSkill(
   }
 }
 
+/** The reason a rollback gives for a name the lock file does not hold. */
+export const ROLLBACK_NOT_FOUND =
+  "Not found in the lock file: nothing to roll back";
+
 /**
  * Reinstall the commit recorded in the lock as `previousCommitHash` (#906).
  * It runs through updateSkill pinned to that commit, so a rollback gets the
@@ -677,6 +698,7 @@ export async function rollbackSkill(
   name: string,
   skipConfirm: boolean,
   _overrides?: _RollbackTestOverrides,
+  transport?: GitTransport,
 ): Promise<UpdateResult> {
   const lock = await (_overrides?.readLockFn ?? readLock)();
   const key =
@@ -689,7 +711,7 @@ export async function rollbackSkill(
     return {
       name,
       status: "failed",
-      reason: "Not found in the lock file: nothing to roll back",
+      reason: ROLLBACK_NOT_FOUND,
     };
   }
   const entry = lock.skills[key];
@@ -719,6 +741,7 @@ export async function rollbackSkill(
   }
   return updateSkill(key, entry, skipConfirm, _overrides, previous, {
     rollback: true,
+    transport,
   });
 }
 
@@ -741,6 +764,7 @@ export async function updateSkills(
   names: string[] | null,
   skipConfirm: boolean,
   _overrides?: _UpdateSkillsTestOverrides,
+  transport: GitTransport = new GitTransport(),
 ): Promise<UpdateSummary> {
   const readLockFn = _overrides?.readLockFn ?? readLock;
   const checkOutdatedFn = _overrides?.checkOutdatedFn ?? checkOutdated;
@@ -748,7 +772,7 @@ export async function updateSkills(
 
   // Read lock once and share with checkOutdated to avoid redundant reads
   const lock = await readLockFn();
-  const outdated = await checkOutdatedFn({ lock });
+  const outdated = await checkOutdatedFn({ lock, transport });
 
   // Outdated skills, plus those removed upstream: updateSkill checks the
   // incoming folder itself and reports why it keeps the installed copy (#814).
@@ -852,6 +876,7 @@ export async function updateSkills(
           skipConfirm,
           { writeLockEntryFn: serializedWriteLockEntry },
           entry.knownLatestCommit,
+          { transport },
         );
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
@@ -895,6 +920,7 @@ function formatVersionCell(entry: OutdatedEntry): string {
 export function formatOutdatedTable(
   summary: OutdatedSummary,
   useColor: boolean,
+  library = false,
 ): string {
   if (summary.entries.length === 0) {
     return "No skills installed.";
@@ -969,7 +995,7 @@ export function formatOutdatedTable(
     }
 
     lines.push(
-      `${nameCol}${installedCol}${latestCol}${versionCol}${sourceCol}`,
+      `${nameCol}${installedCol}${latestCol}${versionCol}${library ? "library " : ""}${sourceCol}`,
     );
   }
 
@@ -1001,35 +1027,80 @@ export function formatOutdatedTable(
   return lines.join("\n");
 }
 
+/**
+ * The library part of `asm outdated`'s table output (#1117): its own table,
+ * each row marked `library`, and the command that updates those skills, which
+ * `asm update` does not. Empty when the library holds no skill.
+ */
+export function formatLibraryOutdated(
+  library: OutdatedSummary,
+  useColor: boolean,
+): string {
+  if (library.entries.length === 0) return "";
+  const lines = [
+    "Library skills (not covered by asm update)",
+    formatOutdatedTable(library, useColor, true),
+    "",
+    "Update library skills with: asm library update <name>, or asm library update --all",
+  ];
+  const pinned = library.entries.filter(
+    (e) => e.pinned && e.status !== "up-to-date",
+  );
+  if (pinned.length > 0) {
+    lines.push(
+      `Pinned to a commit, which asm library update keeps: ${pinned.map((e) => stripControlBytesLine(e.name)).join(", ")}. To move one, reinstall it with: asm install <source> --library --force`,
+    );
+  }
+  return lines.join("\n");
+}
+
 export function formatOutdatedJSON(summary: OutdatedSummary): string {
+  // formatOutdatedMachine repeats the first five keys; kept apart: a
+  // shared row would save one line and the key order is the output.
+  const part = (summary: OutdatedSummary) => ({
+    skills: summary.entries.map((e) => ({
+      name: e.name,
+      installed: e.installedCommit,
+      latest: e.latestCommit,
+      source: e.sourceType,
+      status: e.status,
+      ...(e.sourceType === "github"
+        ? {
+            installedVersion: e.installedVersion ?? null,
+            latestVersion: e.latestVersion ?? null,
+          }
+        : {}),
+      ...(e.error ? { error: e.error } : {}),
+      ...(e.inspectionError ? { inspectionError: e.inspectionError } : {}),
+      // Only on a deprecated skill (#907), so other rows are unchanged.
+      ...readDeprecation(e),
+      ...(e.pinned ? { pinned: true } : {}),
+    })),
+    summary: {
+      outdated: summary.outdatedCount,
+      removedUpstream: summary.removedUpstreamCount ?? 0,
+      upToDate: summary.upToDateCount,
+      untracked: summary.untrackedCount,
+      errors: summary.errorCount,
+    },
+  });
+  const library = part(
+    summary.library ?? {
+      entries: [],
+      outdatedCount: 0,
+      upToDateCount: 0,
+      untrackedCount: 0,
+      errorCount: 0,
+    },
+  );
   return stringifyForOutput(
     {
-      // formatOutdatedMachine repeats the first five keys; kept apart: a
-      // shared row would save one line and the key order is the output.
-      skills: summary.entries.map((e) => ({
-        name: e.name,
-        installed: e.installedCommit,
-        latest: e.latestCommit,
-        source: e.sourceType,
-        status: e.status,
-        ...(e.sourceType === "github"
-          ? {
-              installedVersion: e.installedVersion ?? null,
-              latestVersion: e.latestVersion ?? null,
-            }
-          : {}),
-        ...(e.error ? { error: e.error } : {}),
-        ...(e.inspectionError ? { inspectionError: e.inspectionError } : {}),
-        // Only on a deprecated skill (#907), so other rows are unchanged.
-        ...readDeprecation(e),
-      })),
-      summary: {
-        outdated: summary.outdatedCount,
-        removedUpstream: summary.removedUpstreamCount ?? 0,
-        upToDate: summary.upToDateCount,
-        untracked: summary.untrackedCount,
-        errors: summary.errorCount,
-      },
+      ...part(summary),
+      // Always present, so a reader can tell "no library skills" from an asm
+      // that does not check them (#1117).
+      librarySkills: library.skills,
+      librarySummary: library.summary,
+      ...(summary.libraryError ? { libraryError: summary.libraryError } : {}),
     },
     null,
     2,
@@ -1059,7 +1130,11 @@ export function formatOutdatedMachine(summary: OutdatedSummary): string {
   });
 }
 
-export function formatUpdateJSON(summary: UpdateSummary): string {
+/** `extra`: keys added after `summary`, for what the update did not cover. */
+export function formatUpdateJSON(
+  summary: UpdateSummary,
+  extra: Record<string, unknown> = {},
+): string {
   return stringifyForOutput(
     {
       results: summary.results.map((r) => ({
@@ -1082,6 +1157,7 @@ export function formatUpdateJSON(summary: UpdateSummary): string {
         skipped: summary.skippedCount,
         failed: summary.failedCount,
       },
+      ...extra,
     },
     null,
     2,

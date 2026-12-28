@@ -25,6 +25,7 @@ import {
   getLatestRemoteCommit,
   formatOutdatedTable,
   formatOutdatedJSON,
+  formatLibraryOutdated,
   formatOutdatedMachine,
   formatUpdateJSON,
   formatUpdateMachine,
@@ -544,6 +545,44 @@ describe("formatOutdatedJSON", () => {
     expect(parsed.skills[0].name).toBe("test-skill");
     expect(parsed.skills[0].status).toBe("outdated");
     expect(parsed.summary.outdated).toBe(1);
+    // Always present, empty without library skills (#1117).
+    expect(parsed.librarySkills).toEqual([]);
+    expect(parsed.librarySummary.outdated).toBe(0);
+    expect(parsed).not.toHaveProperty("libraryError");
+  });
+});
+
+describe("formatLibraryOutdated (#1117)", () => {
+  test("is empty without library skills and marks each row otherwise", () => {
+    const empty: OutdatedSummary = {
+      entries: [],
+      outdatedCount: 0,
+      upToDateCount: 0,
+      untrackedCount: 0,
+      errorCount: 0,
+    };
+    expect(formatLibraryOutdated(empty, false)).toBe("");
+    const text = formatLibraryOutdated(
+      {
+        ...empty,
+        entries: [
+          {
+            name: "a",
+            installedCommit: "a1b2c3d",
+            latestCommit: "e5f6a7b",
+            source: "github:user/repo",
+            sourceType: "github",
+            status: "outdated",
+            pinned: true,
+          },
+        ],
+        outdatedCount: 1,
+      },
+      false,
+    );
+    expect(text).toMatch(/^a .*library github$/m);
+    expect(text).toContain("asm library update --all");
+    expect(text).toMatch(/^Pinned to a commit.*: a\./m);
   });
 });
 

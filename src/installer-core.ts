@@ -463,10 +463,65 @@ export function isAuthError(err: ExecError): boolean {
   );
 }
 
+/** `auto` tried HTTPS, which failed on authentication, then SSH, which failed. */
+export class BothTransportsError extends Error {
+  constructor(
+    readonly httpsError: ExecError,
+    readonly sshError: ExecError,
+  ) {
+    super("Failed with both transports", { cause: sshError });
+    this.name = "BothTransportsError";
+  }
+}
+
+/**
+ * The `-t/--transport` rule: `https` and `ssh` use that URL only; `auto` tries
+ * HTTPS and goes on to SSH only when HTTPS failed on authentication. `run`
+ * does the git work with the URL it is given. `known` carries what an earlier
+ * step learned about the repository: with an `authError`, HTTPS is not tried
+ * again (#1118).
+ */
+export async function withTransport<T>(
+  urls: { https: string; ssh: string },
+  mode: TransportMode,
+  run: (url: string) => Promise<T>,
+  known: {
+    authError?: ExecError;
+    onAuthError?: (err: ExecError) => void;
+  } = {},
+): Promise<T> {
+  if (mode !== "auto") return run(urls[mode]);
+  let httpsError = known.authError;
+  if (!httpsError) {
+    try {
+      return await run(urls.https);
+    } catch (err: unknown) {
+      if (!isAuthError(err as ExecError)) throw err;
+      httpsError = err as ExecError;
+      known.onAuthError?.(httpsError);
+      debug("git: HTTPS failed with auth error, retrying with SSH...");
+    }
+  }
+  try {
+    return await run(urls.ssh);
+  } catch (err: unknown) {
+    throw new BothTransportsError(httpsError, err as ExecError);
+  }
+}
+
 function formatCloneError(err: ExecError): string {
   return err.killed
     ? "Clone timed out after 60 seconds"
     : `Clone failed: ${err.stderr || err.message}`;
+}
+
+/** Why both clones failed, one transport per line. */
+export function formatBothTransportsError(err: BothTransportsError): string {
+  return (
+    `Clone failed with both transports:\n` +
+    `  HTTPS: ${formatCloneError(err.httpsError)}\n` +
+    `  SSH:   ${formatCloneError(err.sshError)}`
+  );
 }
 
 async function cloneWithUrl(
@@ -513,45 +568,29 @@ export async function cloneToTemp(
     `install: cloning ${source.owner}/${source.repo}${source.ref ? ` (ref: ${source.ref})` : ""} (transport: ${transport})`,
   );
 
-  const tempDir = await mkdtemp(join(tmpdir(), "asm-install-"));
-
-  if (transport === "ssh" || transport === "https") {
-    const url = transport === "ssh" ? source.sshCloneUrl : source.cloneUrl;
-    try {
-      return await cloneWithUrl(url, source.ref, tempDir);
-    } catch (err: unknown) {
-      await cleanupTemp(tempDir);
-      const execErr = err as ExecError;
-      throw new Error(formatCloneError(execErr), { cause: err });
-    }
-  }
-
-  // Auto mode: try HTTPS first, fallback to SSH on auth errors
+  // One fresh folder per attempt: a failed clone's folder is removed.
+  let nextDir: string | null = await mkdtemp(join(tmpdir(), "asm-install-"));
   try {
-    return await cloneWithUrl(source.cloneUrl, source.ref, tempDir);
-  } catch (httpsErr: unknown) {
-    if (!isAuthError(httpsErr as ExecError)) {
-      await cleanupTemp(tempDir);
-      throw new Error(formatCloneError(httpsErr as ExecError), {
-        cause: httpsErr,
-      });
+    return await withTransport(
+      { https: source.cloneUrl, ssh: source.sshCloneUrl },
+      transport,
+      async (url) => {
+        const tempDir =
+          nextDir ?? (await mkdtemp(join(tmpdir(), "asm-install-")));
+        nextDir = null;
+        try {
+          return await cloneWithUrl(url, source.ref, tempDir);
+        } catch (err: unknown) {
+          await cleanupTemp(tempDir);
+          throw err;
+        }
+      },
+    );
+  } catch (err: unknown) {
+    if (err instanceof BothTransportsError) {
+      throw new Error(formatBothTransportsError(err), { cause: err });
     }
-
-    debug("install: HTTPS clone failed with auth error, retrying with SSH...");
-    await cleanupTemp(tempDir);
-
-    const sshTempDir = await mkdtemp(join(tmpdir(), "asm-install-"));
-    try {
-      return await cloneWithUrl(source.sshCloneUrl, source.ref, sshTempDir);
-    } catch (sshErr: unknown) {
-      await cleanupTemp(sshTempDir);
-      throw new Error(
-        `Clone failed with both transports:\n` +
-          `  HTTPS: ${formatCloneError(httpsErr as ExecError)}\n` +
-          `  SSH:   ${formatCloneError(sshErr as ExecError)}`,
-        { cause: sshErr },
-      );
-    }
+    throw new Error(formatCloneError(err as ExecError), { cause: err });
   }
 }
 

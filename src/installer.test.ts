@@ -55,6 +55,9 @@ import {
   linkExistingSkill,
   SkillMdOutsideFolderError,
   cloneToTemp,
+  withTransport,
+  formatBothTransportsError,
+  type BothTransportsError,
 } from "./installer";
 import { auditSkillSecurity } from "./security-auditor";
 import { findInheritedLicenseFile } from "./evaluator-fix";
@@ -661,6 +664,65 @@ describe.skipIf(process.platform === "win32" || !existsSync("/bin/sh"))(
     });
   },
 );
+
+describe("withTransport (#1118)", () => {
+  const urls = { https: "https://h", ssh: "git@h" };
+  const auth = { stderr: "remote: Repository not found." };
+
+  test("auto goes on to SSH only after an auth failure", async () => {
+    const seen: string[] = [];
+    const run = (failure: object) => async (url: string) => {
+      seen.push(url);
+      if (url === urls.https) throw failure;
+      return url;
+    };
+    expect(await withTransport(urls, "auto", run(auth))).toBe(urls.ssh);
+    const other = { stderr: "Could not resolve host" };
+    await expect(withTransport(urls, "auto", run(other))).rejects.toBe(other);
+    expect(seen).toEqual([urls.https, urls.ssh, urls.https]);
+  });
+
+  test("a known auth failure skips HTTPS and stays in the error", async () => {
+    const ssh = { stderr: "Permission denied (publickey)." };
+    const run = vi.fn(async (_url: string) => {
+      throw ssh;
+    });
+    const err = await withTransport(urls, "auto", run, {
+      authError: auth,
+    }).catch((e: unknown) => e);
+    expect(run.mock.calls).toEqual([[urls.ssh]]);
+    expect(formatBothTransportsError(err as BothTransportsError)).toBe(
+      "Clone failed with both transports:\n" +
+        "  HTTPS: Clone failed: remote: Repository not found.\n" +
+        "  SSH:   Clone failed: Permission denied (publickey).",
+    );
+  });
+});
+
+describe("cloneToTemp transports", () => {
+  test("a failed clone names its transport and leaves no temp folder", async () => {
+    const tmp = await mkdtemp(join(tmpdir(), "asm-1118-tmp-"));
+    vi.stubEnv("TMPDIR", tmp);
+    const source = {
+      owner: "o",
+      repo: "r",
+      ref: null,
+      subpath: null,
+      cloneUrl: `file://${tmp}/no-https.git`,
+      sshCloneUrl: `file://${tmp}/no-ssh.git`,
+    };
+    try {
+      await expect(cloneToTemp(source, "ssh")).rejects.toThrow(/no-ssh\.git/);
+      await expect(cloneToTemp(source, "auto")).rejects.toThrow(
+        /^Clone failed: [\s\S]*no-https\.git/,
+      );
+      expect(await readdir(tmp)).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(tmp, { recursive: true, force: true });
+    }
+  });
+});
 
 // Issue #897 — a relative core.hooksPath in the user's global git config
 // resolves inside the fresh clone, so git ran the post-checkout (and

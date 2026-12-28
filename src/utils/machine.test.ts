@@ -22,6 +22,16 @@ describe("formatMachineOutput", () => {
     expect(parsed.meta.duration_ms).toBeGreaterThanOrEqual(0);
   });
 
+  test("has warnings only when there are some", () => {
+    const now = performance.now();
+    expect(
+      JSON.parse(formatMachineOutput("update", [], now)),
+    ).not.toHaveProperty("warnings");
+    expect(
+      JSON.parse(formatMachineOutput("update", [], now, ["w"])).warnings,
+    ).toEqual(["w"]);
+  });
+
   test("data can be an object", () => {
     const output = formatMachineOutput(
       "install",

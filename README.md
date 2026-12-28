@@ -777,13 +777,13 @@ Multiple `asm` binaries on `PATH` can shadow a fresh upgrade.
 | `asm deactivate <skill>` | Remove a library activation symlink |
 | `asm library` | Manage centrally installed library skills |
 | `asm library list` | List local library skills |
-| `asm library update <skill>` | Update one local library skill |
+| `asm library update <skill>` | Update one local library skill; `-t https\|ssh\|auto` picks the git transport (see **Private repos** under "Installing skills from GitHub") |
 | `asm library update --all` | Update all local library skills |
 | `asm export` | Export inventory as JSON; `--digest` adds each skill's content digest and last edit time |
 | `asm import <file>` | Import skills from exported manifest. Exits 1 if any skill fails, with or without `--json`; the others are still imported |
 | `asm sync <host>` | Compare global skills with another machine over SSH and install the ones you pick there through its asm (`--dry-run`, `--skills`, `--all`, `-y`, `--json`) |
-| `asm outdated` | Show outdated skills, with `metadata.version` for GitHub sources; a commit outside the skill's folder does not count, a skill whose SKILL.md is gone upstream is `removed-upstream`, and one whose latest SKILL.md sets `metadata.deprecated: true` shows `deprecated → <replacement>` beside its status. The table output exits 1 when any skill is outdated, removed upstream, or could not be checked (`error`, e.g. an unreachable source) |
-| `asm update [name...]` | Update outdated skills; keeps the installed copy when the incoming folder has no SKILL.md (or is reached through a symlink), or when the installed copy is a real folder reached through a linked folder (see `asm uninstall`), and reports it as failed. A skill whose source cannot be checked (e.g. unreachable) is reported as failed with the error. Any failed skill makes every output mode (table, `--json`, `--machine`) exit 1 |
+| `asm outdated` | Show outdated skills, with `metadata.version` for GitHub sources; a commit outside the skill's folder does not count, a skill whose SKILL.md is gone upstream is `removed-upstream`, and one whose latest SKILL.md sets `metadata.deprecated: true` shows `deprecated → <replacement>` beside its status. The table output exits 1 when any skill is outdated, removed upstream, or could not be checked (`error`, e.g. an unreachable source). Library skills are checked too, in a table of their own (see [Check library skills](#check-library-skills)) |
+| `asm update [name...]` | Update outdated skills; keeps the installed copy when the incoming folder has no SKILL.md (or is reached through a symlink), or when the installed copy is a real folder reached through a linked folder (see `asm uninstall`), and reports it as failed. A skill whose source cannot be checked (e.g. unreachable) is reported as failed with the error. Any failed skill makes every output mode (table, `--json`, `--machine`) exit 1. Library skills are not covered: `asm library update` updates them, and `asm update` says so |
 | `asm update <name> --rollback` | Reinstall the commit the last update replaced (see [Roll back and canary updates](#roll-back-and-canary-updates)) |
 | `asm disable <target>` | Disable skill(s) without uninstalling |
 | `asm enable <target>` | Re-enable disabled skill(s) |
@@ -804,6 +804,24 @@ Multiple `asm` binaries on `PATH` can shadow a fresh upgrade.
 | `asm config reset` | Reset to defaults |
 | `asm config edit` | Open config in `$EDITOR` |
 | `asm doctor` | Run environment health checks and diagnostics |
+
+### Check library skills
+
+`asm outdated` also checks the skills in the local library (`asm install --library`),
+by the same rules as installed ones, and lists them in their own table with each row
+marked `library`. A name that is both installed and in the library shows once in each
+table. `asm update` does not update library skills: run `asm library update <name>` or
+`asm library update --all`.
+
+- `--json`: `skills` and `summary` cover installed skills only. Library skills are in
+  `librarySkills` (same row shape) and `librarySummary`; both keys are always present.
+  A row has `"pinned": true` when the library recorded a commit instead of a branch or
+  tag, as registry installs do: `asm library update` keeps that commit, so reinstall
+  the skill with `asm install <source> --library --force` to move it. `libraryError`
+  says why the library could not be read.
+- `--machine`: library rows follow the installed ones in `data`, with `"library": true`.
+- `asm update --json` adds `libraryNotCovered` (`skills`, `command`) when it left
+  library skills alone; `--machine` says it in the envelope's `warnings`.
 
 ### Roll back and canary updates
 
@@ -1095,6 +1113,11 @@ asm install github:user/private-skill --transport ssh
 ```bash
 asm install github:user/private-skill -t auto
 ```
+
+`auto` is the default: HTTPS first, then SSH (`git@github.com:…`) when HTTPS fails for
+lack of credentials. `asm outdated`, `asm update` and `asm library update` take the same
+`-t`, and in one run try each private repository over HTTPS once. The transport is not
+recorded, so pass `-t ssh` each time to skip the HTTPS attempt.
 
 **Vercel skills CLI:**
 

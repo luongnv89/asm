@@ -1402,3 +1402,102 @@ describe("checkOutdated error entries (#1055)", () => {
     expect(summary.errorCount).toBe(2);
   });
 });
+
+// ─── Library skills (#1117) and transport (#1118) ───────────────────────────
+
+describe("checkOutdated with a library lock (#1117)", () => {
+  const A = "a".repeat(40);
+  const B = "b".repeat(40);
+  const installed = (over: Partial<LockEntry> = {}) =>
+    ({
+      source: "github:acme/r",
+      sourceType: "github",
+      commitHash: A,
+      ref: "main",
+      installedAt: "2026-01-01T00:00:00.000Z",
+      provider: "claude",
+      skillPath: "x",
+      ...over,
+    }) as LockEntry;
+  const library = (over: object = {}) => ({
+    name: "x",
+    version: "1.0.0",
+    source: "github:acme/r",
+    sourceType: "github" as const,
+    commitHash: B,
+    ref: "main",
+    skillPath: "x",
+    libraryPath: "/lib/x",
+    installedAt: "2026-01-01T00:00:00.000Z",
+    ...over,
+  });
+  const inspect = async (_u: string, latest: string, probes: unknown[]) =>
+    (probes as { installedCommit: string }[]).map((p) => ({
+      changed: p.installedCommit !== latest,
+      installedVersion: null,
+      latestVersion: null,
+    }));
+
+  it("keeps one name in both locks apart and shares the ls-remote", async () => {
+    const lsRemote = vi.fn(async () => B);
+    const summary = await checkOutdated({
+      lock: { version: 1, skills: { x: installed() } },
+      libraryLock: { version: 1, skills: { x: library() } },
+      getLatestRemoteCommitFn: lsRemote,
+      inspectSkillFoldersFn: inspect,
+    });
+    expect(summary.entries.map((e) => [e.name, e.status])).toEqual([
+      ["x", "outdated"],
+    ]);
+    expect(summary.library?.entries.map((e) => [e.name, e.status])).toEqual([
+      ["x", "up-to-date"],
+    ]);
+    expect(lsRemote).toHaveBeenCalledTimes(1);
+  });
+
+  it("finds a registry library skill by its own name, not its folder", async () => {
+    const summary = await checkOutdated({
+      lock: { version: 1, skills: {} },
+      libraryLock: {
+        version: 1,
+        skills: { folder: library({ sourceType: "registry", ref: B }) },
+      },
+      fetchRegistryIndexFn: async () =>
+        ({
+          generated_at: "",
+          manifests: [{ name: "x", commit: A }],
+        }) as unknown as RegistryIndex,
+    });
+    expect(summary.library?.entries[0]).toMatchObject({
+      name: "folder",
+      status: "outdated",
+      pinned: true,
+    });
+  });
+
+  it("has no library part when no library lock is passed", async () => {
+    const summary = await checkOutdated({ lock: { version: 1, skills: {} } });
+    expect(summary).not.toHaveProperty("library");
+  });
+
+  it("inspects over SSH what ls-remote reached over SSH (#1118)", async () => {
+    const urls: string[] = [];
+    await checkOutdated({
+      lock: { version: 1, skills: { x: installed() } },
+      getLatestRemoteCommitFn: async (url) => {
+        urls.push(url);
+        if (url.startsWith("https:")) throw new Error("Authentication failed");
+        return B;
+      },
+      inspectSkillFoldersFn: async (url, latest, probes) => {
+        urls.push(url);
+        return inspect(url, latest, probes);
+      },
+    });
+    expect(urls).toEqual([
+      "https://github.com/acme/r.git",
+      "git@github.com:acme/r.git",
+      "git@github.com:acme/r.git",
+    ]);
+  });
+});
