@@ -1440,11 +1440,12 @@ describe("checkOutdated with a library lock (#1117)", () => {
 
   it("keeps one name in both locks apart and shares the ls-remote", async () => {
     const lsRemote = vi.fn(async () => B);
+    const inspectSpy = vi.fn(inspect);
     const summary = await checkOutdated({
       lock: { version: 1, skills: { x: installed() } },
       libraryLock: { version: 1, skills: { x: library() } },
       getLatestRemoteCommitFn: lsRemote,
-      inspectSkillFoldersFn: inspect,
+      inspectSkillFoldersFn: inspectSpy,
     });
     expect(summary.entries.map((e) => [e.name, e.status])).toEqual([
       ["x", "outdated"],
@@ -1453,6 +1454,12 @@ describe("checkOutdated with a library lock (#1117)", () => {
       ["x", "up-to-date"],
     ]);
     expect(lsRemote).toHaveBeenCalledTimes(1);
+    // One inspection per lock, so a library commit cannot affect the other.
+    expect(
+      inspectSpy.mock.calls.map(([, , probes]) =>
+        (probes as { installedCommit: string }[]).map((p) => p.installedCommit),
+      ),
+    ).toEqual([[A], [B]]);
   });
 
   it("finds a registry library skill by its own name, not its folder", async () => {
