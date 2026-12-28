@@ -901,7 +901,7 @@ export async function checkOutdated(
         source: "",
         sourceType: "local" as const,
         status: "error" as OutdatedStatus,
-        error: "Invalid library lock entry",
+        error: `Invalid ${isLibrary ? "library " : ""}lock entry`,
       };
     }
     const sourceType = resolveSourceType(entry);
@@ -922,8 +922,13 @@ export async function checkOutdated(
     if (sourceType === "local") {
       return {
         name,
-        installedCommit: entry.commitHash,
-        latestCommit: entry.commitHash,
+        // A local library skill records a 64-character content hash.
+        installedCommit: isLibrary
+          ? shortHash(entry.commitHash)
+          : entry.commitHash,
+        latestCommit: isLibrary
+          ? shortHash(entry.commitHash)
+          : entry.commitHash,
         source: entry.source,
         sourceType,
         status: "up-to-date" as OutdatedStatus,

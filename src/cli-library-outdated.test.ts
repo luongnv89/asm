@@ -176,7 +176,11 @@ describe.skipIf(process.platform === "win32")("library skills", () => {
         gone: libEntry("gone"),
         two: libEntry("two", { commitHash: v2 }),
         lost: libEntry("lost", { source: "file:///nonexistent/r.git" }),
-        here: libEntry("here", { source: "local:/x", sourceType: "local" }),
+        here: libEntry("here", {
+          source: "local:/x",
+          sourceType: "local",
+          commitHash: "c".repeat(64),
+        }),
       });
       const r = await asm(["outdated", "--json"]);
       const out = JSON.parse(r.stdout);
@@ -200,7 +204,10 @@ describe.skipIf(process.platform === "win32")("library skills", () => {
         status: "error",
         error: "Failed to fetch remote commit",
       });
-      expect(by.here.status).toBe("up-to-date");
+      expect(by.here).toMatchObject({
+        status: "up-to-date",
+        installed: "ccccccc",
+      });
       expect(out.librarySummary).toEqual({
         outdated: 1,
         removedUpstream: 1,
@@ -309,7 +316,13 @@ describe.skipIf(process.platform === "win32")("library skills", () => {
       expect(r.stdout).toContain("Pinned to a commit");
       expect(r.stdout).toContain("--library --force");
       const out = JSON.parse((await asm(["outdated", "--json"])).stdout);
-      expect(out.librarySkills[0].pinned).toBe(true);
+      // ls-remote cannot look up a commit id: an error, as for an installed
+      // skill recorded with one.
+      expect(out.librarySkills[0]).toMatchObject({
+        pinned: true,
+        status: "error",
+        error: "Failed to fetch remote commit",
+      });
     });
 
     test("prints no control byte from a library skill name", async () => {

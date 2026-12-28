@@ -1117,7 +1117,9 @@ asm install github:user/private-skill -t auto
 `auto` is the default: HTTPS first, then SSH (`git@github.com:…`) when HTTPS fails for
 lack of credentials. `asm outdated`, `asm update` and `asm library update` take the same
 `-t`, and in one run try each private repository over HTTPS once. The transport is not
-recorded, so pass `-t ssh` each time to skip the HTTPS attempt.
+recorded, so pass `-t ssh` each time to skip the HTTPS attempt. In a terminal, git may
+ask for a GitHub username during the HTTPS attempt, and `auto` does not go on to SSH
+when that prompt times out; use `-t ssh` there.
 
 **Vercel skills CLI:**
 
