@@ -57,9 +57,15 @@ async function readLibrary(): Promise<{
 }> {
   let corrupt: string | undefined;
   try {
-    const lock = await readLibraryLockFile(getLibraryLockPath(), (backup) => {
-      corrupt = `library-lock.json is corrupted, so library skills were not checked. Backup saved to ${backup}`;
-    });
+    const path = getLibraryLockPath();
+    // Only a read: no `.bak` copy, so an existing backup is never overwritten.
+    const lock = await readLibraryLockFile(
+      path,
+      () => {
+        corrupt = `library-lock.json is corrupted, so library skills were not checked: ${path}`;
+      },
+      { backup: false },
+    );
     return { lock, error: corrupt };
   } catch (err) {
     return {

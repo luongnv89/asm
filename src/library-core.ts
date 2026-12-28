@@ -244,6 +244,7 @@ export async function readLibraryLockFile(
     console.error(
       `Warning: library-lock.json was corrupted. Backup saved to ${backupPath}. Starting fresh.`,
     ),
+  { backup = true }: { backup?: boolean } = {},
 ): Promise<LibraryLockFile> {
   let raw: string;
   try {
@@ -272,10 +273,12 @@ export async function readLibraryLockFile(
     return parsed as LibraryLockFile;
   } catch {
     const backupPath = path + ".bak";
-    try {
-      await copyFile(path, backupPath);
-    } catch {
-      // best effort backup
+    if (backup) {
+      try {
+        await copyFile(path, backupPath);
+      } catch {
+        // best effort backup
+      }
     }
     onCorrupt(backupPath);
     return emptyLibraryLock();

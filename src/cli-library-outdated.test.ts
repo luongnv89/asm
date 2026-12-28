@@ -298,6 +298,7 @@ describe.skipIf(process.platform === "win32")("library skills", () => {
       const update = await asm(["update"]);
       expect(update.exitCode).toBe(0);
       expect(update.stderr).toContain("library skills were not checked");
+      expect(existsSync(`${libraryLock()}.bak`)).toBe(false);
     });
 
     test("malformed library entries are error rows", async () => {
