@@ -1122,9 +1122,10 @@ asm install github:user/private-skill -t auto
 lack of credentials. `asm outdated`, `asm update` and `asm library update` take the same
 `-t`, and in one run try each private repository over HTTPS once. The transport is not
 recorded, so pass `-t ssh` each time to skip the HTTPS attempt. `asm outdated` never
-asks for a GitHub login unless you pass `-t https`. In a terminal, the other commands may
-ask for a username during the HTTPS attempt, and `auto` does not go on to SSH when that
-prompt times out; use `-t ssh` there.
+asks for a GitHub login in the terminal unless you pass `-t https`. A configured askpass
+program (`GIT_ASKPASS`) is still called. In a terminal, the other commands may ask for a
+username during the HTTPS attempt, and `auto` does not go on to SSH when that prompt times
+out; use `-t ssh` there.
 
 **Vercel skills CLI:**
 

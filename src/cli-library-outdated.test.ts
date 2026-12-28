@@ -24,7 +24,7 @@ const STUB = `#!/bin/sh
 echo "$*" >> "$GIT_STUB_LOG"
 for a in "$@"; do case "$a" in
   https://github.com/*) case "$STUB_HTTPS" in
-    prompt) if [ "$GIT_TERMINAL_PROMPT" = 0 ]; then echo "fatal: could not read Username for 'https://github.com': terminal prompts disabled" >&2; else echo 'asked for a login' >&2; fi; exit 128;;
+    prompt) if [ "$GIT_TERMINAL_PROMPT" = 0 ]; then echo "fatal: could not read Username for 'https://github.com': terminal prompts disabled" >&2; else echo asked >> "$GIT_STUB_LOG"; fi; exit 128;;
     auth) echo "fatal: could not read Username for 'https://github.com': terminal prompts disabled" >&2; exit 128;;
     net) echo "fatal: unable to access '$a': Could not resolve host: github.com" >&2; exit 128;;
     ctl) printf 'Cloning into x\\nfatal: \\033[31mred\\007 \\302\\233 cr\\rover\\nx forged: Clone failed\\n' >&2; exit 128;;
@@ -459,18 +459,21 @@ describe.skipIf(process.platform === "win32")("library skills", () => {
       expect(r.ssh).toBe(0);
     });
 
-    test("outdated never asks for a login, except with -t https", async () => {
+    test("outdated never asks for a login in the terminal, except with -t https", async () => {
       await setLibrary({ foo: libEntry("foo") });
       const env = { STUB_HTTPS: "prompt" };
-      const before = process.env.GIT_TERMINAL_PROMPT;
+      vi.stubEnv("GIT_TERMINAL_PROMPT", undefined);
       const auto = await asm(["outdated"], env);
       expect(auto.stdout).toMatch(/1\.0\.0 → 2\.0\.0/);
       expect(auto.https).toBe(1);
       expect(auto.ssh).toBeGreaterThan(0);
-      expect(process.env.GIT_TERMINAL_PROMPT).toBe(before);
+      expect(auto.calls).not.toContain("asked");
+      expect(process.env.GIT_TERMINAL_PROMPT).toBeUndefined();
       const https = await asm(["outdated", "-t", "https"], env);
       expect(https.stdout).toContain("Failed to fetch remote commit");
       expect([https.https, https.ssh]).toEqual([1, 0]);
+      expect(https.calls).toContain("asked");
+      vi.unstubAllEnvs();
     });
 
     test("an invalid transport exits 2", async () => {
@@ -535,7 +538,10 @@ describe.skipIf(process.platform === "win32")("library skills", () => {
         const r = await asm([...c, "--help"]);
         expect(r.stdout).toContain("-t, --transport <mode>");
         expect(r.stdout).toContain("asm library update");
-        const login = /only https may\s+ask for a GitHub login/.test(r.stdout);
+        const login =
+          /only https may\s+ask for a GitHub login in the terminal\n/.test(
+            r.stdout,
+          );
         expect(login).toBe(c[0] === "outdated");
       }
     });
