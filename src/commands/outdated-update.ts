@@ -156,7 +156,8 @@ With --json, library skills are in "librarySkills", counted in
 
 ${ansi.bold("Options:")}
   -t, --transport <mode>  https, ssh, or auto (default: auto): HTTPS, then
-                       SSH when HTTPS has no credentials
+                       SSH when HTTPS has no credentials; only https may
+                       ask for a GitHub login
   --json               Output as JSON
   --machine            Output in stable machine-readable format
   --no-color           Disable ANSI colors
@@ -183,6 +184,13 @@ export async function cmdOutdated(args: ParsedArgs) {
     : undefined;
 
   const startTime = performance.now();
+  // A read-only check never stops to ask for a GitHub login: without
+  // credentials git fails at once, and `auto` goes on to SSH (#1118). An
+  // explicit `-t https`, or the user's own setting, keeps the prompt.
+  const promptSetting = process.env.GIT_TERMINAL_PROMPT;
+  if (args.flags.transport !== "https") {
+    process.env.GIT_TERMINAL_PROMPT ??= "0";
+  }
   try {
     const { lock: libraryLock, error: libraryError } = await readLibrary();
     const summary = await checkOutdated({
@@ -253,6 +261,8 @@ export async function cmdOutdated(args: ParsedArgs) {
     }
     error(message);
     process.exit(1);
+  } finally {
+    if (promptSetting === undefined) delete process.env.GIT_TERMINAL_PROMPT;
   }
 }
 
