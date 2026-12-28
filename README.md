@@ -817,11 +817,15 @@ table. `asm update` does not update library skills: run `asm library update <nam
   `librarySkills` (same row shape) and `librarySummary`; both keys are always present.
   A row has `"pinned": true` when the library recorded a commit instead of a branch or
   tag, as registry installs do: `asm library update` keeps that commit, so reinstall
-  the skill with `asm install <source> --library --force` to move it. `libraryError`
-  says why the library could not be read.
-- `--machine`: library rows follow the installed ones in `data`, with `"library": true`.
+  the skill to move it: `asm install <name> --library --force` for a registry skill, or
+  `asm install github:<owner>/<repo> --path <skill folder> --library --force`.
+  `libraryError` says why the library could not be read.
+- `--machine`: library rows follow the installed ones in `data`, with `"library": true`,
+  and `"pinned": true` as in `--json`. The envelope's `warnings` says why the library
+  could not be read.
 - `asm update --json` adds `libraryNotCovered` (`skills`, `command`) when it left
-  library skills alone; `--machine` says it in the envelope's `warnings`.
+  library skills alone, and `libraryError` when the library could not be read; `--machine`
+  says both in the envelope's `warnings`.
 
 ### Roll back and canary updates
 

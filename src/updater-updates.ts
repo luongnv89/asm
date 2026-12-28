@@ -1048,7 +1048,7 @@ export function formatLibraryOutdated(
   );
   if (pinned.length > 0) {
     lines.push(
-      `Pinned to a commit, which asm library update keeps: ${pinned.map((e) => stripControlBytesLine(e.name)).join(", ")}. To move one, reinstall it with: asm install <source> --library --force`,
+      `Pinned to a commit, which asm library update keeps: ${pinned.map((e) => stripControlBytesLine(e.name)).join(", ")}. To move one, reinstall it: asm install <name> --library --force for a registry skill, or asm install github:<owner>/<repo> --path <skill folder> --library --force`,
     );
   }
   return lines.join("\n");
