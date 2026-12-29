@@ -25,13 +25,7 @@ import {
 } from "./git-transport";
 import { writeLockEntry } from "./utils/lock";
 import { untrustedRepoGitEnv } from "./utils/spawn";
-import type {
-  CarriedLicense,
-  DroppedLink,
-  LockEntry,
-  SecurityAuditReport,
-  SecurityVerdict,
-} from "./utils/types";
+import type { CarriedLicense, DroppedLink, LockEntry } from "./utils/types";
 import type { UpdateResult } from "./updater-core";
 import {
   resolveSourceType,
@@ -51,10 +45,10 @@ import { stripControlBytes } from "./security-auditor-scan";
 import { readLock } from "./utils/lock";
 import {
   auditSkillSecurity,
-  describeSecurityHold,
   shellArg,
   type AuditSkillSecurityOptions,
 } from "./security-auditor";
+import { gateUpdate, type UpdateAudit } from "./update-gate";
 import type {
   _CheckOutdatedTestOverrides,
   OutdatedEntry,
@@ -81,14 +75,7 @@ export interface _UpdateTestOverrides {
     sourceOwner?: string,
     sourceRepo?: string,
     options?: AuditSkillSecurityOptions,
-  ) => Promise<
-    { verdict: SecurityVerdict } & Partial<
-      Pick<
-        SecurityAuditReport,
-        "verdictReason" | "externalSymlinks" | "codeScans"
-      >
-    >
-  >;
+  ) => Promise<UpdateAudit>;
   loadConfigFn?: typeof loadConfig;
   resolveProviderPathFn?: typeof resolveProviderPath;
   writeLockEntryFn?: typeof writeLockEntry;
@@ -102,6 +89,9 @@ export interface _RollbackTestOverrides extends _UpdateTestOverrides {
 
 const COMMIT_OID_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
 
+/** What names a skill's source in either lock, installed or library (#1120). */
+type LockedSource = Pick<LockEntry, "source" | "ref"> & Partial<LockEntry>;
+
 /**
  * The `asm install` source that reinstalls exactly this skill: the registry
  * name, or the lock source with its ref and skill folder (`#ref:path`), which
@@ -109,7 +99,7 @@ const COMMIT_OID_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
  * take the lock source (e.g. `file://`): it must be reinstalled by hand.
  */
 export function installSourceOf(
-  entry: LockEntry,
+  entry: LockedSource,
   sourceType: ReturnType<typeof resolveSourceType>,
 ): string | null {
   if (sourceType === "registry" && entry.registryName)
@@ -132,7 +122,7 @@ export function installSourceOf(
  * moving branch instead (#809). `null` when the lock source is not GitHub.
  */
 export function updateAuditSourceOf(
-  entry: LockEntry,
+  entry: LockedSource,
   commit: string,
 ): string | null {
   if (!entry.source.startsWith("github:")) return null;
@@ -424,95 +414,58 @@ export async function updateSkill(
     if (refused) return refused;
 
     // Step 3: Security audit on the new version
-    debug(`updater: running security audit on ${name}`);
-    let securityVerdict: SecurityVerdict = "safe";
-    let securityReasons: string[] | undefined;
-    try {
-      const auditFn = _overrides?.auditFn ?? auditSkillSecurity;
-      const ownerRepo = extractOwnerRepo(entry.source);
-      // Confined to the clone (#791): a link out of it is a finding (verdict
-      // at least warning, so --yes is needed), never read.
-      const auditReport = await auditFn(
-        updateSourceDir,
-        name,
-        ownerRepo?.owner,
-        ownerRepo?.repo,
-        { trackSymlinks: true, boundary: tempDir },
-      );
-      securityVerdict = auditReport.verdict;
+    const auditFn = _overrides?.auditFn ?? auditSkillSecurity;
+    const gate = await gateUpdate(name, skipConfirm, {
+      rollback,
+      audit: () => {
+        const ownerRepo = extractOwnerRepo(entry.source);
+        // Confined to the clone (#791): a link out of it is a finding (verdict
+        // at least warning, so --yes is needed), never read.
+        return auditFn(
+          updateSourceDir,
+          name,
+          ownerRepo?.owner,
+          ownerRepo?.repo,
+          { trackSymlinks: true, boundary: tempDir },
+        );
+      },
       // Audits the incoming commit, never the installed copy (#809).
-      const auditTarget = updateAuditSourceOf(entry, newCommit) ?? undefined;
-
-      if (securityVerdict === "dangerous") {
-        // --yes never applies a dangerous update. Name the findings and the
-        // deliberate override: a forced install of the same source, which
-        // runs the install preview and its own risk gate (#809). A rollback
-        // names the rolled-back commit, never the ref's tip (#906).
+      auditTarget: () => updateAuditSourceOf(entry, newCommit) ?? undefined,
+      // A forced install of the same source, which runs the install preview
+      // and its own risk gate (#809). A rollback names the rolled-back
+      // commit, never the ref's tip (#906).
+      override: (auditTarget) => {
         const source = rollback
           ? (auditTarget ?? null)
           : installSourceOf(entry, sourceType);
-        const hold = describeSecurityHold(auditReport, {
-          verdict: `dangerous — ${rollback ? "rollback" : "update"} blocked`,
-          prefix: "Security audit",
-          auditTarget,
-          ...(source !== null
-            ? {
-                overrideCommand: `asm install ${shellArg(source)} --force --yes`,
-                action: rollback
-                  ? "install that commit anyway"
-                  : "install it anyway",
-              }
-            : {
-                action: rollback
-                  ? `"asm install" cannot take ${shellArg(entry.source)}: review that source at ${shortHash(newCommit)} and reinstall it by hand to install that commit anyway`
-                  : `"asm install" cannot take ${shellArg(entry.source)}: review that source and reinstall it by hand to install it anyway`,
-              }),
-          findings: 5,
-        });
-        return {
-          name,
-          status: "skipped",
-          reason: hold.message,
-          securityVerdict,
-          securityReasons: [...hold.reasons, ...hold.findings],
-        };
-      }
-
-      if (securityVerdict === "warning" || securityVerdict === "caution") {
-        // Name why (e.g. the symlinks not read) and the next step (#791).
-        const hold = describeSecurityHold(auditReport, {
-          verdict: securityVerdict,
-          prefix: "Security audit",
-          auditTarget,
-          overrideFlag: "--yes",
-          action: rollback ? "roll back anyway" : "update anyway",
-        });
-        securityReasons = hold.reasons;
-        if (!skipConfirm) {
-          // Without --yes, skip warned/cautioned skills and tell the user how to override
+        if (source !== null)
           return {
-            name,
-            status: "skipped",
-            reason: hold.message,
-            securityVerdict,
-            securityReasons,
+            overrideCommand: `asm install ${shellArg(source)} --force --yes`,
+            action: rollback
+              ? "install that commit anyway"
+              : "install it anyway",
           };
-        }
-        // With --yes, warn but proceed with the update
-        debug(
-          `updater: security audit ${securityVerdict} for ${name} — proceeding (--yes)`,
-        );
-      }
-    } catch (auditErr: unknown) {
-      const msg =
-        auditErr instanceof Error ? auditErr.message : String(auditErr);
-      debug(`updater: security audit failed for ${name}: ${msg}`);
+        return {
+          action: rollback
+            ? `"asm install" cannot take ${shellArg(entry.source)}: review that source at ${shortHash(newCommit)} and reinstall it by hand to install that commit anyway`
+            : `"asm install" cannot take ${shellArg(entry.source)}: review that source and reinstall it by hand to install it anyway`,
+        };
+      },
+    });
+    if (!gate.proceed) {
       return {
         name,
-        status: "failed",
-        reason: `Security audit failed — skipping update: ${msg}`,
+        status: gate.why === "error" ? "failed" : "skipped",
+        reason: gate.reason,
+        ...(gate.securityVerdict
+          ? { securityVerdict: gate.securityVerdict }
+          : {}),
+        ...(gate.securityReasons
+          ? { securityReasons: gate.securityReasons }
+          : {}),
       };
     }
+    const { securityVerdict, securityReasons } = gate;
 
     // Step 4: Atomic swap
     // Determine the installed path from the provider config.

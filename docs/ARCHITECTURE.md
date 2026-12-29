@@ -117,6 +117,7 @@ Each view is an ink/React component:
 | Papercuts           | `papercut.ts`                        | Local friction reports in `papercuts.jsonl` (`asm papercut add\|list\|draft`): schema, home-path scrubbing, grouping, Markdown issue draft           |
 | Importer / Exporter | `importer.ts` / `exporter.ts`        | `asm import` / `asm export`                                                                                                                          |
 | Updater             | `updater.ts`                         | `asm update` / `asm outdated`                                                                                                                        |
+| Update Gate         | `update-gate.ts`                     | The security audit rule and hold messages shared by `asm update` and `asm library update`                                                            |
 | Git Transport       | `git-transport.ts`                   | Clone URLs from a lock source, and the `-t https\|ssh\|auto` rule per run, for `outdated`, `update` and `library update`                             |
 | Doctor              | `doctor.ts`                          | `asm doctor` environment/PATH-shadowing diagnostics                                                                                                  |
 | Health              | `health.ts`                          | Skill health checks surfaced in `list`/`inspect`                                                                                                     |

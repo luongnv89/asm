@@ -777,8 +777,8 @@ Multiple `asm` binaries on `PATH` can shadow a fresh upgrade.
 | `asm deactivate <skill>` | Remove a library activation symlink |
 | `asm library` | Manage centrally installed library skills |
 | `asm library list` | List local library skills |
-| `asm library update <skill>` | Update one local library skill; `-t https\|ssh\|auto` picks the git transport (see **Private repos** under "Installing skills from GitHub") |
-| `asm library update --all` | Update all local library skills |
+| `asm library update <skill>` | Update one local library skill; `-t https\|ssh\|auto` picks the git transport (see **Private repos** under "Installing skills from GitHub"). The new content is audited first (see [Audit of library updates](#audit-of-library-updates)) |
+| `asm library update --all` | Update all local library skills; a skill the audit holds does not stop the others |
 | `asm export` | Export inventory as JSON; `--digest` adds each skill's content digest and last edit time |
 | `asm import <file>` | Import skills from exported manifest. Exits 1 if any skill fails, with or without `--json`; the others are still imported |
 | `asm sync <host>` | Compare global skills with another machine over SSH and install the ones you pick there through its asm (`--dry-run`, `--skills`, `--all`, `-y`, `--json`) |
@@ -826,6 +826,26 @@ table. `asm update` does not update library skills: run `asm library update <nam
 - `asm update --json` adds `libraryNotCovered` (`skills`, `command`) when it left
   library skills alone, and `libraryError` when the library could not be read; `--machine`
   says both in the envelope's `warnings`.
+
+### Audit of library updates
+
+`asm library update` audits the new content before it replaces the library copy, by the
+rules of `asm update`. A local folder is audited like a GitHub source. An up-to-date
+skill is skipped without an audit. `--machine` implies `--yes` here too.
+
+| Verdict                        | Without `--yes`                  | With `--yes`            |
+| ------------------------------ | -------------------------------- | ----------------------- |
+| safe                           | updated                          | updated                 |
+| caution, warning               | skipped, with the reason; exit 0 | updated, with a warning |
+| dangerous, or the audit failed | failed; exit 1                   | failed; exit 1          |
+
+A held skill keeps its library copy, so agents it is activated for read the old
+content. A dangerous result names the top findings and the `asm install … --library
+--force --yes` command that installs it anyway, or what to do by hand when no such command
+can take the source (`asm update` reports the same verdict as skipped). A link that
+leaves the skill folder is not copied and its target is not read; it makes the verdict at
+least warning. The lookup of the author on GitHub that `asm update` adds to its audit is
+not made here. `--json` results carry `securityVerdict` and `securityReasons`.
 
 ### Roll back and canary updates
 

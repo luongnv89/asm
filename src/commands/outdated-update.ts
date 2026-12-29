@@ -20,6 +20,7 @@ import { getLibraryLockPath } from "../config";
 import { GitTransport } from "../git-transport";
 import { emptyLibraryLock, readLibraryLockFile } from "../library";
 import { shellArg } from "../security-auditor";
+import { describeAcceptedAudit } from "../update-gate";
 import type { LibraryLockFile } from "../utils/types";
 import { error } from "./shared";
 import {
@@ -478,12 +479,13 @@ export async function cmdUpdate(args: ParsedArgs) {
             console.error(`  ${ansi.yellow("warning:")} ${result.warning}`);
           }
           if (result.securityVerdict === "warning") {
-            const why = result.securityReasons?.length
-              ? ` (${result.securityReasons.join(", ")})`
-              : "";
             console.error(
               ansi.yellow(
-                `  ⚠ Security audit returned warning for ${result.name}${why} — updated because --yes was supplied`,
+                describeAcceptedAudit(
+                  result.name,
+                  result.securityVerdict,
+                  result.securityReasons,
+                ),
               ),
             );
           }
