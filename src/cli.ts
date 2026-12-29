@@ -582,7 +582,7 @@ ${ansi.bold("Commands:")}
   stats author <owner>   Show per-author stats (indexed skills)
   stats index            Show index-wide statistics
   link <path>            Symlink a local skill directory into an agent
-  outdated               Show which installed skills have newer versions
+  outdated               Show which installed and library skills have newer versions
   update [name...]       Update outdated skills with security re-audit
   publish [path]         Validate, audit, and submit a skill to the registry
   eval <skill-path>      Evaluate a skill against best practices and score it

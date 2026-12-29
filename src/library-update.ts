@@ -10,6 +10,7 @@ import { getLibraryLockPath, getLibrarySkillsDir } from "./config";
 import { parseFrontmatter } from "./utils/frontmatter";
 import { withFileMutationLock } from "./utils/atomic-file";
 import { poolAll } from "./updater-core";
+import type { GitTransport } from "./git-transport";
 import type { LibrarySkillEntry } from "./utils/types";
 import {
   type LibraryPaths,
@@ -40,6 +41,7 @@ export async function updateLibrarySkill(
   _overrides?: {
     writeLibraryLockFn?: typeof writeLibraryLock;
   },
+  transport?: GitTransport,
 ): Promise<LibraryUpdateResult> {
   const lockPath = paths.lockPath ?? getLibraryLockPath();
   const skillsDir = paths.skillsDir ?? getLibrarySkillsDir();
@@ -104,6 +106,7 @@ export async function updateLibrarySkill(
         entry,
         dirName,
         lockPath,
+        transport,
       );
       if ("reason" in cloneResult) {
         if (cloneResult.tempDir) {
@@ -310,6 +313,7 @@ export async function updateLibrarySkills(
   _overrides?: {
     updateLibrarySkillFn?: typeof updateLibrarySkill;
   },
+  transport?: GitTransport,
 ): Promise<LibraryUpdateSummary> {
   const lockPath = paths.lockPath ?? getLibraryLockPath();
   const lock = await readLibraryLock(lockPath);
@@ -320,7 +324,7 @@ export async function updateLibrarySkills(
   const results = await poolAll(
     selectedNames,
     LIBRARY_UPDATE_CONCURRENCY,
-    (selectedName) => updateFn(selectedName, paths),
+    (selectedName) => updateFn(selectedName, paths, undefined, transport),
   );
 
   for (const result of results) {

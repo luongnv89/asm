@@ -3,6 +3,7 @@ import {
   clipText,
   stripControlBytes,
   stripControlBytesDeep,
+  stripControlBytesIndented,
   stripControlBytesLine,
   stringifyForOutput,
 } from "./control-chars";
@@ -29,6 +30,21 @@ describe("stripControlBytes", () => {
   test("leaves printable text, including non-ASCII, unchanged", () => {
     const text = "skill — 研究 ü   ok";
     expect(stripControlBytes(text)).toBe(text);
+  });
+});
+
+describe("stripControlBytesIndented (#1118)", () => {
+  test("keeps line breaks, indents what follows and drops blank lines", () => {
+    expect(stripControlBytesIndented("a\n✓ b\n\n  c\n")).toBe(
+      "a\n    ✓ b\n      c",
+    );
+    expect(stripControlBytesIndented("one line")).toBe("one line");
+  });
+
+  test("replaces every other control byte, CR included", () => {
+    expect(stripControlBytesIndented(`a\rb\n${HOSTILE}`)).toBe(
+      `a?b\n    ${stripControlBytes(HOSTILE)}`,
+    );
   });
 });
 

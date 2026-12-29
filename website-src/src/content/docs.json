@@ -1170,7 +1170,7 @@
         },
         {
           "type": "code",
-          "text": "asm install github:user/my-skill --library -y\nasm library list\nasm activate brainstorming -p claude -s global\nasm deactivate brainstorming -p claude -s global\nasm library update --all --json"
+          "text": "asm install github:user/my-skill --library -y\nasm library list\nasm activate brainstorming -p claude -s global\nasm deactivate brainstorming -p claude -s global\nasm library update --all --json\nasm library update --all -t ssh"
         }
       ]
     },
@@ -1729,7 +1729,7 @@
         {
           "type": "p",
           "content": [
-            "Show which installed skills have newer versions available. For GitHub-sourced skills it also shows ",
+            "Show which installed skills, and skills in the local library, have newer versions available. For GitHub-sourced skills it also shows ",
             {
               "code": "metadata.version"
             },
@@ -1737,9 +1737,43 @@
           ]
         },
         {
+          "type": "p",
+          "content": [
+            "Library skills are listed apart, each marked ",
+            {
+              "code": "library"
+            },
+            "; ",
+            {
+              "code": "--json"
+            },
+            " has them in ",
+            {
+              "code": "librarySkills"
+            },
+            " and ",
+            {
+              "code": "librarySummary"
+            },
+            ". ",
+            {
+              "code": "asm library update"
+            },
+            " updates them; ",
+            {
+              "code": "asm update"
+            },
+            " does not."
+          ]
+        },
+        {
           "type": "flag-table",
           "head": ["Flag", "Description"],
           "rows": [
+            {
+              "flag": "-t, --transport <mode>",
+              "desc": "https, ssh, or auto (default: auto — HTTPS, then SSH when HTTPS has no credentials)"
+            },
             {
               "flag": "--json",
               "desc": "Output as JSON"
@@ -1764,12 +1798,16 @@
         },
         {
           "type": "p",
-          "content": "Update outdated skills to their latest version with security re-audit. Pass one or more skill names to update only those, or omit to update all outdated skills."
+          "content": "Update outdated skills to their latest version with security re-audit. Pass one or more skill names to update only those, or omit to update all outdated skills. Library skills are not covered: use asm library update."
         },
         {
           "type": "flag-table",
           "head": ["Flag", "Description"],
           "rows": [
+            {
+              "flag": "-t, --transport <mode>",
+              "desc": "https, ssh, or auto (default: auto — HTTPS, then SSH when HTTPS has no credentials)"
+            },
             {
               "flag": "-y, --yes",
               "desc": "Skip confirmation prompts"

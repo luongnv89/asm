@@ -21,6 +21,7 @@ export {
   // ── Lock file ──
   emptyLibraryLock,
   readLibraryLock,
+  readLibraryLockFile,
   writeLibraryLock,
   // ── Listing ──
   listLibrarySkills,
