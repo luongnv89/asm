@@ -831,7 +831,7 @@ table. `asm update` does not update library skills: run `asm library update <nam
 
 `asm library update` audits the new content before it replaces the library copy, by the
 rules of `asm update`. A local folder is audited like a GitHub source. An up-to-date
-skill is skipped without an audit.
+skill is skipped without an audit. `--machine` implies `--yes` here too.
 
 | Verdict                        | Without `--yes`                  | With `--yes`            |
 | ------------------------------ | -------------------------------- | ----------------------- |
@@ -842,10 +842,10 @@ skill is skipped without an audit.
 A held skill keeps its library copy, so agents it is activated for read the old
 content. A dangerous result names the top findings and the `asm install … --library
 --force --yes` command that installs it anyway, or what to do by hand when no such command
-can take the source (`asm update` reports the same verdict as skipped). A link that leaves the skill folder is not copied and its target is not read;
-it makes the verdict at least warning. The lookup of the author on GitHub that `asm
-update` adds to its audit is not made here. `--json` results carry `securityVerdict` and
-`securityReasons`.
+can take the source (`asm update` reports the same verdict as skipped). A link that
+leaves the skill folder is not copied and its target is not read; it makes the verdict at
+least warning. The lookup of the author on GitHub that `asm update` adds to its audit is
+not made here. `--json` results carry `securityVerdict` and `securityReasons`.
 
 ### Roll back and canary updates
 

@@ -38,8 +38,9 @@ ${ansi.bold("Examples:")}
   asm library update --all -t ssh   ${ansi.dim("Update all over SSH")}
 
 An update is audited before it is installed, by the rules of "asm update". One
-rated warning or caution is skipped unless you pass --yes. One rated dangerous,
-or that cannot be audited, fails (exit 1) and the library copy is kept.
+rated warning or caution is skipped unless you pass --yes (--machine implies
+it). One rated dangerous, or that cannot be audited, fails (exit 1) and the
+library copy is kept.
 
 "asm outdated" shows which library skills have a newer version.`);
 }

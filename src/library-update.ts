@@ -75,7 +75,7 @@ export function libraryReinstall(
     if (entry.sourceType === "local") {
       source = librarySourceRoot(entry) ?? "";
       if (skillPath)
-        pathFlag = ` --path ${shellArg(skillPath.startsWith("-") ? `./${skillPath}` : skillPath)}`;
+        pathFlag = ` --path ${shellArg(/^[-~]/.test(skillPath) ? `./${skillPath}` : skillPath)}`;
       defaultName = basename(skillPath || source);
     } else {
       source = installSourceOf({ ...entry, ref }, "github") ?? "";
@@ -350,14 +350,43 @@ export async function updateLibrarySkill(
         entry.commitHash === "unknown" &&
         nextCommitHash === (await installedCopyHash(skillsDir, entry))
       ) {
-        return {
-          name: entry.name,
-          status: "skipped",
-          oldVersion: entry.version,
-          newVersion: versionFromSource,
-          oldCommit: entry.commitHash,
-          newCommit: nextCommitHash,
-        };
+        // Record the content hash, as an update does, so `asm outdated` stops
+        // calling the skill untracked. The files and their audit are not new.
+        try {
+          return await withFileMutationLock(lockPath, async () => {
+            const currentLock = await readLibraryLockFile(lockPath);
+            const currentEntry = currentLock.skills[dirName];
+            if (
+              currentEntry?.commitHash !== expectedEntry.commitHash ||
+              currentEntry.installedAt !== expectedEntry.installedAt
+            )
+              return libraryEntryChangedDuringUpdate(dirName);
+            await persistLibraryLockFn(
+              {
+                ...currentLock,
+                skills: {
+                  ...currentLock.skills,
+                  [dirName]: { ...currentEntry, commitHash: nextCommitHash! },
+                },
+              },
+              lockPath,
+            );
+            return {
+              name: entry.name,
+              status: "skipped" as const,
+              oldVersion: entry.version,
+              newVersion: versionFromSource,
+              oldCommit: entry.commitHash,
+              newCommit: nextCommitHash!,
+            };
+          });
+        } catch (err: unknown) {
+          // Nothing was copied: a lock problem, reported as such.
+          return libraryUpdateFailure(
+            dirName,
+            `Library copy is up to date, but failed to write lock file: ${errorMessage(err)}`,
+          );
+        }
       }
       staged = await stageLibraryCopy(sourceDir, join(skillsDir, dirName));
     } catch (err: unknown) {

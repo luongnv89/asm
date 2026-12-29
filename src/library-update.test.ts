@@ -19,7 +19,7 @@ import {
 import { tmpdir } from "os";
 import { dirname, join } from "path";
 import { runCliInProcess } from "./cli-test-harness";
-import { updateLibrarySkill } from "./library";
+import { updateLibrarySkill, updateLibrarySkills } from "./library";
 import { libraryReinstall } from "./library-update";
 import { auditSkillSecurity } from "./security-auditor";
 import type { LibrarySkillEntry } from "./utils/types";
@@ -211,6 +211,44 @@ describe.skipIf(process.platform === "win32")("library update audit", () => {
     const again = await asm("library", "update", "demo");
     expect(again.stdout).toContain("- demo: skipped");
     expect(again.exitCode).toBe(0);
+    // The skip records the content hash: the skill is tracked from now on.
+    const lock = JSON.parse(await readFile(lockPath(), "utf8"));
+    expect(lock.skills.demo.commitHash).toMatch(/^[0-9a-f]{64}$/);
+    const outdated = await asm("outdated");
+    expect(outdated.stdout).toContain("library (up to date)");
+  });
+
+  test("an unchanged skill whose lock cannot be written fails alone", async () => {
+    await local("one");
+    await local("two");
+    await next("two", "safe");
+    const { results } = await updateLibrarySkills(
+      null,
+      { skillsDir: skillsDir(), lockPath: lockPath() },
+      {
+        updateLibrarySkillFn: (name, paths) =>
+          updateLibrarySkill(
+            name,
+            paths,
+            name === "one"
+              ? {
+                  writeLibraryLockFn: async () => {
+                    throw new Error("lock write boom");
+                  },
+                }
+              : undefined,
+          ),
+      },
+    );
+    expect(results).toEqual([
+      {
+        name: "one",
+        status: "failed",
+        reason:
+          "Library copy is up to date, but failed to write lock file: lock write boom",
+      },
+      expect.objectContaining({ name: "two", status: "updated" }),
+    ]);
   });
 
   test("--all holds only the affected skills", async () => {
@@ -385,7 +423,9 @@ describe.skipIf(process.platform === "win32")("library update audit", () => {
     await put(join(work, "skills", "demo", "run.sh"), DANGER);
     const head = push(work);
     const before = await state();
+    vi.mocked(fetch).mockClear();
     const r = await asm("library", "update", "demo");
+    expect(fetch).not.toHaveBeenCalled();
     expect(r.exitCode).toBe(1);
     expect(r.stdout).toContain(
       `asm audit security 'github:acme/repo#${head}:skills/demo'`,
@@ -434,6 +474,7 @@ describe.skipIf(process.platform === "win32")("library update audit", () => {
     const { stdout } = await asm("library", "--help");
     expect(stdout).toContain("-y, --yes");
     expect(stdout).toContain("audited before it is installed");
+    expect(stdout).toContain("--machine implies");
   });
 
   describe("with an injected audit", () => {
@@ -547,6 +588,12 @@ describe("libraryReinstall (#1120)", () => {
       "demo",
       { sourceType: "local", source: "local:/s", skillPath: "x;id/demo" },
       `/s --path 'x;id/demo' ${FLAGS}`,
+    ],
+    [
+      "local, subfolder named ~",
+      "demo",
+      { sourceType: "local", source: "local:/s", skillPath: "~/demo" },
+      `/s --path ./~/demo ${FLAGS}`,
     ],
   ] as const)("%s", (_label, dirName, over, args) => {
     expect(libraryReinstall(dirName, entry(over)).overrideCommand).toBe(
