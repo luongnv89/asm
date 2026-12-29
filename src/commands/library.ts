@@ -4,6 +4,7 @@ import { GitTransport } from "../git-transport";
 
 import { error } from "./shared";
 import type { ParsedArgs } from "../cli";
+import { describeAcceptedAudit } from "../update-gate";
 import {
   stringifyForOutput,
   stripControlBytes,
@@ -25,6 +26,8 @@ ${ansi.bold("Subcommands:")}
 ${ansi.bold("Options:")}
   -t, --transport <mode>  (update) https, ssh, or auto (default: auto):
                           HTTPS, then SSH when HTTPS has no credentials
+  -y, --yes         (update) Install an update the security audit rates
+                    warning or caution; a dangerous one is never installed
   --json            Output as JSON
   -V, --verbose     Show debug output
 
@@ -33,6 +36,10 @@ ${ansi.bold("Examples:")}
   asm library update brainstorming  ${ansi.dim("Update one local library skill")}
   asm library update --all --json   ${ansi.dim("Update all and output as JSON")}
   asm library update --all -t ssh   ${ansi.dim("Update all over SSH")}
+
+An update is audited before it is installed, by the rules of "asm update". One
+rated warning or caution is skipped unless you pass --yes. One rated dangerous,
+or that cannot be audited, fails (exit 1) and the library copy is kept.
 
 "asm outdated" shows which library skills have a newer version.`);
 }
@@ -126,6 +133,16 @@ function printLibraryUpdateHuman(
           result.oldVersion ?? "unknown",
         )} -> ${stripControlBytes(result.newVersion ?? "unknown")}`,
       );
+      const verdict = result.securityVerdict;
+      if (verdict === "warning" || verdict === "caution") {
+        console.error(
+          ansi.yellow(
+            stripControlBytes(
+              describeAcceptedAudit(name, verdict, result.securityReasons),
+            ),
+          ),
+        );
+      }
     } else if (result.status === "skipped") {
       console.log(
         `${ansi.yellow("-")} ${name}: ${stripControlBytes(result.reason ?? "skipped")}`,
@@ -167,6 +184,7 @@ export async function cmdLibraryUpdate(args: ParsedArgs) {
     {},
     undefined,
     new GitTransport(args.flags.transport),
+    args.flags.yes,
   );
 
   if (args.flags.json) {

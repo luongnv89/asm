@@ -1093,11 +1093,11 @@
             },
             {
               "cmd": "asm library update <skill>",
-              "desc": "Update one local library skill"
+              "desc": "Update one local library skill after a security audit; --yes accepts warning and caution, dangerous is never installed"
             },
             {
               "cmd": "asm library update --all",
-              "desc": "Update all local library skills"
+              "desc": "Update all local library skills; one the audit holds does not stop the others"
             },
             {
               "cmd": "asm activate <skill> -p <tool> -s <scope>",

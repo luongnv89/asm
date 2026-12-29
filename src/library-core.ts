@@ -41,6 +41,7 @@ import type {
   DroppedLink,
   LibraryLockFile,
   LibrarySkillEntry,
+  SecurityVerdict,
 } from "./utils/types";
 
 const execFileAsync = promisify(execFile);
@@ -86,6 +87,9 @@ export interface LibraryUpdateResult {
   newVersion?: string;
   oldCommit?: string;
   newCommit?: string;
+  /** The audit of the incoming content, named as in `asm update` (#1120). */
+  securityVerdict?: SecurityVerdict;
+  securityReasons?: string[];
 }
 
 export interface LibraryUpdateSummary {
