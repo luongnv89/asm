@@ -3,7 +3,7 @@
  * Split from library.ts (issue #455).
  */
 
-import { lstat, readFile, realpath, rm } from "fs/promises";
+import { lstat, readFile, realpath, rm, stat } from "fs/promises";
 import { basename, join } from "path";
 import { getLibraryLockPath, getLibrarySkillsDir } from "./config";
 
@@ -304,12 +304,6 @@ export async function updateLibrarySkill(
         );
       }
       const skillMd = await skillMdState(sourceDir);
-      if (skillMd === "other") {
-        return libraryUpdateFailure(
-          dirName,
-          "Invalid source SKILL.md: not a regular file",
-        );
-      }
       if (
         skillMd === "symlink" &&
         (await linksLeavingFolder(sourceDir)).some((l) => l.path === SKILL_MD)
@@ -317,6 +311,13 @@ export async function updateLibrarySkill(
         return libraryUpdateFailure(
           dirName,
           "Invalid source SKILL.md: it is a symlink that leaves the skill folder or cannot be followed, so it was not read",
+        );
+      }
+      // Reading a FIFO, linked or not, would never end.
+      if (skillMd !== "missing" && !(await stat(sourceSkillPath)).isFile()) {
+        return libraryUpdateFailure(
+          dirName,
+          "Invalid source SKILL.md: not a regular file",
         );
       }
       sourceMarkdown = await readFile(sourceSkillPath, "utf-8");

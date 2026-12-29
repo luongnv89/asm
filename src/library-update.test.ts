@@ -353,7 +353,7 @@ describe.skipIf(process.platform === "win32")("library update audit", () => {
     expect(await state()).toEqual(before);
   });
 
-  test.each(["linked folder", "SKILL.md itself"])(
+  test.each(["linked folder", "SKILL.md itself", "link inside the skill"])(
     "never opens a FIFO reached through a %s",
     async (how) => {
       await local();
@@ -366,8 +366,11 @@ describe.skipIf(process.platform === "win32")("library update audit", () => {
         execFileSync("mkfifo", [join(root, "pipe")]);
         await symlink(join(root, "pipe"), join(real, "SKILL.md"));
         await symlink("real", src("demo"));
-      } else {
+      } else if (how === "SKILL.md itself") {
         execFileSync("mkfifo", [join(real, "SKILL.md")]);
+      } else {
+        execFileSync("mkfifo", [join(real, "pipe")]);
+        await symlink("pipe", join(real, "SKILL.md"));
       }
       const r = await asm("library", "update", "--all");
       expect(r.stdout).toContain("x demo: Invalid source");
