@@ -41,6 +41,8 @@ export function formatAuditMachineData(reports: SecurityAuditReport[]) {
       ...(r.externalSymlinks ? { external_symlinks: r.externalSymlinks } : {}),
       ...(r.hardLinks ? { hard_links: r.hardLinks } : {}),
       ...(r.resolvedPath ? { resolved_path: r.resolvedPath } : {}),
+      ...(r.unreadContent ? { unread_content: r.unreadContent } : {}),
+      ...(r.mediaFiles ? { media_files: r.mediaFiles } : {}),
     })),
     risk_score: reports.reduce(
       (sum, r) => sum + verdictToRiskScore(r.verdict),

@@ -43,9 +43,7 @@ import {
   isPathInside,
   MAX_FILE_SIZE,
   readBoundedFile,
-  readFilesRecursive,
   toPortableRelativePath,
-  type FileContent,
 } from "./utils/fs";
 import { isLicenseFileName } from "./evaluator-scorers-policy";
 import { searchInheritedLicense } from "./evaluator-fix";
@@ -67,6 +65,11 @@ import {
   isDocFile,
   type LineRule,
 } from "./security-auditor-scan";
+import {
+  describeUnread,
+  readSkillContent,
+  unreadFilePaths,
+} from "./unread-content";
 import { clipText } from "./utils/control-chars";
 import {
   copyFolderAsIs,
@@ -974,8 +977,12 @@ function docLine(line: string): string | null {
 /** Preview category for a symlink the scan did not follow (#791). */
 export const OUTSIDE_SYMLINK_CATEGORY = "Symlinks not read";
 
+/** Preview category for other content the scan did not read (#1125). */
+export const UNREAD_CONTENT_CATEGORY = "Content not read";
+
 /**
- * Pattern scan behind the `asm install` and `asm get` previews. Like every
+ * Pattern scan behind the `asm install` and `asm get` previews. Content it
+ * finds and does not read is a high-risk warning (#1125). Like every
  * scan of a skill's files, it never opens, reads or walks anything outside
  * the skill folder (#791): a symlink that leaves `root` (default: `dir`),
  * dangles or loops becomes a high-risk warning and is never followed.
@@ -995,10 +1002,8 @@ export async function scanForWarnings(
 ): Promise<SecurityWarning[]> {
   const warnings: SecurityWarning[] = [];
   const links: ExternalSymlink[] = [];
-  const unread: string[] = [];
-  const files: FileContent[] = await readFilesRecursive(dir, {
+  const content = await readSkillContent(dir, {
     root: options.root,
-    onUnreadFile: (relPath) => unread.push(relPath),
     onExternalSymlink: (link) => {
       links.push(link);
       warnings.push({
@@ -1012,6 +1017,16 @@ export async function scanForWarnings(
       });
     },
   });
+  const { files, unread } = content;
+  // Named as the audit names it, from the same helper (#1125).
+  for (const u of unread) {
+    warnings.push({
+      category: UNREAD_CONTENT_CATEGORY,
+      file: stripControlBytes(u.path),
+      line: 0,
+      match: `${describeUnread(u)}${u.scannedAsText ? "; what it really holds was not checked" : " — not read"}`,
+    });
+  }
   // A carried link the walk already read is scanned once (#1014).
   if (options.carried) {
     const content = options.carried.bytes.toString("utf-8");
@@ -1033,7 +1048,7 @@ export async function scanForWarnings(
   // as the original strings; the preview strips and clips them to print.
   for (const f of scanAgentConfigs({
     files,
-    unread,
+    unread: unreadFilePaths(content),
     externalSymlinks: links,
   })) {
     warnings.push({
@@ -1078,6 +1093,7 @@ export const HIGH_RISK_WARNING_CATEGORIES = [
   "Credentials",
   CREDENTIAL_UPLOAD_CATEGORY,
   OUTSIDE_SYMLINK_CATEGORY,
+  UNREAD_CONTENT_CATEGORY,
   AGENT_CONFIG_RISK_CATEGORY,
 ];
 /** Warning categories that make an install a medium-risk preview. */

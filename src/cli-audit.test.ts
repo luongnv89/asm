@@ -816,7 +816,7 @@ describe("CLI integration: audit security <local path> (#779)", () => {
       ).toEqual([".git:directory", "node_modules:directory"]);
     });
 
-    test("a real .git or node_modules folder inside is still skipped, unreported", async () => {
+    test("a real node_modules folder inside is not scanned, and named as not read (#1125)", async () => {
       await writeSafeSkill(join(cwd, "realskip"), "realskip");
       await mkdir(join(cwd, "realskip", ".git"));
       await mkdir(join(cwd, "realskip", "node_modules", "x"), {
@@ -827,7 +827,10 @@ describe("CLI integration: audit security <local path> (#779)", () => {
         PAYLOAD,
       );
       const report = await auditJson("./realskip");
-      expect(report.verdict).toBe("safe");
+      expect(report.verdict).toBe("warning");
+      expect(report.unreadContent).toEqual([
+        { path: "node_modules", reason: "skipped-folder", fileCount: 1 },
+      ]);
       expect(report.externalSymlinks).toBeUndefined();
       expect(report.codeScans).toEqual([]);
     });
@@ -1008,6 +1011,9 @@ describe("CLI integration: audit security <local path> (#779)", () => {
     expect(stdout).toContain("Security target resolution");
     // Discovery refuses a SKILL.md that links outside its folder (#869).
     expect(stdout).not.toContain("even through a link");
+    // What was not read is named and raises the verdict (#1125).
+    expect(stdout).toContain('named under "Content not\n  read"');
+    expect(stdout).toContain("node_modules and nested .git folders");
   });
 });
 

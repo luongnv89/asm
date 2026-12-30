@@ -9,6 +9,7 @@ import {
   formatSecurityReportJSON,
 } from "./security-auditor-report";
 import { externalLink } from "./utils/fs";
+import type { SecurityAuditReport } from "./utils/types";
 describe("formatSecurityReport", () => {
   let tempDir: string;
 
@@ -459,5 +460,79 @@ describe("clip widths in the report (#1055)", () => {
       { file: "é.js", line: 1, match: `<b>"é"</b> ${"x".repeat(60)}` },
     ]);
     expect(lines).toContain(`     é.js  :1 -- <b>"é"</b> ${"x".repeat(36)}...`);
+  });
+});
+
+describe("content not read (#1125)", () => {
+  const report = (over: Partial<SecurityAuditReport>): SecurityAuditReport => ({
+    scannedAt: "2026-12-30T00:00:00.000Z",
+    skillName: "demo",
+    skillPath: "/demo",
+    source: null,
+    codeScans: [],
+    permissions: [],
+    totalFiles: 1,
+    totalLines: 1,
+    verdict: "warning",
+    verdictReason: "why",
+    ...over,
+  });
+  const unread = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({
+      path: `f${i}.zip`,
+      reason: "binary" as const,
+      size: 1,
+    }));
+
+  test("the section lists 20 entries, then counts the rest; JSON has all", () => {
+    const r = report({ unreadContent: unread(25) });
+    const text = formatSecurityReport(r);
+    expect(text).not.toContain("No suspicious patterns detected.");
+    expect(text).toContain("why");
+    expect(text).toContain("Content not read");
+    expect(text).toContain("f19.zip (1 byte, not recognised");
+    expect(text).not.toContain("f20.zip");
+    expect(text).toContain("... and 5 more (--json lists all)");
+    expect(text).toContain("except what was scanned as text");
+    expect(JSON.parse(formatSecurityReportJSON(r)).unreadContent).toHaveLength(
+      25,
+    );
+  });
+
+  test("media is listed, capped, beside the all-clear line", () => {
+    const text = formatSecurityReport(
+      report({
+        verdict: "safe",
+        mediaFiles: Array.from({ length: 7 }, (_, i) => ({
+          path: `a${i}.png`,
+          format: "png",
+          size: 2048,
+        })),
+      }),
+    );
+    expect(text).toContain("No suspicious patterns detected.");
+    expect(text).toContain("a4.png (png, 2,048 bytes)");
+    expect(text).not.toContain("a5.png");
+    expect(text).toContain("... and 2 more (--json lists all)");
+  });
+
+  test("a hold names unread content beside the links", () => {
+    const hold = describeSecurityHold(
+      report({
+        externalSymlinks: [externalLink("l", "/elsewhere/t", "file")],
+        unreadContent: unread(4),
+      }),
+      { verdict: "warning", prefix: "Security audit", action: "go" },
+    );
+    expect(hold.reasons).toEqual([
+      "l -> /elsewhere/t (file)",
+      "f0.zip (1 byte, not recognised as plain text or a known media format)",
+      "f1.zip (1 byte, not recognised as plain text or a known media format)",
+      "f2.zip (1 byte, not recognised as plain text or a known media format)",
+      "and 1 more",
+    ]);
+    expect(hold.message).toContain(
+      "1 symlink not read: l -> /elsewhere/t (file). Content not read: f0.zip",
+    );
   });
 });

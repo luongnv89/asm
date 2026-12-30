@@ -1257,7 +1257,11 @@ describe("scanForWarnings", () => {
       (w) => `${w.category}:${w.file}:${w.line}`,
     );
     // The magic's `\r\n` ends line 1, so the payload is line 3.
-    expect(lines).toEqual(["Code execution:run.pyc:3"]);
+    // Bytecode is also named as not read (#1125).
+    expect(lines).toEqual([
+      "Content not read:run.pyc:0",
+      "Code execution:run.pyc:3",
+    ]);
   });
 
   test("file names and symlink targets carry no control bytes (#809)", async () => {

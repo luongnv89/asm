@@ -114,7 +114,11 @@ is listed under its folder name with no frontmatter fields and a
 - **Dangles or loops:** a critical finding, never followed.
 - **Named `.git` or `node_modules`:** checked before the skip-list, so a link
   with one of those names that leaves the folder is still reported. Real
-  `.git` and `node_modules` folders are skipped as before.
+  `node_modules` and nested `.git` folders are not scanned either; the audit
+  and the previews name them, with their file count, as content they did not
+  read, and the verdict is at least `warning`
+  ([#1125](https://github.com/luongnv89/asm/issues/1125)). `asm eval` skips
+  them silently, as before.
 - **`SKILL.md` leaves the folder** (`asm eval`): the skill is not evaluated;
   the error is `Symlink not read: SKILL.md -> target (kind, NOT read)`
   (`--machine` code `SKILL_MD_OUTSIDE_LINK`), and `--fix` writes nothing.

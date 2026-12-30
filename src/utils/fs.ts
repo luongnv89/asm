@@ -4,6 +4,7 @@ import {
   cp,
   lstat,
   open,
+  opendir,
   readdir,
   readFile,
   readlink,
@@ -11,8 +12,24 @@ import {
   stat,
   symlink,
   unlink,
+  type FileHandle,
 } from "fs/promises";
-import type { DroppedLink, ExternalSymlink } from "./types";
+import type {
+  DroppedLink,
+  ExternalSymlink,
+  MediaFile,
+  UnreadContent,
+} from "./types";
+import {
+  classifyContent,
+  isLegacyText,
+  isText,
+  MEDIA_EXTENSIONS,
+  mediaFormat,
+  WALK_READS,
+  type ContentKind,
+  type ReadAt,
+} from "./media-signature";
 import { errorMessage } from "./errors";
 import {
   basename,
@@ -371,21 +388,7 @@ async function readBoundedChunks(
   chunkBytes: number,
   onChunk: (chunk: Buffer) => void,
 ): Promise<boolean> {
-  let handle;
-  try {
-    handle = await open(
-      path,
-      fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0),
-    );
-  } catch {
-    return false;
-  }
-  try {
-    const opened = await handle.stat();
-    if (!opened.isFile()) return false;
-    if (root !== undefined && !(await isOpenedInside(opened, path, root))) {
-      return false;
-    }
+  const done = await withRegularFile(path, root, async (handle) => {
     const buf = Buffer.alloc(Math.min(chunkBytes, maxBytes + 1));
     let total = 0;
     while (total <= maxBytes) {
@@ -397,11 +400,70 @@ async function readBoundedChunks(
       onChunk(buf.subarray(0, bytesRead));
     }
     return true;
+  });
+  return done ?? false;
+}
+
+/**
+ * Open `path` non-blocking, check it (regular file; inside `root` once open,
+ * #831), run `use` on the descriptor and close it. Null when a check or
+ * `use` fails.
+ */
+async function withRegularFile<T>(
+  path: string,
+  root: string | undefined,
+  use: (handle: FileHandle, opened: Stats) => Promise<T>,
+): Promise<T | null> {
+  let handle: FileHandle;
+  try {
+    handle = await open(
+      path,
+      fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0),
+    );
   } catch {
-    return false;
+    return null;
+  }
+  try {
+    const opened = await handle.stat();
+    if (!opened.isFile()) return null;
+    if (root !== undefined && !(await isOpenedInside(opened, path, root))) {
+      return null;
+    }
+    return await use(handle, opened);
+  } catch {
+    return null;
   } finally {
     await handle.close().catch(() => {});
   }
+}
+
+/**
+ * What the file at `path` holds, from bounded reads under the same guards as
+ * {@link readBoundedFile} (#1125). Null when it cannot be read.
+ */
+function classifyFile(
+  path: string,
+  root: string | undefined,
+  walk: { left: number },
+): Promise<ContentKind | null> {
+  return withRegularFile(path, root, (handle, opened) => {
+    const readAt: ReadAt = async (position, length) => {
+      const buf = Buffer.alloc(length);
+      let total = 0;
+      while (total < length) {
+        const { bytesRead } = await handle.read(
+          buf,
+          total,
+          length - total,
+          position + total,
+        );
+        if (bytesRead === 0) break;
+        total += bytesRead;
+      }
+      return buf.subarray(0, total);
+    };
+    return classifyContent(readAt, opened.size, walk);
+  });
 }
 
 /**
@@ -502,7 +564,9 @@ export interface WalkFilesOptions {
    * In confined mode the symlink check runs first, so a skipped name that
    * leaves the folder is still reported.
    */
-  skip?: (name: string, isDirectory: boolean) => boolean;
+  skip?: (name: string, isDirectory: boolean, relPath: string) => boolean;
+  /** Called for each folder `skip` left out. */
+  onSkippedFolder?: (folder: SkippedFolder) => void | Promise<void>;
   /**
    * Confined mode only: how many different paths may lead into one real
    * folder. Default 1: each real folder is walked once (#791). A higher
@@ -546,6 +610,19 @@ export interface WalkFilesOptions {
    * path is skipped silently.
    */
   onVisitLimit?: (relPath: string) => void;
+}
+
+/** A folder the walk left out by name. */
+export interface SkippedFolder {
+  relPath: string;
+  /** Where the folder is: a link's target, in confined mode. */
+  path: string;
+  /**
+   * Confined mode only: set when `relPath` is a link, to its target relative
+   * to the walked folder, or null when the target is outside that folder
+   * (but inside `root`).
+   */
+  linkedTo?: string | null;
 }
 
 const DEFAULT_SKIP = (name: string) =>
@@ -673,7 +750,22 @@ export async function walkFiles(
           }
         }
         const s = await stat(fullPath);
-        if (skip(entry, s.isDirectory())) continue;
+        if (skip(entry, s.isDirectory(), relPath)) {
+          if (s.isDirectory()) {
+            await options.onSkippedFolder?.({
+              relPath,
+              path: linkTarget ?? fullPath,
+              ...(linkTarget !== null
+                ? {
+                    linkedTo: isPathInside(dirReal, linkTarget)
+                      ? toPortableRelativePath(relative(dirReal, linkTarget))
+                      : null,
+                  }
+                : {}),
+            });
+          }
+          continue;
+        }
         if (linkTarget !== null && report) {
           if (s.isDirectory() && ancestors.has(linkTarget)) {
             if (await moved()) return;
@@ -761,6 +853,64 @@ export interface ReadFilesRecursiveOptions {
    * regular file at all (a FIFO, socket or device, never opened) (#886).
    */
   onUnreadFile?: (relPath: string) => void;
+  /**
+   * Account for everything the walk found and did not read (#1125), for the
+   * security audit and the install preview. With it, a file is judged by its
+   * content (over `MAX_FILE_SIZE` by its extension too): text is read like
+   * any other file, media is passed to `media`, and anything else to
+   * `unread`. A file of at most `MAX_FILE_SIZE` without a binary extension is
+   * read as text in any case. Skipped `.git` / `node_modules` folders that
+   * hold a file go to `unread` too, and so do folders and entries that could
+   * not be listed or examined.
+   * Only the walked folder's own `.git` is passed over: no install copies
+   * it. Without it, binary extensions and skipped folders stay silent.
+   */
+  account?: {
+    unread: (entry: UnreadContent) => void;
+    media: (file: MediaFile) => void;
+  };
+}
+
+/** Files counted in one skipped folder before "more than N" (#1125). */
+export const FOLDER_COUNT_LIMIT = 10_000;
+/** Entries listed in all the skipped folders of one walk. */
+const FOLDER_COUNT_BUDGET = 100_000;
+
+/**
+ * Count the files below `dir` by name only: nothing is opened and no link is
+ * followed (a link counts as a file). Stops at {@link FOLDER_COUNT_LIMIT}
+ * files or folders, or when `budget` runs out; entries are streamed, so
+ * memory does not grow with the folder.
+ */
+async function countFolderFiles(
+  dir: string,
+  budget: { left: number },
+): Promise<Pick<UnreadContent, "fileCount" | "fileCountPartial">> {
+  let files = 0;
+  let folders = 0;
+  let unreadable = false;
+  const pending = [dir];
+  while (pending.length > 0) {
+    const current = pending.pop()!;
+    try {
+      if (!(await lstat(current)).isDirectory()) throw new Error("replaced");
+      for await (const entry of await opendir(current, { bufferSize: 256 })) {
+        const full = entry.isDirectory()
+          ? ++folders > FOLDER_COUNT_LIMIT
+          : files === FOLDER_COUNT_LIMIT;
+        if (full || budget.left-- <= 0)
+          return { fileCount: files, fileCountPartial: "limit" };
+        if (entry.isDirectory()) pending.push(join(current, entry.name));
+        else files++;
+      }
+    } catch {
+      unreadable = true;
+    }
+  }
+  return {
+    fileCount: files,
+    ...(unreadable ? { fileCountPartial: "unreadable" as const } : {}),
+  };
 }
 
 export async function readFilesRecursive(
@@ -769,26 +919,90 @@ export async function readFilesRecursive(
 ): Promise<FileContent[]> {
   const results: FileContent[] = [];
   const confined = options.onExternalSymlink !== undefined;
+  const { account } = options;
+  const unread = (
+    path: string,
+    reason: UnreadContent["reason"],
+    size?: number,
+  ) => {
+    // `onUnreadFile` is about files: a skipped folder is not one.
+    options.onUnreadFile?.(path);
+    account?.unread({ path, reason, ...(size === undefined ? {} : { size }) });
+  };
+  const countBudget = { left: FOLDER_COUNT_BUDGET };
+  const counted = new Set<string>();
+  const walkReads = { left: WALK_READS };
+  const onSkippedFolder = async (folder: SkippedFolder) => {
+    const { relPath, path, linkedTo } = folder;
+    if (relPath === ".git") return;
+    // A link to a folder of this skill: that folder is read, or reported,
+    // where it is. The skill's own `.git` is neither.
+    if (linkedTo != null && linkedTo.split("/")[0] !== ".git") return;
+    if (counted.has(path)) return;
+    counted.add(path);
+    const count = await countFolderFiles(path, countBudget);
+    if (count.fileCount === 0 && !count.fileCountPartial) return;
+    account!.unread({ path: relPath, reason: "skipped-folder", ...count });
+  };
   await walkFiles(
     dir,
     async ({ fullPath, relPath, name, stats, root }) => {
       const ext = name.includes(".")
         ? `.${name.split(".").pop()!.toLowerCase()}`
         : "";
-      if (BINARY_EXTENSIONS.has(ext)) return;
+      const binaryName = BINARY_EXTENSIONS.has(ext);
+      if (binaryName && !account) return;
+      const media = (format: string) =>
+        account!.media({ path: relPath, format, size: stats.size });
+      // Too large to scan: only media by name and content is no gap.
+      if (
+        account &&
+        (stats.size > MAX_FILE_SIZE ? MEDIA_EXTENSIONS.has(ext) : binaryName)
+      ) {
+        const content = await classifyFile(fullPath, root, walkReads);
+        if (content?.kind === "media") {
+          media(content.format);
+          return;
+        }
+        if (binaryName && content?.kind !== "text") {
+          unread(
+            relPath,
+            content === null ? "unreadable" : "binary",
+            stats.size,
+          );
+          return;
+        }
+      }
       if (stats.size > MAX_FILE_SIZE) {
-        options.onUnreadFile?.(relPath);
+        unread(relPath, "over-size-limit", stats.size);
         return;
       }
       if (confined && stats.nlink > 1) {
         options.onHardLink?.(relPath, stats.nlink);
       }
 
-      const content = await readBoundedTextFile(fullPath, MAX_FILE_SIZE, root);
-      if (content === null) {
-        options.onUnreadFile?.(relPath);
+      const bytes = await readBoundedFile(fullPath, MAX_FILE_SIZE, root);
+      if (bytes === null) {
+        unread(relPath, "unreadable", stats.size);
         return;
       }
+      // Not all text, whatever its name (#1125): scanned as text, so no
+      // finding is lost, and named, as media or as not read.
+      if (account && !isText(bytes) && (binaryName || !isLegacyText(bytes))) {
+        const format = await mediaFormat(
+          async (at, length) => bytes.subarray(at, at + length),
+          bytes.length,
+        );
+        if (format !== null) media(format);
+        else
+          account.unread({
+            path: relPath,
+            reason: "binary",
+            size: stats.size,
+            scannedAsText: true,
+          });
+      }
+      const content = bytes.toString("utf-8");
       results.push({
         relPath,
         content,
@@ -802,7 +1016,16 @@ export async function readFilesRecursive(
       onExternalSymlink: options.onExternalSymlink,
       root: options.root,
       anchored: options.anchored,
-      onOtherEntry: options.onUnreadFile,
+      onOtherEntry: (relPath) => unread(relPath, "special-file"),
+      ...(account
+        ? {
+            // A file with one of the skipped names is read like any other.
+            skip: (name: string, isDirectory: boolean, relPath: string) =>
+              isDirectory ? DEFAULT_SKIP(name) : relPath === ".git",
+            onSkippedFolder,
+            onUnreadable: (relPath: string) => unread(relPath, "unreadable"),
+          }
+        : {}),
     },
   );
   return results;

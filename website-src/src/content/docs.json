@@ -2350,6 +2350,24 @@
           ]
         },
         {
+          "type": "p",
+          "content": [
+            "A skill is never rated safe when part of it was not read. The security audit names that part under \"Content not read\" and rates the skill at least ",
+            {
+              "code": "warning"
+            },
+            ": ",
+            {
+              "code": "node_modules"
+            },
+            " and nested ",
+            {
+              "code": ".git"
+            },
+            " folders, files over 512 KB, archives, executables and any other file that is not plain text, whatever its name, special files, and anything asm cannot open. Images, fonts, audio, video and documents, judged by their content, are listed and do not change the verdict; over 512 KB they need a media or document name too. A script inside or appended to a valid image or document that is over 512 KB or has a known binary extension is not found."
+          ]
+        },
+        {
           "type": "code",
           "text": "asm audit                                     # Find duplicates\nasm audit -y                                  # Auto-remove duplicates\nasm audit overlap                             # Same-job skills, different names\nasm audit residency                           # Rank demotion candidates\nasm audit residency --json\nasm audit security code-review                # Audit an installed skill\nasm audit security ./my-skill                 # Audit a local folder before install\nasm audit security github:user/repo           # Audit a remote skill before install\nasm audit security --all                      # Audit all installed skills"
         }
