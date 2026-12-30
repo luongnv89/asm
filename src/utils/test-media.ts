@@ -305,10 +305,20 @@ const FAKE_MEDIA: Record<string, Buffer> = {
   "fake-image.gif": behind(
     "GIF89a\x01\0\x01\0\0\0\0\x2c\0\0\0\0\x01\0\x01\0\0\x02",
   ),
-  "fake-frame.jpg": behind(
-    [0xff, 0xd8, 0xff, 0xc0, 0, 60, 8, 0, 1, 0, 1, 1],
-    Buffer.concat([SCRIPT, Buffer.alloc(60, 0xff), Buffer.from([0xda, 0, 2])]),
-  ),
+  "fake-frame.jpg": (() => {
+    // A frame header long enough to hold the script, then a scan marker.
+    const b = Buffer.alloc(140, "#");
+    b.set([0xff, 0xd8, 0xff, 0xc0, 0, 124, 8, 0, 1, 0, 1, 1]);
+    b.set(SCRIPT, 12);
+    b.set([0xff, 0xda, 0, 8], 128);
+    return b;
+  })(),
+  "oversized.wav": (() => {
+    // Whole chunks inside a RIFF size the file does not have.
+    const b = Buffer.from(MEDIA["a.wav"].bytes);
+    b.writeUInt32LE(1000, 4);
+    return b;
+  })(),
   "fake-chunk.png": behind(
     "\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x01\0\0\0\x01\x08\x02\0\0\0abcd\0\0\0\x01abcd",
   ),
