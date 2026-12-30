@@ -46,12 +46,15 @@ const FAR_BYTES = 512;
 const FAR_STEP = 16 * 1024;
 /** Reads in one file; a file that needs more is not known media. */
 const MAX_READS = 512;
-/** Reads of a file that cost its walk nothing: real files take at most 21. */
+/**
+ * Reads of a file that cost its walk nothing. Real files hardly ever take
+ * more: of 31,074 measured, 3 slide decks did, with 34 reads.
+ */
 const FREE_READS = 32;
 /**
  * Reads beyond {@link FREE_READS} in one walk of a skill, so that many crafted
- * files cost little in all and any number of real ones is recognised. A file
- * that needs more once they have run out is not known media.
+ * files cost little in all and thousands of real ones are still recognised. A
+ * file that needs more once they have run out is not known media.
  */
 export const WALK_READS = 4_096;
 /** The longest ZIP end record: 22 bytes and a 65,535-byte comment. */
