@@ -22,7 +22,9 @@ import type {
 } from "./types";
 import {
   classifyContent,
+  isLegacyText,
   isText,
+  mediaFormat,
   type ContentKind,
   type ReadAt,
 } from "./media-signature";
@@ -850,11 +852,12 @@ export interface ReadFilesRecursiveOptions {
   onUnreadFile?: (relPath: string) => void;
   /**
    * Account for everything the walk found and did not read (#1125), for the
-   * security audit and the install preview. With it, a file with a binary
-   * extension is judged by its content (`classifyContent`): text is read
-   * like any other file, media is passed to `media`, and anything else to
-   * `unread`. So are skipped `.git` / `node_modules` folders that hold a
-   * file, and folders and entries that could not be listed or examined.
+   * security audit and the install preview. With it, a file is judged by its
+   * content: text is read like any other file, media is passed to `media`,
+   * and anything else to `unread`. A file of at most `MAX_FILE_SIZE` without
+   * a binary extension is read as text in any case. Skipped `.git` /
+   * `node_modules` folders that hold a file go to `unread` too, and so do
+   * folders and entries that could not be listed or examined.
    * Only the walked folder's own `.git` is passed over: no install copies
    * it. Without it, binary extensions and skipped folders stay silent.
    */
@@ -943,18 +946,17 @@ export async function readFilesRecursive(
         ? `.${name.split(".").pop()!.toLowerCase()}`
         : "";
       const binaryName = BINARY_EXTENSIONS.has(ext);
-      if (binaryName) {
-        if (!account) return;
+      if (binaryName && !account) return;
+      const media = (format: string) =>
+        account!.media({ path: relPath, format, size: stats.size });
+      // Too large to scan: media whatever its name is no gap in the audit.
+      if (account && (binaryName || stats.size > MAX_FILE_SIZE)) {
         const content = await classifyFile(fullPath, root);
         if (content?.kind === "media") {
-          account.media({
-            path: relPath,
-            format: content.format,
-            size: stats.size,
-          });
+          media(content.format);
           return;
         }
-        if (content?.kind !== "text") {
+        if (binaryName && content?.kind !== "text") {
           unread(
             relPath,
             content === null ? "unreadable" : "binary",
@@ -976,10 +978,22 @@ export async function readFilesRecursive(
         unread(relPath, "unreadable", stats.size);
         return;
       }
-      // Text at the start, something else further on (a script stub before
-      // an archive): scanned as text, and reported.
-      if (binaryName && !isText(bytes))
-        account!.unread({ path: relPath, reason: "binary", size: stats.size });
+      // Not all text, whatever its name (#1125): scanned as text, so no
+      // finding is lost, and named, as media or as not read.
+      if (account && !isText(bytes) && (binaryName || !isLegacyText(bytes))) {
+        const format = await mediaFormat(
+          async (at, length) => bytes.subarray(at, at + length),
+          bytes.length,
+        );
+        if (format !== null) media(format);
+        else
+          account.unread({
+            path: relPath,
+            reason: "binary",
+            size: stats.size,
+            scannedAsText: true,
+          });
+      }
       const content = bytes.toString("utf-8");
       results.push({
         relPath,

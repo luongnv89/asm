@@ -976,8 +976,9 @@ export interface SecurityAuditReport {
   unreadContent?: UnreadContent[];
   /**
    * Images, fonts, audio, video and documents, recognised by their content
-   * and not scanned (#1125), sorted by path. They never change the verdict.
-   * Present when non-empty.
+   * (#1125), sorted by path. Being listed never changes the verdict; one of
+   * at most `MAX_FILE_SIZE` without a binary extension is scanned as text
+   * too. Present when non-empty.
    */
   mediaFiles?: MediaFile[];
 }
@@ -988,8 +989,8 @@ export interface UnreadContent {
   path: string;
   /**
    * `skipped-folder`: a `node_modules` or nested `.git` folder.
-   * `over-size-limit`: over `MAX_FILE_SIZE`. `binary`: a binary extension
-   * and content that is neither text nor a known media format.
+   * `over-size-limit`: over `MAX_FILE_SIZE`. `binary`: content
+   * that is neither text nor a known media format, whatever the name.
    * `special-file`: a FIFO, socket or device. `unreadable`: a file or folder
    * that could not be opened, listed or examined.
    */
@@ -1001,6 +1002,8 @@ export interface UnreadContent {
     | "unreadable";
   /** Files only: size in bytes. */
   size?: number;
+  /** `binary` only: the file was also scanned as text, and counted. */
+  scannedAsText?: true;
   /** Skipped folders only: how many files are below it. */
   fileCount?: number;
   /**
@@ -1010,7 +1013,7 @@ export interface UnreadContent {
   fileCountPartial?: "limit" | "unreadable";
 }
 
-/** A media or document file a scan recognised and did not scan (#1125). */
+/** A media or document file a scan recognised by its content (#1125). */
 export interface MediaFile {
   path: string;
   /** From the content, whatever the extension: `png`, `woff2`, `pdf`, … */

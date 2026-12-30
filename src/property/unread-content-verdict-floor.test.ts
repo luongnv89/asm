@@ -15,7 +15,13 @@ import {
   scanCode,
 } from "../security-auditor-scan";
 import type { FileContent } from "../utils/fs";
-import { BAD_LINES, DISGUISED, MEDIA, OPAQUE } from "../utils/test-media";
+import {
+  ASCII_PDF,
+  BAD_LINES,
+  DISGUISED,
+  MEDIA,
+  OPAQUE,
+} from "../utils/test-media";
 
 const RANK = { safe: 0, caution: 1, warning: 2, dangerous: 3 };
 
@@ -60,6 +66,32 @@ async function frozenAudit(dir: string) {
   return { verdict, found, files: all.length };
 }
 
+const BAD = Buffer.from(BAD_LINES);
+/** Not all text, under names 2.28.0 scanned as text: scanned, and named. */
+const UNLISTED: Record<string, Buffer> = {
+  "zip.dat": OPAQUE["x.zip"],
+  tool: OPAQUE["x.so"],
+  "stub.tgz": Buffer.concat([BAD, OPAQUE["x.gz"]]),
+  "bad.pyc": Buffer.concat([Buffer.from([0xcb, 0x0d, 0x0d, 0x0a, 0, 0]), BAD]),
+  "bad.wasm": Buffer.concat([Buffer.from("\0asm\x01\0\0\0\n"), BAD]),
+  "nul.sh": Buffer.concat([BAD, Buffer.from("\0\n")]),
+  "utf16.sh": Buffer.from(BAD_LINES, "utf16le"),
+  "control.py": Buffer.concat([Buffer.from([0xe9, 1, 0x0a]), BAD]),
+};
+/** Known media and Latin-1 text under such names: scanned, nothing to name. */
+const UNLISTED_READ: Record<string, Buffer> = {
+  "png.bin": MEDIA["a.png"].bytes,
+  "bad-png.bin": Buffer.concat([MEDIA["a.png"].bytes, Buffer.from("\n"), BAD]),
+  sound: MEDIA["a.mp3"].bytes,
+  "latin1.sh": Buffer.concat([Buffer.from("# caf\xe9\n", "latin1"), BAD]),
+  "latin1.txt": Buffer.from("caf\xe9\n", "latin1"),
+};
+/** A PDF that is all text, with a script in it. */
+const TEXT_PDF = ASCII_PDF.toString("latin1").replace(
+  "startxref",
+  `${BAD_LINES}startxref`,
+);
+
 const CORPUS: Record<string, string | Buffer> = {
   "a.sh": "echo hello\n",
   "bad.sh": BAD_LINES,
@@ -67,8 +99,11 @@ const CORPUS: Record<string, string | Buffer> = {
   "url.js": "fetch('https://example.invalid')\n",
   "notes.md": BAD_LINES,
   "big.sh": BAD_LINES + "#".repeat(512 * 1024),
+  "bad-text.pdf": TEXT_PDF,
   ...DISGUISED,
   ...OPAQUE,
+  ...UNLISTED,
+  ...UNLISTED_READ,
   ...Object.fromEntries(Object.entries(MEDIA).map(([n, m]) => [n, m.bytes])),
 };
 const DIRS = ["", "scripts", "node_modules/p", "lib/node_modules", "v/.git"];
@@ -111,15 +146,20 @@ it("never rates a skill lower than 2.28.0, loses no finding, and is only safe or
 
         const hidden = picks.some(
           ([d, n]) =>
-            /node_modules|\.git/.test(d) || n in OPAQUE || n === "big.sh",
+            /node_modules|\.git/.test(d) ||
+            n in OPAQUE ||
+            n in UNLISTED ||
+            n === "big.sh",
         );
         expect(now.unreadContent !== undefined).toBe(hidden);
         if (hidden) expect(RANK[now.verdict]).toBeGreaterThanOrEqual(2);
         // Nothing unread and nothing newly read: today's verdict.
-        const disguised = picks.some(([, n]) => n in DISGUISED);
+        const disguised = picks.some(
+          ([, n]) => n in DISGUISED || n === "bad-text.pdf",
+        );
         if (!hidden && !disguised) expect(now.verdict).toBe(before.verdict);
       },
     ),
-    { seed: 1125, numRuns: 150 },
+    { seed: 1125, numRuns: 250 },
   );
 }, 60_000);

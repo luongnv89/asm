@@ -453,7 +453,7 @@ export function formatSecurityReport(report: SecurityAuditReport): string {
       );
     }
     lines.push(
-      `     ${color.dim("The file and line counts above leave this out. Review it by hand.")}`,
+      `     ${color.dim("The file and line counts above leave this out, except what was scanned as text. Review it by hand.")}`,
     );
     lines.push("");
   }
@@ -462,7 +462,7 @@ export function formatSecurityReport(report: SecurityAuditReport): string {
   const media = report.mediaFiles ?? [];
   if (media.length > 0) {
     lines.push(
-      `  ${severityIcon("info")} ${color.bold("Media and documents, not scanned")} (${color.dim(formatNumber(media.length))})`,
+      `  ${severityIcon("info")} ${color.bold("Media and documents, not checked for hidden content")} (${color.dim(formatNumber(media.length))})`,
     );
     for (const m of media.slice(0, MEDIA_SHOWN)) {
       lines.push(

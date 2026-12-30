@@ -89,13 +89,16 @@ ${ansi.bold("Security target resolution:")}
   Content in the skill folder that was not read is named under "Content not
   read" with its size or file count, and raises the verdict to at least
   WARNING: node_modules and nested .git folders (never scanned), files over
-  512 KB, archives, executables and other binary files, FIFOs, sockets and
-  devices, and anything asm cannot open. Images, fonts, audio, video and
-  documents are recognised by their content, not their name; they are listed
-  but not scanned and do not change the verdict. A text file with such a
-  name is scanned like any other. A script hidden inside a valid image or
-  document is not found. The skill's own top-level .git is not installed, so
-  it is passed over.
+  512 KB, archives, executables and any other file that is not plain text,
+  whatever its name (text with a NUL byte and UTF-16 text included), FIFOs,
+  sockets and devices, and anything asm cannot open. A binary file without a
+  known binary extension is also scanned as text, and still named. Images,
+  fonts, audio, video and documents are recognised by their content, not
+  their name; they are listed and do not change the verdict. A text file
+  with such a name is scanned like any other. A script inside or appended to
+  an image or document is not looked for, and a file built to look like
+  media can still run as a script. The skill's own top-level .git, which an
+  install does not copy, is passed over.
 
 ${ansi.bold("Options:")}
   --json             Output as JSON

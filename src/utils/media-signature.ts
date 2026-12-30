@@ -1,8 +1,9 @@
 /**
- * What a file with a binary extension really holds, judged by its content
- * and never by its name (#1125): text, a known image, font, audio, video or
- * document format, or anything else (`binary`). A bounded number of bytes is read:
- * the first {@link HEAD_BYTES}, and small reads where the header points.
+ * What a file really holds, judged by its content and never by its name
+ * (#1125): text, a known image, font, audio, video or document format, or
+ * anything else (`binary`). A bounded number of bytes is read: the first
+ * {@link HEAD_BYTES}, and at most {@link MAX_READS} reads where the header
+ * points.
  *
  * Magic bytes alone never make a file media: a script can start with them,
  * and one invalid byte in a comment keeps it from being text. So each format
@@ -22,16 +23,31 @@ export type ContentKind =
   { kind: "text" } | { kind: "media"; format: string } | { kind: "binary" };
 
 const HEAD_BYTES = 4096;
+/** Read at once when a format's structure is followed. */
+const WINDOW_BYTES = 64 * 1024;
+/** Reads in one file; a file that needs more is not known media. */
+const MAX_READS = 512;
 /** The longest ZIP end record: 22 bytes and a 65,535-byte comment. */
 const ZIP_END_MAX = 22 + 0xffff;
 /** A larger ZIP directory is not read: the file is then `binary`. */
-const ZIP_DIRECTORY_MAX = 256 * 1024;
+const ZIP_DIRECTORY_MAX = 128 * 1024;
 const ZIP_DESCRIPTOR_MAX = 24;
 const OLE_DIRECTORY_BYTES = 4096;
 
 /** Text: valid UTF-8 with no NUL byte. UTF-16 and other encodings are not. */
 export function isText(bytes: Buffer): boolean {
   return !bytes.includes(0) && isUtf8(bytes);
+}
+
+/**
+ * Text in another single-byte encoding (Latin-1): no byte that text never
+ * holds. Compressed or compiled content has them.
+ */
+export function isLegacyText(bytes: Buffer): boolean {
+  // A plain loop: a callback per byte is slow on many large files.
+  for (const b of bytes)
+    if (b < 0x20 && (b < 9 || b > 13) && b !== 0x1b) return false;
+  return true;
 }
 
 /** {@link isText} for the start of a file, which may end inside a character. */
@@ -44,30 +60,114 @@ function isTextHead(head: Buffer, size: number): boolean {
   return false;
 }
 
+/** Thrown by {@link bounded} when a file has used up its reads. */
+const OUT_OF_READS = Symbol("out of reads");
+
+/**
+ * The one bound on what a file can cost, whatever its format: reads close to
+ * each other are served from one window, so steps through a file of at most
+ * 512 KB take few reads however they are laid out, and a larger file gets
+ * {@link MAX_READS} in all.
+ */
+function bounded(read: ReadAt): ReadAt {
+  let left = MAX_READS;
+  let start = 0;
+  let window: Buffer | null = null;
+  const readFile: ReadAt = (position, length) => {
+    if (left-- <= 0) throw OUT_OF_READS;
+    return read(position, length);
+  };
+  return async (position, length) => {
+    if (length > WINDOW_BYTES) return readFile(position, length);
+    const inside =
+      window !== null &&
+      position >= start &&
+      // A short window ends at the end of the file.
+      (position + length <= start + window.length ||
+        window.length < WINDOW_BYTES);
+    if (!inside) {
+      window = await readFile(position, WINDOW_BYTES);
+      start = position;
+    }
+    return window!.subarray(position - start, position - start + length);
+  };
+}
+
 export async function classifyContent(
   read: ReadAt,
   size: number,
 ): Promise<ContentKind> {
+  if (isTextHead(await read(0, HEAD_BYTES), size)) return { kind: "text" };
+  const format = await mediaFormat(read, size);
+  return format === null ? { kind: "binary" } : { kind: "media", format };
+}
+
+/**
+ * The known media or document format of a file that is not all text, or null.
+ * An error of `read` is passed on.
+ */
+export async function mediaFormat(
+  read: ReadAt,
+  size: number,
+): Promise<string | null> {
+  try {
+    return await findFormat(bounded(read), size);
+  } catch (error) {
+    if (error === OUT_OF_READS) return null;
+    throw error;
+  }
+}
+
+async function findFormat(read: ReadAt, size: number): Promise<string | null> {
   const head = await read(0, HEAD_BYTES);
-  // A PDF can be all ASCII, so it is recognised before text is.
-  if (await isPdf(head, read, size)) return { kind: "media", format: "pdf" };
-  if (isTextHead(head, size)) return { kind: "text" };
+  if (await isPdf(head, read, size)) return "pdf";
   // No format below is shorter, and every fixed offset read is inside this.
-  if (head.length < MIN_BINARY_BYTES) return { kind: "binary" };
-  const format =
+  if (head.length < MIN_BINARY_BYTES) return null;
+  return (
     (await imageFormat(head, read, size)) ??
     (await fontFormat(head, read, size)) ??
     (await riffFormat(head, read, size)) ??
     (await mp3Format(head, read, size)) ??
     (await boxFormat(read, size)) ??
-    (await documentFormat(head, read, size));
-  return format === null ? { kind: "binary" } : { kind: "media", format };
+    (await otherFormat(head, read, size)) ??
+    (await documentFormat(head, read, size))
+  );
+}
+
+/** Media asm has no extension for: such a file is also scanned as text. */
+async function otherFormat(
+  b: Buffer,
+  read: ReadAt,
+  size: number,
+): Promise<string | null> {
+  const magic = ascii(b, 0, 4);
+  if (magic === "fLaC") return b.readUInt32BE(4) << 1 === 68 ? "flac" : null;
+  if (magic === "icns") return b.readUInt32BE(4) === size ? "icns" : null;
+  if (magic === "OggS") {
+    // The first page leads to the next.
+    const lengths = b.subarray(27, 27 + b[26]);
+    const next = 27 + lengths.length + lengths.reduce((a, v) => a + v, 0);
+    return ascii(await read(next, 4), 0, 4) === "OggS" ? "ogg" : null;
+  }
+  if (startsWith(b, 0x1a, 0x45, 0xdf, 0xa3))
+    return /\x42\x82[\x84\x88](?:webm|matroska)/.test(ascii(b, 0, 64))
+      ? "webm"
+      : null;
+  const little = startsWith(b, 0x49, 0x49, 42, 0);
+  if (little || startsWith(b, 0x4d, 0x4d, 0, 42)) {
+    const at = little ? b.readUInt32LE(4) : b.readUInt32BE(4);
+    const count = await read(at, 2);
+    if (at < 8 || count.length < 2) return null;
+    const tags = little ? count.readUInt16LE(0) : count.readUInt16BE(0);
+    return tags > 0 && at + 2 + 12 * tags <= size ? "tiff" : null;
+  }
+  return null;
 }
 
 const MIN_BINARY_BYTES = 26;
 /** Segments, chunks, boxes or tables followed in one file. */
 const MAX_STEPS = 256;
-/** Data blocks of at most 255 bytes followed in one GIF, each one read. */
+/** Data blocks of at most 255 bytes followed in one GIF. */
 const MAX_GIF_BLOCKS = 4096;
 
 const ascii = (b: Buffer, from: number, to: number) =>

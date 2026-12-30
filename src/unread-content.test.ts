@@ -1,8 +1,9 @@
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
   chmod,
   mkdir,
   mkdtemp,
+  open,
   rm,
   symlink,
   truncate,
@@ -28,7 +29,14 @@ import {
   MAX_FILE_SIZE,
   readFilesRecursive,
 } from "./utils/fs";
-import { BAD_LINES, DISGUISED, MEDIA, OPAQUE } from "./utils/test-media";
+import {
+  ASCII_PDF,
+  BAD_LINES,
+  DISGUISED,
+  docx,
+  MEDIA,
+  OPAQUE,
+} from "./utils/test-media";
 
 const posix = process.platform !== "win32";
 const root = process.getuid?.() === 0;
@@ -212,6 +220,96 @@ describe("content the audit and the install preview do not read (#1125)", () => 
     },
   );
 
+  test("binary content is named whatever its name, and still scanned as text", async () => {
+    await put("x.dat", OPAQUE["x.zip"]);
+    await put("tool", OPAQUE["x.so"]);
+    await put("scripts/nul.sh", "echo a\n\0echo b\n");
+    await put("utf16.sh", OPAQUE["utf16.png"]);
+    expect(await unreadPaths()).toEqual([
+      "scripts/nul.sh",
+      "tool",
+      "utf16.sh",
+      "x.dat",
+    ]);
+    const report = await audit();
+    expect(report.unreadContent!.every((u) => u.scannedAsText)).toBe(true);
+    expect(report.totalFiles).toBe(5);
+    expect(describeUnread(report.unreadContent![0])).toBe(
+      "15 bytes, not plain text or a known media format, scanned only as text",
+    );
+  });
+
+  test("media with an unlisted extension, large or small, keeps the verdict", async () => {
+    await put("a.xlsx", docx());
+    await put(
+      "big.pptx",
+      docx([["word/media/a.png", "x".repeat(MAX_FILE_SIZE)]]),
+    );
+    await put("a.bin", MEDIA["a.png"].bytes);
+    expect(await unreadPaths()).toEqual([]);
+    const { mediaFiles } = await audit();
+    expect(mediaFiles!.map((m) => m.path)).toEqual([
+      "a.bin",
+      "a.xlsx",
+      "big.pptx",
+    ]);
+  });
+
+  test("Latin-1 text is text", async () => {
+    await put("notes.txt", Buffer.from("caf\xe9 d\xe9j\xe0 vu\n", "latin1"));
+    expect(await unreadPaths()).toEqual([]);
+  });
+
+  test("a PDF that is all text is scanned", async () => {
+    await put(
+      "scripts/x.pdf",
+      // Before the end marker: every offset still holds.
+      ASCII_PDF.toString("latin1").replace(
+        "startxref",
+        `${BAD_LINES}startxref`,
+      ),
+    );
+    expect((await audit()).verdict).toBe("dangerous");
+  });
+
+  test.each(["shrinks", "fails"])(
+    "a file whose read %s while it is classified is named, and the audit goes on",
+    async (how) => {
+      const png = Buffer.concat([MEDIA["a.png"].bytes, Buffer.alloc(200_000)]);
+      await put("a.png", png);
+      await put("b.dat", Buffer.concat([png, Buffer.alloc(MAX_FILE_SIZE)]));
+      await put("scripts/x.sh", BAD_LINES);
+      const probe = await open(join(dir, "SKILL.md"));
+      const proto = Object.getPrototypeOf(probe) as typeof probe;
+      await probe.close();
+      const read = proto.read;
+      const spy = vi.spyOn(proto, "read").mockImplementation(async function (
+        this: typeof probe,
+        ...args: unknown[]
+      ) {
+        // Only the read that follows a format's structure asks for 64 KB
+        // of a file this large; the head was read before it.
+        const large = (await this.stat()).size > 100_000;
+        if (large && args[2] === 64 * 1024) {
+          if (how === "fails") throw new Error("EIO");
+          return { bytesRead: 0, buffer: args[0] };
+        }
+        return Reflect.apply(read, this, args);
+      } as typeof read);
+      try {
+        const report = await audit();
+        expect(spy).toHaveBeenCalled();
+        expect(report.verdict).toBe("dangerous");
+        expect(report.unreadContent!.map((u) => [u.path, u.reason])).toEqual([
+          ["a.png", how === "fails" ? "unreadable" : "binary"],
+          ["b.dat", "over-size-limit"],
+        ]);
+      } finally {
+        spy.mockRestore();
+      }
+    },
+  );
+
   test("harmless text and an empty file with a media name stay safe", async () => {
     await put("note.png", "just a note\n");
     await put("empty.png", "");
@@ -308,7 +406,7 @@ describe("content the audit and the install preview do not read (#1125)", () => 
       const report = await audit();
       expect(report.unreadContent![0].path).toBe(name);
       const text = formatSecurityReport(report);
-      expect(text).toContain("x?[31m??y.zip (19 bytes, binary");
+      expect(text).toContain("x?[31m??y.zip (19 bytes, not plain");
       expect(text).not.toContain("outside-the-report");
       expect(report.verdictReason).toContain("x?[31m??y.zip");
       expect((await preview())[0].file).toBe("x?[31m??y.zip");

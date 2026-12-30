@@ -490,9 +490,10 @@ describe("content not read (#1125)", () => {
     expect(text).not.toContain("No suspicious patterns detected.");
     expect(text).toContain("why");
     expect(text).toContain("Content not read");
-    expect(text).toContain("f19.zip (1 byte, binary");
+    expect(text).toContain("f19.zip (1 byte, not plain");
     expect(text).not.toContain("f20.zip");
     expect(text).toContain("... and 5 more (--json lists all)");
+    expect(text).toContain("except what was scanned as text");
     expect(JSON.parse(formatSecurityReportJSON(r)).unreadContent).toHaveLength(
       25,
     );
@@ -525,9 +526,9 @@ describe("content not read (#1125)", () => {
     );
     expect(hold.reasons).toEqual([
       "l -> /elsewhere/t (file)",
-      "f0.zip (1 byte, binary, not a known media format)",
-      "f1.zip (1 byte, binary, not a known media format)",
-      "f2.zip (1 byte, binary, not a known media format)",
+      "f0.zip (1 byte, not plain text or a known media format)",
+      "f1.zip (1 byte, not plain text or a known media format)",
+      "f2.zip (1 byte, not plain text or a known media format)",
       "and 1 more",
     ]);
     expect(hold.message).toContain(

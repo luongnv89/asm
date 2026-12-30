@@ -43,7 +43,9 @@ export async function readSkillContent(
 
 /** Paths of unread files, without the skipped folders. */
 export function unreadFilePaths(unread: UnreadContent[]): string[] {
-  return unread.filter((u) => u.reason !== "skipped-folder").map((u) => u.path);
+  return unread
+    .filter((u) => u.reason !== "skipped-folder" && !u.scannedAsText)
+    .map((u) => u.path);
 }
 
 export function formatSize(bytes: number): string {
@@ -75,7 +77,7 @@ export function describeUnread(entry: UnreadContent): string {
     case "over-size-limit":
       return `${size}over the ${MAX_FILE_SIZE / 1024} KB limit`;
     case "binary":
-      return `${size}binary, not a known media format`;
+      return `${size}not plain text or a known media format${entry.scannedAsText ? ", scanned only as text" : ""}`;
     case "special-file":
       return "FIFO, socket or device";
     case "unreadable":
@@ -115,7 +117,7 @@ export function applyUnreadContent(
     return { verdict, reason: `${reason} ${unreadReason}` };
   // Raised: the base reason's reassurance no longer holds.
   const base = reason
-    .replace(/\s*Generally acceptable but worth reviewing\.$/, "")
+    .replace(/\s?Generally acceptable but worth reviewing\.$/, "")
     .trim();
   return {
     verdict: "warning",
