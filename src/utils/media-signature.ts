@@ -44,9 +44,11 @@ export function isText(bytes: Buffer): boolean {
  * holds. Compressed or compiled content has them.
  */
 export function isLegacyText(bytes: Buffer): boolean {
-  // A plain loop: a callback per byte is slow on many large files.
-  for (const b of bytes)
+  // By index: an iterator or a callback per byte is slow on large files.
+  for (let i = 0; i < bytes.length; i++) {
+    const b = bytes[i];
     if (b < 0x20 && (b < 9 || b > 13) && b !== 0x1b) return false;
+  }
   return true;
 }
 
