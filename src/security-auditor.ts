@@ -327,7 +327,7 @@ export async function auditSkillSecurity(
   // MCP servers and hooks the skill ships (#886): parsed, never run.
   const configs = scanAgentConfigs({
     files: allFiles,
-    unread: unreadFilePaths(unread),
+    unread: unreadFilePaths(content),
     externalSymlinks: links,
   });
   const configCategory = agentConfigCategory(configs);

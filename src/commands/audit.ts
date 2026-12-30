@@ -97,10 +97,10 @@ ${ansi.bold("Security target resolution:")}
   512 KB a media or document name (.png, .mp4, .pptx) is needed too, so a
   large run.sh or .mcp.json is named whatever it holds. Recognised files are
   listed and do not change the verdict. A text file with such a name is
-  scanned like any other. A script inside or appended to an image or
-  document with such a name is not looked for, and a file built to look
-  like media can still run as a script. The skill's own top-level .git,
-  which an install does not copy, is passed over.
+  scanned like any other. A script inside or appended to a valid image or
+  document that is over 512 KB or has a known binary extension is not looked
+  for, and a file built to look like media can still run as a script. The
+  skill's own top-level .git, which an install does not copy, is passed over.
 
 ${ansi.bold("Options:")}
   --json             Output as JSON

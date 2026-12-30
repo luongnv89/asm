@@ -41,11 +41,20 @@ export async function readSkillContent(
   return { files, unread: unread.sort(byPath), media: media.sort(byPath) };
 }
 
-/** Paths of unread files, without the skipped folders. */
-export function unreadFilePaths(unread: UnreadContent[]): string[] {
-  return unread
-    .filter((u) => u.reason !== "skipped-folder" && !u.scannedAsText)
-    .map((u) => u.path);
+/**
+ * Paths of files whose text no scan saw, without the skipped folders. Media
+ * that was only listed is among them: a manifest that names such a file names
+ * one that is there and was not read.
+ */
+export function unreadFilePaths({
+  files,
+  unread,
+  media,
+}: SkillContent): string[] {
+  const scanned = new Set(files.map((f) => f.relPath));
+  return [...unread.filter((u) => u.reason !== "skipped-folder"), ...media]
+    .map((e) => e.path)
+    .filter((path) => !scanned.has(path));
 }
 
 export function formatSize(bytes: number): string {
@@ -77,7 +86,7 @@ export function describeUnread(entry: UnreadContent): string {
     case "over-size-limit":
       return `${size}over the ${MAX_FILE_SIZE / 1024} KB limit`;
     case "binary":
-      return `${size}not plain text or a known media format${entry.scannedAsText ? ", scanned only as text" : ""}`;
+      return `${size}not recognised as plain text or a known media format${entry.scannedAsText ? ", scanned only as text" : ""}`;
     case "special-file":
       return "FIFO, socket or device";
     case "unreadable":

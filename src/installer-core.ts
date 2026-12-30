@@ -1002,7 +1002,7 @@ export async function scanForWarnings(
 ): Promise<SecurityWarning[]> {
   const warnings: SecurityWarning[] = [];
   const links: ExternalSymlink[] = [];
-  const { files, unread } = await readSkillContent(dir, {
+  const content = await readSkillContent(dir, {
     root: options.root,
     onExternalSymlink: (link) => {
       links.push(link);
@@ -1017,6 +1017,7 @@ export async function scanForWarnings(
       });
     },
   });
+  const { files, unread } = content;
   // Named as the audit names it, from the same helper (#1125).
   for (const u of unread) {
     warnings.push({
@@ -1047,7 +1048,7 @@ export async function scanForWarnings(
   // as the original strings; the preview strips and clips them to print.
   for (const f of scanAgentConfigs({
     files,
-    unread: unreadFilePaths(unread),
+    unread: unreadFilePaths(content),
     externalSymlinks: links,
   })) {
     warnings.push({

@@ -236,7 +236,7 @@ describe("content the audit and the install preview do not read (#1125)", () => 
     expect(report.unreadContent!.every((u) => u.scannedAsText)).toBe(true);
     expect(report.totalFiles).toBe(5);
     expect(describeUnread(report.unreadContent![0])).toBe(
-      "15 bytes, not plain text or a known media format, scanned only as text",
+      "15 bytes, not recognised as plain text or a known media format, scanned only as text",
     );
   });
 
@@ -306,6 +306,39 @@ describe("content the audit and the install preview do not read (#1125)", () => 
       await rm(join(dir, format));
     }
   });
+
+  test.each(["hooks", "mcpServers"])(
+    "media that a manifest names under %s is not read, never missing",
+    async (key) => {
+      const large = Buffer.concat([
+        MEDIA["a.png"].bytes,
+        Buffer.alloc(MAX_FILE_SIZE),
+      ]);
+      for (const [name, bytes] of [
+        ["x.pptx", large],
+        ["x.png", MEDIA["a.png"].bytes],
+      ] as const) {
+        await put(
+          ".claude-plugin/plugin.json",
+          JSON.stringify({ [key]: `./${name}` }),
+        );
+        await put(name, bytes);
+        // The other place the path can mean must not answer for it.
+        await put(`.claude-plugin/${name}`, "{}");
+        const finding = `unreadable config (${key} names ./${name}, not read)`;
+        const report = await audit();
+        expect(report.verdict).toBe("warning");
+        expect(
+          report.codeScans.flatMap((c) => c.matches.map((m) => m.match)),
+        ).toEqual([finding]);
+        expect((await scanForWarnings(dir)).map((w) => w.match)).toContain(
+          finding,
+        );
+        await rm(join(dir, name));
+        await rm(join(dir, ".claude-plugin", name));
+      }
+    },
+  );
 
   test("large media keeps the verdict under names without a binary extension too", async () => {
     const pad = Buffer.alloc(MAX_FILE_SIZE);
@@ -509,7 +542,7 @@ describe("content the audit and the install preview do not read (#1125)", () => 
       const report = await audit();
       expect(report.unreadContent![0].path).toBe(name);
       const text = formatSecurityReport(report);
-      expect(text).toContain("x?[31m??y.zip (19 bytes, not plain");
+      expect(text).toContain("x?[31m??y.zip (19 bytes, not recognised");
       expect(text).not.toContain("outside-the-report");
       expect(report.verdictReason).toContain("x?[31m??y.zip");
       expect((await preview())[0].file).toBe("x?[31m??y.zip");
