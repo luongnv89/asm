@@ -1023,7 +1023,7 @@ export async function scanForWarnings(
       category: UNREAD_CONTENT_CATEGORY,
       file: stripControlBytes(u.path),
       line: 0,
-      match: `${describeUnread(u)} — not read`,
+      match: `${describeUnread(u)}${u.scannedAsText ? "; what it really holds was not checked" : " — not read"}`,
     });
   }
   // A carried link the walk already read is scanned once (#1014).

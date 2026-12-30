@@ -1,9 +1,8 @@
 /**
- * What a file really holds, judged by its content and never by its name
- * (#1125): text, a known image, font, audio, video or document format, or
- * anything else (`binary`). A bounded number of bytes is read: the first
- * {@link HEAD_BYTES}, and at most {@link MAX_READS} reads where the header
- * points.
+ * What a file really holds, judged by its content (#1125): text, a known
+ * image, font, audio, video or document format, or anything else (`binary`).
+ * A bounded number of bytes is read: the first {@link HEAD_BYTES}, and at
+ * most {@link MAX_READS} reads where the header points.
  *
  * Magic bytes alone never make a file media: a script can start with them,
  * and one invalid byte in a comment keeps it from being text. So each format
@@ -11,7 +10,8 @@
  * frames, tables), and what does not hold together there is `binary`, which
  * is reported. The media data itself is not decoded. Text is text whatever
  * magic it starts with. A script inside or after a file that passes these
- * checks is not found: a known limit.
+ * checks is not found: a known limit. So a file too large to scan as text
+ * needs a name in {@link MEDIA_EXTENSIONS} as well.
  */
 
 import { isUtf8 } from "node:buffer";
@@ -22,11 +22,38 @@ export type ReadAt = (position: number, length: number) => Promise<Buffer>;
 export type ContentKind =
   { kind: "text" } | { kind: "media"; format: string } | { kind: "binary" };
 
+/**
+ * Extensions of the media and document formats checked below. The name
+ * matters here only for a file too large to scan. A smaller `run.sh` or
+ * `.mcp.json` behind a media header is still scanned as text; a larger one is
+ * read by nothing, so it must not pass as an image.
+ */
+export const MEDIA_EXTENSIONS: ReadonlySet<string> = new Set(
+  (
+    ".png .jpg .jpeg .gif .ico .bmp .webp .tif .tiff .icns .avif .heic " +
+    ".woff .woff2 .ttf .otf .ttc .eot " +
+    ".mp3 .wav .flac .ogg .oga .opus .m4a " +
+    ".mp4 .m4v .mov .avi .webm .mkv .ogv " +
+    ".pdf .doc .docx .xlsx .pptx"
+  ).split(" "),
+);
+
 const HEAD_BYTES = 4096;
 /** Read at once when a format's structure is followed. */
 const WINDOW_BYTES = 64 * 1024;
+/** Read when the last step was at least {@link FAR_STEP}: the next is likely too. */
+const FAR_BYTES = 512;
+const FAR_STEP = 16 * 1024;
 /** Reads in one file; a file that needs more is not known media. */
 const MAX_READS = 512;
+/** Reads of a file that cost its walk nothing: real files take at most 21. */
+const FREE_READS = 32;
+/**
+ * Reads beyond {@link FREE_READS} in one walk of a skill, so that many crafted
+ * files cost little in all and any number of real ones is recognised. A file
+ * that needs more once they have run out is not known media.
+ */
+export const WALK_READS = 4_096;
 /** The longest ZIP end record: 22 bytes and a 65,535-byte comment. */
 const ZIP_END_MAX = 22 + 0xffff;
 /** A larger ZIP directory is not read: the file is then `binary`. */
@@ -69,26 +96,33 @@ const OUT_OF_READS = Symbol("out of reads");
  * The one bound on what a file can cost, whatever its format: reads close to
  * each other are served from one window, so steps through a file of at most
  * 512 KB take few reads however they are laid out, and a larger file gets
- * {@link MAX_READS} in all.
+ * {@link MAX_READS} in all, those after the first {@link FREE_READS} out of
+ * what `walk` has left.
  */
-function bounded(read: ReadAt): ReadAt {
-  let left = MAX_READS;
+function bounded(read: ReadAt, walk: { left: number }): ReadAt {
+  let reads = 0;
   let start = 0;
+  let last = 0;
   let window: Buffer | null = null;
+  let atEnd = false;
   const readFile: ReadAt = (position, length) => {
-    if (left-- <= 0) throw OUT_OF_READS;
+    if (++reads > MAX_READS || (reads > FREE_READS && walk.left-- <= 0))
+      throw OUT_OF_READS;
     return read(position, length);
   };
   return async (position, length) => {
     if (length > WINDOW_BYTES) return readFile(position, length);
+    const far = Math.abs(position - last) >= FAR_STEP;
+    last = position;
     const inside =
       window !== null &&
       position >= start &&
       // A short window ends at the end of the file.
-      (position + length <= start + window.length ||
-        window.length < WINDOW_BYTES);
+      (position + length <= start + window.length || atEnd);
     if (!inside) {
-      window = await readFile(position, WINDOW_BYTES);
+      const bytes = far ? Math.max(length, FAR_BYTES) : WINDOW_BYTES;
+      window = await readFile(position, bytes);
+      atEnd = window.length < bytes;
       start = position;
     }
     return window!.subarray(position - start, position - start + length);
@@ -98,9 +132,10 @@ function bounded(read: ReadAt): ReadAt {
 export async function classifyContent(
   read: ReadAt,
   size: number,
+  walk = { left: WALK_READS },
 ): Promise<ContentKind> {
   if (isTextHead(await read(0, HEAD_BYTES), size)) return { kind: "text" };
-  const format = await mediaFormat(read, size);
+  const format = await mediaFormat(read, size, walk);
   return format === null ? { kind: "binary" } : { kind: "media", format };
 }
 
@@ -111,9 +146,10 @@ export async function classifyContent(
 export async function mediaFormat(
   read: ReadAt,
   size: number,
+  walk = { left: WALK_READS },
 ): Promise<string | null> {
   try {
-    return await findFormat(bounded(read), size);
+    return await findFormat(bounded(read, walk), size);
   } catch (error) {
     if (error === OUT_OF_READS) return null;
     throw error;
@@ -145,7 +181,8 @@ async function otherFormat(
   const magic = ascii(b, 0, 4);
   if (magic === "fLaC") return b.readUInt32BE(4) << 1 === 68 ? "flac" : null;
   if (magic === "icns") return b.readUInt32BE(4) === size ? "icns" : null;
-  if (magic === "OggS") {
+  // Version 0 and three flags: two bytes no script can hold as text.
+  if (magic === "OggS" && b[4] === 0 && b[5] < 8) {
     // The first page leads to the next.
     const lengths = b.subarray(27, 27 + b[26]);
     const next = 27 + lengths.length + lengths.reduce((a, v) => a + v, 0);

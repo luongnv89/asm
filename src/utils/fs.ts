@@ -24,7 +24,9 @@ import {
   classifyContent,
   isLegacyText,
   isText,
+  MEDIA_EXTENSIONS,
   mediaFormat,
+  WALK_READS,
   type ContentKind,
   type ReadAt,
 } from "./media-signature";
@@ -442,6 +444,7 @@ async function withRegularFile<T>(
 function classifyFile(
   path: string,
   root: string | undefined,
+  walk: { left: number },
 ): Promise<ContentKind | null> {
   return withRegularFile(path, root, (handle, opened) => {
     const readAt: ReadAt = async (position, length) => {
@@ -459,7 +462,7 @@ function classifyFile(
       }
       return buf.subarray(0, total);
     };
-    return classifyContent(readAt, opened.size);
+    return classifyContent(readAt, opened.size, walk);
   });
 }
 
@@ -853,11 +856,12 @@ export interface ReadFilesRecursiveOptions {
   /**
    * Account for everything the walk found and did not read (#1125), for the
    * security audit and the install preview. With it, a file is judged by its
-   * content: text is read like any other file, media is passed to `media`,
-   * and anything else to `unread`. A file of at most `MAX_FILE_SIZE` without
-   * a binary extension is read as text in any case. Skipped `.git` /
-   * `node_modules` folders that hold a file go to `unread` too, and so do
-   * folders and entries that could not be listed or examined.
+   * content (over `MAX_FILE_SIZE` by its extension too): text is read like
+   * any other file, media is passed to `media`, and anything else to
+   * `unread`. A file of at most `MAX_FILE_SIZE` without a binary extension is
+   * read as text in any case. Skipped `.git` / `node_modules` folders that
+   * hold a file go to `unread` too, and so do folders and entries that could
+   * not be listed or examined.
    * Only the walked folder's own `.git` is passed over: no install copies
    * it. Without it, binary extensions and skipped folders stay silent.
    */
@@ -927,6 +931,7 @@ export async function readFilesRecursive(
   };
   const countBudget = { left: FOLDER_COUNT_BUDGET };
   const counted = new Set<string>();
+  const walkReads = { left: WALK_READS };
   const onSkippedFolder = async (folder: SkippedFolder) => {
     const { relPath, path, linkedTo } = folder;
     if (relPath === ".git") return;
@@ -949,9 +954,12 @@ export async function readFilesRecursive(
       if (binaryName && !account) return;
       const media = (format: string) =>
         account!.media({ path: relPath, format, size: stats.size });
-      // Too large to scan: media whatever its name is no gap in the audit.
-      if (account && (binaryName || stats.size > MAX_FILE_SIZE)) {
-        const content = await classifyFile(fullPath, root);
+      // Too large to scan: only media by name and content is no gap.
+      if (
+        account &&
+        (stats.size > MAX_FILE_SIZE ? MEDIA_EXTENSIONS.has(ext) : binaryName)
+      ) {
+        const content = await classifyFile(fullPath, root, walkReads);
         if (content?.kind === "media") {
           media(content.format);
           return;

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
   chmod,
+  link,
   mkdir,
   mkdtemp,
   open,
@@ -255,6 +256,108 @@ describe("content the audit and the install preview do not read (#1125)", () => 
     ]);
   });
 
+  test.each([
+    "scripts/run.sh",
+    "run.cjs",
+    "tool",
+    "x.bin",
+    "x.zip",
+    "x.png.dat",
+    ".mcp.json",
+    "hooks/hooks.json",
+    ".claude-plugin/plugin.json",
+  ])("%s over the limit is never media, whatever it holds", async (name) => {
+    const config = name.endsWith(".json");
+    for (const format of ["a.png", "a.mp4", "a.pdf"]) {
+      const { bytes } = MEDIA[format];
+      // A box or PDF that still holds together when it is this large.
+      const large =
+        format === "a.mp4"
+          ? Buffer.concat([
+              bytes.subarray(0, 24),
+              Buffer.from([0, 8, 0, 8]),
+              Buffer.from("free"),
+              Buffer.alloc(MAX_FILE_SIZE),
+              bytes.subarray(24),
+            ])
+          : format === "a.png"
+            ? Buffer.concat([bytes, Buffer.alloc(MAX_FILE_SIZE)])
+            : Buffer.concat([
+                bytes.subarray(0, bytes.lastIndexOf("startxref")),
+                Buffer.alloc(MAX_FILE_SIZE),
+                bytes.subarray(bytes.lastIndexOf("startxref")),
+              ]);
+      // The same bytes under a media name are media: the name decides.
+      await put(format, large);
+      await put(name, large);
+      const report = await audit();
+      expect(report.mediaFiles!.map((m) => m.path)).toEqual([format]);
+      expect(report.unreadContent).toEqual([
+        { path: name, reason: "over-size-limit", size: large.length },
+      ]);
+      expect(report.verdict).toBe("warning");
+      const found = report.codeScans.flatMap((c) => c.matches);
+      expect(found.map((m) => m.file)).toEqual(config ? [name] : []);
+      if (config) expect(found[0].match).toContain("unreadable config");
+      const configWarnings = (await scanForWarnings(dir)).filter((w) =>
+        w.match.includes("unreadable config"),
+      );
+      expect(configWarnings.map((w) => w.file)).toEqual(config ? [name] : []);
+      await rm(join(dir, format));
+    }
+  });
+
+  test("large media keeps the verdict under names without a binary extension too", async () => {
+    const pad = Buffer.alloc(MAX_FILE_SIZE);
+    const icns = Buffer.concat([Buffer.from("icns\0\0\0\0"), pad]);
+    icns.writeUInt32BE(icns.length, 4);
+    await put("a.icns", icns);
+    await put("a.FLAC", Buffer.concat([Buffer.from("fLaC\0\0\0\x22"), pad]));
+    await put(
+      "a.tif",
+      Buffer.concat([Buffer.from("II*\0\x08\0\0\0\x01\0"), pad]),
+    );
+    expect(await unreadPaths()).toEqual([]);
+    expect((await audit()).mediaFiles!.map((m) => m.format)).toEqual([
+      "flac",
+      "icns",
+      "tiff",
+    ]);
+  });
+
+  test.runIf(posix)(
+    "many files that need many reads share a limit; real media after them is recognised",
+    async () => {
+      // A valid PNG of 200 chunks, each a step of 64 KB, on one sparse file.
+      const png = MEDIA["a.png"].bytes;
+      const step = Buffer.from("\0\0\xff\xf4tEXt", "latin1");
+      await mkdir(join(dir, "a"));
+      const file = await open(join(dir, "a/0.png"), "w");
+      await file.write(png, 0, 33, 0);
+      for (let i = 0; i < 200; i++)
+        await file.write(step, 0, step.length, 33 + i * 65536);
+      await file.write(png, 33, png.length - 33, 33 + 200 * 65536);
+      await file.close();
+      for (let i = 1; i < 60; i++)
+        await link(join(dir, "a/0.png"), join(dir, `a/${i}.png`));
+      for (let i = 0; i < 300; i++) await put(`z/${i}.png`, png);
+      const { media, unread } = await readSkillContent(dir);
+      const large = media.filter((m) => m.path.startsWith("a/"));
+      expect(large.length).toBeGreaterThan(20);
+      expect(large.length).toBeLessThan(60);
+      expect(unread.length).toBe(60 - large.length);
+      expect(unread.every((u) => u.reason === "binary")).toBe(true);
+      expect(media.length - large.length).toBe(300);
+    },
+  );
+
+  test("the preview says that binary content was only scanned as text", async () => {
+    await put("tool", OPAQUE["x.so"]);
+    expect((await preview())[0].match).toMatch(
+      /scanned only as text; what it really holds was not checked$/,
+    );
+  });
+
   test("Latin-1 text is text", async () => {
     await put("notes.txt", Buffer.from("caf\xe9 d\xe9j\xe0 vu\n", "latin1"));
     expect(await unreadPaths()).toEqual([]);
@@ -277,7 +380,7 @@ describe("content the audit and the install preview do not read (#1125)", () => 
     async (how) => {
       const png = Buffer.concat([MEDIA["a.png"].bytes, Buffer.alloc(200_000)]);
       await put("a.png", png);
-      await put("b.dat", Buffer.concat([png, Buffer.alloc(MAX_FILE_SIZE)]));
+      await put("b.tif", Buffer.concat([png, Buffer.alloc(MAX_FILE_SIZE)]));
       await put("scripts/x.sh", BAD_LINES);
       const probe = await open(join(dir, "SKILL.md"));
       const proto = Object.getPrototypeOf(probe) as typeof probe;
@@ -302,7 +405,7 @@ describe("content the audit and the install preview do not read (#1125)", () => 
         expect(report.verdict).toBe("dangerous");
         expect(report.unreadContent!.map((u) => [u.path, u.reason])).toEqual([
           ["a.png", how === "fails" ? "unreadable" : "binary"],
-          ["b.dat", "over-size-limit"],
+          ["b.tif", "over-size-limit"],
         ]);
       } finally {
         spy.mockRestore();

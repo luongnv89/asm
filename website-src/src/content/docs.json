@@ -2364,7 +2364,7 @@
             {
               "code": ".git"
             },
-            " folders, files over 512 KB, archives, executables and any other file that is not plain text, whatever its name, special files, and anything asm cannot open. Images, fonts, audio, video and documents, judged by their content, are listed and do not change the verdict; a script hidden inside one is not found."
+            " folders, files over 512 KB, archives, executables and any other file that is not plain text, whatever its name, special files, and anything asm cannot open. Images, fonts, audio, video and documents, judged by their content, are listed and do not change the verdict; over 512 KB they need a media or document name too. A script hidden inside one is not found."
           ]
         },
         {

@@ -976,9 +976,10 @@ export interface SecurityAuditReport {
   unreadContent?: UnreadContent[];
   /**
    * Images, fonts, audio, video and documents, recognised by their content
-   * (#1125), sorted by path. Being listed never changes the verdict; one of
-   * at most `MAX_FILE_SIZE` without a binary extension is scanned as text
-   * too. Present when non-empty.
+   * (#1125), and over `MAX_FILE_SIZE` by their extension too, sorted by path.
+   * Being listed never changes the verdict; one of at most `MAX_FILE_SIZE`
+   * without a binary extension is scanned as text too. Present when
+   * non-empty.
    */
   mediaFiles?: MediaFile[];
 }

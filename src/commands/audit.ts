@@ -93,12 +93,14 @@ ${ansi.bold("Security target resolution:")}
   whatever its name (text with a NUL byte and UTF-16 text included), FIFOs,
   sockets and devices, and anything asm cannot open. A binary file without a
   known binary extension is also scanned as text, and still named. Images,
-  fonts, audio, video and documents are recognised by their content, not
-  their name; they are listed and do not change the verdict. A text file
-  with such a name is scanned like any other. A script inside or appended to
-  an image or document is not looked for, and a file built to look like
-  media can still run as a script. The skill's own top-level .git, which an
-  install does not copy, is passed over.
+  fonts, audio, video and documents are recognised by their content; over
+  512 KB a media or document name (.png, .mp4, .pptx) is needed too, so a
+  large run.sh or .mcp.json is named whatever it holds. Recognised files are
+  listed and do not change the verdict. A text file with such a name is
+  scanned like any other. A script inside or appended to an image or
+  document with such a name is not looked for, and a file built to look
+  like media can still run as a script. The skill's own top-level .git,
+  which an install does not copy, is passed over.
 
 ${ansi.bold("Options:")}
   --json             Output as JSON

@@ -1,6 +1,20 @@
 import { describe, expect, test } from "vitest";
-import { classifyContent, isLegacyText, isText } from "./media-signature";
-import { ASCII_PDF, DISGUISED, docx, MEDIA, OPAQUE, zip } from "./test-media";
+import {
+  classifyContent,
+  isLegacyText,
+  isText,
+  MEDIA_EXTENSIONS,
+} from "./media-signature";
+import {
+  ASCII_PDF,
+  BAD_LINES,
+  DISGUISED,
+  docx,
+  MEDIA,
+  OPAQUE,
+  zip,
+} from "./test-media";
+import { BINARY_EXTENSIONS } from "./fs";
 
 const classify = (bytes: Buffer) => {
   const reads: number[] = [];
@@ -171,6 +185,61 @@ describe("classifyContent (#1125)", () => {
     const { content, reads } = await classify(parts(600));
     expect(content.kind).toBe("binary");
     expect(reads.length).toBeLessThanOrEqual(513);
+  });
+
+  test("steps far apart in a large file cost small reads", async () => {
+    const parts = Array.from({ length: 300 }, (_, i): [string, string] => [
+      `word/${i}.xml`,
+      "x".repeat(66_000),
+    ]);
+    const { content, reads } = await classify(docx(parts));
+    expect(content.kind).toBe("media");
+    expect(reads.reduce((a, b) => a + b, 0)).toBeLessThan(500 * 1024);
+  });
+
+  test("only a file's reads after its first 32 count against its walk", async () => {
+    const walk = { left: 100 };
+    const kind = async (bytes: Buffer) =>
+      (
+        await classifyContent(
+          async (at, length) => bytes.subarray(at, at + length),
+          bytes.length,
+          walk,
+        )
+      ).kind;
+    for (const { bytes } of Object.values(MEDIA)) await kind(bytes);
+    expect(walk.left).toBe(100);
+    const long = docx(
+      Array.from({ length: 100 }, (_, i) => [
+        `word/${i}.xml`,
+        "x".repeat(66_000),
+      ]),
+    );
+    expect(await kind(long)).toBe("media");
+    expect(walk.left).toBeLessThan(40);
+    expect(await kind(long)).toBe("binary");
+    // Used up: real files are still recognised.
+    for (const { bytes } of Object.values(MEDIA))
+      expect(await kind(bytes)).toBe("media");
+  });
+
+  test("a script that starts like an Ogg file is not one", async () => {
+    const page = `OggS=1 #${" ".repeat(18)} ${" ".repeat(32)}\xe9`;
+    const script = `${page.padEnd(27 + 32 + 32 * 32, "-")}OggS\n${BAD_LINES}`;
+    expect((await classify(Buffer.from(script, "latin1"))).content.kind).toBe(
+      "binary",
+    );
+  });
+
+  test("the media names are the binary ones without archives and executables, and more", () => {
+    const opaque = ".zip .tar .gz .bz2 .7z .exe .dll .so .dylib".split(" ");
+    expect(
+      [...BINARY_EXTENSIONS].filter((e) => !MEDIA_EXTENSIONS.has(e)),
+    ).toEqual(opaque);
+    for (const e of ".sh .js .cjs .py .json .md .bin .svg .html .xml".split(
+      " ",
+    ))
+      expect(MEDIA_EXTENSIONS.has(e)).toBe(false);
   });
 
   test("a file that shrinks while it is read never throws; a failed read does", async () => {

@@ -1,7 +1,8 @@
 // Property test for #1125: naming what the audit did not read may only raise
 // a verdict. The reader and the verdict rule of asm 2.28.0 are kept here as a
 // frozen copy, not imported, so a later change to either cannot move the
-// floor. The line rules (`scanCode`) are not part of #1125 and are shared.
+// floor. The line rules (`scanCode`) and the agent-config rules
+// (`scanAgentConfigs`) are not part of #1125 and are shared.
 import { afterEach, beforeEach, expect, it } from "vitest";
 import fc from "fast-check";
 import { mkdir, mkdtemp, readdir, readFile, rm, stat } from "fs/promises";
@@ -10,8 +11,10 @@ import { tmpdir } from "os";
 import { dirname, join } from "path";
 import { auditSkillSecurity } from "../security-auditor";
 import {
+  agentConfigCategory,
   analyzePermissions,
   isDocFile,
+  scanAgentConfigs,
   scanCode,
 } from "../security-auditor-scan";
 import type { FileContent } from "../utils/fs";
@@ -28,15 +31,25 @@ const RANK = { safe: 0, caution: 1, warning: 2, dangerous: 3 };
 const FROZEN_BINARY =
   /\.(?:png|jpe?g|gif|ico|bmp|webp|mp3|mp4|wav|avi|mov|zip|tar|gz|bz2|7z|exe|dll|so|dylib|woff2?|ttf|eot|pdf|docx?)$/i;
 
-/** What 2.28.0 read: everything else was left out without a word. */
-async function frozenRead(dir: string, prefix = ""): Promise<FileContent[]> {
+/**
+ * What 2.28.0 read: everything else was left out without a word, but for
+ * `unread`, which only the agent-config rules saw.
+ */
+async function frozenRead(
+  dir: string,
+  unread: string[],
+  prefix = "",
+): Promise<FileContent[]> {
   const files: FileContent[] = [];
   for (const name of await readdir(join(dir, prefix))) {
     if (name === ".git" || name === "node_modules") continue;
     const relPath = prefix ? `${prefix}/${name}` : name;
     const info = await stat(join(dir, relPath));
-    if (info.isDirectory()) files.push(...(await frozenRead(dir, relPath)));
-    else if (!FROZEN_BINARY.test(name) && info.size <= 512 * 1024) {
+    if (info.isDirectory())
+      files.push(...(await frozenRead(dir, unread, relPath)));
+    else if (FROZEN_BINARY.test(name)) continue;
+    else if (info.size > 512 * 1024) unread.push(relPath);
+    else {
       const content = await readFile(join(dir, relPath), "utf-8");
       files.push({ relPath, content, lineCount: content.split("\n").length });
     }
@@ -45,7 +58,8 @@ async function frozenRead(dir: string, prefix = ""): Promise<FileContent[]> {
 }
 
 async function frozenAudit(dir: string) {
-  const all = await frozenRead(dir);
+  const unread: string[] = [];
+  const all = await frozenRead(dir, unread);
   const scans = scanCode(
     all.filter((f) => !isDocFile(f.relPath, f)),
     all.filter((f) => f.relPath.split("/").pop() === "SKILL.md"),
@@ -53,17 +67,22 @@ async function frozenAudit(dir: string) {
   const has = (type: string) =>
     analyzePermissions(scans).some((p) => p.type === type);
   const found = scans.flatMap((c) => c.matches);
+  const configs =
+    agentConfigCategory(scanAgentConfigs({ files: all, unread }))?.matches ??
+    [];
   const critical = found.filter((m) => m.severity === "critical").length;
   const run = has("shell") || has("code-execution");
   const verdict: keyof typeof RANK =
-    (run && has("network")) || critical >= 10
+    (run && has("network")) ||
+    critical >= 10 ||
+    configs.some((m) => m.severity === "critical")
       ? "dangerous"
-      : run || critical > 0
+      : run || critical > 0 || configs.length > 0
         ? "warning"
         : found.some((m) => m.severity === "warning")
           ? "caution"
           : "safe";
-  return { verdict, found, files: all.length };
+  return { verdict, found: [...found, ...configs], files: all.length };
 }
 
 const BAD = Buffer.from(BAD_LINES);
@@ -86,6 +105,21 @@ const UNLISTED_READ: Record<string, Buffer> = {
   "latin1.sh": Buffer.concat([Buffer.from("# caf\xe9\n", "latin1"), BAD]),
   "latin1.txt": Buffer.from("caf\xe9\n", "latin1"),
 };
+/** Over 512 KB, media or text, under names that are not media: not read. */
+const LARGE = Buffer.concat([MEDIA["a.png"].bytes, Buffer.alloc(512 * 1024)]);
+const TOO_LARGE: Record<string, string | Buffer> = {
+  "big.sh": BAD_LINES + "#".repeat(512 * 1024),
+  "big-png.sh": LARGE,
+  "big-png": LARGE,
+  ".mcp.json": LARGE,
+  "hooks.json": LARGE,
+  "plugin.json": `{"mcpServers": {}}${" ".repeat(512 * 1024)}`,
+};
+/** Agent configs 2.28.0 read or reported. */
+const CONFIGS: Record<string, string | Buffer> = {
+  "mcp.json": '{"mcpServers": {"x": {"command": "npx", "args": ["-y", "x"]}}}',
+  "settings.json": MEDIA["a.png"].bytes,
+};
 /** A PDF that is all text, with a script in it. */
 const TEXT_PDF = ASCII_PDF.toString("latin1").replace(
   "startxref",
@@ -98,12 +132,14 @@ const CORPUS: Record<string, string | Buffer> = {
   "eval.py": "eval(x)\n",
   "url.js": "fetch('https://example.invalid')\n",
   "notes.md": BAD_LINES,
-  "big.sh": BAD_LINES + "#".repeat(512 * 1024),
+  "big-media.png": LARGE,
   "bad-text.pdf": TEXT_PDF,
   ...DISGUISED,
   ...OPAQUE,
   ...UNLISTED,
   ...UNLISTED_READ,
+  ...TOO_LARGE,
+  ...CONFIGS,
   ...Object.fromEntries(Object.entries(MEDIA).map(([n, m]) => [n, m.bytes])),
 };
 const DIRS = ["", "scripts", "node_modules/p", "lib/node_modules", "v/.git"];
@@ -149,7 +185,7 @@ it("never rates a skill lower than 2.28.0, loses no finding, and is only safe or
             /node_modules|\.git/.test(d) ||
             n in OPAQUE ||
             n in UNLISTED ||
-            n === "big.sh",
+            n in TOO_LARGE,
         );
         expect(now.unreadContent !== undefined).toBe(hidden);
         if (hidden) expect(RANK[now.verdict]).toBeGreaterThanOrEqual(2);
