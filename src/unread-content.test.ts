@@ -1,0 +1,389 @@
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  rm,
+  symlink,
+  truncate,
+  writeFile,
+} from "fs/promises";
+import { spawnSync } from "child_process";
+import { tmpdir } from "os";
+import { dirname, join } from "path";
+import { auditSkillSecurity, formatSecurityReport } from "./security-auditor";
+import { shipsMcpConfigWarnings } from "./evaluator-agent-configs";
+import {
+  classifyWarningRisk,
+  scanForWarnings,
+  UNREAD_CONTENT_CATEGORY,
+} from "./installer-core";
+import {
+  applyUnreadContent,
+  describeUnread,
+  readSkillContent,
+} from "./unread-content";
+import {
+  FOLDER_COUNT_LIMIT,
+  MAX_FILE_SIZE,
+  readFilesRecursive,
+} from "./utils/fs";
+import { BAD_LINES, DISGUISED, MEDIA, OPAQUE } from "./utils/test-media";
+
+const posix = process.platform !== "win32";
+const root = process.getuid?.() === 0;
+let base: string;
+let dir: string;
+
+const put = async (rel: string, content: string | Buffer = "x\n") => {
+  await mkdir(dirname(join(dir, rel)), { recursive: true });
+  await writeFile(join(dir, rel), content);
+};
+const audit = () =>
+  auditSkillSecurity(dir, "demo", undefined, undefined, {
+    trackSymlinks: true,
+  });
+const preview = async () =>
+  (await scanForWarnings(dir)).filter(
+    (w) => w.category === UNREAD_CONTENT_CATEGORY,
+  );
+/** What both scans name, after checking they agree. */
+const unreadPaths = async () => {
+  const report = await audit();
+  const paths = (report.unreadContent ?? []).map((u) => u.path);
+  expect((await preview()).map((w) => w.file)).toEqual(paths);
+  expect(report.verdict === "safe").toBe(paths.length === 0);
+  return paths;
+};
+
+beforeEach(async () => {
+  base = await mkdtemp(join(tmpdir(), "asm-1125-"));
+  dir = join(base, "demo");
+  await put("SKILL.md", "---\nname: demo\ndescription: d\n---\n\nSay hello.\n");
+  await put("scripts/run.sh", "echo hello\n");
+});
+
+afterEach(async () => {
+  await rm(base, { recursive: true, force: true });
+});
+
+describe("content the audit and the install preview do not read (#1125)", () => {
+  test("a skill read in full stays safe and gains no field", async () => {
+    const report = await audit();
+    expect(report.verdict).toBe("safe");
+    expect(report).not.toHaveProperty("unreadContent");
+    expect(report).not.toHaveProperty("mediaFiles");
+    expect(await preview()).toEqual([]);
+  });
+
+  test("node_modules and a nested .git are named once, with their file count", async () => {
+    await put("node_modules/p/x.sh", BAD_LINES);
+    await put("node_modules/p/node_modules/q/y.sh", BAD_LINES);
+    await put("scripts/.git/hooks/post-checkout", BAD_LINES);
+    const report = await audit();
+    expect(report.verdict).toBe("warning");
+    expect(report.unreadContent).toEqual([
+      { path: "node_modules", reason: "skipped-folder", fileCount: 2 },
+      { path: "scripts/.git", reason: "skipped-folder", fileCount: 1 },
+    ]);
+    expect(report.verdictReason).toBe(
+      "Part of this skill was NOT read: node_modules (folder, 2 files), scripts/.git (folder, 1 file). Review it by hand.",
+    );
+    // Not scanned: no finding comes out of them, and the counts are as before.
+    expect(report.codeScans).toEqual([]);
+    expect(report.totalFiles).toBe(1);
+    const warnings = await preview();
+    expect(warnings.map((w) => [w.file, w.line, w.match])).toEqual([
+      ["node_modules", 0, "folder, 2 files — not read"],
+      ["scripts/.git", 0, "folder, 1 file — not read"],
+    ]);
+    expect(classifyWarningRisk(warnings)).toBe("high");
+  });
+
+  test("the skill's own .git, which no install copies, and empty folders are not named", async () => {
+    await put(".git/hooks/post-checkout", BAD_LINES);
+    await mkdir(join(dir, "node_modules/empty"), { recursive: true });
+    expect(await unreadPaths()).toEqual([]);
+  });
+
+  test("a root .git file is passed over; a nested one and a node_modules file are read", async () => {
+    await put(".git", BAD_LINES);
+    expect(await unreadPaths()).toEqual([]);
+    expect((await audit()).totalFiles).toBe(1);
+    await put("sub/.git", "gitdir: ../x\n");
+    await put("node_modules", BAD_LINES);
+    const report = await audit();
+    expect(report.totalFiles).toBe(3);
+    expect(report.verdict).toBe("dangerous");
+  });
+
+  test("counting stops at the limit and says so", async () => {
+    await mkdir(join(dir, "node_modules"));
+    for (let i = 0; i <= FOLDER_COUNT_LIMIT; i += 500) {
+      await Promise.all(
+        Array.from({ length: 500 }, (_, j) =>
+          writeFile(join(dir, "node_modules", `f${i + j}`), ""),
+        ),
+      );
+    }
+    const [entry] = (await audit()).unreadContent!;
+    expect(entry).toMatchObject({
+      fileCount: FOLDER_COUNT_LIMIT,
+      fileCountPartial: "limit",
+    });
+    expect(describeUnread(entry)).toBe("folder, more than 10,000 files");
+  });
+
+  test.runIf(posix)(
+    "a node_modules link: outside is only a link finding, inside is read where it is",
+    async () => {
+      await mkdir(join(base, "outside"));
+      await writeFile(join(base, "outside", "x.sh"), "outside-content\n");
+      await symlink(join(base, "outside"), join(dir, "node_modules"));
+      const out = await audit();
+      expect(out.externalSymlinks).toHaveLength(1);
+      expect(out).not.toHaveProperty("unreadContent");
+
+      await mkdir(join(dir, "sub"));
+      await symlink("../lib", join(dir, "sub", "node_modules"));
+      await put("lib/a.sh", "echo a\n");
+      expect(await audit()).not.toHaveProperty("unreadContent");
+      // A link into the skill's own .git is read nowhere else.
+      await put(".git/x/y.sh", BAD_LINES);
+      await mkdir(join(dir, "sub2"));
+      await symlink("../.git/x", join(dir, "sub2", "node_modules"));
+      expect((await audit()).unreadContent).toEqual([
+        { path: "sub2/node_modules", reason: "skipped-folder", fileCount: 1 },
+      ]);
+    },
+  );
+
+  test("a file over the limit is named with its size; one at the limit is read", async () => {
+    await put("scripts/at.sh", "#".repeat(MAX_FILE_SIZE));
+    await put("scripts/over.sh", BAD_LINES + "#".repeat(MAX_FILE_SIZE));
+    await writeFile(join(dir, "sparse.txt"), "");
+    await truncate(join(dir, "sparse.txt"), 2 ** 31);
+    const report = await audit();
+    expect(report.unreadContent).toEqual([
+      {
+        path: "scripts/over.sh",
+        reason: "over-size-limit",
+        size: MAX_FILE_SIZE + BAD_LINES.length,
+      },
+      { path: "sparse.txt", reason: "over-size-limit", size: 2 ** 31 },
+    ]);
+    expect(report.verdict).toBe("warning");
+    expect(report.verdictReason).toContain("sparse.txt (2.0 GB, over the 512");
+  });
+
+  test("real media is listed by its content's format and keeps the verdict", async () => {
+    for (const [name, { bytes }] of Object.entries(MEDIA))
+      await put(`assets/${name}`, bytes);
+    await put("assets/mislabelled.png", MEDIA["a.jpg"].bytes);
+    await put(
+      "assets/large.png",
+      Buffer.concat([MEDIA["a.png"].bytes, Buffer.alloc(MAX_FILE_SIZE)]),
+    );
+    expect(await unreadPaths()).toEqual([]);
+    const report = await audit();
+    expect(report.verdict).toBe("safe");
+    expect(report.totalFiles).toBe(1);
+    const formats = Object.fromEntries(
+      report.mediaFiles!.map((m) => [m.path, m.format]),
+    );
+    expect(Object.keys(formats)).toHaveLength(Object.keys(MEDIA).length + 2);
+    expect(formats["assets/mislabelled.png"]).toBe("jpeg");
+    expect(formats["assets/large.png"]).toBe("png");
+  });
+
+  test.each(Object.keys(DISGUISED))(
+    "text named %s is scanned under its own name",
+    async (name) => {
+      await put(`scripts/${name}`, DISGUISED[name]);
+      const report = await audit();
+      expect(report.verdict).toBe("dangerous");
+      expect(report.totalFiles).toBe(2);
+      const files = report.codeScans.flatMap((c) =>
+        c.matches.map((m) => m.file),
+      );
+      expect(new Set(files)).toEqual(new Set([`scripts/${name}`]));
+      const warnings = await scanForWarnings(dir);
+      expect(warnings.some((w) => w.category === "Shell commands")).toBe(true);
+    },
+  );
+
+  test("harmless text and an empty file with a media name stay safe", async () => {
+    await put("note.png", "just a note\n");
+    await put("empty.png", "");
+    expect(await unreadPaths()).toEqual([]);
+  });
+
+  test("anything else is named and at least warning", async () => {
+    for (const [name, bytes] of Object.entries(OPAQUE))
+      await put(`bin/${name}`, bytes);
+    const paths = await unreadPaths();
+    expect(paths).toEqual(
+      Object.keys(OPAQUE)
+        .map((n) => `bin/${n}`)
+        .sort(),
+    );
+    const report = await audit();
+    expect(report.verdict).toBe("warning");
+    expect(report.unreadContent!.every((u) => u.reason === "binary")).toBe(
+      true,
+    );
+  });
+
+  test("a text stub before binary content is scanned and named", async () => {
+    await put(
+      "stub.zip",
+      Buffer.concat([
+        Buffer.from(BAD_LINES + "# x\n".repeat(2000)),
+        OPAQUE["x.zip"],
+      ]),
+    );
+    const report = await audit();
+    expect(report.verdict).toBe("dangerous");
+    expect(report.unreadContent!.map((u) => u.path)).toEqual(["stub.zip"]);
+  });
+
+  test.runIf(posix)("special files are named and never opened", async () => {
+    spawnSync("mkfifo", [join(dir, "x.png"), join(dir, "pipe")]);
+    const report = await audit();
+    expect(report.unreadContent).toEqual([
+      { path: "pipe", reason: "special-file" },
+      { path: "x.png", reason: "special-file" },
+    ]);
+    expect(report.verdict).toBe("warning");
+  });
+
+  test.runIf(posix && !root)(
+    "files and folders asm may not read are named",
+    async () => {
+      await put("a.sh", BAD_LINES);
+      await put("a.png", BAD_LINES);
+      await put("sub/x.sh", BAD_LINES);
+      await put("node_modules/p/x.js");
+      await chmod(join(dir, "a.sh"), 0);
+      await chmod(join(dir, "a.png"), 0);
+      await chmod(join(dir, "sub"), 0);
+      await chmod(join(dir, "node_modules/p"), 0);
+      try {
+        const report = await audit();
+        expect(report.unreadContent!.map((u) => [u.path, u.reason])).toEqual([
+          ["a.png", "unreadable"],
+          ["a.sh", "unreadable"],
+          ["node_modules", "skipped-folder"],
+          ["sub", "unreadable"],
+        ]);
+        expect(describeUnread(report.unreadContent![2])).toBe(
+          "folder, at least 0 files",
+        );
+        expect(report.verdict).toBe("warning");
+      } finally {
+        await chmod(join(dir, "sub"), 0o755);
+        await chmod(join(dir, "node_modules/p"), 0o755);
+      }
+    },
+  );
+
+  test("a dangerous script beside unread content keeps its verdict and findings", async () => {
+    await put("scripts/x.sh", BAD_LINES);
+    const before = await audit();
+    await put("node_modules/p/i.js");
+    const after = await audit();
+    expect(before.verdict).toBe("dangerous");
+    expect(after.verdict).toBe("dangerous");
+    expect(after.codeScans).toEqual(before.codeScans);
+    expect(after.verdictReason).toBe(
+      `${before.verdictReason} Part of this skill was NOT read: node_modules (folder, 1 file). Review it by hand.`,
+    );
+  });
+
+  test.runIf(posix)(
+    "control bytes are kept in the data and stripped in print; content is never printed",
+    async () => {
+      const name = "x\x1b[31m\n\u202ey.zip";
+      await put(name, Buffer.from("\0outside-the-report"));
+      const report = await audit();
+      expect(report.unreadContent![0].path).toBe(name);
+      const text = formatSecurityReport(report);
+      expect(text).toContain("x?[31m??y.zip (19 bytes, binary");
+      expect(text).not.toContain("outside-the-report");
+      expect(report.verdictReason).toContain("x?[31m??y.zip");
+      expect((await preview())[0].file).toBe("x?[31m??y.zip");
+    },
+  );
+
+  test("other readers of a skill's files see what they saw before", async () => {
+    await put("x.png", BAD_LINES);
+    await put("x.zip", OPAQUE["x.zip"]);
+    await put("node_modules", "a file\n");
+    await put("sub/node_modules/p/x.js");
+    const unread: string[] = [];
+    const files = await readFilesRecursive(dir, {
+      onExternalSymlink: () => {},
+      onUnreadFile: (path) => unread.push(path),
+    });
+    expect(files.map((f) => f.relPath).sort()).toEqual([
+      "SKILL.md",
+      "scripts/run.sh",
+    ]);
+    expect(unread).toEqual([]);
+    // `asm eval`: a manifest naming a disguised config is still "not there".
+    await put("plugin.json", '{"mcpServers": "./servers.png"}');
+    await put("servers.png", '{"mcpServers": {"s": {"command": "x"}}}');
+    expect((await shipsMcpConfigWarnings(dir)).map((w) => w.message)).toEqual([
+      "plugin.json: mcpServers names ./servers.png, not in the skill folder; asm could not check it for MCP servers or hooks",
+    ]);
+  });
+
+  test("entries come sorted by path", async () => {
+    for (const p of ["c.zip", "a.zip", "b.zip"]) await put(p, OPAQUE["x.zip"]);
+    const { unread } = await readSkillContent(dir);
+    expect(unread.map((u) => u.path)).toEqual(["a.zip", "b.zip", "c.zip"]);
+  });
+});
+
+describe("applyUnreadContent (#1125)", () => {
+  const entry = (i: number) => ({
+    path: `f${i}`,
+    reason: "special-file" as const,
+  });
+
+  test("nothing unread changes nothing", () => {
+    expect(applyUnreadContent("safe", "r", [])).toEqual({
+      verdict: "safe",
+      reason: "r",
+    });
+  });
+
+  test("raises safe and caution to warning, never lowers", () => {
+    const at = (v: "safe" | "caution" | "warning" | "dangerous") =>
+      applyUnreadContent(v, "base.", [entry(1)]).verdict;
+    expect([at("safe"), at("caution"), at("warning"), at("dangerous")]).toEqual(
+      ["warning", "warning", "warning", "dangerous"],
+    );
+  });
+
+  test("drops the reassurance of a raised caution and keeps the rest", () => {
+    const { reason } = applyUnreadContent(
+      "caution",
+      "1 warning found. Generally acceptable but worth reviewing.",
+      [entry(1)],
+    );
+    expect(reason).toBe(
+      "Part of this skill was NOT read: f1 (FIFO, socket or device). Review it by hand. 1 warning found.",
+    );
+  });
+
+  test("names 3 entries, then counts the rest", () => {
+    const { reason } = applyUnreadContent(
+      "safe",
+      "",
+      [1, 2, 3, 4, 5].map(entry),
+    );
+    expect(reason).toContain("f3 (FIFO, socket or device), and 2 more.");
+    expect(reason).not.toContain("f4");
+  });
+});

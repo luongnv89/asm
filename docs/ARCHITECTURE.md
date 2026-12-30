@@ -123,7 +123,7 @@ Each view is an ink/React component:
 | Skill Dedupe        | `skill-dedupe.ts`                    | Deduplicates skills by name during index ingestion (`ingester.ts`)                                                                                   |
 | Stats               | `stats.ts`                           | `asm stats` / `stats repo` / `stats author` / `stats index`; splits into `stats-tokens.ts`, `stats-index.ts`                                         |
 | Verifier            | `verifier.ts`                        | Catalog skill verification badge criteria                                                                                                            |
-| Security Auditor    | `security-auditor.ts`                | `asm audit security` — pre-install risk scanning; splits into `security-auditor-scan.ts`, `security-auditor-report.ts`                               |
+| Security Auditor    | `security-auditor.ts`                | `asm audit security` — pre-install risk scanning; with `security-auditor-scan.ts`, `security-auditor-report.ts`, `unread-content.ts`                 |
 | Dependency Leases   | `dependency-leases.ts`               | Cross-session dependency borrow/lease ops; lock+session store in `dependency-leases-store.ts`                                                        |
 | Logger              | `logger.ts`                          | Shared structured logging                                                                                                                            |
 | Acknowledgements    | `website/data/acknowledgements.json` | Contributors/dependencies data for README/website                                                                                                    |

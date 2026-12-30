@@ -77,12 +77,16 @@ describe("formatAuditMachineData", () => {
   });
 
   test("optional link fields appear only when present", () => {
+    const unread = { path: "x.zip", reason: "binary" as const, size: 9 };
+    const media = { path: "a.png", format: "png", size: 9 };
     const data = formatAuditMachineData([
       report("plain", "safe"),
       report("linked", "warning", {
         externalSymlinks: [ext],
         hardLinks: [hard],
         resolvedPath: "/real/linked",
+        unreadContent: [unread],
+        mediaFiles: [media],
       }),
     ]);
     expect(data.findings[0]).toEqual({
@@ -97,6 +101,8 @@ describe("formatAuditMachineData", () => {
       external_symlinks: [ext],
       hard_links: [hard],
       resolved_path: "/real/linked",
+      unread_content: [unread],
+      media_files: [media],
     });
   });
 });

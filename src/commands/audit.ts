@@ -86,6 +86,16 @@ ${ansi.bold("Security target resolution:")}
   reads a SKILL.md that links outside its folder: such a skill is listed
   under its folder name with a warning.
 
+  Content in the skill folder that was not read is named under "Content not
+  read" with its size or file count, and raises the verdict to at least
+  WARNING: node_modules and nested .git folders (never scanned), files over
+  512 KB, archives, executables and other binary files, FIFOs, sockets and
+  devices, and anything asm cannot open. Images, fonts, audio, video and
+  documents are recognised by their content, not their name; they are listed
+  but not scanned and do not change the verdict. A text file with such a
+  name is scanned like any other. The skill's own top-level .git is not
+  installed, so it is passed over.
+
 ${ansi.bold("Options:")}
   --json             Output as JSON
   --machine          Output in stable machine-readable v1 envelope format

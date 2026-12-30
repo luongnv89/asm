@@ -1,5 +1,10 @@
 import { debug } from "./logger";
-import { readFilesRecursive } from "./utils/fs";
+import {
+  applyUnreadContent,
+  readSkillContent,
+  unreadFilePaths,
+  type SkillContent,
+} from "./unread-content";
 import type {
   ExternalSymlink,
   HardLinkNote,
@@ -278,14 +283,13 @@ export async function auditSkillSecurity(
 
   const links: ExternalSymlink[] = [...(options.externalSymlinks ?? [])];
   const hardLinks: HardLinkNote[] = [];
-  const unread: string[] = [];
-  const onUnreadFile = (relPath: string) => unread.push(relPath);
 
-  // Read all files, excluding documentation
-  const allFiles =
+  // Read all files; documentation is left out below. What could not be read
+  // is accounted for and raises the verdict (#1125).
+  const content: SkillContent =
     options.readFiles === false
-      ? []
-      : await readFilesRecursive(
+      ? { files: [], unread: [], media: [] }
+      : await readSkillContent(
           skillPath,
           options.trackSymlinks
             ? {
@@ -299,10 +303,10 @@ export async function auditSkillSecurity(
                     severity: "info",
                     note: "Hard link: content may be shared with a file outside the folder.",
                   }),
-                onUnreadFile,
               }
-            : { onUnreadFile },
+            : {},
         );
+  const { files: allFiles, unread, media } = content;
   const files = allFiles.filter((f) => !isDocFile(f.relPath, f));
   // SKILL.md is what the agent follows: its download-and-run, reverse-shell
   // and upload instructions are findings (#999). Other doc files stay
@@ -323,7 +327,7 @@ export async function auditSkillSecurity(
   // MCP servers and hooks the skill ships (#886): parsed, never run.
   const configs = scanAgentConfigs({
     files: allFiles,
-    unread,
+    unread: unreadFilePaths(unread),
     externalSymlinks: links,
   });
   const configCategory = agentConfigCategory(configs);
@@ -334,10 +338,15 @@ export async function auditSkillSecurity(
   // Verdict
   const base = calculateVerdict(codeScans, permissions, source);
   const withConfigs = applyAgentConfigs(base.verdict, base.reason, configs);
-  const { verdict, reason } = applyExternalSymlinks(
+  const withLinks = applyExternalSymlinks(
     withConfigs.verdict,
     withConfigs.reason,
     links,
+  );
+  const { verdict, reason } = applyUnreadContent(
+    withLinks.verdict,
+    withLinks.reason,
+    unread,
   );
   if (configCategory) {
     // Most severe first, as `scanCode` sorts (a stable sort).
@@ -363,6 +372,8 @@ export async function auditSkillSecurity(
     ...(links.length > 0 ? { externalSymlinks: links } : {}),
     ...(hardLinks.length > 0 ? { hardLinks } : {}),
     ...(options.resolvedPath ? { resolvedPath: options.resolvedPath } : {}),
+    ...(unread.length > 0 ? { unreadContent: unread } : {}),
+    ...(media.length > 0 ? { mediaFiles: media } : {}),
   };
 }
 

@@ -13,6 +13,7 @@ import {
   stringifyForOutput,
   stripControlBytesDeep,
 } from "./utils/control-chars";
+import { describeUnread, formatSize, summarizeUnread } from "./unread-content";
 // Split from security-auditor.ts (issue #677).
 
 // ─── Report Formatting ──────────────────────────────────────────────────────
@@ -93,6 +94,9 @@ function visibleLength(s: string): number {
 
 /** MCP server and hook findings listed before "... N more" (#886). */
 const AGENT_CONFIG_SHOWN = 10;
+/** Unread and media entries listed before "... and N more" (#1125). */
+const UNREAD_SHOWN = 20;
+const MEDIA_SHOWN = 5;
 /** Width a server or hook finding is clipped to when printed (#886). */
 const AGENT_CONFIG_WIDTH = 140;
 
@@ -235,9 +239,14 @@ export function formatSecurityReport(report: SecurityAuditReport): string {
   lines.push("");
 
   const symlinks = report.externalSymlinks ?? [];
+  const unread = report.unreadContent ?? [];
 
   // ── Zone B: Threat Summary ──
-  if (report.codeScans.length === 0 && symlinks.length === 0) {
+  if (
+    report.codeScans.length === 0 &&
+    symlinks.length === 0 &&
+    unread.length === 0
+  ) {
     lines.push(
       `  ${color.green("*")} ${color.green("No suspicious patterns detected.")}`,
     );
@@ -428,6 +437,46 @@ export function formatSecurityReport(report: SecurityAuditReport): string {
     lines.push("");
   }
 
+  // ── Zone C2b: Content not read (#1125) ──
+  if (unread.length > 0) {
+    lines.push(
+      `  ${severityIcon("warning")} ${color.bold("Content not read")} (${color.yellow(formatNumber(unread.length))})`,
+    );
+    for (const u of unread.slice(0, UNREAD_SHOWN)) {
+      lines.push(
+        `     ${clipText(u.path, 140)} ${color.dim(`(${describeUnread(u)})`)}`,
+      );
+    }
+    if (unread.length > UNREAD_SHOWN) {
+      lines.push(
+        `     ${color.dim(`... and ${formatNumber(unread.length - UNREAD_SHOWN)} more (--json lists all)`)}`,
+      );
+    }
+    lines.push(
+      `     ${color.dim("The file and line counts above leave this out. Review it by hand.")}`,
+    );
+    lines.push("");
+  }
+
+  // ── Zone C2c: Media and documents, never a finding (#1125) ──
+  const media = report.mediaFiles ?? [];
+  if (media.length > 0) {
+    lines.push(
+      `  ${severityIcon("info")} ${color.bold("Media and documents, not scanned")} (${color.dim(formatNumber(media.length))})`,
+    );
+    for (const m of media.slice(0, MEDIA_SHOWN)) {
+      lines.push(
+        `     ${color.dim(`${clipText(m.path, 140)} (${m.format}, ${formatSize(m.size)})`)}`,
+      );
+    }
+    if (media.length > MEDIA_SHOWN) {
+      lines.push(
+        `     ${color.dim(`... and ${formatNumber(media.length - MEDIA_SHOWN)} more (--json lists all)`)}`,
+      );
+    }
+    lines.push("");
+  }
+
   // ── Zone C3: Hard links (info only, #779) ──
   const hardLinks = report.hardLinks ?? [];
   if (hardLinks.length > 0) {
@@ -483,8 +532,9 @@ export function shellArg(arg: string): string {
 export interface SecurityHold {
   /**
    * Why the audit holds the action: each symlink it did not read as
-   * `path -> target (kind)` — at most 3, then "and N more" — or, when there
-   * are none, the verdict reason. Paths and the reason only; never content.
+   * `path -> target (kind)` — at most 3, then "and N more" — and, the same
+   * way, other content it did not read (#1125); or, when there are no
+   * links, the verdict reason, which names that content. Paths and the reason only; never content.
    */
   reasons: string[];
   /**
@@ -522,7 +572,11 @@ export function describeSecurityHold(
   report: Partial<
     Pick<
       SecurityAuditReport,
-      "verdict" | "verdictReason" | "externalSymlinks" | "codeScans"
+      | "verdict"
+      | "verdictReason"
+      | "externalSymlinks"
+      | "codeScans"
+      | "unreadContent"
     >
   >,
   opts: {
@@ -541,7 +595,10 @@ export function describeSecurityHold(
   },
 ): SecurityHold {
   const links = report.externalSymlinks ?? [];
-  const reasons =
+  // Without links the verdict reason names what was not read (#1125).
+  const unread =
+    links.length > 0 ? summarizeUnread(report.unreadContent ?? []) : [];
+  const linkReasons =
     links.length > 0
       ? [
           ...links
@@ -557,9 +614,10 @@ export function describeSecurityHold(
       : report.verdictReason
         ? [stripControlBytes(report.verdictReason.trim())]
         : [];
+  const reasons = [...linkReasons, ...unread];
   const why =
     links.length > 0
-      ? ` — ${links.length} symlink${links.length === 1 ? "" : "s"} not read: ${reasons.join(", ")}.`
+      ? ` — ${links.length} symlink${links.length === 1 ? "" : "s"} not read: ${linkReasons.join(", ")}.${unread.length > 0 ? ` Content not read: ${unread.join(", ")}.` : ""}`
       : reasons.length > 0
         ? ` — ${reasons[0].replace(/\.$/, "")}.`
         : ".";

@@ -969,6 +969,53 @@ export interface SecurityAuditReport {
    * the user named (or one of its parents) is a symlink that was followed.
    */
   resolvedPath?: string;
+  /**
+   * What the audit found and did not read (#1125), sorted by path. Present
+   * only when non-empty; any entry raises the verdict to at least `warning`.
+   */
+  unreadContent?: UnreadContent[];
+  /**
+   * Images, fonts, audio, video and documents, recognised by their content
+   * and not scanned (#1125), sorted by path. They never change the verdict.
+   * Present when non-empty.
+   */
+  mediaFiles?: MediaFile[];
+}
+
+/** Content of a skill that a scan found and did not read (#1125). */
+export interface UnreadContent {
+  /** Path relative to the skill folder (the original string). */
+  path: string;
+  /**
+   * `skipped-folder`: a `node_modules` or nested `.git` folder.
+   * `over-size-limit`: over `MAX_FILE_SIZE`. `binary`: a binary extension
+   * and content that is neither text nor a known media format.
+   * `special-file`: a FIFO, socket or device. `unreadable`: a file or folder
+   * that could not be opened, listed or examined.
+   */
+  reason:
+    | "skipped-folder"
+    | "over-size-limit"
+    | "binary"
+    | "special-file"
+    | "unreadable";
+  /** Files only: size in bytes. */
+  size?: number;
+  /** Skipped folders only: how many files are below it. */
+  fileCount?: number;
+  /**
+   * Set when `fileCount` is not the whole count: counting stopped at its
+   * `limit`, or a folder below was `unreadable`.
+   */
+  fileCountPartial?: "limit" | "unreadable";
+}
+
+/** A media or document file a scan recognised and did not scan (#1125). */
+export interface MediaFile {
+  path: string;
+  /** From the content, whatever the extension: `png`, `woff2`, `pdf`, … */
+  format: string;
+  size: number;
 }
 
 /** A file inside a local audit target with `st_nlink > 1` (#779). */
