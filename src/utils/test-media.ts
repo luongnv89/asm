@@ -141,9 +141,11 @@ const box = (type: string, ...body: Buffer[]) => {
 const MOOV = box("moov", box("mvhd", Buffer.alloc(100)));
 
 function pdf(comment: string): Buffer {
-  const body = `%PDF-1.4\n${comment}\n1 0 obj\n<< /URI (https://example.invalid) >>\nendobj\n`;
+  const start = `%PDF-1.4\n${comment}\n`;
+  const body = `${start}1 0 obj\n<< /URI (https://example.invalid) >>\nendobj\n`;
+  const entry = String(start.length).padStart(10, "0");
   return latin1(
-    `${body}xref\n0 1\ntrailer\n<< >>\nstartxref\n${body.length}\n%%EOF\n`,
+    `${body}xref\n0 2\n0000000000 65535 f \n${entry} 00000 n \ntrailer\n<< /Root 1 0 R >>\nstartxref\n${body.length}\n%%EOF\n`,
   );
 }
 export const PDF = pdf("%\xe2\xe3\xcf\xd3");
@@ -230,12 +232,15 @@ export const MEDIA: Record<string, { bytes: Buffer; format: string }> = {
   "a.avi": {
     bytes: Buffer.concat([
       latin1("RIFF"),
-      u32le(80),
+      u32le(92),
       latin1("AVI LIST"),
       u32le(68),
       latin1("hdrlavih"),
       u32le(56),
       Buffer.alloc(56),
+      latin1("LIST"),
+      u32le(4),
+      latin1("movi"),
     ]),
     format: "avi",
   },
@@ -287,7 +292,30 @@ const FAKE_MEDIA: Record<string, Buffer> = {
     b.set([0xff, 0xfb, 0x90], 417);
     return b;
   })(),
+  "fake-short-chain.mp3": (() => {
+    // Its second frame would end after the file does.
+    const b = Buffer.concat([
+      behind([0xff, 0xfb, 0x90]),
+      Buffer.alloc(900, "#"),
+    ]);
+    b.set([0xff, 0xfb, 0x90, 0x0a], 417);
+    return b.subarray(0, 421);
+  })(),
   "fake.gif": behind("GIF89a=xxx1xx;"),
+  "fake-image.gif": behind(
+    "GIF89a\x01\0\x01\0\0\0\0\x2c\0\0\0\0\x01\0\x01\0\0\x02",
+  ),
+  "fake-frame.jpg": behind(
+    [0xff, 0xd8, 0xff, 0xc0, 0, 60, 8, 0, 1, 0, 1, 1],
+    Buffer.concat([SCRIPT, Buffer.alloc(60, 0xff), Buffer.from([0xda, 0, 2])]),
+  ),
+  "fake-chunk.png": behind(
+    "\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x01\0\0\0\x01\x08\x02\0\0\0abcd\0\0\0\x01abcd",
+  ),
+  "fake-huge.bmp": behind(
+    "BM####\0\0\0\0\x36\0\0\0\x28\0\0\0\x60\xea\0\0\x60\xea\0\0\x01\0\x18\0\0\0\0\0",
+  ),
+  "fake-header.mov": behind("\0\0\0\x10moov\0\0\0\x08mvhd"),
   "fake.wav": behind("RIFFxxxxWAVEfmt "),
   "fake-sized.wav": behind("RIFF\x20\0\0\0WAVEfmt "),
   "fake.avi": behind("RIFFxxxxAVI LIST"),
@@ -355,4 +383,5 @@ export const DISGUISED: Record<string, string> = {
   "x.bmp": `BM=1\n${BAD_LINES}`,
   "header-only.pdf": `%PDF-1.4\n${BAD_LINES}`,
   "no-table.pdf": `%PDF-1.4\n1 0 obj\n${BAD_LINES}startxref\n9\n%%EOF\n`,
+  "empty-table.pdf": `%PDF-1.4\n${BAD_LINES}xref\n0 1\nstartxref\n${9 + BAD_LINES.length}\n%%EOF\n`,
 };

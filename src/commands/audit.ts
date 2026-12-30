@@ -93,8 +93,9 @@ ${ansi.bold("Security target resolution:")}
   devices, and anything asm cannot open. Images, fonts, audio, video and
   documents are recognised by their content, not their name; they are listed
   but not scanned and do not change the verdict. A text file with such a
-  name is scanned like any other. The skill's own top-level .git is not
-  installed, so it is passed over.
+  name is scanned like any other. A script hidden inside a valid image or
+  document is not found. The skill's own top-level .git is not installed, so
+  it is passed over.
 
 ${ansi.bold("Options:")}
   --json             Output as JSON

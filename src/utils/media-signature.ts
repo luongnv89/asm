@@ -7,9 +7,10 @@
  * Magic bytes alone never make a file media: a script can start with them,
  * and one invalid byte in a comment keeps it from being text. So each format
  * is followed as far as its structure goes cheaply (segments, chunks, boxes,
- * frames, tables), and what does not hold together is `binary`, which is
- * reported. Text is text whatever magic it starts with. A script inside or
- * after media that is valid is not found: a known limit.
+ * frames, tables), and what does not hold together there is `binary`, which
+ * is reported. The media data itself is not decoded. Text is text whatever
+ * magic it starts with. A script inside or after a file that passes these
+ * checks is not found: a known limit.
  */
 
 import { isUtf8 } from "node:buffer";
@@ -66,6 +67,8 @@ export async function classifyContent(
 const MIN_BINARY_BYTES = 26;
 /** Segments, chunks, boxes or tables followed in one file. */
 const MAX_STEPS = 256;
+/** Data blocks of at most 255 bytes followed in one GIF, each one read. */
+const MAX_GIF_BLOCKS = 4096;
 
 const ascii = (b: Buffer, from: number, to: number) =>
   b.toString("latin1", from, to);
@@ -74,25 +77,31 @@ const startsWith = (b: Buffer, ...bytes: number[]) =>
 /** Four printable characters: a chunk, box or table name. */
 const isTag = (tag: string) => /^[\x20-\x7e]{4}$/.test(tag);
 
-/** Header, a first object, and an end marker that points at a real table. */
+/**
+ * Header, and an end marker that leads to the cross-reference: a table with
+ * an entry that leads to an object, or the stream object that replaces it.
+ */
 async function isPdf(
   head: Buffer,
   read: ReadAt,
   size: number,
 ): Promise<boolean> {
   if (!/^%PDF-\d\.\d\s/.test(ascii(head, 0, 9))) return false;
-  const tail = await read(Math.max(0, size - 1024), 1024);
-  const end = /startxref\s{1,4}(\d{1,15})\s{1,4}%%EOF/.exec(
-    ascii(tail, 0, tail.length),
-  );
+  const text = async (position: number, length: number) => {
+    const b = await read(position, length);
+    return ascii(b, 0, b.length);
+  };
+  const tail = await text(Math.max(0, size - 1024), 1024);
+  const end = /startxref\s{1,4}(\d{1,15})\s{1,4}%%EOF/.exec(tail);
   if (!end) return false;
-  // The table itself, or the stream object that replaces it.
-  const at = await read(Number(end[1]), 2048);
-  const table = ascii(at, 0, at.length);
+  const at = await text(Number(end[1]), 4096);
+  if (/^\s{0,4}\d{1,10} \d{1,5} obj\b/.test(at))
+    return /\/Type\s{0,4}\/XRef\b/.test(at);
+  if (!/^\s{0,4}xref\s{1,4}\d{1,10} \d/.test(at)) return false;
+  const entry = /\b(\d{10}) \d{5} n/.exec(at);
   return (
-    /^\s{0,4}xref\s{1,4}\d{1,10} \d/.test(table) ||
-    (/^\s{0,4}\d{1,10} \d{1,5} obj\b/.test(table) &&
-      /\/Type\s{0,4}\/XRef\b/.test(table))
+    entry !== null &&
+    /^\s{0,4}\d{1,10} \d{1,5} obj\b/.test(await text(Number(entry[1]), 32))
   );
 }
 
@@ -101,20 +110,8 @@ async function imageFormat(
   read: ReadAt,
   size: number,
 ): Promise<string | null> {
-  if (startsWith(b, 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) {
-    if (b.length < 45) return null;
-    const next = b.readUInt32BE(33);
-    return b.readUInt32BE(8) === 13 &&
-      ascii(b, 12, 16) === "IHDR" &&
-      b.readUInt32BE(16) > 0 &&
-      b.readUInt32BE(20) > 0 &&
-      [1, 2, 4, 8, 16].includes(b[24]) &&
-      [0, 2, 3, 4, 6].includes(b[25]) &&
-      /^[A-Za-z]{4}$/.test(ascii(b, 37, 41)) &&
-      33 + 12 + next <= size
-      ? "png"
-      : null;
-  }
+  if (startsWith(b, 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a))
+    return (await isPng(b, read, size)) ? "png" : null;
   if (startsWith(b, 0xff, 0xd8, 0xff))
     return (await isJpeg(read)) ? "jpeg" : null;
   if (/^GIF8[79]a$/.test(ascii(b, 0, 6)))
@@ -136,6 +133,29 @@ async function imageFormat(
   return null;
 }
 
+/** An image header, then chunks up to the image data. */
+async function isPng(b: Buffer, read: ReadAt, size: number): Promise<boolean> {
+  if (
+    b.readUInt32BE(8) !== 13 ||
+    ascii(b, 12, 16) !== "IHDR" ||
+    b.readUInt32BE(16) === 0 ||
+    b.readUInt32BE(20) === 0 ||
+    ![1, 2, 4, 8, 16].includes(b[24]) ||
+    ![0, 2, 3, 4, 6].includes(b[25])
+  )
+    return false;
+  let at = 33;
+  for (let step = 0; step < MAX_STEPS; step++) {
+    const chunk = await read(at, 8);
+    if (chunk.length < 8) return false;
+    const type = ascii(chunk, 4, 8);
+    at += 12 + chunk.readUInt32BE(0);
+    if (!/^[A-Za-z]{4}$/.test(type) || at > size) return false;
+    if (type === "IDAT") return true;
+  }
+  return false;
+}
+
 /** Marker segments up to the image data, with a frame header among them. */
 async function isJpeg(read: ReadAt): Promise<boolean> {
   let at = 2;
@@ -152,41 +172,55 @@ async function isJpeg(read: ReadAt): Promise<boolean> {
     const length = b.readUInt16BE(2);
     if (length < 2) return false;
     if (marker === 0xda) return frame;
-    if (marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) frame = true;
+    if (marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) {
+      // Its length follows from the number of colour components.
+      const components = (await read(at + 9, 1))[0];
+      if (length !== 8 + 3 * components) return false;
+      frame = true;
+    }
     at += 2 + length;
   }
   return false;
 }
 
-/** Extension blocks up to an image that fits the screen it declares. */
+/** Extension blocks up to an image that fits the screen, and its data. */
 async function isGif(b: Buffer, read: ReadAt): Promise<boolean> {
   const table = (flags: number) =>
     flags & 0x80 ? 3 * 2 ** ((flags & 7) + 1) : 0;
+  let blocks = MAX_GIF_BLOCKS;
+  /** The position after a run of data blocks; -1 when the run is broken. */
+  const skipBlocks = async (at: number): Promise<number> => {
+    for (;;) {
+      const [length] = await read(at, 1);
+      if (length === undefined || blocks-- <= 0) return -1;
+      at += 1 + length;
+      if (length === 0) return at;
+    }
+  };
   let at = 13 + table(b[10]);
   for (let step = 0; step < MAX_STEPS; step++) {
     const block = await read(at, 10);
     if (block[0] === 0x2c && block.length === 10) {
       const width = block.readUInt16LE(5);
       const height = block.readUInt16LE(7);
-      const code = (await read(at + 10 + table(block[9]), 1))[0];
-      return (
-        width > 0 &&
-        height > 0 &&
-        block.readUInt16LE(1) + width <= b.readUInt16LE(6) &&
-        block.readUInt16LE(3) + height <= b.readUInt16LE(8) &&
-        code >= 2 &&
-        code <= 11
-      );
+      const data = at + 10 + table(block[9]);
+      const [code] = await read(data, 1);
+      if (
+        width === 0 ||
+        height === 0 ||
+        block.readUInt16LE(1) + width > b.readUInt16LE(6) ||
+        block.readUInt16LE(3) + height > b.readUInt16LE(8) ||
+        !(code >= 2 && code <= 11)
+      )
+        return false;
+      const next = await skipBlocks(data + 1);
+      // A large image: enough of its blocks held together.
+      if (next === -1) return blocks < 0;
+      return [0x21, 0x2c, 0x3b].includes((await read(next, 1))[0]);
     }
     if (block[0] !== 0x21) return false;
-    at += 2;
-    for (let length = -1; length !== 0; step++) {
-      if (step >= MAX_STEPS) return false;
-      const sub = await read(at, 1);
-      if (sub.length === 0) return false;
-      length = sub[0];
-      at += 1 + length;
-    }
+    at = await skipBlocks(at + 2);
+    if (at === -1) return false;
   }
   return false;
 }
@@ -198,15 +232,17 @@ function isBmp(b: Buffer, size: number): boolean {
     return false;
   if (header === 12)
     return b.readUInt16LE(22) === 1 && [1, 4, 8, 24].includes(b[24]);
-  return (
-    [40, 52, 56, 64, 108, 124].includes(header) &&
-    b.length >= 34 &&
-    b.readInt32LE(18) > 0 &&
-    b.readInt32LE(22) !== 0 &&
-    b.readUInt16LE(26) === 1 &&
-    [0, 1, 4, 8, 16, 24, 32].includes(b.readUInt16LE(28)) &&
-    b.readUInt32LE(30) <= 6
-  );
+  if (![40, 52, 56, 64, 108, 124].includes(header) || b.length < 34)
+    return false;
+  const width = b.readInt32LE(18);
+  const height = Math.abs(b.readInt32LE(22));
+  const bits = b.readUInt16LE(28);
+  const compression = b.readUInt32LE(30);
+  if (width <= 0 || height === 0 || b.readUInt16LE(26) !== 1) return false;
+  if (![0, 1, 4, 8, 16, 24, 32].includes(bits) || compression > 6) return false;
+  // Uncompressed pixels are all in the file.
+  const row = 4 * Math.ceil((width * bits) / 32);
+  return compression !== 0 || pixels + row * height <= size;
 }
 
 async function fontFormat(
@@ -328,7 +364,10 @@ function isWoff2Directory(b: Buffer, size: number): boolean {
   return end <= size && (extra || collection || size - end < 4);
 }
 
-/** WebP, WAV and AVI: chunks inside the size the RIFF header declares. */
+/**
+ * WebP, WAV and AVI: a RIFF size the file has room for, and chunks inside it
+ * that lead to the image, the samples or the movie data.
+ */
 async function riffFormat(
   b: Buffer,
   read: ReadAt,
@@ -339,11 +378,12 @@ async function riffFormat(
   // A recorder that writes to a pipe cannot know the size.
   const open = declared === 0xffffffff;
   if (!open && declared + 8 > size) return null;
+  const end = open ? size : declared + 8;
   const type = ascii(b, 8, 12);
   const first = ascii(b, 12, 16);
   const length = b.readUInt32LE(16);
   if (type === "WEBP") {
-    if (length > size - 20 || b.length < 30) return null;
+    if (20 + length > end || b.length < 34) return null;
     if (first === "VP8 ")
       return startsWith(b.subarray(23), 0x9d, 0x01, 0x2a) ? "webp" : null;
     if (first === "VP8L") return b[20] === 0x2f ? "webp" : null;
@@ -353,14 +393,20 @@ async function riffFormat(
       ? "webp"
       : null;
   }
-  if (type === "AVI ")
-    return first === "LIST" &&
-      length <= size - 20 &&
-      ascii(b, 20, 28) === "hdrlavih" &&
-      b.length >= 32 &&
-      b.readUInt32LE(28) === 56
-      ? "avi"
-      : null;
+  if (type === "AVI ") {
+    if (ascii(b, 20, 28) !== "hdrlavih") return null;
+    let list = 12;
+    for (let step = 0; step < MAX_STEPS; step++) {
+      const chunk = await read(list, 12);
+      if (chunk.length < 12 || !isTag(ascii(chunk, 0, 4))) return null;
+      if (ascii(chunk, 0, 4) === "LIST" && ascii(chunk, 8, 12) === "movi")
+        return "avi";
+      const bytes = chunk.readUInt32LE(4);
+      list += 8 + bytes + (bytes & 1);
+      if (list >= end) return null;
+    }
+    return null;
+  }
   if (type !== "WAVE") return null;
   let at = 12;
   let format = false;
@@ -404,7 +450,10 @@ function mp3FrameLength(b: Buffer): number | null {
   return Math.floor(((v1 ? 144 : 72) * kbps * 1000) / hz) + ((b[2] >> 1) & 1);
 }
 
-/** An optional ID3 tag, padding, then frames up to the end or MP3_FRAMES. */
+/**
+ * An optional ID3 tag, padding, then MP3_FRAMES frames; a shorter file is
+ * frames up to its exact end or its ID3v1 tag.
+ */
 async function mp3Format(
   b: Buffer,
   read: ReadAt,
@@ -424,13 +473,14 @@ async function mp3Format(
   let frames = 0;
   while (frames < MP3_FRAMES && at < size) {
     const header = await read(at, 4);
-    if (frames > 0 && ascii(header, 0, 3) === "TAG") break;
+    if (ascii(header, 0, 3) === "TAG" && at + 128 === size) at = size;
+    if (at === size) break;
     const length = mp3FrameLength(header);
     if (length === null) return null;
     at += length;
     frames++;
   }
-  return frames >= 2 ? "mp3" : null;
+  return frames === MP3_FRAMES || (frames >= 2 && at === size) ? "mp3" : null;
 }
 
 /** MP4, MOV and their kin: top-level boxes that lead to the movie header. */
@@ -447,13 +497,14 @@ async function boxFormat(read: ReadAt, size: number): Promise<string | null> {
       length = b.readUInt32BE(8) * 2 ** 32 + b.readUInt32BE(12);
     if (length < 8 || at + length > size) return null;
     if (step === 0) {
-      if (type === "ftyp" && isTag(ascii(b, 8, 12))) format = "mp4";
+      if (type === "ftyp" && isTag(ascii(b, 8, 12)))
+        format = ascii(b, 8, 12) === "qt  " ? "mov" : "mp4";
       else if (!/^(?:moov|mdat|wide|free|skip|pnot)$/.test(type)) return null;
     }
     if (!/^[A-Za-z0-9]{4}$/.test(type)) return null;
     if (type === "moov") {
       const child = b.readUInt32BE(8);
-      return child >= 8 && child <= length && ascii(b, 12, 16) === "mvhd"
+      return child >= 108 && child <= length && ascii(b, 12, 16) === "mvhd"
         ? format
         : null;
     }
@@ -484,6 +535,8 @@ async function documentFormat(
       (head.readUInt32LE(48) + 1) * 2 ** shift,
       OLE_DIRECTORY_BYTES,
     );
+    const root = Buffer.from("Root Entry\0", "utf16le");
+    if (!directory.subarray(0, root.length).equals(root)) return null;
     const word = Buffer.from("WordDocument\0", "utf16le");
     for (let at = 0; at + 128 <= directory.length; at += 128) {
       if (directory.subarray(at, at + word.length).equals(word)) return "doc";

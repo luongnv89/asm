@@ -72,6 +72,24 @@ describe("classifyContent (#1125)", () => {
     expect((await classify(gap)).content.kind).toBe("binary");
   });
 
+  test("a GIF with a long XMP block is media, read in bounded steps", async () => {
+    const gif = MEDIA["a.gif"].bytes;
+    // After the header and its colour table: an extension of 1-byte blocks.
+    const at = 13 + (gif[10] & 0x80 ? 3 * 2 ** ((gif[10] & 7) + 1) : 0);
+    const withBlocks = (n: number) =>
+      Buffer.concat([
+        gif.subarray(0, at),
+        Buffer.from([0x21, 0xff]),
+        Buffer.alloc(2 * n, 1),
+        Buffer.from([0]),
+        gif.subarray(at),
+      ]);
+    expect((await classify(withBlocks(1000))).content.kind).toBe("media");
+    const { content, reads } = await classify(withBlocks(20_000));
+    expect(content.kind).toBe("binary");
+    expect(reads.length).toBeLessThan(5000);
+  });
+
   test("no truncated or altered header throws", async () => {
     for (const { bytes } of Object.values(MEDIA)) {
       const step = Math.max(1, Math.floor(bytes.length / 64));
