@@ -87,6 +87,27 @@ Open a [feature request](https://github.com/luongnv89/asm/issues/new?template=fe
 - Use the Vitest (`npm test`)
 - Add tests for new logic, especially in `scanner.ts`, `config.ts`, `uninstaller.ts`, `auditor.ts`, and `cli.ts`
 
+### Editing Website Content
+
+The site tests compare the rendered docs and changelog pages with a recorded baseline,
+`website-src/src/__tests__/fixtures/content-baseline.json`. After you edit
+`website-src/src/content/docs.json` or `changelog.json` (each release adds an entry there),
+the tests fail until you record the new content:
+
+```bash
+npm run test:site -- --mode accept-content
+```
+
+This accepts everything that changed on both pages, so check it before you commit. The
+baseline holds each page's text on one line; this prints only the changed words:
+
+```bash
+git diff --word-diff=porcelain website-src/src/__tests__/fixtures/content-baseline.json | grep '^[+-]'
+```
+
+Commit the baseline together with the content. A run without `--mode accept-content`,
+including CI, never changes it.
+
 ## Pre-commit Hooks
 
 This project uses [pre-commit](https://pre-commit.com/) hooks to enforce code quality and security.

@@ -90,6 +90,14 @@ async function confirmOverwriteIfNeeded(
   return true;
 }
 
+interface LinkResult {
+  name: string;
+  symlinkPath: string;
+  targetPath: string;
+  /** The replaced folder could not be removed and was left beside the link. */
+  warning?: string;
+}
+
 /** Link a single skill source to the provider directory. */
 
 async function linkSingleSkill(
@@ -97,7 +105,7 @@ async function linkSingleSkill(
   providerDir: string,
   linkName: string,
   force: boolean,
-): Promise<{ name: string; symlinkPath: string; targetPath: string }> {
+): Promise<LinkResult> {
   const { join: joinPath } = await import("path");
   const targetPath = joinPath(providerDir, linkName);
 
@@ -105,12 +113,27 @@ async function linkSingleSkill(
   const refusal = await findLinkRefusal(absSourcePath, targetPath);
   if (refusal) throw new Error(refusal);
   const shouldForce = await confirmOverwriteIfNeeded(targetPath, force);
-  await createLink(absSourcePath, providerDir, linkName, shouldForce);
+  const warning = await createLink(
+    absSourcePath,
+    providerDir,
+    linkName,
+    shouldForce,
+  );
 
-  return { name: linkName, symlinkPath: targetPath, targetPath: absSourcePath };
+  return {
+    name: linkName,
+    symlinkPath: targetPath,
+    targetPath: absSourcePath,
+    ...(warning ? { warning } : {}),
+  };
 }
 
-type LinkResult = Awaited<ReturnType<typeof linkSingleSkill>>;
+function printLinkWarning(result: LinkResult): void {
+  if (!result.warning) return;
+  console.error(
+    `  ${ansi.yellow("warning:")} ${stripControlBytes(result.warning)}`,
+  );
+}
 
 /** Link one skill and record it, printing the outcome unless --json is set. */
 async function linkAndReport(
@@ -136,6 +159,7 @@ async function linkAndReport(
           `  Linked "${stripControlBytes(result.name)}" -> ${stripControlBytes(result.targetPath)}`,
         ),
       );
+      printLinkWarning(result);
     }
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -199,11 +223,7 @@ export async function cmdLink(args: ParsedArgs) {
 
     const { resolve: resolvePath, basename } = await import("path");
 
-    const allResults: Array<{
-      name: string;
-      symlinkPath: string;
-      targetPath: string;
-    }> = [];
+    const allResults: LinkResult[] = [];
     const allFailures: Array<{ name: string; error: string }> = [];
 
     for (const sourcePath of sourcePaths) {
@@ -416,7 +436,7 @@ export async function cmdLink(args: ParsedArgs) {
       ? sanitizeName(args.flags.name)
       : basename(absSourcePath);
 
-    let result: Awaited<ReturnType<typeof linkSingleSkill>>;
+    let result: LinkResult;
     try {
       result = await linkSingleSkill(
         absSourcePath,
@@ -443,6 +463,7 @@ export async function cmdLink(args: ParsedArgs) {
         ),
       );
       console.error(`  Symlink: ${stripControlBytes(result.symlinkPath)}`);
+      printLinkWarning(result);
       console.error(
         ansi.dim(
           `  If you move or delete the source, run "asm uninstall ${stripControlBytes(result.name)}" to clean up.`,
@@ -477,11 +498,7 @@ export async function cmdLink(args: ParsedArgs) {
   }
 
   // Link each skill
-  const results: Array<{
-    name: string;
-    symlinkPath: string;
-    targetPath: string;
-  }> = [];
+  const results: LinkResult[] = [];
   const failures: Array<{ name: string; error: string }> = [];
 
   for (const skill of discovered) {

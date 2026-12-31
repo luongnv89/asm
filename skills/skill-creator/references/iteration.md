@@ -34,7 +34,7 @@ Write a draft revision, then reread it fresh and improve it before rerunning, ke
 After improving the skill:
 
 1. Apply your improvements to the skill
-2. Rerun all test cases into a new `iteration-<N+1>/` directory, including baseline runs. If you're creating a new skill, the baseline is always `without_skill` (no skill) — that stays the same across iterations. If you're improving an existing skill, use your judgment on what makes sense as the baseline: the original version the user came in with, or the previous iteration.
+2. Rerun all test cases into a new `iteration-<N+1>/` directory, including baseline runs. If you're creating a new skill, the baseline is always `without_skill` (no skill) — that stays the same across iterations. If you're improving an existing skill, the baseline is `old_skill`, the version the user came in with: the closing verdict rests on that comparison (`behaviour-evidence.md`). To see what one iteration changed, compare it with the previous iteration as well.
 3. Launch the reviewer with `--previous-workspace` pointing at the previous iteration
 4. Wait for the user to review and tell you they're done
 5. Read the new feedback, improve again, repeat
@@ -43,10 +43,13 @@ Keep going until:
 
 - The user says they're happy
 - The feedback is all empty (everything looks good)
-- You're not making meaningful progress
+- You're not making measurable progress: two iterations in a row whose comparison reads `within_noise`
 
-## Advanced: Blind comparison
+**Benchmarks improved** is `√` only when `benchmark.json` gives the comparison the verdict `improved`: the delta is larger than the noise band between identical runs (`eval-loop.md` Step 4). A higher average inside the band is not an improvement.
 
-For situations where you want a more rigorous comparison between two versions of a skill (e.g., the user asks "is the new version actually better?"), there's a blind comparison system. Read `agents/comparator.md` and `agents/analyzer.md` for the details. The basic idea is: give two outputs to an independent agent without telling it which is which, and let it judge quality. Then analyze why the winner won.
+## Blind comparison
 
-This is optional, requires subagents, and most users won't need it. The human review loop is usually sufficient.
+An independent agent gets two outputs without knowing which is which, and judges their quality. Read `agents/comparator.md` for the judge and `agents/analyzer.md` for finding out why the winner won. It requires subagents.
+
+- **Required** on a MAJOR bump, or when the user asks whether the skill is still worth having: compare the skill with **no skill** (`behaviour-evidence.md` → _Ablation_). The result can be a `RETIRE candidate`.
+- **Useful** when the user asks "is the new version actually better?" and the assertions cannot tell: compare `with_skill` with `old_skill`, using the same pairing and random labels.

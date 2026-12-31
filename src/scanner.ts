@@ -534,17 +534,18 @@ export async function scanDirectory(
     return [];
   }
 
+  // loc.dir may be a link, or lie under one, that is retargeted during the scan.
+  // Every entry is read through the folder resolved here, so its content, link
+  // metadata and real path all describe that one folder (#1012).
   const dirRealPath =
-    entries.length > 0
-      ? await realpath(loc.dir).catch(() => resolve(loc.dir))
-      : resolve(loc.dir);
+    entries.length > 0 ? await realpath(loc.dir).catch(() => null) : null;
+  const scanRoot = dirRealPath ?? resolve(loc.dir);
 
-  const cachedParentSkills = new Set<SkillInfo>();
   const skills = await scheduler.run(entries, async (dirent) => {
     const entry = dirent.name;
     try {
-      const entryPath = join(loc.dir, entry);
-      const resolvedPath = resolve(entryPath);
+      const originalPath = join(loc.dir, entry);
+      const entryPath = join(scanRoot, entry);
       let isSymlink = false;
       let symlinkTarget: string | null = null;
       const fastPath = dirent.isDirectory();
@@ -598,22 +599,21 @@ export async function scanDirectory(
       }
 
       let resolvedRealPath: string;
-      const fromCachedParent = fastPath && !isSymlink;
-      if (fromCachedParent) {
-        resolvedRealPath = join(dirRealPath, entry);
+      if (fastPath && !isSymlink && dirRealPath !== null) {
+        resolvedRealPath = entryPath;
       } else {
         try {
           resolvedRealPath = await realpath(entryPath);
         } catch {
-          resolvedRealPath = resolvedPath;
+          resolvedRealPath = entryPath;
         }
       }
 
       const skill: SkillInfo = {
         ...skillFieldsFromSkillMd(content, entry),
         dirName: entry,
-        path: resolvedPath,
-        originalPath: entryPath,
+        path: resolve(originalPath),
+        originalPath,
         location: loc.location,
         scope: loc.scope,
         provider: loc.providerName,
@@ -622,7 +622,6 @@ export async function scanDirectory(
         symlinkTarget,
         realPath: resolvedRealPath,
       };
-      if (fromCachedParent) cachedParentSkills.add(skill);
       if ("outside" in read) {
         // Listed with its folder name and the reason, never with content.
         skill.warnings = [skillMdOutsideWarning(read.outside)];
@@ -646,21 +645,6 @@ export async function scanDirectory(
     }
   });
 
-  // loc.dir may itself be a link retargeted while the entries were read; the
-  // cached parent real path is then stale, so resolve those entries one by one.
-  if (cachedParentSkills.size > 0) {
-    const nowRealPath = await realpath(loc.dir).catch(() => resolve(loc.dir));
-    if (nowRealPath !== dirRealPath) {
-      await Promise.all(
-        [...cachedParentSkills].map(async (skill) => {
-          skill.realPath = await realpath(skill.originalPath).catch(
-            () => skill.path,
-          );
-        }),
-      );
-    }
-  }
-
   debug(`found ${skills.length} skill(s) in ${loc.dir}`);
   return skills;
 }
@@ -672,7 +656,7 @@ export async function scanDirectory(
  */
 export async function probeDanglingLink(
   entryPath: string,
-): Promise<{ isDangling: true; target: string | null } | null> {
+): Promise<{ kind: "dangling" | "loop"; target: string | null } | null> {
   let linkStat;
   try {
     linkStat = await lstat(entryPath);
@@ -688,9 +672,9 @@ export async function probeDanglingLink(
     if (code !== "ENOENT" && code !== "ENOTDIR" && code !== "ELOOP") {
       return null;
     }
+    const target = await readlink(entryPath).catch(() => null);
+    return { kind: code === "ELOOP" ? "loop" : "dangling", target };
   }
-  const target = await readlink(entryPath).catch(() => null);
-  return { isDangling: true, target };
 }
 
 async function scanDanglingDirectory(
@@ -728,6 +712,8 @@ async function scanDanglingDirectory(
       provider: loc.providerName,
       providerLabel: loc.providerLabel,
       symlinkTarget: probed.target,
+      ...(loc.warning ? { warning: loc.warning } : {}),
+      ...(probed.kind === "loop" ? { loop: true } : {}),
     };
   });
 }
@@ -847,7 +833,6 @@ export async function scanPluginMarketplaces(
       if (!read) continue;
       const content = "content" in read ? read.content : "";
 
-      const fm = parseFrontmatter(content);
       const entry = basename(skillDir);
 
       // findSkillDirs() skips symlinks, so marketplace skill dirs are always
@@ -861,19 +846,7 @@ export async function scanPluginMarketplaces(
       }
 
       const skill: SkillInfo = {
-        name: fm.name || entry,
-        version: resolveVersion(fm),
-        description: (fm.description || "").replace(/\s*\n\s*/g, " ").trim(),
-        creator: resolveCreator(fm),
-        license: (fm.license || "").trim(),
-        compatibility: resolveCompatibility(fm),
-        allowedTools: resolveAllowedTools(fm),
-        tags: resolveTags(fm),
-        dependencies: resolveSkillDependencies(fm),
-        modelInvocable: resolveModelInvocable(fm),
-        userInvocable: resolveUserInvocable(fm),
-        effort: fm.effort || fm["metadata.effort"] || undefined,
-        ...resolveDeprecation(fm),
+        ...skillFieldsFromSkillMd(content, entry),
         dirName: entry,
         path: resolvedPath,
         originalPath: skillDir,

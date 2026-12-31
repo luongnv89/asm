@@ -106,6 +106,10 @@ They are catalog-regeneration steps, not build steps, and they overwrite files t
 `website/robots.txt`, and `data/repo-stars.json` (last-known star counts, refreshed only when fetches succeed —
 commit it deliberately to keep the #598 fallback current).
 
+`website/catalog.json` is gitignored, so after a pull it can be older than the tracked stats files. `npm run test:e2e`
+then skips the four checks that compare them and prints that the generated catalog files are out of date. With `CI`
+set, the same mismatch fails.
+
 `website/data/acknowledgements.json` is tracked but is an **input**, not an
 output — no script writes it.
 

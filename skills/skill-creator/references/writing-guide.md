@@ -138,7 +138,7 @@ Pick the pattern that matches the skill's control flow — don't force a sequent
 
 | Pattern                      | Use when                                                | Key techniques                                                                                             |
 | ---------------------------- | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| Sequential workflow          | Multi-step process, order matters                       | Explicit step order, dependencies named, validation gate per step, rollback instructions                   |
+| Sequential workflow          | Multi-step process, order matters                       | Explicit step order, dependencies named, a check per step, a failure→fix table (`error-recovery.md`)       |
 | Conditional branches         | Distinct modes (create vs edit, per-framework)          | Early selector, branch-local instructions, shared rules stated once                                        |
 | Multi-service coordination   | Workflow spans several tools/MCPs                       | Clear phase separation, data passed explicitly between phases, validate before advancing                   |
 | Iterative refinement         | Quality improves with iteration                         | Explicit quality criteria, validation script, a stop condition ("repeat until X or N rounds")              |
@@ -234,11 +234,11 @@ Per-phase checks:
 | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Intent Capture | `Worth building`, `Goal defined`, `Triggers identified`, `Output format agreed`                                                                           |
 | Skill Writing  | `SKILL.md written`, `README generated`, `Subagents designed`, `Dependency preflight`, `Self-Improve section`, `Predictability pass`, `Adversarial review` |
-| Testing        | `Evals created`, `Runs completed`, `Viewer launched`                                                                                                      |
+| Testing        | `Evals created`, `Runs completed` (≥3 per configuration for each happy-path eval), `Clean-machine run`, `Viewer launched`                                 |
 | Iteration      | `Feedback incorporated`, `Benchmarks improved`, `Description optimized`                                                                                   |
-| Closing check  | `Gate 1`, `Gate 2`, `Verdict` (PASS, BLOCKER, or Gate 2 not measured)                                                                                     |
+| Closing check  | `Gate 1`, `Gate 2`, `Behaviour`, `Verdict` (PASS, `PASS (static only — behaviour not tested)`, BLOCKER, or Gate 2 not measured), `Ablation` when it ran   |
 
-`Dependency preflight` is `√` when the skill has no skill dependencies, or has them and ships a gate for each; `×` when a dependency is invoked without one. `Self-Improve section` is `√` when the body carries the `self-improve.md` template after its final step, with the signal bullets tailored to the skill. `Predictability pass` walks the 7 rubric items from SKILL.md → _Make it predictable_ — `√` per item satisfied, `×` naming the gap. `Adversarial review` is `√` once fresh-subagent findings are addressed. The retrofit loop's own per-phase block is in `retrofit-loop.md` → _Step Completion Reports_.
+`Dependency preflight` is `√` when the skill has no skill dependencies, or has them and ships a gate for each; `×` when a dependency is invoked without one. `Self-Improve section` is `√` when the body carries the `self-improve.md` template after its final step, with the signal bullets tailored to the skill. `Predictability pass` walks the 7 rubric items from SKILL.md → _Make it predictable_ — `√` per item satisfied, `×` naming the gap. `Adversarial review` is `√` once fresh-subagent findings are addressed. `Benchmarks improved` is `√` only when `benchmark.json` says `improved`, that is, the delta is larger than the noise band; `Behaviour` names that verdict, or why no run was needed (`behaviour-evidence.md`). The retrofit loop's own per-phase block is in `retrofit-loop.md` → _Step Completion Reports_.
 
 ## Writing Style
 

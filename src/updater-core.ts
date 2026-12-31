@@ -31,7 +31,14 @@ import type {
 } from "./utils/types";
 import { isLicenseFileName } from "./evaluator-scorers-policy";
 
-import type { SecurityVerdict } from "./utils/types";
+import type { LibraryLockFile, SecurityVerdict } from "./utils/types";
+import {
+  bothTransportsNote,
+  gitFailure,
+  GitTransport,
+  sourceToRemoteUrls,
+  type RemoteUrls,
+} from "./git-transport";
 
 const execFileAsync = promisify(execFile);
 
@@ -113,6 +120,11 @@ export interface OutdatedEntry {
    */
   deprecated?: boolean;
   supersededBy?: string;
+  /**
+   * Library rows only: the lock's `ref` is a commit id (a registry install),
+   * so `asm library update` never moves the skill off it (#1117).
+   */
+  pinned?: true;
 }
 
 export interface OutdatedSummary {
@@ -123,6 +135,10 @@ export interface OutdatedSummary {
   upToDateCount: number;
   untrackedCount: number;
   errorCount: number;
+  /** The library skills, when the caller passed the library lock (#1117). */
+  library?: OutdatedSummary;
+  /** Why the library lock could not be read; its skills are not checked. */
+  libraryError?: string;
 }
 
 export interface UpdateResult {
@@ -144,6 +160,8 @@ export interface UpdateResult {
   licenseNotCarried?: LicenseNotCarried;
   /** Set when links out of the skill were left out of the copy (#1019). */
   linksDropped?: DroppedLink[];
+  /** The replaced copy could not be removed and was left beside it (#1082). */
+  warning?: string;
 }
 
 export interface UpdateSummary {
@@ -217,48 +235,52 @@ export async function isGitMissing(): Promise<boolean> {
 }
 
 /**
- * Get the latest commit hash from a remote git repository.
- * Times out after 10 seconds.
+ * The latest commit hash of a remote git repository; `null` when it does not
+ * advertise `ref`. Throws when git fails. Times out after 10 seconds.
  */
+async function lookUpRemoteCommit(
+  repoUrl: string,
+  ref: string | null,
+): Promise<string | null> {
+  const args = ["ls-remote", "--", repoUrl];
+  if (ref) {
+    // Ask for the peeled form too so annotated tags resolve to commits.
+    args.push(ref, `${ref}^{}`);
+  } else {
+    args.push("HEAD");
+  }
+
+  const { stdout } = await execFileAsync("git", args, {
+    timeout: 10_000,
+    env: untrustedRepoGitEnv(),
+  });
+  const advertised = new Map<string, string>();
+  for (const line of stdout.split("\n")) {
+    const [hash, advertisedRef] = line.trim().split(/\s+/);
+    if (advertisedRef && hash && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(hash)) {
+      advertised.set(advertisedRef, hash);
+    }
+  }
+
+  if (!ref || ref === "HEAD") return advertised.get("HEAD") ?? null;
+  if (ref.startsWith("refs/")) {
+    return advertised.get(`${ref}^{}`) ?? advertised.get(ref) ?? null;
+  }
+  return (
+    advertised.get(`refs/heads/${ref}`) ??
+    advertised.get(`refs/tags/${ref}^{}`) ??
+    advertised.get(`refs/tags/${ref}`) ??
+    null
+  );
+}
+
+/** {@link lookUpRemoteCommit} with a git failure read as `null`. */
 export async function getLatestRemoteCommit(
   repoUrl: string,
   ref: string | null,
 ): Promise<string | null> {
   try {
-    const args = ["ls-remote", repoUrl];
-    if (ref) {
-      // Ask for the peeled form too so annotated tags resolve to commits.
-      args.push(ref, `${ref}^{}`);
-    } else {
-      args.push("HEAD");
-    }
-
-    const { stdout } = await execFileAsync("git", args, {
-      timeout: 10_000,
-      env: untrustedRepoGitEnv(),
-    });
-    const advertised = new Map<string, string>();
-    for (const line of stdout.split("\n")) {
-      const [hash, advertisedRef] = line.trim().split(/\s+/);
-      if (
-        advertisedRef &&
-        hash &&
-        /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(hash)
-      ) {
-        advertised.set(advertisedRef, hash);
-      }
-    }
-
-    if (!ref || ref === "HEAD") return advertised.get("HEAD") ?? null;
-    if (ref.startsWith("refs/")) {
-      return advertised.get(`${ref}^{}`) ?? advertised.get(ref) ?? null;
-    }
-    return (
-      advertised.get(`refs/heads/${ref}`) ??
-      advertised.get(`refs/tags/${ref}^{}`) ??
-      advertised.get(`refs/tags/${ref}`) ??
-      null
-    );
+    return await lookUpRemoteCommit(repoUrl, ref);
   } catch (err) {
     debug(`updater: git ls-remote failed for ${repoUrl}: ${err}`);
     return null;
@@ -282,20 +304,7 @@ export function resolveSourceType(
  * Handles formats: "github:owner/repo" -> "https://github.com/owner/repo.git"
  */
 export function sourceToCloneUrl(source: string): string | null {
-  if (source.startsWith("github:")) {
-    let ownerRepo = source.slice("github:".length);
-    // Strip #ref or #ref:subpath fragments (lock entries may contain them)
-    const hashIdx = ownerRepo.indexOf("#");
-    if (hashIdx !== -1) {
-      ownerRepo = ownerRepo.slice(0, hashIdx);
-    }
-    return `https://github.com/${ownerRepo}.git`;
-  }
-  // Support file:// URLs for testing and local bare-repo sources
-  if (source.startsWith("file://")) {
-    return source;
-  }
-  return null;
+  return sourceToRemoteUrls(source)?.https ?? null;
 }
 
 /**
@@ -349,18 +358,6 @@ export interface SkillFolderReport {
   /** The latest SKILL.md is deprecated (#907); absent otherwise. */
   deprecated?: true;
   supersededBy?: string;
-}
-
-/** First line of a git failure: its stderr when present, else the message. */
-function gitFailure(err: unknown): string {
-  const stderr = (err as { stderr?: unknown })?.stderr;
-  const text =
-    typeof stderr === "string" && stderr.trim()
-      ? stderr
-      : err instanceof Error
-        ? err.message
-        : String(err);
-  return text.trim().split("\n")[0] || "unknown error";
 }
 
 export function normalizeSkillPath(skillPath: string | undefined): string {
@@ -750,6 +747,43 @@ export interface _CheckOutdatedTestOverrides {
   lock?: import("./utils/types").LockFile;
   getLatestRemoteCommitFn?: typeof getLatestRemoteCommit;
   inspectSkillFoldersFn?: typeof inspectSkillFolders;
+  /** How to reach the repositories; share it with the steps that follow. */
+  transport?: GitTransport;
+  /** Check these library skills too, into the summary's `library` (#1117). */
+  libraryLock?: LibraryLockFile;
+}
+
+/** The counts over `entries`, as one summary. */
+function summarizeOutdated(entries: OutdatedEntry[]): OutdatedSummary {
+  const count = (status: OutdatedStatus) =>
+    entries.filter((e) => e.status === status).length;
+  return {
+    entries,
+    outdatedCount: count("outdated"),
+    removedUpstreamCount: count("removed-upstream"),
+    upToDateCount: count("up-to-date"),
+    untrackedCount: count("untracked"),
+    errorCount: count("error"),
+  };
+}
+
+/** The fields the check reads from a library lock entry; `null` if malformed. */
+function checkableLibraryEntry(value: unknown): LockEntry | null {
+  if (!value || typeof value !== "object") return null;
+  const entry = value as Record<string, unknown>;
+  const { name, source, sourceType, commitHash, ref, skillPath } = entry;
+  const optionalString = (v: unknown) => v == null || typeof v === "string";
+  if (
+    typeof source !== "string" ||
+    ![name, sourceType, commitHash, ref, skillPath].every(optionalString)
+  ) {
+    return null;
+  }
+  return {
+    ...entry,
+    // The library lock keeps no registry name; the skill's own name is it.
+    ...(sourceType === "registry" && name ? { registryName: name } : {}),
+  } as unknown as LockEntry;
 }
 
 export async function checkOutdated(
@@ -759,9 +793,27 @@ export async function checkOutdated(
   const fetchRegistryFn =
     _overrides?.fetchRegistryIndexFn ?? fetchRegistryIndex;
   const lock = _overrides?.lock ?? (await readLockFn());
-  const entries = Object.entries(lock.skills);
+  const installedEntries = Object.entries(lock.skills);
+  // Library rows take the same path as installed ones and are split off at
+  // the end: a name may be in both locks, at different versions (#1117).
+  const libraryLock = _overrides?.libraryLock;
+  const entries: Array<[string, LockEntry | null, boolean]> = [
+    ...installedEntries.map(([name, entry]): [string, LockEntry, boolean] => [
+      name,
+      entry,
+      false,
+    ]),
+    ...Object.entries(libraryLock?.skills ?? {}).map(
+      ([name, entry]): [string, LockEntry | null, boolean] => [
+        name,
+        checkableLibraryEntry(entry),
+        true,
+      ],
+    ),
+  ];
+  const transport = _overrides?.transport ?? new GitTransport();
   const latestCommitFn =
-    _overrides?.getLatestRemoteCommitFn ?? getLatestRemoteCommit;
+    _overrides?.getLatestRemoteCommitFn ?? lookUpRemoteCommit;
   const inspectFn = _overrides?.inspectSkillFoldersFn ?? inspectSkillFolders;
 
   // One ls-remote per (repository, ref), however many skills it supplies,
@@ -783,12 +835,23 @@ export async function checkOutdated(
   };
   // Asked once, and only after a lookup failed: is git missing altogether?
   let gitMissing: Promise<boolean> | undefined;
-  const remoteCommits = new Map<string, Promise<string | null>>();
-  const resolveRemote = (url: string, ref: string | null) => {
-    const key = `${url}\n${ref ?? ""}`;
+  const remoteCommits = new Map<
+    string,
+    Promise<{ commit: string | null; note: string }>
+  >();
+  const resolveRemote = (urls: RemoteUrls, ref: string | null) => {
+    const key = `${urls.https}\n${ref ?? ""}`;
     let pending = remoteCommits.get(key);
     if (!pending) {
-      pending = limitedLatestCommit(url, ref);
+      pending = transport
+        .run(urls, (url) => limitedLatestCommit(url, ref))
+        .then(
+          (commit) => ({ commit, note: "" }),
+          (err: unknown) => {
+            debug(`updater: git ls-remote failed for ${urls.https}: ${err}`);
+            return { commit: null, note: bothTransportsNote(err) };
+          },
+        );
       remoteCommits.set(key, pending);
     }
     return pending;
@@ -812,13 +875,14 @@ export async function checkOutdated(
       upToDateCount: 0,
       untrackedCount: 0,
       errorCount: 0,
+      ...(libraryLock ? { library: summarizeOutdated([]) } : {}),
     };
   }
 
   // Fetch registry index once for all registry skills
   let registryIndex: RegistryIndex | null = null;
   const hasRegistrySkills = entries.some(
-    ([, e]) => resolveSourceType(e) === "registry" || e.registryName,
+    ([, e]) => e && (resolveSourceType(e) === "registry" || e.registryName),
   );
   if (hasRegistrySkills) {
     registryIndex = await fetchRegistryFn();
@@ -828,7 +892,18 @@ export async function checkOutdated(
   // walk every entry at once: skills from one repository must not hold the
   // lookups for other repositories behind them.
   const width = entries.length;
-  const results = await poolAll(entries, width, async ([name, entry]) => {
+  const check = async ([name, entry, isLibrary]: (typeof entries)[number]) => {
+    if (!entry) {
+      return {
+        name,
+        installedCommit: "unknown",
+        latestCommit: "unknown",
+        source: "",
+        sourceType: "local" as const,
+        status: "error" as OutdatedStatus,
+        error: `Invalid ${isLibrary ? "library " : ""}lock entry`,
+      };
+    }
     const sourceType = resolveSourceType(entry);
 
     // Untracked: no commit hash recorded (pre-registry installs)
@@ -847,8 +922,13 @@ export async function checkOutdated(
     if (sourceType === "local") {
       return {
         name,
-        installedCommit: entry.commitHash,
-        latestCommit: entry.commitHash,
+        // A local library skill records a 64-character content hash.
+        installedCommit: isLibrary
+          ? shortHash(entry.commitHash)
+          : entry.commitHash,
+        latestCommit: isLibrary
+          ? shortHash(entry.commitHash)
+          : entry.commitHash,
         source: entry.source,
         sourceType,
         status: "up-to-date" as OutdatedStatus,
@@ -892,15 +972,15 @@ export async function checkOutdated(
       status: "error" as OutdatedStatus,
       error,
     });
-    const cloneUrl = sourceToCloneUrl(entry.source);
-    if (!cloneUrl) return unchecked("Cannot determine remote URL");
+    const urls = sourceToRemoteUrls(entry.source);
+    if (!urls) return unchecked("Cannot determine remote URL");
 
-    const latestCommit = await resolveRemote(cloneUrl, entry.ref);
+    const { commit: latestCommit, note } = await resolveRemote(urls, entry.ref);
     if (!latestCommit) {
       return unchecked(
         (await (gitMissing ??= isGitMissing()))
           ? GIT_NOT_FOUND
-          : "Failed to fetch remote commit",
+          : `Failed to fetch remote commit${note}`,
       );
     }
 
@@ -919,9 +999,11 @@ export async function checkOutdated(
       latestCommit,
     );
     if (sourceType === "github") {
-      const key = `${cloneUrl}\n${latestCommit}`;
+      // Library skills are inspected apart: one of their commits missing
+      // upstream must not cost an installed skill its folder check.
+      const key = `${isLibrary}\n${urls.https}\n${latestCommit}`;
       const group = inspectGroups.get(key) ?? {
-        cloneUrl,
+        cloneUrl: transport.urlFor(urls),
         latestCommit,
         items: [],
       };
@@ -935,7 +1017,8 @@ export async function checkOutdated(
       inspectGroups.set(key, group);
     }
     return result;
-  });
+  };
+  const results: OutdatedEntry[] = await poolAll(entries, width, check);
 
   // A commit that changes nothing under the skill's own folder does not make
   // it outdated (#807). The lock keeps the installed commit; only `asm update`
@@ -980,21 +1063,25 @@ export async function checkOutdated(
     });
   });
 
-  for (const result of results as OutdatedEntry[]) {
+  for (const result of results) {
     if (result.sourceType === "github") {
       result.installedVersion ??= null;
       result.latestVersion ??= null;
     }
   }
 
+  results.forEach((result, i) => {
+    const [, entry, isLibrary] = entries[i];
+    if (isLibrary && /^[0-9a-f]{40}$/i.test(entry?.ref ?? "")) {
+      result.pinned = true;
+    }
+  });
+
   return {
-    entries: results,
-    outdatedCount: results.filter((r) => r.status === "outdated").length,
-    removedUpstreamCount: results.filter((r) => r.status === "removed-upstream")
-      .length,
-    upToDateCount: results.filter((r) => r.status === "up-to-date").length,
-    untrackedCount: results.filter((r) => r.status === "untracked").length,
-    errorCount: results.filter((r) => r.status === "error").length,
+    ...summarizeOutdated(results.slice(0, installedEntries.length)),
+    ...(libraryLock
+      ? { library: summarizeOutdated(results.slice(installedEntries.length)) }
+      : {}),
   };
 }
 

@@ -1,5 +1,5 @@
 import { createDirSymlink } from "./utils/fs";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // ─── Module mocks for EXDEV cp fallback test (issue #283) ────────────────────
 // `vi.mock` is hoisted and file-level, so route through `vi.hoisted` so we can
@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 const fspMocks = vi.hoisted(() => ({
   renameOverride: null as null | ((...args: any[]) => Promise<void>),
   cpOverride: null as null | ((...args: any[]) => Promise<void>),
+  unlinkFailsFor: null as null | string,
 }));
 vi.mock("fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("fs/promises")>();
@@ -19,6 +20,11 @@ vi.mock("fs/promises", async (importOriginal) => {
         : actual.rename(...args),
     cp: (...args: Parameters<typeof actual.cp>) =>
       fspMocks.cpOverride ? fspMocks.cpOverride(...args) : actual.cp(...args),
+    unlink: async (...args: Parameters<typeof actual.unlink>) => {
+      if (fspMocks.unlinkFailsFor === args[0])
+        throw Object.assign(new Error("permission denied"), { code: "EACCES" });
+      return actual.unlink(...args);
+    },
   };
 });
 
@@ -50,6 +56,7 @@ import {
   realpath,
   rm,
   readdir,
+  rename,
   symlink,
 } from "fs/promises";
 
@@ -591,8 +598,38 @@ describe("executeRemoval with AGENTS.md blocks", () => {
     };
 
     const log = await executeRemoval(plan);
-    // Should not throw; no "Failed" entries in the log
-    expect(log.every((l) => !l.includes("Failed"))).toBe(true);
+    // Should not throw; nothing was cleaned, so nothing is logged (#1061)
+    expect(log).toEqual([]);
+  });
+
+  it("logs a cleaned block only for the file that held it (#1061)", async () => {
+    const base = await mkdtemp(join(tmpdir(), "asm-agents-md-log-"));
+    try {
+      const withBlock = join(base, "with", "AGENTS.md");
+      const withoutBlock = join(base, "without", "AGENTS.md");
+      const missing = join(base, "missing", "AGENTS.md");
+      await mkdir(dirname(withBlock));
+      await mkdir(dirname(withoutBlock));
+      await writeFile(
+        withBlock,
+        "# Agents\n<!-- agent-skill-manager: x -->\nBlock\n<!-- /agent-skill-manager: x -->\n",
+      );
+      await writeFile(withoutBlock, "# Agents\n");
+
+      const log = await executeRemoval({
+        directories: [],
+        ruleFiles: [],
+        agentsBlocks: [missing, withoutBlock, withBlock].map((file) => ({
+          file,
+          skillName: "x",
+        })),
+      });
+
+      expect(log).toEqual([`Cleaned AGENTS.md block in: ${withBlock}`]);
+      expect(await readFile(withBlock, "utf-8")).not.toContain("Block");
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
   });
 
   it("does not rewrite AGENTS.md when no marker for the skill is present", async () => {
@@ -1347,6 +1384,89 @@ describe("executeRemoval with relocation", () => {
     }
   });
 
+  it("links a repoint slot that is missing on disk (#1062)", async () => {
+    const base = await mkdtemp(join(tmpdir(), "asm-reloc-missing-slot-"));
+    try {
+      const claudeReal = join(base, "claude", "skills", "my-skill");
+      const codexLink = join(base, "codex", "skills", "my-skill");
+      const agentsSlot = join(base, "agents", "skills", "my-skill");
+      await mkdir(claudeReal, { recursive: true });
+      await writeFile(join(claudeReal, "SKILL.md"), "content");
+      await mkdir(dirname(codexLink), { recursive: true });
+      await createDirSymlink(claudeReal, codexLink);
+
+      const log = await executeRemoval(
+        {
+          directories: [{ path: claudeReal, isSymlink: false }],
+          ruleFiles: [],
+          agentsBlocks: [],
+        },
+        undefined,
+        {
+          needed: true,
+          fromProvider: "claude",
+          fromPath: claudeReal,
+          toProvider: "codex",
+          toPath: codexLink,
+          repointPaths: [agentsSlot],
+        },
+      );
+
+      expect((await lstat(agentsSlot)).isSymbolicLink()).toBe(true);
+      expect(await realpath(agentsSlot)).toBe(await realpath(codexLink));
+      expect(log).toContain(
+        `Repointed symlink: ${agentsSlot} -> ${relative(dirname(agentsSlot), codexLink)}`,
+      );
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
+  });
+
+  it("reports and keeps a link that cannot be removed (#1062)", async () => {
+    const base = await mkdtemp(join(tmpdir(), "asm-reloc-unlink-fail-"));
+    try {
+      const claudeReal = join(base, "claude", "skills", "my-skill");
+      const codexReal = join(base, "codex", "skills", "my-skill");
+      const agentsLink = join(base, "agents", "skills", "my-skill");
+      await mkdir(claudeReal, { recursive: true });
+      await mkdir(codexReal, { recursive: true });
+      await mkdir(dirname(agentsLink), { recursive: true });
+      await createDirSymlink(claudeReal, agentsLink);
+      const targetBefore = await readlink(agentsLink);
+      fspMocks.unlinkFailsFor = agentsLink;
+
+      const log = await executeRemoval(
+        {
+          directories: [{ path: claudeReal, isSymlink: false }],
+          ruleFiles: [],
+          agentsBlocks: [],
+        },
+        undefined,
+        {
+          needed: true,
+          fromProvider: "claude",
+          fromPath: claudeReal,
+          toProvider: "codex",
+          toPath: codexReal,
+          repointPaths: [agentsLink],
+          repointOnly: true,
+        },
+      );
+
+      expect((await lstat(agentsLink)).isSymbolicLink()).toBe(true);
+      expect(await readlink(agentsLink)).toBe(targetBefore);
+      expect(
+        log.filter((l) =>
+          l.startsWith(`Failed to repoint symlink ${agentsLink}`),
+        ),
+      ).toEqual([expect.stringContaining("permission denied")]);
+      expect(log.some((l) => l.startsWith("Repointed symlink"))).toBe(false);
+    } finally {
+      fspMocks.unlinkFailsFor = null;
+      await rm(base, { recursive: true, force: true });
+    }
+  });
+
   it("isolates per-symlink repoint failures and logs a rollback hint", async () => {
     const base = await mkdtemp(join(tmpdir(), "asm-reloc-partial-"));
     try {
@@ -1441,6 +1561,51 @@ describe("executeRemoval with relocation", () => {
       await rm(base, { recursive: true, force: true });
     }
   });
+
+  it.each(["folder", "file"])(
+    "fails and removes nothing when the relocation slot holds a real %s (#1059)",
+    async (kind) => {
+      const base = await mkdtemp(join(tmpdir(), "asm-reloc-real-slot-"));
+      try {
+        const claudeReal = join(base, "claude", "skills", "my-skill");
+        const codexSlot = join(base, "codex", "skills", "my-skill");
+        const kept = kind === "folder" ? join(codexSlot, "own.md") : codexSlot;
+        await mkdir(claudeReal, { recursive: true });
+        await writeFile(join(claudeReal, "SKILL.md"), "claude content");
+        await mkdir(dirname(kept), { recursive: true });
+        await writeFile(kept, "codex content");
+
+        await expect(
+          executeRemoval(
+            {
+              directories: [{ path: claudeReal, isSymlink: false }],
+              ruleFiles: [],
+              agentsBlocks: [],
+            },
+            undefined,
+            {
+              needed: true,
+              fromProvider: "claude",
+              fromPath: claudeReal,
+              toProvider: "codex",
+              toPath: codexSlot,
+              repointPaths: [],
+            },
+          ),
+        ).rejects.toMatchObject({
+          message: `Failed to relocate real folder: ${codexSlot} is not a symlink, so it was not replaced`,
+          log: [expect.stringContaining("Failed to relocate real folder")],
+        });
+
+        expect(await readFile(kept, "utf-8")).toBe("codex content");
+        expect(await readFile(join(claudeReal, "SKILL.md"), "utf-8")).toBe(
+          "claude content",
+        );
+      } finally {
+        await rm(base, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("cleans up partial copy at toPath when EXDEV cp fallback fails mid-copy", async () => {
     // Regression for issue #283: when rename returns EXDEV and the cp
@@ -1796,6 +1961,296 @@ describe.skipIf(process.platform === "win32")(
       } finally {
         await rm(base, { recursive: true, force: true });
       }
+    });
+  },
+);
+
+// ─── A real folder another tool reaches through a link (#1104) ─────────────
+//
+// The TUI calls executeRemoval without `asm uninstall`'s pre-check, so the
+// plan itself carries the other tools' folders.
+
+describe.skipIf(process.platform === "win32")(
+  "executeRemoval keeps a skill another tool reaches through a linked skills folder (#1104)",
+  () => {
+    let base: string;
+    let config: AppConfig;
+    const skillOf = (tool: string) => join(base, tool, "skills", "x");
+    const instance = (provider: string, label: string) =>
+      makeSkill({
+        dirName: "x",
+        provider,
+        providerLabel: label,
+        originalPath: skillOf(provider),
+      });
+
+    beforeEach(async () => {
+      base = await realpath(await mkdtemp(join(tmpdir(), "asm-1104-ex-")));
+      await mkdir(skillOf("claude"), { recursive: true });
+      await writeFile(join(skillOf("claude"), "SKILL.md"), "claude's copy");
+      await mkdir(join(base, "codex"));
+      await symlink("../claude/skills", join(base, "codex", "skills"));
+      config = makeConfig({
+        providers: makeConfig().providers.map((p) => ({
+          ...p,
+          global: join(base, p.name, "skills"),
+          project: join(base, "proj", p.name, "skills"),
+        })),
+      });
+    });
+
+    afterEach(async () => {
+      await rm(base, { recursive: true, force: true });
+    });
+
+    const expectKept = async (plan: RemovalPlan, symlinkTo?: string) => {
+      const log = await executeRemoval(plan, symlinkTo);
+      expect(log).toEqual([
+        expect.stringMatching(
+          /^Refused to remove: .*claude\/skills\/x is also used by Codex through the linked folder .*codex\/skills -> \.\.\/claude\/skills/,
+        ),
+      ]);
+      expect(await readFile(join(skillOf("codex"), "SKILL.md"), "utf-8")).toBe(
+        "claude's copy",
+      );
+    };
+
+    it("returns the refusal and removes nothing when the scan saw only one tool", async () => {
+      await expectKept(
+        buildFullRemovalPlan("x", [instance("claude", "Claude Code")], config),
+      );
+    });
+
+    it("counts a tool that is disabled in asm", async () => {
+      config.providers[1].enabled = false;
+      await expectKept(
+        buildRemovalPlan(instance("claude", "Claude Code"), config),
+      );
+    });
+
+    it("counts a custom path", async () => {
+      config.providers.pop();
+      config.customPaths = [
+        {
+          path: join(base, "codex", "skills"),
+          label: "Codex",
+          scope: "global",
+        },
+      ];
+      await expectKept(
+        buildRemovalPlan(instance("claude", "Claude Code"), config),
+      );
+    });
+
+    describe("an entry that is a link leaves its folder empty", () => {
+      const skills = () => join(base, "claude", "skills");
+      const removeEntry = () =>
+        executeRemoval(
+          buildRemovalPlan(
+            { ...instance("claude", "Claude Code"), isSymlink: true },
+            config,
+          ),
+        );
+
+      beforeEach(async () => {
+        await rename(skillOf("claude"), join(base, "source"));
+        await symlink(join(base, "source"), skillOf("claude"));
+      });
+
+      it.each<[string, () => Promise<void> | void]>([
+        ["a global folder", () => {}],
+        [
+          "a tool disabled in asm",
+          () => {
+            config.providers[1].enabled = false;
+          },
+        ],
+        [
+          "a custom path",
+          () => {
+            config.providers.pop();
+            config.customPaths = [
+              {
+                path: join(base, "codex", "skills"),
+                label: "Mine",
+                scope: "global",
+              },
+            ];
+          },
+        ],
+        [
+          "a project folder",
+          async () => {
+            await rm(join(base, "codex"), { recursive: true });
+            await mkdir(join(base, "proj", "codex"), { recursive: true });
+            await symlink(skills(), join(base, "proj", "codex", "skills"));
+          },
+        ],
+      ])("keeps it when %s links to it", async (_name, arrange) => {
+        await arrange();
+        expect(await removeEntry()).toEqual([
+          `Removed symlink: ${skillOf("claude")}`,
+        ]);
+        expect(await readdir(skills())).toEqual([]);
+      });
+
+      it("removes it when another tool uses the same path without a link", async () => {
+        await rm(join(base, "codex"), { recursive: true });
+        config.customPaths = [
+          { path: skills(), label: "Mine", scope: "global" },
+        ];
+        expect(await removeEntry()).toContain(
+          `Removed empty parent directory: ${skills()}`,
+        );
+        await expect(lstat(skills())).rejects.toMatchObject({ code: "ENOENT" });
+      });
+    });
+
+    it("repoints a link behind a linked folder at another depth on Windows too", async () => {
+      const viaLink = join(base, "config", "opencode", "skills");
+      await mkdir(dirname(viaLink), { recursive: true });
+      await symlink(join(base, "claude", "skills"), viaLink);
+      await mkdir(skillOf("hermes"), { recursive: true });
+      await mkdir(skillOf("agents"), { recursive: true });
+      await rm(skillOf("claude"), { recursive: true });
+      await symlink(skillOf("agents"), skillOf("claude"));
+
+      // The junction branch of createDirSymlink makes the target absolute.
+      const original = Object.getOwnPropertyDescriptor(process, "platform")!;
+      Object.defineProperty(process, "platform", {
+        ...original,
+        value: "win32",
+      });
+      let log: string[];
+      try {
+        log = await executeRemoval(
+          {
+            directories: [{ path: skillOf("agents"), isSymlink: false }],
+            ruleFiles: [],
+            agentsBlocks: [],
+          },
+          undefined,
+          {
+            needed: true,
+            fromProvider: "agents",
+            fromPath: skillOf("agents"),
+            toProvider: "hermes",
+            toPath: skillOf("hermes"),
+            repointPaths: [skillOf("claude"), join(viaLink, "x")],
+            repointOnly: true,
+          },
+        );
+      } finally {
+        Object.defineProperty(process, "platform", original);
+      }
+
+      expect(log).toContain(
+        `Repointed symlink: ${join(viaLink, "x")} -> ../../hermes/skills/x`,
+      );
+      expect(await readlink(skillOf("claude"))).toBe(skillOf("hermes"));
+      expect(await realpath(join(viaLink, "x"))).toBe(skillOf("hermes"));
+    });
+
+    it("does not count the skill's own custom path, only the others", async () => {
+      config.providers = [];
+      config.customPaths = ["claude", "codex"].map((name) => ({
+        path: join(base, name, "skills"),
+        label: name === "codex" ? "Codex" : "Mine",
+        scope: "global" as const,
+      }));
+      const skill = {
+        ...instance("custom", "Mine"),
+        originalPath: skillOf("claude"),
+      };
+      const plan = buildRemovalPlan(skill, config);
+      expect(plan.directories[0].otherFolders?.map((f) => f.toolLabel)).toEqual(
+        ["Codex"],
+      );
+      await expectKept(plan);
+    });
+
+    it("counts Pi's legacy global folder, which asm still scans (#770)", () => {
+      const pi = {
+        name: "pi",
+        label: "Pi",
+        global: "~/.pi/agent/skills",
+        project: ".pi/skills",
+        enabled: true,
+      };
+      const plan = buildRemovalPlan(
+        makeSkill(),
+        makeConfig({ providers: [pi] }),
+      );
+      expect(plan.directories[0].otherFolders?.map((f) => f.dir)).toContain(
+        join(homedir(), ".pi", "skills"),
+      );
+    });
+
+    it("refuses a replacement that is the same folder under its linked name", async () => {
+      await expectKept(
+        buildRemovalPlan(instance("claude", "Claude Code"), config),
+        skillOf("codex"),
+      );
+    });
+
+    it("removes the folder when a copy elsewhere takes its place", async () => {
+      await mkdir(skillOf("agents"), { recursive: true });
+      await writeFile(join(skillOf("agents"), "SKILL.md"), "agents' copy");
+      await executeRemoval(
+        buildRemovalPlan(instance("claude", "Claude Code"), config),
+        skillOf("agents"),
+      );
+      expect(await readFile(join(skillOf("codex"), "SKILL.md"), "utf-8")).toBe(
+        "agents' copy",
+      );
+    });
+
+    it("ignores the same tool's project folder that links to its global one (#806)", async () => {
+      await rm(join(base, "codex"), { recursive: true });
+      await mkdir(join(base, "proj", "claude"), { recursive: true });
+      await symlink(
+        join(base, "claude", "skills"),
+        join(base, "proj", "claude", "skills"),
+      );
+      expect(
+        await findRemovalRefusals(
+          buildRemovalPlan(instance("claude", "Claude Code"), config),
+        ),
+      ).toEqual([]);
+    });
+
+    it("ignores a folder that is the same one only through a linked home", async () => {
+      await rm(join(base, "codex"), { recursive: true });
+      await symlink(base, `${base}-home`);
+      vi.stubEnv("HOME", `${base}-home`);
+      try {
+        config.customPaths = [
+          {
+            path: join(`${base}-home`, "claude", "skills"),
+            label: "Mine",
+            scope: "global",
+          },
+        ];
+        expect(
+          await findRemovalRefusals(
+            buildRemovalPlan(instance("claude", "Claude Code"), config),
+          ),
+        ).toEqual([]);
+      } finally {
+        vi.unstubAllEnvs();
+        await rm(`${base}-home`);
+      }
+    });
+
+    it("gives one reason when the plan names both tools' entries", async () => {
+      const refusals = await findRemovalRefusals(
+        buildFullRemovalPlan(
+          "x",
+          [instance("claude", "Claude Code"), instance("codex", "Codex")],
+          config,
+        ),
+      );
+      expect(refusals.map((r) => r.path)).toEqual([skillOf("codex")]);
     });
   },
 );

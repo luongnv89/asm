@@ -8,7 +8,7 @@ effort: high
 dependencies:
   - skill-creator
 metadata:
-  version: 1.4.2
+  version: 1.5.0
   author: luongnv89
 ---
 
@@ -34,7 +34,7 @@ Verify each before resolving anything. If one fails, stop and tell the user whic
 
 ### The user's own files are never modified (design decision)
 
-**Every input form is improved on a throwaway copy under `$(mktemp -d)` — local paths included.** An install that rewrites the user's working copy is a side effect they did not ask for, and the retrofit loop's `git pull --rebase` would rebase their branch.
+**Every input form is improved on a throwaway copy in this run's own temp folder, `$WORK` — local paths included.** An install that rewrites the user's working copy is a side effect they did not ask for, and the retrofit loop's `git pull --rebase` would rebase their branch.
 
 **Repo sync is skipped for every form.** A local-path copy has no `origin`. A repo or name clone does have `origin`, but it is a throwaway `--depth 1` checkout that may sit on a detached `--ref`, and a pull could move it off the requested ref. The retrofit loop allows this skip for a caller's throwaway copy. Say so when you skip it.
 
@@ -58,11 +58,11 @@ When execution reaches Phase 1, the main agent runs:
 asm deps acquire skill-creator --session <caller-session-id> --json
 ```
 
-`<caller-session-id>` is a unique id the main agent picks once per run, e.g. `skill-install-improved-<epoch-seconds>`; reuse it for the release.
+`<caller-session-id>` is `skill-install-improved-<epoch-seconds>-<random>`, set once per run (the random part keeps two runs started together apart); reuse it for the release. Keep the prefix: _Cleanup_ finds stale leases by it.
 
 Set `SKILL_CREATOR_DIR` to the directory holding the returned `skillMdPath`, and use it immediately; do not wait for a provider catalog rescan. The retrofit loop is `$SKILL_CREATOR_DIR/references/retrofit-loop.md`; its validator is `$SKILL_CREATOR_DIR/scripts/quick_validate.py`. If the acquire fails, stop before Phase 1 and report the error — this skill cannot improve anything without it.
 
-The main agent releases the lease from its own `finally`/shutdown handling — after Phase 4, or at any earlier stop:
+The main agent releases the lease from its own `finally`/shutdown handling, as part of _Cleanup_ — after Phase 4, or at any earlier stop:
 
 ```bash
 asm deps release --session <caller-session-id> --json
@@ -82,11 +82,11 @@ Before Phase 0, record the directory the user invoked you from as `CALLER_DIR` (
 
 ## Workflow
 
-Execute phases in order. Do not skip or reorder. Each Bash call may start in a fresh shell, so restate `WORK`, `SKILL_PATH`, `SKILL_CREATOR_DIR`, `CALLER_DIR`, `TOOL`, and `SCOPE` at the top of every block that uses them, and read them as `${VAR:?}` so an unset one stops the command.
+Execute phases in order. Do not skip or reorder. Every stop or abort after Phase 0 creates `$WORK` still runs _Cleanup_ before the run ends. Each Bash call may start in a fresh shell, so restate `WORK`, `SKILL_PATH`, `SKILL_CREATOR_DIR`, `CALLER_DIR`, `TOOL`, and `SCOPE` at the top of every block that uses them, and read them as `${VAR:?}` so an unset one stops the command.
 
 ### Phase 0 — Resolve the target to one local directory
 
-Full contract in `references/target-resolution.md`. In short, with `WORK="$(mktemp -d)"`:
+List leftovers from earlier runs (`references/cleanup.md`), then resolve the target by the full contract in `references/target-resolution.md`. In short, with `WORK` set to the literal path its first block prints:
 
 - **Local path** — `cp -R` into `$WORK`. A `SKILL.md` **file** path folds to its parent first; the retrofit loop takes a directory, not a file.
 - **Repo** — plain `git clone` into `$WORK`. **Never `gh repo fork`** — this skill performs no public GitHub action.
@@ -152,11 +152,15 @@ asm install "${SKILL_PATH:?}" -p "${TOOL:?}" --scope "${SCOPE:?}" --json -y
 
 Install `$SKILL_PATH`, never the original source. Take the installed path from the command's `--json` output (`.path`); never assume `~/.claude/skills/`.
 
-### Phase 4 — Report, then clean up
+### Phase 4 — Report and clean up
 
 Fill in the report template in `references/install-and-report.md`. It covers the four items the user needs: the result, the evidence, what stays untested, and the next decision.
 
-Remove `$WORK` only after the report is printed, then release the dependency lease.
+Harvest every value the report needs, then run _Cleanup_, then print the report with its `Cleanup:` line filled in.
+
+## Cleanup
+
+Read `references/cleanup.md` and follow it at **every** end of the run: a verified install, a stop in Phase 0, an acquire or clone failure, the no-frontmatter abort, a BLOCKER abort, a declined collision, or a failed `asm install`. It deletes `$WORK` after a target check, keeps it when it holds the only improved copy (install failed, the user declined the overwrite, or the run stopped after the retrofit edited it), releases the lease, and covers older leftovers, which are removed only with the user's own yes.
 
 ## Step Completion Reports (mandatory)
 
@@ -172,11 +176,11 @@ After each phase, print a compact status block: `√` pass, `×` fail, `—` con
 
 Checks per phase:
 
-- **Phase 0** — `Form identified`, `Copied to temp`, `SKILL_PATH unambiguous`, `Provenance recorded`
+- **Phase 0** — `Leftovers listed`, `Form identified`, `Copied to temp`, `SKILL_PATH unambiguous`, `Provenance recorded`
 - **Phase 1** — `skill-creator acquired`, `Baseline captured`, `Repo sync skipped`, `Gates cleared or stop reason known`
 - **Phase 2** — `Metrics harvested`, `.bak removed`, `.asm-improver removed`, `Deletions confined to temp`
 - **Phase 3** — `Collision probed before install`, `Overwrite confirmed (if any)`, `Tool and scope supplied`, `Install succeeded`
-- **Phase 4** — `Report printed`, `Temp dir removed`, `Lease released`
+- **Phase 4** — `Temp folder removed or kept with reason`, `Lease released`, `Report printed`
 
 ## Acceptance Criteria
 
@@ -188,7 +192,7 @@ The expected output of a successful run, each item checkable:
 - The installed skill contains no `.asm-improver/` and no `SKILL.md.bak`
 - `asm install` targeted `$SKILL_PATH` with both `-p/--tool` and `--scope`, after a collision probe; any overwrite was confirmed first
 - The report states the installed path, provenance, and before → after numbers
-- `$WORK` was removed after the report, and the dependency lease was released
+- `$WORK` was removed, or the report gives its path, size and the reason it was kept; the dependency lease was released
 
 When reviewing a run's output (by eval or by a human), also check that a reader can:
 
@@ -202,13 +206,14 @@ An agent's own review cannot confirm human understanding. A reviewer who receive
 ## Edge Cases
 
 - **Baseline already passes both gates** — the retrofit loop stops without editing, but it has already written `.asm-improver/`. Still run Phase 2's cleanup and Phase 3's probe. Install the original, unchanged, and report that no improvement was needed, naming the baseline score. Never imply a delta that did not happen.
-- **Retrofit loop ends in BLOCKER** — show the blocker list and ask whether to install the partial result or abort. Never install one silently.
-- **`skill-creator` cannot be acquired** — stop before Phase 1, remove `$WORK`, and report the `asm deps acquire` error.
+- **Retrofit loop ends in BLOCKER** — show the blocker list and ask whether to install the partial result or abort. Never install one silently. Abort → _Cleanup_, which keeps the partial copy until the user says it can go.
+- **`skill-creator` cannot be acquired** — stop before Phase 1, run _Cleanup_, and report the `asm deps acquire` error.
 - **Several `SKILL.md` files in a clone** — list them and ask. Never batch, never guess.
-- **`asm search` returns nothing, or several equally-plausible matches** — show the candidates and ask; never install the first hit.
-- **Target has no frontmatter** — `asm eval --fix` cannot add it, and this skill does not scaffold one. Answer "abort" to the retrofit loop, report, and stop; do not install an unimprovable skill as if it were improved.
-- **Collision with a same-named skill from another source** — the install would replace someone else's skill with no prompt. Name the target directory and what the probe shows there (`name`, `dirName`, `provider`, `scope`), confirm, and offer `--name <alt>` — all before `asm install` runs.
-- **Clone or disk failure mid-resolve** — stop, remove `$WORK`, report. Never install a partial checkout.
+- **`asm search` returns nothing, or several equally-plausible matches** — show the candidates and ask; never install the first hit. Nothing chosen → _Cleanup_, then stop.
+- **Target has no frontmatter** — `asm eval --fix` cannot add it, and this skill does not scaffold one. Answer "abort" to the retrofit loop, run _Cleanup_, report, and stop; do not install an unimprovable skill as if it were improved.
+- **Collision with a same-named skill from another source** — the install would replace someone else's skill with no prompt. Name the target directory and what the probe shows there (`name`, `dirName`, `provider`, `scope`), confirm, and offer `--name <alt>` — all before `asm install` runs. Declined → _Cleanup_, which keeps `$WORK`.
+- **`asm install` fails** — report its error and run _Cleanup_, which keeps `$WORK` so the user can retry the install without a second retrofit.
+- **Clone or disk failure mid-resolve** — stop, run _Cleanup_, report. Never install a partial checkout.
 
 ## Self-Improve
 
@@ -230,5 +235,6 @@ Optional and propose-only. After the run's result is delivered, run this check:
 
 - `references/target-resolution.md` — the input forms normalized to one local `$SKILL_PATH`
 - `references/install-and-report.md` — harvested fields, install flags, collision policy, report template
+- `references/cleanup.md` — when `$WORK` is deleted or kept, the lease, leftovers from earlier runs
 - `$SKILL_CREATOR_DIR/references/retrofit-loop.md` — the improvement loop this skill delegates to (acquired at run time)
 - `asm install --help` and `asm search --help` — flag references

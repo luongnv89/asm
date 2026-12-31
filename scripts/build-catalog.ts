@@ -1107,16 +1107,18 @@ export async function buildCatalog({
         : 0,
   };
 
-  // Write stats artifacts
+  // Write stats artifacts. They carry the catalog's own generatedAt because
+  // they are tracked and catalog.json is not: equal stamps are how the e2e
+  // checks tell files of one build from an out-of-date local catalog (#1072).
   writeFileSync(
     join(outDir, "repo-stats.json"),
-    JSON.stringify({ generatedAt: new Date().toISOString(), stats: repoStats }),
+    JSON.stringify({ generatedAt: catalog.generatedAt, stats: repoStats }),
     "utf-8",
   );
   writeFileSync(
     join(outDir, "author-stats.json"),
     JSON.stringify({
-      generatedAt: new Date().toISOString(),
+      generatedAt: catalog.generatedAt,
       stats: authorStats,
     }),
     "utf-8",
@@ -1124,7 +1126,7 @@ export async function buildCatalog({
   writeFileSync(
     join(outDir, "index-stats.json"),
     JSON.stringify({
-      generatedAt: new Date().toISOString(),
+      generatedAt: catalog.generatedAt,
       stats: indexStats,
     }),
     "utf-8",

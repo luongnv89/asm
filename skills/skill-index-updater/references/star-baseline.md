@@ -21,7 +21,7 @@ original:
 
 ```bash
 ROOT="$(git rev-parse --show-toplevel)"
-TMP="$(mktemp)"
+TMP="$(mktemp "<run folder>/stars.XXXXXX")"   # the literal path SKILL.md Step 2 printed
 jq --arg k "{owner}/{repo}" --argjson n {stargazers_count} '
     if .stars | has($k) then error("data/repo-stars.json already has \($k)")
     else .stars += {($k): $n} end' \

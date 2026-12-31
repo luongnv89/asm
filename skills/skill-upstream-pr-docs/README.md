@@ -54,9 +54,11 @@ graph TD
 | --------------------------- | -------------------------------------------------------------- |
 | `references/pr-template.md` | PR title + body template with the before/after metrics table   |
 | `references/tone-guide.md`  | Friendly, suggestion-style wording patterns for the PR comment |
+| `references/cleanup.md`     | When the local clone is deleted or kept, and older leftovers   |
 
 ## Output
 
 - A dedicated branch on your GitHub fork of the target repo
 - A public pull request on the upstream repo with an `asm eval` before/after metrics table and suggestion-style tone
-- A local `.asm-improver/` directory containing `baseline.json`, per-iteration JSON, `report.md`, and `pr-body.md`
+- `.asm-improver/` with `baseline.json`, per-iteration JSON, `report.md`, and `pr-body.md`, on the fork's branch unless the target repo ignores that folder
+- No local clone after a successful push. If the clone still holds work that is not on the fork, it is kept and the report gives its path and size

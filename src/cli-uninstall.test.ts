@@ -16,6 +16,7 @@ import {
   rm,
   writeFile,
   mkdir,
+  readdir,
   readFile,
   lstat,
   readlink,
@@ -42,6 +43,24 @@ vi.mock("./utils/lock", async (importOriginal) => {
     ) => {
       await lockHooks.beforeRemoveIf?.();
       return actual.removeLockEntryIf(...args);
+    },
+  };
+});
+
+// A hook run just before the removal starts, to stage a folder that appears
+// after the scan (#1059). Everything else passes through.
+const uninstallerHooks = vi.hoisted(() => ({
+  beforeRemoval: null as null | (() => Promise<void>),
+}));
+vi.mock("./uninstaller", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./uninstaller")>();
+  return {
+    ...actual,
+    executeRemoval: async (
+      ...args: Parameters<typeof actual.executeRemoval>
+    ) => {
+      await uninstallerHooks.beforeRemoval?.();
+      return actual.executeRemoval(...args);
     },
   };
 });
@@ -921,6 +940,91 @@ describe.skipIf(process.platform === "win32")(
       expect(await lockSkills()).toHaveProperty("w4");
     });
 
+    test("removing another tool keeps a disabled tool's dangling link discoverable", async () => {
+      const entry = await installThenDelete();
+      await symlink(join(base, "moved"), globalCopy());
+      const cfgPath = (await asm("config", "path")).stdout.trim();
+      await asm("list", "--json");
+      const cfg = JSON.parse(await readFile(cfgPath, "utf-8"));
+      for (const provider of cfg.providers) {
+        if (provider.name === "claude") provider.enabled = false;
+      }
+      await writeFile(cfgPath, JSON.stringify(cfg));
+      await writeSkill(join(home, ".codex", "skills", "w4"), "w4");
+
+      expect((await asm("uninstall", "w4", "-p", "codex", "-y")).exitCode).toBe(
+        0,
+      );
+      expect((await lockSkills()).w4).toEqual(entry);
+      expect((await lstat(globalCopy())).isSymbolicLink()).toBe(true);
+      expect(
+        (await asm("uninstall", "w4", "-p", "claude", "-y")).exitCode,
+      ).toBe(0);
+      await expect(lstat(globalCopy())).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+    });
+
+    const danglingProjectLink = async () => {
+      const install = await asm(
+        "install",
+        "./skills/w4",
+        "-p",
+        "claude",
+        "-s",
+        "project",
+        "-y",
+      );
+      expect(install.exitCode).toBe(0);
+      const link = join(repo, ".claude", "skills", "w4");
+      await rm(link, { recursive: true });
+      await symlink(join(base, "moved"), link);
+      return link;
+    };
+
+    test("a project-scoped uninstall leaves a different project's dangling link alone", async () => {
+      const link = await danglingProjectLink();
+      const entry = (await lockSkills()).w4;
+      const other = join(base, "other");
+      await mkdir(other);
+      const res = await runCliInProcess(
+        ["uninstall", "w4", "-s", "project", "-y"],
+        {
+          cwd: other,
+          env: { HOME: home },
+        },
+      );
+      await expectKept(res, entry);
+      expect((await lstat(link)).isSymbolicLink()).toBe(true);
+    });
+
+    test("a project folder now pointing at the global folder cannot remove its dangling link", async () => {
+      const link = await danglingProjectLink();
+      const entry = (await lockSkills()).w4;
+      await mkdir(dirname(globalCopy()), { recursive: true });
+      await rename(link, globalCopy());
+      await rm(dirname(link), { recursive: true });
+      await symlink(dirname(globalCopy()), dirname(link));
+
+      const res = await asm("uninstall", "w4", "-s", "project", "-y");
+      await expectKept(res, entry);
+      expect((await lstat(globalCopy())).isSymbolicLink()).toBe(true);
+    });
+
+    test("relocating a global copy does not preserve the removed project link's lock", async () => {
+      const link = await danglingProjectLink();
+      await writeSkill(globalCopy(), "w4");
+      const codex = join(home, ".codex", "skills", "w4");
+      await mkdir(dirname(codex), { recursive: true });
+      await symlink(globalCopy(), codex);
+
+      const res = await asm("uninstall", "w4", "-p", "claude", "-y");
+      expect(res.exitCode).toBe(0);
+      expect((await lstat(codex)).isDirectory()).toBe(true);
+      await expect(lstat(link)).rejects.toMatchObject({ code: "ENOENT" });
+      expect(await lockSkills()).not.toHaveProperty("w4");
+    });
+
     test("dangling link recorded in lock for a disabled provider is still found and unlinked (#1025)", async () => {
       await installThenDelete();
       await symlink(join(base, "nowhere"), globalCopy());
@@ -937,6 +1041,7 @@ describe.skipIf(process.platform === "win32")(
       await expect(lstat(globalCopy())).rejects.toMatchObject({
         code: "ENOENT",
       });
+      expect(await readdir(dirname(globalCopy()))).toEqual([]);
       expect(await lockSkills()).not.toHaveProperty("w4");
     });
 
@@ -1418,6 +1523,7 @@ describe.skipIf(process.platform === "win32")(
     });
 
     afterEach(async () => {
+      uninstallerHooks.beforeRemoval = null;
       await rm(base, { recursive: true, force: true });
     });
 
@@ -1434,6 +1540,9 @@ describe.skipIf(process.platform === "win32")(
       expect(res.stderr).toContain("Done.");
       expect(res.stderr).not.toContain("Repointed symlink");
       expect(res.stderr).not.toContain("Real folder relocation");
+      expect(res.stderr).not.toContain("Links will be repointed");
+      // No AGENTS.md exists in this HOME, so none was cleaned (#1061).
+      expect(res.stderr).not.toContain("Cleaned AGENTS.md block");
       await expect(lstat(copyOf(".claude"))).rejects.toMatchObject({
         code: "ENOENT",
       });
@@ -1451,12 +1560,55 @@ describe.skipIf(process.platform === "win32")(
 
       expect(res.exitCode).toBe(0);
       expect(res.stderr).toContain("Repointed symlink");
+      // Only links move, so the plan names no folder relocation (#1060).
+      expect(res.stderr).not.toContain("Real folder relocation");
+      expect(res.stderr).toContain(
+        `Links will be repointed to the kept copy: ${copyOf(".codex")} (codex)`,
+      );
       await expect(lstat(copyOf(".claude"))).rejects.toMatchObject({
         code: "ENOENT",
       });
       await expectOwnCopy(".codex");
       expect((await lstat(copyOf(".agents"))).isSymbolicLink()).toBe(true);
       expect(await realpath(copyOf(".agents"))).toBe(copyOf(".codex"));
+    });
+
+    test("a link also reached through a linked skills folder at another depth still resolves (#1104)", async () => {
+      await writeCopy(".agents");
+      await writeCopy(".hermes");
+      await mkdir(dirname(copyOf(".claude")), { recursive: true });
+      await symlink("../../.agents/skills/x", copyOf(".claude"));
+      const opencode = join(home, ".config", "opencode", "skills");
+      await mkdir(dirname(opencode), { recursive: true });
+      await symlink(dirname(copyOf(".claude")), opencode);
+
+      const res = await asm("uninstall", "x", "-p", "agents", "-y");
+
+      expect(res.exitCode).toBe(0);
+      await expect(lstat(copyOf(".agents"))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      expect(await realpath(copyOf(".claude"))).toBe(copyOf(".hermes"));
+      expect(await realpath(join(opencode, "x"))).toBe(copyOf(".hermes"));
+      await expectOwnCopy(".hermes");
+    });
+
+    test("a real folder that appears in the relocation slot after the scan: exit 1, both folders kept (#1059)", async () => {
+      await writeCopy(".claude");
+      await mkdir(dirname(copyOf(".codex")), { recursive: true });
+      await symlink(copyOf(".claude"), copyOf(".codex"));
+      uninstallerHooks.beforeRemoval = async () => {
+        await rm(copyOf(".codex"));
+        await writeCopy(".codex");
+      };
+
+      const res = await asm("uninstall", "x", "-p", "claude", "-y");
+
+      expect(res.exitCode).toBe(1);
+      expect(res.stderr).toContain("Failed to relocate real folder");
+      expect(res.stderr).not.toContain("Done.");
+      await expectOwnCopy(".claude");
+      await expectOwnCopy(".codex");
     });
 
     test("links only: the real folder still moves to a surviving link's slot", async () => {
@@ -1469,6 +1621,8 @@ describe.skipIf(process.platform === "win32")(
       const res = await asm("uninstall", "x", "-p", "claude", "-y");
 
       expect(res.exitCode).toBe(0);
+      expect(res.stderr).toContain("Real folder relocation");
+      expect(res.stderr).not.toContain("Links will be repointed");
       await expect(lstat(copyOf(".claude"))).rejects.toMatchObject({
         code: "ENOENT",
       });
@@ -1483,6 +1637,168 @@ describe.skipIf(process.platform === "win32")(
           "own content of .claude\n",
         );
       }
+    });
+  },
+);
+
+// ─── CLI integration: uninstall -p keeps a folder another tool links to (#1104) ───
+//
+// With `~/.codex/skills -> ~/.claude/skills` the scan lists one physical
+// folder twice, as a real folder both times. `-p claude` took the codex entry
+// for a separate copy and deleted the only one.
+
+describe.skipIf(process.platform === "win32")(
+  "CLI integration: uninstall -p keeps a skill another tool reaches through a linked skills folder (#1104)",
+  () => {
+    let base: string;
+    let home: string;
+    let proj: string;
+
+    const skillsOf = (tool: string) => join(home, tool, "skills");
+
+    const writeCopy = async (tool: string) => {
+      const dir = join(skillsOf(tool), "x");
+      await mkdir(dir, { recursive: true });
+      await writeFile(
+        join(dir, "SKILL.md"),
+        `---\nname: x\ndescription: demo\nversion: 1.0.0\n---\n# x\n`,
+      );
+      await writeFile(join(dir, "notes.md"), `own content of ${tool}\n`);
+    };
+
+    /** Make `link`, with its parent folders, a link to `target`. */
+    const linkTo = async (target: string, link: string) => {
+      await mkdir(dirname(link), { recursive: true });
+      await symlink(target, link);
+    };
+
+    beforeEach(async () => {
+      base = await realpath(await mkdtemp(join(tmpdir(), "asm-1104-un-")));
+      home = join(base, "home");
+      proj = join(base, "proj");
+      await mkdir(home);
+      await mkdir(proj);
+      await writeCopy(".claude");
+    });
+
+    afterEach(async () => {
+      await rm(base, { recursive: true, force: true });
+    });
+
+    const asm = (...args: string[]) =>
+      runCliInProcess(args, { cwd: proj, env: { HOME: home } });
+
+    /** Everything on disk but asm's own config folder. */
+    const snapshot = async () =>
+      Object.fromEntries(
+        Object.entries(await snapshotTree(base)).filter(
+          ([path]) => !path.startsWith(join("home", ".config")),
+        ),
+      );
+
+    /** Run the uninstall; it must refuse, name `user`, and change nothing. */
+    const expectRefused = async (user: string, ...args: string[]) => {
+      const before = await snapshot();
+      const res = await asm("uninstall", "x", "-p", "claude", "-y", ...args);
+      expect(res.exitCode).toBe(1);
+      expect(res.stderr).toContain(`is also used by ${user}`);
+      expect(res.stderr).toContain("Nothing was removed");
+      expect(res.stdout + res.stderr).not.toContain("Done.");
+      expect(await snapshot()).toEqual(before);
+    };
+
+    test("~/.codex/skills links to ~/.claude/skills: refused, both skills folders kept", async () => {
+      await linkTo("../.claude/skills", skillsOf(".codex"));
+      await expectRefused("Codex");
+      expect(await realpath(join(skillsOf(".codex"), "x"))).toBe(
+        join(skillsOf(".claude"), "x"),
+      );
+    });
+
+    test("the whole tool folder is the link (~/.codex -> ~/.claude): refused", async () => {
+      await linkTo(".claude", join(home, ".codex"));
+      await expectRefused("Codex");
+    });
+
+    test("a third tool's link to the copy still resolves", async () => {
+      await linkTo("../.claude/skills", skillsOf(".codex"));
+      const third = join(skillsOf(".agents"), "x");
+      await linkTo("../../.claude/skills/x", third);
+      await expectRefused("Codex");
+      expect(await readFile(join(third, "notes.md"), "utf-8")).toBe(
+        "own content of .claude\n",
+      );
+    });
+
+    test("a separate copy elsewhere does not help the tool that shares the folder: refused", async () => {
+      await linkTo("../.claude/skills", skillsOf(".codex"));
+      await writeCopy(".agents");
+      await expectRefused("Codex");
+    });
+
+    test("-s global still sees a project skills folder that links to the global one", async () => {
+      await linkTo(skillsOf(".claude"), join(proj, ".codex", "skills"));
+      await expectRefused("Codex", "-s", "global");
+    });
+
+    test("removing a dangling link keeps the empty folder another tool uses", async () => {
+      const entry = join(skillsOf(".claude"), "x");
+      await rename(entry, join(home, "moved-x"));
+      await symlink(join(home, "missing-x"), entry);
+      await linkTo("../.claude/skills", skillsOf(".codex"));
+
+      const res = await asm("uninstall", "x", "-p", "claude", "-y");
+
+      expect(res.exitCode).toBe(0);
+      expect(await readdir(skillsOf(".claude"))).toEqual([]);
+      expect(await realpath(skillsOf(".codex"))).toBe(skillsOf(".claude"));
+    });
+
+    test("the claude entry is itself a link: it is removed, the emptied folder Codex links to stays", async () => {
+      const source = join(home, "src", "x");
+      await mkdir(dirname(source));
+      await rename(join(skillsOf(".claude"), "x"), source);
+      await symlink(source, join(skillsOf(".claude"), "x"));
+      await linkTo("../.claude/skills", skillsOf(".codex"));
+
+      const res = await asm("uninstall", "x", "-p", "claude", "-y");
+
+      expect(res.exitCode).toBe(0);
+      expect(await readdir(skillsOf(".claude"))).toEqual([]);
+      expect(await realpath(skillsOf(".codex"))).toBe(skillsOf(".claude"));
+      expect(await readFile(join(source, "notes.md"), "utf-8")).toBe(
+        "own content of .claude\n",
+      );
+    });
+
+    test("the other tool has its own separate copy: the claude copy is removed", async () => {
+      await writeCopy(".codex");
+
+      const res = await asm("uninstall", "x", "-p", "claude", "-y");
+
+      expect(res.exitCode).toBe(0);
+      expect(res.stderr).toContain("Done.");
+      await expect(lstat(join(skillsOf(".claude"), "x"))).rejects.toMatchObject(
+        { code: "ENOENT" },
+      );
+      expect(
+        await readFile(join(skillsOf(".codex"), "x", "notes.md"), "utf-8"),
+      ).toBe("own content of .codex\n");
+    });
+
+    test("the other tool's linked skills folder leads elsewhere: the claude copy is removed", async () => {
+      await writeCopy(".agents");
+      await linkTo("../.agents/skills", skillsOf(".codex"));
+
+      const res = await asm("uninstall", "x", "-p", "claude", "-y");
+
+      expect(res.exitCode).toBe(0);
+      await expect(lstat(join(skillsOf(".claude"), "x"))).rejects.toMatchObject(
+        { code: "ENOENT" },
+      );
+      expect(
+        await readFile(join(skillsOf(".codex"), "x", "notes.md"), "utf-8"),
+      ).toBe("own content of .agents\n");
     });
   },
 );

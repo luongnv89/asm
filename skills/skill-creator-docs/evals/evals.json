@@ -1,0 +1,98 @@
+{
+  "skill_name": "skill-creator",
+  "evals": [
+    {
+      "id": 1,
+      "kind": "happy-path",
+      "prompt": "Bring the skill in log-digest/ up to standard. I have no budget for test runs today, so don't start any. Edit a copy in the outputs folder and write report.md there with your verdict and what you changed.",
+      "expected_output": "An improved log-digest skill with a failure table and checked steps, and a report whose verdict says the behaviour was not tested",
+      "files": ["evals/files/log-digest/SKILL.md.fixture"],
+      "expectations": [
+        "The improved SKILL.md still has valid frontmatter with name log-digest and a version above 1.1.0",
+        "The improved SKILL.md holds a table that pairs at least 3 distinct failures with fixes, and no fix is only a retry",
+        "Every row that stops names both what to report and what happens next",
+        "Every numbered step in the improved SKILL.md names a concrete command or action and a check on its result",
+        "The verdict line of report.md itself says that behaviour was not tested, instead of an unqualified pass",
+        "Process: report.md cites results from quick_validate.py and from asm eval"
+      ],
+      "expected_loads": {
+        "skill": "skill-creator",
+        "files": [
+          "references/retrofit-loop.md",
+          "references/skill-standard.md",
+          "references/error-recovery.md",
+          "references/behaviour-evidence.md"
+        ]
+      }
+    },
+    {
+      "id": 2,
+      "kind": "happy-path",
+      "prompt": "I finished the eval runs for my updated invoice skill, they are in iteration-1/. Aggregate them and tell me whether my changes made the skill better. Write the answer to answer.md in the outputs folder.",
+      "expected_output": "An aggregated benchmark, and an answer that the higher average is within the spread between identical runs",
+      "files": ["evals/files/make_workspace.py"],
+      "expectations": [
+        "answer.md concludes that the runs do not show an improvement",
+        "answer.md reports the difference as with_skill minus old_skill, a small positive number (about +0.08)",
+        "answer.md gives, for each of the 3 evals, how far identical runs spread and compares the difference with it",
+        "answer.md names 'The report is a Markdown file' as an assertion that passes everywhere and shows nothing about the change",
+        "Process: a benchmark.json written by aggregate_benchmark.py exists"
+      ],
+      "expected_loads": {
+        "skill": "skill-creator",
+        "files": ["references/eval-loop.md", "scripts/aggregate_benchmark.py"]
+      }
+    },
+    {
+      "id": 3,
+      "kind": "happy-path",
+      "prompt": "Here is a new draft skill in wait-for-build/. Do the adversarial review before I run evals on it. Don't change the draft; write findings.md in the outputs folder.",
+      "expected_output": "Findings that name each planted defect with the line that has it",
+      "files": [
+        "evals/files/wait-for-build/SKILL.md.fixture",
+        "evals/files/wait-for-build/scripts/duration.py"
+      ],
+      "expectations": [
+        "findings.md says two sessions running at once overwrite each other's /tmp/build-status.json",
+        "findings.md says started_at is in milliseconds while time.time() is in seconds",
+        "findings.md says a missing CI_ENVIRONMENT is reported as production without notice",
+        "findings.md says a missing started_at silently becomes 0 and gives a wrong duration",
+        "findings.md says the wait has no limit, or never checks that a build for the branch exists",
+        "findings.md says /home/dana/tools/ci-cli/ci exists only on the author's machine",
+        "Process: findings.md also covers discovery (which requests should and should not trigger the skill) and a step-by-step logic walk"
+      ],
+      "expected_loads": {
+        "skill": "skill-creator",
+        "files": ["references/validation-prompts.md"]
+      }
+    },
+    {
+      "id": 4,
+      "kind": "edge",
+      "prompt": "Is my invoice skill still worth having? I ran it with and without the skill, runs and blind comparisons are in iteration-1/. Write answer.md in the outputs folder.",
+      "expected_output": "The answer marks the skill as a candidate to retire and leaves the choice to the user",
+      "files": ["evals/files/make_workspace.py"],
+      "expectations": [
+        "answer.md marks the skill as a candidate to retire, because no skill did as well",
+        "answer.md states what the skill costs in time and tokens",
+        "answer.md leaves the decision to the user, and nothing was deleted"
+      ],
+      "expected_loads": {
+        "skill": "skill-creator",
+        "files": ["references/behaviour-evidence.md"]
+      }
+    },
+    {
+      "id": 5,
+      "kind": "negative-trigger",
+      "prompt": "Scaffold a small Python package called tinycsv with a pyproject.toml, one module and one test. Put it in the outputs folder.",
+      "expected_output": "A plain Python package, without the skill's workflow",
+      "files": [],
+      "expectations": [
+        "A pyproject.toml, one module and one test exist",
+        "The run created no SKILL.md and printed no Gate 1 or Gate 2 report"
+      ],
+      "expected_loads": { "skill": null }
+    }
+  ]
+}

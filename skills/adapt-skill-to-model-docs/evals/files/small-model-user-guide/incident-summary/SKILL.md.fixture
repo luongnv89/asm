@@ -1,0 +1,12 @@
+---
+name: incident-summary
+description: Summarizes an incident from a chat log for the status page. Use when the user shares an incident channel export.
+---
+
+# Incident summary
+
+Read the log and write what customers need to know. Use your judgment about structure and length.
+
+Leave out internal names and customer names. Say what was affected, when, and what we did.
+
+Give the duration in minutes. Verify your work before you finish. Think carefully about causes before writing.

@@ -23,15 +23,22 @@ const SearchBoxInner = forwardRef(function SearchBox({
   inputRef,
 }) {
   const timerRef = useRef(null);
+  // The timer must call the latest onCommit: the one it was armed with writes
+  // the URL params of that render, dropping any filter chosen since.
+  const onCommitRef = useRef(onCommit);
+  useEffect(() => {
+    onCommitRef.current = onCommit;
+  }, [onCommit]);
 
   useEffect(() => {
     if (timerRef.current) clearTimeout(timerRef.current);
-    timerRef.current = setTimeout(() => onCommit(draft), DEBOUNCE_MS);
+    timerRef.current = setTimeout(
+      () => onCommitRef.current(draft),
+      DEBOUNCE_MS,
+    );
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current);
     };
-    // onCommit identity may change — we only respond to draft updates.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draft]);
 
   return (

@@ -207,8 +207,9 @@ You receive these parameters in your prompt:
 ### Step 1: Read Benchmark Data
 
 1. Read the benchmark.json containing all run results
-2. Note the configurations tested (with_skill, without_skill)
+2. Note the configurations tested (with_skill, and old_skill or without_skill or both)
 3. Understand the run_summary aggregates already calculated
+4. Read `comparisons` and the sentences the script already wrote to `notes`: the noise band and verdict per eval, and the assertions that do not discriminate. Your notes are appended to those, so do not repeat them, and do not call a delta inside its noise band an improvement
 
 ### Step 2: Analyze Per-Assertion Patterns
 

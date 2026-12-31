@@ -695,9 +695,6 @@ const LUONGNV89_SKILLS_INDEX = {
   indexUpdatedAt: "2026-11-06T01:00:30.490Z",
 } as const;
 
-const EXTRAS_MOVE =
-  "moved skills/ -> extras/ upstream (luongnv89/skills#606, 683e311)";
-
 /**
  * Bundle installUrls whose skill exists upstream but is missing from the
  * committed `data/skill-index/` snapshot. Each entry is pinned to the
@@ -708,39 +705,7 @@ const EXTRAS_MOVE =
  * Every new entry needs an upstream existence check (the SKILL.md at that
  * path on the repo's default branch, with the commit SHA) cited in its PR.
  */
-const PENDING_INDEX_REFRESH: ReadonlyMap<string, PendingIndexEntry> = new Map([
-  [
-    "github:luongnv89/skills:skills/cut-release",
-    {
-      ...LUONGNV89_SKILLS_INDEX,
-      reason: "renamed from ship upstream (98ed9e3, #694/#695)",
-    },
-  ],
-  [
-    "github:luongnv89/skills:extras/appstore-review-checker",
-    { ...LUONGNV89_SKILLS_INDEX, reason: EXTRAS_MOVE },
-  ],
-  [
-    "github:luongnv89/skills:extras/aso-marketing",
-    { ...LUONGNV89_SKILLS_INDEX, reason: EXTRAS_MOVE },
-  ],
-  [
-    "github:luongnv89/skills:extras/brand-name-checker",
-    { ...LUONGNV89_SKILLS_INDEX, reason: EXTRAS_MOVE },
-  ],
-  [
-    "github:luongnv89/skills:extras/landing-page-generator",
-    { ...LUONGNV89_SKILLS_INDEX, reason: EXTRAS_MOVE },
-  ],
-  [
-    "github:luongnv89/skills:extras/seo-ai-optimizer",
-    { ...LUONGNV89_SKILLS_INDEX, reason: EXTRAS_MOVE },
-  ],
-  [
-    "github:luongnv89/skills:extras/dont-make-me-think",
-    { ...LUONGNV89_SKILLS_INDEX, reason: EXTRAS_MOVE },
-  ],
-]);
+const PENDING_INDEX_REFRESH: ReadonlyMap<string, PendingIndexEntry> = new Map();
 
 interface CommittedIndex {
   urls: Set<string>;

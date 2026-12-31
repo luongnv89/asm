@@ -6,6 +6,7 @@ import {
   writeFile,
   mkdir,
   rm,
+  readdir,
   readlink,
   lstat,
   chmod,
@@ -54,6 +55,9 @@ import {
   linkExistingSkill,
   SkillMdOutsideFolderError,
   cloneToTemp,
+  withTransport,
+  formatBothTransportsError,
+  type BothTransportsError,
 } from "./installer";
 import { auditSkillSecurity } from "./security-auditor";
 import { findInheritedLicenseFile } from "./evaluator-fix";
@@ -660,6 +664,65 @@ describe.skipIf(process.platform === "win32" || !existsSync("/bin/sh"))(
     });
   },
 );
+
+describe("withTransport (#1118)", () => {
+  const urls = { https: "https://h", ssh: "git@h" };
+  const auth = { stderr: "remote: Repository not found." };
+
+  test("auto goes on to SSH only after an auth failure", async () => {
+    const seen: string[] = [];
+    const run = (failure: object) => async (url: string) => {
+      seen.push(url);
+      if (url === urls.https) throw failure;
+      return url;
+    };
+    expect(await withTransport(urls, "auto", run(auth))).toBe(urls.ssh);
+    const other = { stderr: "Could not resolve host" };
+    await expect(withTransport(urls, "auto", run(other))).rejects.toBe(other);
+    expect(seen).toEqual([urls.https, urls.ssh, urls.https]);
+  });
+
+  test("a known auth failure skips HTTPS and stays in the error", async () => {
+    const ssh = { stderr: "Permission denied (publickey)." };
+    const run = vi.fn(async (_url: string) => {
+      throw ssh;
+    });
+    const err = await withTransport(urls, "auto", run, {
+      authError: auth,
+    }).catch((e: unknown) => e);
+    expect(run.mock.calls).toEqual([[urls.ssh]]);
+    expect(formatBothTransportsError(err as BothTransportsError)).toBe(
+      "Clone failed with both transports:\n" +
+        "  HTTPS: Clone failed: remote: Repository not found.\n" +
+        "  SSH:   Clone failed: Permission denied (publickey).",
+    );
+  });
+});
+
+describe("cloneToTemp transports", () => {
+  test("a failed clone names its transport and leaves no temp folder", async () => {
+    const tmp = await mkdtemp(join(tmpdir(), "asm-1118-tmp-"));
+    vi.stubEnv("TMPDIR", tmp);
+    const source = {
+      owner: "o",
+      repo: "r",
+      ref: null,
+      subpath: null,
+      cloneUrl: `file://${tmp}/no-https.git`,
+      sshCloneUrl: `file://${tmp}/no-ssh.git`,
+    };
+    try {
+      await expect(cloneToTemp(source, "ssh")).rejects.toThrow(/no-ssh\.git/);
+      await expect(cloneToTemp(source, "auto")).rejects.toThrow(
+        /^Clone failed: [\s\S]*no-https\.git/,
+      );
+      expect(await readdir(tmp)).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(tmp, { recursive: true, force: true });
+    }
+  });
+});
 
 // Issue #897 — a relative core.hooksPath in the user's global git config
 // resolves inside the fresh clone, so git ran the post-checkout (and
@@ -3982,6 +4045,169 @@ describe.skipIf(process.platform === "win32")(
   },
 );
 
+// ─── A failed reinstall keeps the installed copy (#1082) ──────────────────
+//
+// The old copy was removed before the new one was written, so a failure left
+// it gone, or half removed when it held a read-only folder.
+
+describe.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "a reinstall that fails keeps the installed copy (#1082)",
+  () => {
+    let base: string;
+    let source: string;
+    let skills: string;
+    let target: string;
+    let before: Record<string, string>;
+
+    beforeEach(async () => {
+      base = await realpath(await mkdtemp(join(tmpdir(), "asm-1082-")));
+      source = join(base, "src", "w");
+      skills = join(base, "skills");
+      target = join(skills, "w");
+      await mkdir(join(source, "scripts"), { recursive: true });
+      await writeFile(join(source, "SKILL.md"), "---\nname: w\n---\n# new\n");
+      await mkdir(join(target, "locked"), { recursive: true });
+      await chmod(skills, 0o755);
+      await writeFile(join(target, "SKILL.md"), "---\nname: w\n---\n# old\n");
+      await writeFile(join(target, "locked", "x.md"), "old\n");
+      await chmod(join(target, "locked"), 0o555);
+      before = await snapshotTree(skills);
+    });
+
+    afterEach(async () => {
+      execFileSync("chmod", ["-R", "u+rwX", base]);
+      await rm(base, { recursive: true, force: true });
+    });
+
+    const plan = (): import("./utils/types").InstallPlan => ({
+      source: {
+        owner: "",
+        repo: "",
+        ref: null,
+        subpath: null,
+        cloneUrl: "",
+        sshCloneUrl: "",
+        isLocal: true,
+        localPath: source,
+      },
+      tempDir: source,
+      sourceDir: source,
+      targetDir: target,
+      skillName: "w",
+      force: true,
+      providerName: "agents",
+      providerLabel: "Agents",
+      scope: "global",
+    });
+
+    const provider = (name: string, global: string): ProviderConfig => ({
+      name,
+      label: name,
+      global,
+      project: `.${name}/skills`,
+      enabled: true,
+    });
+
+    // What makes the new copy fail, and the reason the install gives. The
+    // read-only folder in the source is copied first, so the unfinished copy
+    // holds a folder that a plain recursive delete cannot empty.
+    const failures: Array<[string, () => Promise<void>, RegExp]> = [
+      [
+        "a source file that cannot be read",
+        async () => {
+          await mkdir(join(source, "a-locked"));
+          await writeFile(join(source, "a-locked", "f"), "f\n");
+          await chmod(join(source, "a-locked"), 0o555);
+          await writeFile(join(source, "z.md"), "z\n");
+          await chmod(join(source, "z.md"), 0o000);
+        },
+        /^Failed to install: EACCES/,
+      ],
+      [
+        "a source entry that cannot be copied",
+        async () => {
+          execFileSync("mkfifo", [join(source, "scripts", "pipe")]);
+        },
+        /^Failed to install: .*FIFO/,
+      ],
+      [
+        "script dependencies that do not install",
+        () => writeFile(join(source, "scripts", "package.json"), "{ not json"),
+        /^Kept the installed copy: failed to install dependencies in scripts\//,
+      ],
+    ];
+    for (const [label, breakSource, reason] of failures) {
+      test(`${label}: the old copy is as it was, nothing beside it`, async () => {
+        await breakSource();
+        await expect(executeInstall(plan())).rejects.toThrow(reason);
+        expect(await snapshotTree(skills)).toEqual(before);
+      });
+    }
+
+    // Without -f a folder whose SKILL.md has another name is not known to be
+    // this skill, and the new files go over its own.
+    test("no force, a folder there already: as it was when the copy fails, else its own files stay", async () => {
+      const unforced = { ...plan(), force: false };
+      await writeFile(join(source, "z.md"), "z\n");
+      await chmod(join(source, "z.md"), 0o000);
+      await expect(executeInstall(unforced)).rejects.toThrow(/EACCES/);
+      expect(await snapshotTree(skills)).toEqual(before);
+
+      await chmod(join(source, "z.md"), 0o644);
+      await executeInstall(unforced);
+      expect(await readdir(skills)).toEqual(["w"]);
+      expect((await readdir(target)).sort()).toEqual([
+        "SKILL.md",
+        "locked",
+        "scripts",
+        "z.md",
+      ]);
+      expect(await readFile(join(target, "SKILL.md"), "utf-8")).toContain(
+        "# new",
+      );
+    });
+
+    test("a skills folder that cannot be written: the old copy is as it was", async () => {
+      await chmod(skills, 0o555);
+      await expect(executeInstall(plan())).rejects.toThrow(/EACCES/);
+      await chmod(skills, 0o755);
+      expect(await snapshotTree(skills)).toEqual(before);
+    });
+
+    test("-p all, a link that cannot be made: the old copy comes back", async () => {
+      await writeFile(join(base, "file"), "");
+      await expect(
+        executeInstallAllProviders(plan(), [
+          provider("agents", skills),
+          provider("claude", join(base, "file", "skills")),
+        ]),
+      ).rejects.toThrow(/ENOTDIR/);
+      expect(await snapshotTree(skills)).toEqual(before);
+    });
+
+    test("a dangling link at the target comes back when the copy fails", async () => {
+      await rename(target, join(base, "aside"));
+      await symlink("../nowhere", target);
+      execFileSync("mkfifo", [join(source, "scripts", "pipe")]);
+      await expect(executeInstall({ ...plan(), force: false })).rejects.toThrow(
+        /FIFO/,
+      );
+      expect(await snapshotTree(skills)).toEqual({
+        ".": "dir 755",
+        w: "link ../nowhere",
+      });
+    });
+
+    test("a reinstall that works replaces the old copy, read-only folder included, nothing beside it", async () => {
+      const result = await executeInstall(plan());
+      expect(result.path).toBe(target);
+      expect(result.warning).toBeUndefined();
+      expect(await readdir(skills)).toEqual(["w"]);
+      expect(await snapshotTree(target)).toEqual(await snapshotTree(source));
+    });
+  },
+);
+
 // ─── Never remove or write into the source through a link (#1019) ──────────
 
 describe.skipIf(process.platform === "win32")(
@@ -5796,7 +6022,7 @@ describe("linkExistingSkill", () => {
     const claudeDir = join(tempDir, "claude-skills");
     const skillDir = await createSkillInProvider(claudeDir, "code-review");
 
-    const targetPath = await linkExistingSkill(
+    const { path: targetPath } = await linkExistingSkill(
       "code-review",
       skillDir,
       "codex",
@@ -5835,7 +6061,7 @@ describe("linkExistingSkill", () => {
     const piSkillDir = await createSkillInProvider(piDir, "code-review");
 
     // Overwrite with force
-    const targetPath = await linkExistingSkill(
+    const { path: targetPath } = await linkExistingSkill(
       "code-review",
       piSkillDir,
       "codex",

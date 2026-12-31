@@ -469,7 +469,8 @@ export async function checkCrossToolLink(
  * a symlink. The source directory is the canonical install; the target is
  * a symlink in the new tool's skill directory.
  *
- * Returns the path of the created symlink.
+ * Returns the path of the created symlink, and `createLink`'s warning when
+ * the entry it replaced could not be removed.
  */
 export async function linkExistingSkill(
   skillName: string,
@@ -478,7 +479,7 @@ export async function linkExistingSkill(
   targetScope: "global" | "project",
   config: AppConfig,
   force: boolean = false,
-): Promise<string> {
+): Promise<{ path: string; warning?: string }> {
   const provider = config.providers.find((p) => p.name === targetProviderName);
   if (!provider) {
     throw new Error(
@@ -492,8 +493,8 @@ export async function linkExistingSkill(
   const targetPath = join(providerDir, skillName);
 
   // Use the linker's createLink which handles force, mkdir, and symlink
-  await createLink(sourcePath, providerDir, skillName, force);
+  const warning = await createLink(sourcePath, providerDir, skillName, force);
 
   debug(`install: linked "${skillName}" from ${sourcePath} -> ${targetPath}`);
-  return targetPath;
+  return { path: targetPath, warning };
 }

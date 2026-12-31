@@ -26,6 +26,9 @@ export {
   checkGitAvailable,
   isAuthError,
   cloneToTemp,
+  withTransport,
+  formatBothTransportsError,
+  type BothTransportsError,
   validateSkill,
   SkillMdOutsideFolderError,
   readSourceSkillMd,
@@ -38,6 +41,7 @@ export {
   OUTSIDE_SYMLINK_CATEGORY,
   executeInstall,
   executeInstallAllProviders,
+  interruptInstall,
   cleanupTemp,
   // ── The install target is never the source (#1019) ──
   type TargetSourceOverlap,

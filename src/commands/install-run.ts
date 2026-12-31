@@ -35,6 +35,7 @@ import {
   validateSkill,
   discoverSkills,
   cleanupTemp,
+  interruptInstall,
   resolveProvider,
   formatSkippedProviders,
   resolveSubpath,
@@ -138,16 +139,16 @@ export async function cmdInstall(args: ParsedArgs) {
     return `\n${ansi.cyan(`[Step ${currentStep}/${totalSteps}]`)} ${ansi.bold(label)}`;
   };
 
-  // SIGINT/SIGTERM cleanup handler
+  // SIGINT/SIGTERM/SIGHUP (closed terminal) cleanup handler
   const cleanup = () => {
-    if (tempDir) {
-      cleanupTemp(tempDir).finally(() => process.exit(1));
-    } else {
-      process.exit(1);
-    }
+    // First: the install under way may still be reading tempDir (#1082).
+    void interruptInstall()
+      .then(() => (tempDir ? cleanupTemp(tempDir) : undefined))
+      .finally(() => process.exit(1));
   };
   process.on("SIGINT", cleanup);
   process.on("SIGTERM", cleanup);
+  process.on("SIGHUP", cleanup);
 
   try {
     // Disambiguate path-shaped inputs that look like scoped names: if
@@ -894,7 +895,7 @@ export async function cmdInstall(args: ParsedArgs) {
           console.info(
             `${progress}Linking ${ansi.bold(stripControlBytes(inspection.metadata.name))} from ${ct.existingProviderLabel}...`,
           );
-          const targetPath = await linkExistingSkill(
+          const { path: targetPath, warning } = await linkExistingSkill(
             inspection.skillName,
             ct.existingPath,
             provider.name,
@@ -909,10 +910,16 @@ export async function cmdInstall(args: ParsedArgs) {
             version: inspection.metadata.version,
             provider: `Linked from ${ct.existingProviderLabel}`,
             source: `link:${ct.existingPath}`,
+            warning,
           });
           console.info(
             `${progress}${ansi.green("✓")} ${stripControlBytes(inspection.metadata.name)} linked to ${ansi.dim(stripControlBytes(targetPath))}`,
           );
+          if (warning) {
+            console.error(
+              `${progress}  ${ansi.yellow("warning:")} ${stripControlBytes(warning)}`,
+            );
+          }
 
           // Write lock entry for tracking
           try {
@@ -974,6 +981,11 @@ export async function cmdInstall(args: ParsedArgs) {
             `${progress}  ${ansi.dim(formatProviderSkipped(skipped))}`,
           );
         }
+        if (result.warning) {
+          console.error(
+            `${progress}  ${ansi.yellow("warning:")} ${stripControlBytes(result.warning)}`,
+          );
+        }
 
         // Write lock entry for tracking
         if (!args.flags.library) {
@@ -1025,6 +1037,7 @@ export async function cmdInstall(args: ParsedArgs) {
     // Remove signal handlers
     process.removeListener("SIGINT", cleanup);
     process.removeListener("SIGTERM", cleanup);
+    process.removeListener("SIGHUP", cleanup);
 
     // Any skill that failed here fails the command, in every output mode
     // (#1027); the others stay installed.
@@ -1056,6 +1069,7 @@ export async function cmdInstall(args: ParsedArgs) {
         license_carried: r.licenseCarried ?? null,
         license_not_carried: r.licenseNotCarried ?? null,
         links_dropped: r.linksDropped ?? null,
+        warning: r.warning ?? null,
         providers_skipped: r.providersSkipped ?? null,
       }));
       console.log(
@@ -1113,6 +1127,7 @@ export async function cmdInstall(args: ParsedArgs) {
     // Remove signal handlers
     process.removeListener("SIGINT", cleanup);
     process.removeListener("SIGTERM", cleanup);
+    process.removeListener("SIGHUP", cleanup);
 
     const message = errorMessage(err);
     const duplicates = (err as { duplicates?: unknown } | null)?.duplicates;

@@ -1,0 +1,14 @@
+---
+name: invoice-totals
+description: Checks that supplier invoices add up and match their purchase orders. Use when the user shares an invoice to verify or asks why an invoice doesn't match a PO.
+---
+
+# Invoice totals
+
+Accounts payable pays whatever we mark as matched, so a wrong match costs real money, while a flagged invoice costs one email.
+
+Compute totals with `python scripts/total.py <invoice.csv>`, which applies our rounding rule (per line, half up).
+
+An invoice matches when every line's quantity and unit price equal the PO's and the total is within $0.05. Freight is allowed without a PO line up to $75. Never mark an invoice as matched when a line is missing from the PO, even if the total agrees, because that is how duplicate billing got through in the past.
+
+Report the result as `MATCHED` or `FLAGGED` on the first line, which the AP tracker reads. Then say in plain sentences what differs and by how much.

@@ -95,7 +95,7 @@ deliberate pass, with its gates checked once at the end:
 - **Take the baseline first.** Subpath B3 is selected _before_ Phase 0, so no earlier run
   has captured one, and nothing has synced the repo or set `$QV`. Before the first edit,
   run `retrofit-loop.md` → _Inputs_, _Resolve the validator_, and
-  _Repo Sync Before Edits (mandatory)_. Then run `"$PY" "$QV" "$SKILL_PATH"`,
+  _Repo Sync Before Edits (mandatory)_. Then run `PYTHONDONTWRITEBYTECODE=1 "$PY" "$QV" "$SKILL_PATH"`,
   `asm eval "$SKILL_PATH" --json`, and a SKILL.md body line count, and record all
   three as the conversion report's **Before** column. Inspect all other Gate 1
   requirements, including `human-review-audit.md`, before confirming precondition
@@ -103,12 +103,17 @@ deliberate pass, with its gates checked once at the end:
   Save the five checks to `$ART/baseline-human-review.md` before edits, with `ART="$(python3 <skill-creator>/scripts/docs_folder.py "$SKILL_PATH")/.asm-improver"` (the docs folder, never the skill folder or the cwd).
   If an applicable check fails, route the target to Subpath B1 before conversion.
 - Apply `human-review-audit.md` after conversion. Repair failed target requirements before the final gate checks. Record their Gate 1 status and use the output contract in the conversion report.
-- Re-run `"$PY" "$QV" "$SKILL_PATH"` and `asm eval "$SKILL_PATH" --json` after all conversion and audit edits.
+- Re-run `PYTHONDONTWRITEBYTECODE=1 "$PY" "$QV" "$SKILL_PATH"` and `asm eval "$SKILL_PATH" --json` after all conversion and audit edits.
 - **Both gates must be no worse than before the conversion.** If either regressed and
   a targeted fix does not recover it, **revert the conversion** and report the
   delegability finding as advisory — the same outcome as never converting.
 
 ## Version bump
+
+A conversion rewrites instructions, so take the `old_skill` snapshot (_The snapshot_) before the first edit and
+close with the runs and the ablation in `behaviour-evidence.md`. Without the runs the verdict is
+`PASS (static only — behaviour not tested)`. Without the ablation, keep the measured verdict and
+report `Ablation: not measured`.
 
 A conversion is a **MAJOR** bump on the target (`X.0.0`) — restructured workflow, per
 `retrofit-loop.md` → _Phase 5_. Bump once for the whole conversion, not per converted step, and

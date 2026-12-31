@@ -6,13 +6,13 @@ compatibility: Claude Code
 allowed-tools: Bash Read Write Edit Grep Glob WebFetch Agent
 effort: high
 metadata:
-  version: 2.4.5
+  version: 2.5.0
   author: luongnv89
 ---
 
 # Skill Index Updater
 
-You are adding new skill repository sources to the ASM (Agent Skill Manager) curated index. This is the pipeline that powers the skill catalog at https://luongnv.com/asm/ — every repo you add here becomes discoverable and installable by thousands of users.
+You are adding new skill repository sources to the ASM (Agent Skill Manager) curated index. This is the pipeline that powers the skill catalog at https://luongnv.com/asm/.
 
 ## Example
 
@@ -55,7 +55,7 @@ The user provides one or more GitHub repository URLs: `https://github.com/owner/
 
 ## Pipeline
 
-Follow these steps in order. Each step has a verification check — do not proceed to the next step if verification fails.
+Follow these steps in order. Do not proceed to the next step if verification fails.
 
 You are the **orchestrator**. Steps 2 and 3 are the heavy ones, and you delegate both: each names the slice of `references/` its worker needs and hands that slice over as the worker's `Input`. In those two steps you never clone a repo, read a `SKILL.md`, or run `asm eval` yourself, and you never open the two contract files — the workers do. This keeps the clones and contract text out of your context budget. (Step 7's manual-generation fallback is the one place you may call `asm eval` directly.)
 
@@ -84,13 +84,19 @@ If every repo is `INVALID`, stop and tell the user.
 
 ### Step 2: Discover Skills in Each Repository (workers, one per repo)
 
+First list leftovers from earlier runs (`references/cleanup.md`), then create this run's folder. Use the literal path it prints wherever `<run folder>` appears:
+
+```bash
+d="$(mktemp -d "${TMPDIR:-/tmp}/skill-index-updater.XXXXXX")" && (cd "$d" && pwd -P)
+```
+
 Spawn one discovery worker per valid repo, **in the same turn** so they run concurrently. Each worker's contract:
 
-- Input: `references/discovery-contract.md`, plus that repo's `owner` and `repo`
+- Input: `references/discovery-contract.md`, plus that repo's `owner` and `repo`, and the run folder
 - Output: the fixed JSON in that contract — `{owner, repo, tempRoot, clonePath, status, error, skills[]}`, one object per repo
 - You do NOT read `references/discovery-contract.md` yourself; the worker does
 
-Keep every worker's `tempRoot` and `clonePath`: Step 3 runs against the clone, Cleanup deletes the `tempRoot`. There is no shared `$TEMP_DIR` in your shell — the clones were made in the workers'.
+Keep every worker's `tempRoot` and `clonePath`: Step 3 runs against the clone.
 
 Report how many skills were found per repo. If a repo returns `status: "no-skills"`, ask the user whether to include it anyway. If a repo returns `status: "clone-failed"`, skip it, report its `error`, and continue with the others.
 
@@ -154,19 +160,13 @@ Set the top-level `updatedAt` to the current ISO date.
 
 ### Step 7: Generate Index Files (one repo at a time)
 
-Ingest **only** the repos this run adds or updates. Do not run `npm run preindex`: it re-ingests every enabled repo, which fills the diff with unrelated index refreshes (that is `refresh-index`'s job). Use the repo's own CLI, with `ASM_CONFIG_DIR` pointed at a scratch directory so the user's real `~/.config/agent-skill-manager/skill-index/` is never written:
+Ingest **only** the repos this run adds or updates. Do not run `npm run preindex`: it re-ingests every enabled repo, which fills the diff with unrelated index refreshes (that is `refresh-index`'s job). Use the repo's own CLI, with `ASM_CONFIG_DIR` pointed inside the run folder so the user's real `~/.config/agent-skill-manager/skill-index/` is never written.
 
-Create the scratch directory once and record its literal path (many hosts start each command in a fresh shell):
-
-```bash
-mktemp -d    # e.g. /var/folders/.../tmp.AbC123 — use this literal path as INGEST_HOME below
-```
-
-Then, once per repo. When the repo's entry in `data/skill-index-resources.json` has `excludeSkills`, pass each name as its own `--exclude` flag, so the file matches what `npm run preindex` would write (no entry or no `excludeSkills`: no flags). Empty names are dropped. A name containing a comma stops this repo's ingest, because `asm` splits an `--exclude` value on commas and would exclude two names instead of one:
+Run this once per repo. When the repo's entry in `data/skill-index-resources.json` has `excludeSkills`, pass each name as its own `--exclude` flag, so the file matches what `npm run preindex` would write (no entry or no `excludeSkills`: no flags). Empty names are dropped. A name containing a comma stops this repo's ingest, because `asm` splits an `--exclude` value on commas and would exclude two names instead of one:
 
 ```bash
 ROOT="$(git rev-parse --show-toplevel)"
-INGEST_HOME="<literal path from mktemp>"
+INGEST_HOME="<run folder>/ingest"; mkdir -p "$INGEST_HOME"
 if EXCLUDES="$(jq -r --arg s "github:{owner}/{repo}" '
     [.repos[] | select(.source == $s) | (.excludeSkills // [])[] | select(length > 0)]
     | if any(.[]; contains(",")) then error("excludeSkills value contains a comma; asm splits --exclude on commas, so it would exclude two names") else .[] end' \
@@ -261,6 +261,7 @@ End the run with a short report:
 2. **Evidence** — the Step 9 summary, the per-repo audit counts, and the PR URL.
 3. **Uncertainty** — the audit is lightweight and `asm eval` scores structure, not behavior: no indexed skill was run. Name any repo indexed by the manual fallback, any repo skipped as INVALID or clone-failed, and any non-empty `unmatchedExcludes` from Step 7 (with its repo).
 4. **Decision** — the user reviews and merges the PR. Name any WARN/FLAG skill they should look at first. If nothing needs their attention, say "No approval needed beyond the PR review."
+5. **Cleanup** — run folder removed, or its path, size and reason; leftovers found.
 
 ## Acceptance Criteria
 
@@ -287,15 +288,12 @@ When a URL, clone, ingest, catalog build, auth, or PR step fails, or a repo is n
 
 ## Cleanup
 
-After completion, delete every temp directory this run made:
+At **every** end from Step 2 on — PR opened, nothing to add, a decline, a stop or failure at any step — follow `references/cleanup.md`. It deletes the run folder, clones included, after a target check, and offers older leftovers only with the user's own yes.
 
-- When Step 2 was delegated: the `tempRoot` each worker returned verbatim. Never derive the target from `clonePath`.
-- If you ran Step 2 inline, your own `mktemp -d` directory instead.
-- The Step 7 `INGEST_HOME` (its literal path).
+To free a dropped repo's clone early, use the `tempRoot` each worker returned verbatim, never a path derived from `clonePath`:
 
 ```bash
-rm -rf "<tempRoot>"      # one per repo
-rm -rf "<INGEST_HOME literal path>"
+R="<run folder>"; [ -n "$R" ] && [ "$(cd "<tempRoot>" && pwd -P)" = "$R/$(basename "<tempRoot>")" ] && rm -rf "<tempRoot>"
 ```
 
 ## Self-Improve
@@ -316,9 +314,10 @@ Optional and propose-only. After the run's result is delivered, run this check:
 
 ## References
 
-- `references/discovery-contract.md` — the Step 2 worker's slice: clone, discover, and report every SKILL.md as fixed JSON (including the `tempRoot` Cleanup deletes)
+- `references/discovery-contract.md` — the Step 2 worker's slice: clone, discover, and report every SKILL.md as fixed JSON
 - `references/audit-eval-contract.md` — the Step 3 worker's slice: lightweight audit + `asm eval`, returned as fixed JSON rows
 - `references/manual-index.md` — Step 7 fallback: hand-built index file for a repo whose ingest failed
 - `references/commit-and-pr.md` — Step 10 staging, commit message, and PR body template
 - `references/star-baseline.md` — Steps 8–9 star baseline for NEW repos
-- `references/edge-cases.md` — the required response to each failure or unusual-repo condition (bad URL, clone/ingest/build failure, auth, already-indexed repo)
+- `references/edge-cases.md` — the required response to each failure or unusual-repo condition
+- `references/cleanup.md` — run-folder deletion and older leftovers

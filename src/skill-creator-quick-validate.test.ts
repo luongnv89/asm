@@ -208,7 +208,72 @@ describe.skipIf(!pythonAvailable)(
         join(REPO_ROOT, "skills/skill-creator"),
       );
       expect(status).toBe(0);
-      expect(stderr).not.toContain(WARNING);
+      expect(stderr).toBe("");
+    });
+  },
+);
+
+describe.skipIf(!pythonAvailable)(
+  "quick_validate.py error-recovery table (skipped when python3 with PyYAML is not available)",
+  () => {
+    const RECOVERY = "no '## Error recovery' failure -> fix table";
+    const STEPS = ["## Step 1 — Fetch", "", "## Step 2 — Render", ""];
+    const TABLE = [
+      "| Step | Failure | Fix |",
+      "| ---- | ------- | --- |",
+      "| 1 | HTTP 401 | Stop. Report the URL. Next: renew the token |",
+    ];
+    const END = ["", "## Self-Improve"];
+
+    test.each([
+      ["no section", [...STEPS, ...END]],
+      [
+        "a section without a table",
+        [...STEPS, "## Error recovery", "", "Try again.", ...END],
+      ],
+      [
+        "a table with no data row",
+        [...STEPS, "## Error recovery", "", ...TABLE.slice(0, 2), ...END],
+      ],
+      [
+        "a table under the next heading",
+        [...STEPS, "## Error recovery", "", "## Report", "", ...TABLE, ...END],
+      ],
+      [
+        "a section quoted in a fence",
+        [...STEPS, FENCE3, "## Error recovery", ...TABLE, FENCE3, ...END],
+      ],
+      [
+        "phases instead of steps",
+        ["### Phase 1 — A", "### Phase 2 — B", ...END],
+      ],
+    ])("ordered steps with %s: warns, exit 0", (_name, body) => {
+      const { status, stderr } = validateBody(body);
+      expect(status).toBe(0);
+      expect(stderr).toContain(RECOVERY);
+    });
+
+    test.each([
+      ["a filled table", [...STEPS, "## Error recovery", "", ...TABLE, ...END]],
+      [
+        "a pointer to the table",
+        [
+          ...STEPS,
+          "## Error recovery",
+          "",
+          "Read `references/errors.md`.",
+          ...END,
+        ],
+      ],
+      [
+        "no ordered steps (knowledge skill)",
+        ["## Safe DDL", "", "## Locking", ...END],
+      ],
+      ["one step heading", ["## Step 1 — Only", ...END]],
+    ])("%s: no warning", (_name, body) => {
+      const { status, stderr } = validateBody(body);
+      expect(status).toBe(0);
+      expect(stderr).not.toContain(RECOVERY);
     });
   },
 );

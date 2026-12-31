@@ -16,6 +16,7 @@ import {
   validateSkill,
   executeInstall,
   executeInstallAllProviders,
+  interruptInstall,
   cleanupTemp,
   resolveProvider,
   formatSkippedProviders,
@@ -379,8 +380,16 @@ export async function cmdBundle(args: ParsedArgs) {
         licenseCarried?: CarriedLicense;
         licenseNotCarried?: LicenseNotCarried;
         linksDropped?: DroppedLink[];
+        warning?: string;
         providersSkipped?: SkippedProvider[];
       }> = [];
+
+      // Leave no unfinished copy beside an installed skill (#1082).
+      const onSignal = () =>
+        void interruptInstall().finally(() => process.exit(1));
+      process.on("SIGINT", onSignal);
+      process.on("SIGTERM", onSignal);
+      process.on("SIGHUP", onSignal);
 
       for (const skill of skillsToInstall) {
         const shownName = stripControlBytes(skill.name);
@@ -460,6 +469,7 @@ export async function cmdBundle(args: ParsedArgs) {
               licenseNotCarried,
               linksDropped,
               providersSkipped,
+              warning,
             } = allProviders
               ? await executeInstallAllProviders(plan, allProviders)
               : await executeInstall(plan);
@@ -470,6 +480,7 @@ export async function cmdBundle(args: ParsedArgs) {
               ...(licenseNotCarried ? { licenseNotCarried } : {}),
               ...(linksDropped ? { linksDropped } : {}),
               ...(providersSkipped ? { providersSkipped } : {}),
+              ...(warning ? { warning } : {}),
             });
             console.error(`    ${ansi.green("+++")} ${shownName} installed`);
             if (licenseCarried) {
@@ -485,6 +496,11 @@ export async function cmdBundle(args: ParsedArgs) {
             for (const skipped of providersSkipped ?? []) {
               console.error(
                 `        ${ansi.dim(formatProviderSkipped(skipped))}`,
+              );
+            }
+            if (warning) {
+              console.error(
+                `        ${ansi.yellow("warning:")} ${stripControlBytes(warning)}`,
               );
             }
           } finally {
@@ -504,6 +520,10 @@ export async function cmdBundle(args: ParsedArgs) {
           );
         }
       }
+
+      process.removeListener("SIGINT", onSignal);
+      process.removeListener("SIGTERM", onSignal);
+      process.removeListener("SIGHUP", onSignal);
 
       // Summary
       const installed = results.filter((r) => r.status === "installed").length;

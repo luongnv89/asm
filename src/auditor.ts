@@ -425,7 +425,7 @@ export function formatAuditReport(report: AuditReport): string {
     lines.push("");
     lines.push(
       ansi.dim(
-        `  Run ${ansi.bold("asm uninstall <name>")} to remove a dangling symlink`,
+        `  Run ${ansi.bold("asm uninstall <name> -p <tool> -s <scope>")} and review the removal plan before confirming.`,
       ),
     );
     lines.push("");

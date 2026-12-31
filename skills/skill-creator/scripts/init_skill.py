@@ -39,7 +39,8 @@ metadata:
 **1. Workflow-Based** (best for sequential processes)
 - Works well when there are clear step-by-step procedures
 - Example: DOCX skill with "Workflow Decision Tree" → "Reading" → "Creating" → "Editing"
-- Structure: ## Overview → ## Workflow Decision Tree → ## Step 1 → ## Step 2...
+- Structure: ## Overview → ## Workflow Decision Tree → ## Step 1 → ## Step 2... → ## Error recovery
+- Step shape: "1. Run `<command>`. Check: <exit code, file state, or count>." One action per numbered step
 
 **2. Task-Based** (best for tool collections)
 - Works well when the skill offers different operations/capabilities
@@ -67,6 +68,15 @@ Delete this entire "Structuring This Skill" section when done - it's just guidan
 - Decision trees for complex workflows
 - Concrete examples with realistic user requests
 - References to scripts/templates/references as needed]
+
+## Error recovery
+
+[TODO: Keep this section when the skill runs ordered steps, with one row per step that can fail. Delete it for a knowledge or guidelines skill. Rules: skill-creator references/error-recovery.md. Delete this note.]
+
+| Step | Failure | Fix |
+| ---- | ------- | --- |
+| [TODO: step] | [TODO: the message, exit code, or state that shows it] | [TODO: the command or edit that removes the cause, then the step to resume at] |
+| [TODO: step] | [TODO: a failure this skill cannot fix] | Stop. Report [TODO: the command, its output, the file]. Next: [TODO: what the user does] |
 
 ## Resources
 

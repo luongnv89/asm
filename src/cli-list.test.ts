@@ -256,6 +256,30 @@ describe("CLI integration: list disabled skills with cwd = HOME (#806)", () => {
 
 describe("CLI integration: list shows dangling symlinks clearly (#1025)", () => {
   test.skipIf(process.platform === "win32")(
+    "a dangling Pi link keeps the legacy global folder warning",
+    async () => {
+      const home = await mkdtemp(join(homedir(), "home-1025-pi-"));
+      try {
+        const dir = join(home, ".pi", "skills");
+        await mkdir(dir, { recursive: true });
+        await symlink("missing", join(dir, "w4"));
+        const result = await runCliInProcess(["list", "-p", "pi", "--json"], {
+          env: { HOME: home },
+          cwd: home,
+        });
+        expect(result.exitCode).toBe(0);
+        const rows = JSON.parse(result.stdout);
+        expect(rows).toHaveLength(1);
+        expect(
+          rows[0].warnings.map((w: { category: string }) => w.category),
+        ).toEqual(["legacy-provider-path", "dangling-symlink"]);
+      } finally {
+        await rm(home, { recursive: true, force: true });
+      }
+    },
+  );
+
+  test.skipIf(process.platform === "win32")(
     "shows dangling links in default, --flat, --compact, --json and --machine outputs",
     async () => {
       const home = await mkdtemp(join(homedir(), "home-1025-list-"));

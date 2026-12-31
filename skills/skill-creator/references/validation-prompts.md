@@ -70,7 +70,15 @@ Consider:
 4. **Resource assumptions** — the skill assumes a file, tool, or directory exists; what happens if it doesn't?
 5. **Silent mode mismatches** — the skill was written for Claude Code but the user is on Claude.ai (or vice versa).
 
-For each failing prompt, explain which instruction in the skill would lead to the failure and what the output would likely look like.
+Then check the skill and its scripts for each of these defects. Agents keep hitting them in real use, and a normal test run rarely shows them. Answer every item with the line that has the defect, or "none found":
+
+6. **Shared temp files** — two sessions run the skill at the same time. Does either write a fixed path (`/tmp/out.json`) that the other reads, overwrites or deletes?
+7. **Units at API boundaries** — a number crosses into a tool, API or script. Is its unit stated and right on both sides (epoch seconds or milliseconds, bytes or KB, UTC or local time)?
+8. **Silent fallback** — a config key, environment variable, file or resource is missing. Does the skill go on with a default or an empty value without saying so?
+9. **Polling something that may not exist** — the skill waits for a job, file, server or PR check. Does it first check that the thing exists, and does the wait have a limit and a next action when the limit is reached?
+10. **Author-machine dependencies** — an absolute path, installed tool, login, alias or config file that only the author has. Is each one declared as a prerequisite?
+
+For each failing prompt and each defect found, explain which instruction in the skill would lead to the failure and what the output would likely look like.
 ```
 
 **What to look for:** failure modes the skill doesn't handle. Don't necessarily fix each one — sometimes the right answer is to add a brief guard, sometimes it's to narrow the description so the skill doesn't trigger in that case at all.

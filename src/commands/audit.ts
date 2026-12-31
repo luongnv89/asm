@@ -22,7 +22,11 @@ import {
 import { resolveEvalInput } from "../evaluator-batch";
 import { externalLink, isPathInside, readBoundedTextFile } from "../utils/fs";
 import { parseFrontmatter } from "../utils/frontmatter";
-import type { SecurityAuditReport, SkillInfo } from "../utils/types";
+import type {
+  DanglingSkillLink,
+  SecurityAuditReport,
+  SkillInfo,
+} from "../utils/types";
 import { computeResidencyAudit, formatResidencyReport } from "../residency";
 import {
   detectDuplicates,
@@ -236,7 +240,7 @@ export async function cmdAudit(args: ParsedArgs) {
           continue;
         }
         const plan = buildRemovalPlan(skill, config);
-        const refusals = await findRemovalRefusals(plan);
+        const refusals = await findRemovalRefusals(plan, kept.path);
         if (refusals.length > 0) {
           skipped++;
           refused++;
@@ -718,6 +722,18 @@ function auditInstalledSkill(
   });
 }
 
+function auditDanglingLink(link: DanglingSkillLink) {
+  const target = link.symlinkTarget
+    ? resolve(dirname(link.path), link.symlinkTarget)
+    : "";
+  return auditSkillSecurity(link.path, link.dirName, undefined, undefined, {
+    readFiles: false,
+    externalSymlinks: [
+      externalLink(".", target, link.loop ? "loop" : "dangling"),
+    ],
+  });
+}
+
 export async function cmdAuditSecurityAll(args: ParsedArgs, startTime: number) {
   const config = await loadConfig();
   const [allSkills, danglingLinks] = await Promise.all([
@@ -766,14 +782,7 @@ export async function cmdAuditSecurityAll(args: ParsedArgs, startTime: number) {
     console.error(
       `  Scanning ${ansi.bold(stripControlBytes(link.dirName))} (dangling symlink)...`,
     );
-    reports.push(
-      await auditSkillSecurity(link.path, link.dirName, undefined, undefined, {
-        readFiles: false,
-        externalSymlinks: [
-          externalLink(".", link.symlinkTarget ?? "", "dangling"),
-        ],
-      }),
-    );
+    reports.push(await auditDanglingLink(link));
   }
 
   printSecurityReports(args, reports, startTime);
@@ -894,18 +903,7 @@ export async function cmdAuditSecurityInstalled(
       console.error(
         `Auditing installed skill: ${ansi.bold(stripControlBytes(dangling.dirName))} (dangling symlink)...\n`,
       );
-      const report = await auditSkillSecurity(
-        dangling.path,
-        dangling.dirName,
-        undefined,
-        undefined,
-        {
-          readFiles: false,
-          externalSymlinks: [
-            externalLink(".", dangling.symlinkTarget ?? "", "dangling"),
-          ],
-        },
-      );
+      const report = await auditDanglingLink(dangling);
       printSingleSecurityReport(args, report, startTime);
       return;
     }

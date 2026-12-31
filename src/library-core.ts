@@ -24,14 +24,19 @@ import { getLibraryLockPath, getLibrarySkillsDir } from "./config";
 import { debug } from "./logger";
 import { parseFrontmatter, resolveVersion } from "./utils/frontmatter";
 import { copySkillTree, createDirSymlink } from "./utils/fs";
+import { removeFolder } from "./utils/replace-folder";
 import { untrustedRepoGitEnv } from "./utils/spawn";
 import {
   AtomicWritePostRenameError,
   withFileMutationLock,
   writeTextFileAtomically,
 } from "./utils/atomic-file";
-import { sourceToCloneUrl } from "./updater";
-import { sanitizeName } from "./installer-core";
+import { GitTransport, sourceToRemoteUrls } from "./git-transport";
+import {
+  BothTransportsError,
+  formatBothTransportsError,
+  sanitizeName,
+} from "./installer-core";
 import type {
   DroppedLink,
   LibraryLockFile,
@@ -235,6 +240,11 @@ async function resolveLocalSourceIdentity(
 
 export async function readLibraryLockFile(
   path: string,
+  onCorrupt = (backupPath: string) =>
+    console.error(
+      `Warning: library-lock.json was corrupted. Backup saved to ${backupPath}. Starting fresh.`,
+    ),
+  { backup = true }: { backup?: boolean } = {},
 ): Promise<LibraryLockFile> {
   let raw: string;
   try {
@@ -263,14 +273,14 @@ export async function readLibraryLockFile(
     return parsed as LibraryLockFile;
   } catch {
     const backupPath = path + ".bak";
-    try {
-      await copyFile(path, backupPath);
-    } catch {
-      // best effort backup
+    if (backup) {
+      try {
+        await copyFile(path, backupPath);
+      } catch {
+        // best effort backup
+      }
     }
-    console.error(
-      `Warning: library-lock.json was corrupted. Backup saved to ${backupPath}. Starting fresh.`,
-    );
+    onCorrupt(backupPath);
     return emptyLibraryLock();
   }
 }
@@ -390,11 +400,12 @@ export async function cloneRemoteLibrarySource(
   entry: LibrarySkillEntry,
   dirName: string,
   lockPath: string,
+  transport: GitTransport = new GitTransport(),
 ): Promise<
   { tempDir: string; commitHash: string } | { reason: string; tempDir?: string }
 > {
-  const cloneUrl = sourceToCloneUrl(entry.source);
-  if (!cloneUrl) {
+  const urls = sourceToRemoteUrls(entry.source);
+  if (!urls) {
     return { reason: "Cannot determine remote URL" };
   }
 
@@ -407,14 +418,18 @@ export async function cloneRemoteLibrarySource(
   if (ref && !isCommitSha) {
     cloneArgs.push("--branch", ref);
   }
-  cloneArgs.push(cloneUrl, tempDir);
 
   try {
-    await execFileAsync("git", cloneArgs, {
-      timeout: 60_000,
-      env: untrustedRepoGitEnv(),
-    });
+    await transport.run(urls, (url) =>
+      execFileAsync("git", [...cloneArgs, "--", url, tempDir], {
+        timeout: 60_000,
+        env: untrustedRepoGitEnv(),
+      }),
+    );
   } catch (err: unknown) {
+    if (err instanceof BothTransportsError) {
+      return { tempDir, reason: formatBothTransportsError(err) };
+    }
     const execErr = err as { stderr?: string; message?: string };
     return {
       tempDir,
@@ -490,7 +505,7 @@ export async function stageLibraryCopy(
     await rm(join(stagedDir, ".git"), { recursive: true, force: true });
     return { stagedDir, linksDropped };
   } catch (err) {
-    await rm(stagedDir, { recursive: true, force: true });
+    await removeFolder(stagedDir);
     throw err;
   }
 }
@@ -527,7 +542,7 @@ export async function replaceDirectoryAtomically(input: {
           };
         }
 
-        await rm(input.targetDir, { recursive: true, force: true });
+        await removeFolder(input.targetDir);
         if (backupDir) {
           try {
             await rename(backupDir, input.targetDir);
@@ -569,9 +584,9 @@ export async function replaceDirectoryAtomically(input: {
       };
     }
   } finally {
-    await rm(input.stagedDir, { recursive: true, force: true });
+    await removeFolder(input.stagedDir);
     if (backupDir && !preserveBackup) {
-      await rm(backupDir, { recursive: true, force: true });
+      await removeFolder(backupDir);
     }
   }
 }
@@ -779,6 +794,6 @@ export async function installLibrarySkill(
 
     return { name, version, libraryPath, linksDropped };
   } finally {
-    await rm(stagedDir, { recursive: true, force: true });
+    await removeFolder(stagedDir);
   }
 }

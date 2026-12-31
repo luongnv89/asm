@@ -1763,7 +1763,9 @@ describe.skipIf(process.platform === "win32")(
       expect(text.stdout).toContain('"w4"');
       expect(text.stdout).toContain("[dangling]");
       expect(text.stdout).toContain(join(base, "moved", "w4"));
-      expect(text.stdout).toContain("asm uninstall <name>");
+      expect(text.stdout).toContain(
+        "asm uninstall <name> -p <tool> -s <scope>",
+      );
 
       const json = await runAudit("audit", "--json");
       expect(json.exitCode).toBe(0);
@@ -1797,6 +1799,31 @@ describe.skipIf(process.platform === "win32")(
       ).toBe(true);
     });
 
+    test("relative link targets and loops use the same report format by name and with --all", async () => {
+      const skills = join(home, ".claude", "skills");
+      await symlink("../moved", join(skills, "gone"));
+      await symlink("loop", join(skills, "loop"));
+
+      const all = await runAudit("audit", "security", "--all", "--json");
+      expect(all.exitCode).toBe(0);
+      const reports = JSON.parse(all.stdout);
+      for (const [name, kind, target] of [
+        ["gone", "dangling", join(home, ".claude", "moved")],
+        ["loop", "loop", join(skills, "loop")],
+      ] as const) {
+        const one = await runAudit("audit", "security", name, "--json");
+        expect(one.exitCode).toBe(0);
+        const findings = JSON.parse(one.stdout).externalSymlinks;
+        expect(findings).toEqual([
+          expect.objectContaining({ path: ".", kind, target }),
+        ]);
+        expect(
+          reports.find((r: { skillName: string }) => r.skillName === name)
+            ?.externalSymlinks,
+        ).toEqual(findings);
+      }
+    });
+
     test("asm audit security <name> and --all report dangling symlinks as unread warning findings", async () => {
       const one = await runAudit("audit", "security", "w4", "--json");
       expect(one.exitCode).toBe(0);
@@ -1817,6 +1844,46 @@ describe.skipIf(process.platform === "win32")(
       expect(reports).toHaveLength(1);
       expect(reports[0].skillName).toBe("w4");
       expect(reports[0].verdict).toBe("warning");
+    });
+  },
+);
+
+// ─── audit -y replaces a copy another tool reaches through a link (#1104) ───
+
+describe.skipIf(process.platform === "win32")(
+  "CLI integration: audit -y with a skills folder two tools share (#1104)",
+  () => {
+    test("the duplicate becomes a link to the kept copy, and the sharing tool still finds the skill", async () => {
+      const base = await realpath(
+        await mkdtemp(join(tmpdir(), "asm-1104-audit-")),
+      );
+      try {
+        const skillsOf = (tool: string) => join(base, "home", tool, "skills");
+        for (const tool of [".agents", ".claude"]) {
+          await mkdir(join(skillsOf(tool), "x"), { recursive: true });
+          await writeFile(
+            join(skillsOf(tool), "x", "SKILL.md"),
+            "---\nname: x\nversion: 1.0.0\ndescription: test skill\n---\n# x\n",
+          );
+        }
+        await mkdir(join(base, "home", ".codex"));
+        await symlink("../.claude/skills", skillsOf(".codex"));
+        await mkdir(join(base, "work"));
+
+        const res = await runCliInProcess(["audit", "-y"], {
+          cwd: join(base, "work"),
+          env: { HOME: join(base, "home") },
+        });
+
+        expect(res.exitCode).toBe(0);
+        expect(res.stderr).toContain("Removed 1 duplicate copy");
+        const kept = join(skillsOf(".agents"), "x");
+        expect((await lstat(kept)).isDirectory()).toBe(true);
+        expect(await realpath(join(skillsOf(".claude"), "x"))).toBe(kept);
+        expect(await realpath(join(skillsOf(".codex"), "x"))).toBe(kept);
+      } finally {
+        await rm(base, { recursive: true, force: true });
+      }
     });
   },
 );

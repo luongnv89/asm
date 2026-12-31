@@ -1,6 +1,6 @@
 # Edge cases and error handling
 
-Each row names a condition and the required response. When in doubt, surface the issue to the user rather than silently dropping a repo.
+Each row names a condition and the required response. When in doubt, surface the issue to the user rather than silently dropping a repo. Every row that ends the run after Step 2 still runs SKILL.md → _Cleanup_.
 
 | Condition                                                                                         | Response                                                                                                                                                                                          |
 | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

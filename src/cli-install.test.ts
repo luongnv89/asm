@@ -20,7 +20,7 @@ import { existsSync } from "fs";
 import { getAgentHome, getDefaultConfig } from "./config";
 import { formatSkippedProviders } from "./installer";
 import { runInlineTs } from "./utils/test-spawn";
-import { spawnSync } from "child_process";
+import { execFileSync, spawnSync } from "child_process";
 import {
   runCLI,
   runCliInProcess,
@@ -28,7 +28,25 @@ import {
   type CliRunResult,
 } from "./cli-test-harness";
 import * as checkboxPickerMod from "./utils/checkbox-picker";
+import { plantDeepPath } from "./utils/test-deep-path";
 import { snapshotTree } from "./utils/test-tree-snapshot";
+
+// With `keepBackup`, removing a link's backup fails, as with an immutable file.
+const mock = vi.hoisted(() => ({ keepBackup: false }));
+
+vi.mock("fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("fs/promises")>();
+  return {
+    ...actual,
+    rm: (async (path, options) => {
+      if (mock.keepBackup && String(path).includes(".link-backup-"))
+        throw Object.assign(new Error("EPERM: operation not permitted"), {
+          code: "EPERM",
+        });
+      return actual.rm(path, options);
+    }) as typeof actual.rm,
+  };
+});
 
 // `asm install` CLI tests — split from cli.test.ts (issue #678).
 // ─── CLI integration: install ──────────────────────────────────────────────
@@ -1049,9 +1067,10 @@ describe.skipIf(process.platform === "win32")(
 //
 // A skill that failed while being copied was listed as failed, but the
 // command exited 0 outside --library, so scripts and CI read it as a success;
-// --json printed `[]` and --machine `status: "ok"`. w-bad's installed copy
-// holds a read-only folder, so its reinstall cannot replace locked/x.md
-// (EACCES) on every run; root ignores the mode, hence the skip.
+// --json printed `[]` and --machine `status: "ok"`. w-bad's source holds a
+// file that cannot be read, so its copy fails (EACCES) on every run; root
+// ignores the mode, hence the skip. Its installed copy holds a read-only
+// folder, which a delete could empty only in part (#1082).
 
 describe.skipIf(
   process.platform === "win32" ||
@@ -1085,12 +1104,17 @@ describe.skipIf(
       await mkdir(join(skills, "w-bad", "locked"));
       await writeFile(join(skills, "w-bad", "locked", "x.md"), "old\n");
       await chmod(join(skills, "w-bad", "locked"), 0o555);
+      // The new copy fails here: this file cannot be read.
+      await chmod(join(batch, "w-bad", "locked", "x.md"), 0o000);
     });
 
     afterEach(async () => {
       await chmod(join(skills, "w-bad", "locked"), 0o755).catch(() => {});
       await rm(base, { recursive: true, force: true });
     });
+
+    const makeBadInstallable = () =>
+      chmod(join(batch, "w-bad", "locked", "x.md"), 0o644);
 
     const asm = (...args: string[]) =>
       runCliInProcess(args, { cwd: base, env: { HOME: home } });
@@ -1139,6 +1163,122 @@ describe.skipIf(
       expect(res.stderr).toContain("1 skill(s) failed to install:");
       expect(res.stderr).toContain("✗ w-bad: ");
       expect(res.stderr).not.toContain("Done!");
+    });
+
+    // The issue's steps (#1082).
+    for (const flags of [[], ["-f"]]) {
+      test(`--all${flags.map((f) => ` ${f}`).join("")}, one skill failing: its installed copy is as it was, no folder left beside it`, async () => {
+        await writeFile(join(skills, "w-bad", "notes.md"), "old only\n");
+        const before = await snapshotTree(join(skills, "w-bad"));
+        const res = await asm("install", batch, "--all", ...global, ...flags);
+        expect(res.exitCode).toBe(1);
+        expect(await snapshotTree(join(skills, "w-bad"))).toEqual(before);
+        expect((await readdir(skills)).sort()).toEqual(["w-bad", "w-ok"]);
+      });
+    }
+
+    test("a read-only folder in the installed copy does not stop the reinstall (#1082)", async () => {
+      await makeBadInstallable();
+      const res = await asm("install", join(batch, "w-bad"), ...global);
+      expect(res.exitCode).toBe(0);
+      expect(
+        await readFile(join(skills, "w-bad", "locked", "x.md"), "utf-8"),
+      ).toBe("new\n");
+      expect(await readdir(skills)).toEqual(["w-bad"]);
+    });
+
+    test("an old copy that cannot be removed is named in a warning, in every output (#1082)", async () => {
+      await makeBadInstallable();
+      const bundle = await writeBundle();
+      const src = join(batch, "w-bad");
+      const runs: Array<[string[], (out: string, err: string) => string]> = [
+        [["install", src], (_out, err) => err],
+        [["install", src, "--json"], (out) => JSON.parse(out).warning],
+        [["install", src, "--machine"], (out) => JSON.parse(out).data.warning],
+        [["bundle", "install", bundle, "--force"], (_out, err) => err],
+      ];
+      for (const [args, warningOf] of runs) {
+        try {
+          expect(plantDeepPath(join(skills, "w-bad"))).toBe(0);
+          const res = await asm(...args, ...global);
+          expect(res.exitCode).toBe(0);
+          const left = (await readdir(skills)).filter((n) =>
+            n.startsWith("w-bad."),
+          );
+          expect(left).toHaveLength(1);
+          expect(warningOf(res.stdout, res.stderr)).toContain(
+            `The old copy could not be removed and is left at ${join(skills, left[0])}; `,
+          );
+        } finally {
+          execFileSync("chmod", ["-R", "u+rwX", skills]);
+          execFileSync("rm", ["-rf", skills]);
+          await writeSkill(join(skills, "w-bad"), "w-bad");
+        }
+      }
+    });
+
+    // With neither -y (which --machine implies) nor a terminal, a skill
+    // another tool has is linked. The folder at the link path has no SKILL.md,
+    // so it is no installed skill.
+    describe("linking from another tool over an old folder (#1103)", () => {
+      let codex: string;
+      const linkFromClaude = (...flags: string[]) =>
+        asm(
+          "install",
+          join(batch, "w-ok"),
+          ...["-p", "codex", "-s", "global", "-f", ...flags],
+        );
+
+      beforeEach(async () => {
+        await writeSkill(join(skills, "w-ok"), "w-ok");
+        codex = join(home, ".codex", "skills");
+        await mkdir(join(codex, "w-ok"), { recursive: true });
+        await writeFile(join(codex, "w-ok", "notes.md"), "old\n");
+      });
+      afterEach(() => {
+        mock.keepBackup = false;
+        execFileSync("rm", ["-rf", codex]);
+      });
+
+      test.each([[[]], [["--json"]]])(
+        "one that cannot be removed is refused, nothing changed: %j",
+        async (flags: string[]) => {
+          const before = await snapshotTree(codex);
+          expect(plantDeepPath(join(codex, "w-ok"))).toBe(0);
+          const res = await linkFromClaude(...flags);
+          expect(await readdir(codex)).toEqual(["w-ok"]);
+          execFileSync("rm", ["-rf", join(codex, "w-ok", "c")]);
+          expect(await snapshotTree(codex)).toEqual(before);
+          expect(res.exitCode).toBe(1);
+          const refusal = `Cannot replace ${join(codex, "w-ok")}, nothing was changed: asm could not`;
+          expect(res.stderr).toContain(refusal);
+          if (flags.length > 0) {
+            const out = JSON.parse(res.stdout);
+            expect(out.success).toBe(false);
+            expect(JSON.stringify(out)).toContain(refusal);
+          }
+        },
+      );
+
+      test.each<[string[], (out: string, err: string) => string]>([
+        [[], (_out, err) => err],
+        [["--json"], (out) => JSON.parse(out).warning],
+      ])(
+        "one that turns out not to be removable is named in a warning: %j",
+        async (flags, warningOf) => {
+          mock.keepBackup = true;
+          const res = await linkFromClaude(...flags);
+          expect(res.exitCode).toBe(0);
+          expect(await readlink(join(codex, "w-ok"))).toBe(
+            join(skills, "w-ok"),
+          );
+          const left = (await readdir(codex)).filter((n) => n !== "w-ok");
+          expect(left).toHaveLength(1);
+          expect(warningOf(res.stdout, res.stderr)).toContain(
+            `The old copy could not be removed and is left at ${join(codex, left[0])}; `,
+          );
+        },
+      );
     });
 
     test("--json, --all with one failing: one JSON document with installed and failed, exit 1", async () => {
@@ -1191,6 +1331,7 @@ describe.skipIf(
     });
 
     test("--library, --all with one failing: the other is saved, exit 1, the failed one named", async () => {
+      await makeBadInstallable();
       const first = await asm(
         "install",
         join(batch, "w-bad"),
@@ -1256,6 +1397,7 @@ describe.skipIf(
     }
 
     test("a dangling link at a bundle skill's target: unlinked, never followed, installed, exit 0", async () => {
+      await makeBadInstallable();
       await chmod(join(skills, "w-bad", "locked"), 0o755);
       await rm(join(skills, "w-bad"), { recursive: true });
       await symlink(join(base, "nowhere"), join(skills, "w-ok"));

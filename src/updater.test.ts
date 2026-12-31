@@ -1,6 +1,7 @@
 import { describe, test, expect, beforeEach, afterEach, vi } from "vitest";
 import {
   access,
+  chmod,
   mkdtemp,
   writeFile,
   mkdir,
@@ -11,6 +12,7 @@ import {
   realpath,
   symlink,
 } from "fs/promises";
+import { execFileSync } from "child_process";
 import { existsSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -23,6 +25,7 @@ import {
   getLatestRemoteCommit,
   formatOutdatedTable,
   formatOutdatedJSON,
+  formatLibraryOutdated,
   formatOutdatedMachine,
   formatUpdateJSON,
   formatUpdateMachine,
@@ -542,6 +545,44 @@ describe("formatOutdatedJSON", () => {
     expect(parsed.skills[0].name).toBe("test-skill");
     expect(parsed.skills[0].status).toBe("outdated");
     expect(parsed.summary.outdated).toBe(1);
+    // Always present, empty without library skills (#1117).
+    expect(parsed.librarySkills).toEqual([]);
+    expect(parsed.librarySummary.outdated).toBe(0);
+    expect(parsed).not.toHaveProperty("libraryError");
+  });
+});
+
+describe("formatLibraryOutdated (#1117)", () => {
+  test("is empty without library skills and marks each row otherwise", () => {
+    const empty: OutdatedSummary = {
+      entries: [],
+      outdatedCount: 0,
+      upToDateCount: 0,
+      untrackedCount: 0,
+      errorCount: 0,
+    };
+    expect(formatLibraryOutdated(empty, false)).toBe("");
+    const text = formatLibraryOutdated(
+      {
+        ...empty,
+        entries: [
+          {
+            name: "a",
+            installedCommit: "a1b2c3d",
+            latestCommit: "e5f6a7b",
+            source: "github:user/repo",
+            sourceType: "github",
+            status: "outdated",
+            pinned: true,
+          },
+        ],
+        outdatedCount: 1,
+      },
+      false,
+    );
+    expect(text).toMatch(/^a .*library github$/m);
+    expect(text).toContain("asm library update --all");
+    expect(text).toMatch(/^Pinned to a commit.*: a\./m);
   });
 });
 
@@ -577,6 +618,7 @@ describe("formatUpdateJSON", () => {
           oldCommit: "a1b2c3d",
           newCommit: "e5f6g7h",
           securityVerdict: "safe",
+          warning: "The old copy is left",
         },
         {
           name: "bad-skill",
@@ -591,6 +633,7 @@ describe("formatUpdateJSON", () => {
     };
 
     const parsed = JSON.parse(formatUpdateJSON(summary));
+    expect(parsed.results[0].warning).toBe("The old copy is left");
     expect(parsed.results).toHaveLength(2);
     expect(parsed.results[0].status).toBe("updated");
     expect(parsed.results[1].status).toBe("skipped");
@@ -2161,6 +2204,56 @@ describe("updateSkill happy path", () => {
       (await readdir(skillsDir)).filter((name) => name.includes(".bak-")),
     ).toEqual([]);
   });
+
+  // A plain recursive delete cannot empty the read-only folder (#1082).
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "an installed copy holding a read-only folder: kept whole on a failed update, replaced by a good one, nothing left beside it",
+    async () => {
+      const { bareRepoPath } = await createBareGitRepo(
+        tempDir,
+        "ro-skill",
+        "# New version",
+      );
+      const skillsDir = join(tempDir, "ro-skills");
+      const installedDir = join(skillsDir, "ro-skill");
+      await mkdir(join(installedDir, "ro"), { recursive: true });
+      await writeFile(join(installedDir, "SKILL.md"), "# Old version");
+      await writeFile(join(installedDir, "ro", "f"), "f");
+      await chmod(join(installedDir, "ro"), 0o555);
+      const before = await snapshotTree(skillsDir);
+      const entry: LockEntry = {
+        source: `file://${bareRepoPath}`,
+        commitHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        ref: null,
+        installedAt: "2026-01-01T00:00:00.000Z",
+        provider: "claude",
+        sourceType: "github",
+      };
+      const update = (writeLockEntryFn: () => Promise<void>) =>
+        updateSkill("ro-skill", entry, false, {
+          auditFn: async () => ({ verdict: "safe" }),
+          loadConfigFn: async () =>
+            ({ providers: [{ name: "claude", global: skillsDir }] }) as any,
+          resolveProviderPathFn: (p: string) => p,
+          writeLockEntryFn,
+        });
+      try {
+        const failed = await update(async () => {
+          throw new Error("disk unavailable");
+        });
+        expect(failed.reason).toBe("Lock file update failed: disk unavailable");
+        expect(await snapshotTree(skillsDir)).toEqual(before);
+
+        const done = await update(async () => {});
+        expect(done.status).toBe("updated");
+        expect(done.warning).toBeUndefined();
+        expect(await readdir(skillsDir)).toEqual(["ro-skill"]);
+        expect(await readdir(installedDir)).toEqual(["SKILL.md"]);
+      } finally {
+        execFileSync("chmod", ["-R", "u+rwX", skillsDir]);
+      }
+    },
+  );
 
   test("removes a newly copied target when the lock write rejects", async () => {
     const { bareRepoPath } = await createBareGitRepo(

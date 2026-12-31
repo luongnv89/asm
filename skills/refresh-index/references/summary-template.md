@@ -11,6 +11,7 @@ Result:      PR opened | stopped before commit | blocked at Step N — <reason>
 Evidence:    preindex exit <code> · build-catalog exit <code> · diff scope <ok|unexpected files> · PR <url|none>
 Uncertainty: build-catalog checks structure only; <Z> failed repo(s) keep stale data; <inferred buckets, if any>
 Decision:    <review and merge the PR | fix <failure> and re-run>
+Cleanup:     <run folder removed | kept <path> (<size>) — <reason>>; website/ build output <size>; leftovers: <none | path, size, idle/recent>
 ```
 
 ```

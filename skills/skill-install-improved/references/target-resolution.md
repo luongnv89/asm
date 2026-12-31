@@ -5,11 +5,13 @@ The contract for Phase 0: turn whatever the user typed into exactly one local di
 Two invariants hold for every input form:
 
 1. **`$SKILL_PATH` is a directory, never a file.** The retrofit loop takes a directory (`$SKILL_CREATOR_DIR/references/retrofit-loop.md` — "Inputs"). A `SKILL.md` file path folds to its parent.
-2. **`$SKILL_PATH` lives under `$(mktemp -d)`.** Including local-path targets. See SKILL.md → Prerequisites for why, and for the trade-off.
+2. **`$SKILL_PATH` lives under `$WORK`, this run's own temp folder.** Including local-path targets. See SKILL.md → Prerequisites for why, and for the trade-off.
 
 ```bash
-WORK="$(mktemp -d)"
+d="$(mktemp -d "${TMPDIR:-/tmp}/skill-install-improved.XXXXXX")" && (cd "$d" && pwd -P)
 ```
+
+Note the literal path it prints and set `WORK` to that path at the top of every later block. Cleanup recognises the folder by this name.
 
 ## Deciding which form the user gave
 
@@ -31,8 +33,9 @@ SRC="<path the user gave>"
 [ -f "$SRC" ] && SRC="$(dirname "$SRC")"
 
 # Keep the original directory name — it becomes the installed directory name
-cp -R "$SRC" "$WORK/$(basename "$SRC")"
 SKILL_PATH="$WORK/$(basename "$SRC")"
+# Copy the contents: for a linked folder, `cp -R "$SRC"` would copy only the link to the user's files
+mkdir -p "$SKILL_PATH" && cp -R "$SRC/." "$SKILL_PATH/"
 ```
 
 `asm install` names the installed directory after `$SKILL_PATH`'s basename, so a generic temp name like `$WORK/target` would install as `target`. Preserve the source directory name for every form.
@@ -82,7 +85,7 @@ Then materialize `$INSTALL_URL` locally: split it into its repo, optional `#ref`
 
 Selection rules:
 
-- **No results** — report the search terms and stop. Do not broaden the query and install something adjacent.
+- **No results** — report the search terms, run SKILL.md → _Cleanup_, and stop. Do not broaden the query and install something adjacent.
 - **Exactly one result** — use it, and name it in the report so the user can see what was matched.
 - **Several results** — list name, repo, and description; ask the user to pick. Never install the first hit on a tie.
 

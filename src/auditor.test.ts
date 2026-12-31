@@ -1455,7 +1455,7 @@ describe("formatAuditReport with dangling symlinks (#1025)", () => {
     expect(output).toContain('"broken-skill"');
     expect(output).toContain("[dangling]");
     expect(output).toContain("moved-repo/broken-skill");
-    expect(output).toContain("asm uninstall <name>");
+    expect(output).toContain("asm uninstall <name> -p <tool> -s <scope>");
     expect(output).not.toContain("asm audit -y");
 
     const parsed = JSON.parse(formatAuditReportJSON(report));
@@ -1494,7 +1494,7 @@ describe("formatAuditReport with dangling symlinks (#1025)", () => {
     expect(output).toContain("Found 1 dangling symlink(s):");
     expect(output).toContain('"broken-skill"');
     expect(output).toContain("[dangling]");
-    expect(output).toContain("asm uninstall <name>");
+    expect(output).toContain("asm uninstall <name> -p <tool> -s <scope>");
 
     const parsed = JSON.parse(formatAuditReportJSON(report));
     expect(parsed.duplicateGroups).toHaveLength(1);

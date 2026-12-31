@@ -1,8 +1,9 @@
 # Discovery worker contract (Step 2)
 
 Your job: clone **one** repository to a temp directory and report every skill
-in it. You receive this file plus that repository's `owner` and `repo`; wherever
-`<owner>` and `<repo>` appear below, use those values. The main agent keeps only
+in it. You receive this file plus that repository's `owner` and `repo` and the
+run folder; wherever `<owner>`, `<repo>` and `<run folder>` appear below, use
+those values. The main agent keeps only
 the JSON you return.
 
 ## Role
@@ -21,10 +22,10 @@ the root. Match that behavior: Step 3 audits the skills you return, and if Step
 
 ## Task
 
-1. Clone the repo shallow into a fresh temp directory:
+1. Clone the repo shallow into a fresh temp directory inside the run folder:
 
 ```bash
-TEMP_DIR=$(mktemp -d)
+TEMP_DIR="$(mktemp -d "<run folder>/clone.XXXXXX")"
 git clone --depth 1 "https://github.com/<owner>/<repo>.git" "$TEMP_DIR/<repo>"
 ```
 
@@ -61,6 +62,7 @@ the Output section below pins that value.
 ## Input
 
 - `owner` and `repo`, normalized by Step 1.
+- The run folder: the literal absolute path the main agent created for this run.
 - Nothing else. You do not receive the resources JSON, the existing index files,
   or any other worker's results.
 
@@ -95,9 +97,10 @@ Both paths are load-bearing, and both are absolute and always present — even o
 failure. The main agent's shell has no `$TEMP_DIR`, so these fields are the only way
 the paths reach the rest of the pipeline:
 
-- `tempRoot` is your `mktemp -d` value verbatim. Cleanup deletes exactly this
-  directory; it never derives a path from `clonePath`, because a derived `rm -rf`
-  target is one layout change away from the system temp root.
+- `tempRoot` is your `mktemp -d` value verbatim, a direct child of the run
+  folder. Cleanup deletes the run folder with every `tempRoot` in it, after a
+  failed clone too. A target is never derived from `clonePath`, because a derived
+  `rm -rf` target is one layout change away from the system temp root.
 - `clonePath` is where the Step 3 worker runs `asm eval`.
 
 `relPath` is pinned just as tightly. It is the skill's **directory** — the parent
@@ -114,7 +117,9 @@ name still prefixed — and Step 3 evaluates the wrong path, and a manually buil
 
 ## Constraints
 
-- Do not delete your temp directory — Step 3 still needs the clone.
+- Do not delete your temp directory, not even after a failed clone — Step 3 still
+  needs the clone, and the main agent's Cleanup removes it.
+- Create nothing outside the run folder.
 - Do not run `asm eval`, `asm index ingest`, `npm run preindex`, or any catalog
   build; Steps 3 and 7 own the eval and the ingest.
 - Do not modify anything in the ASM repo.

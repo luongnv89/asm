@@ -131,6 +131,10 @@ pnpm-debug.log*
 # skill-creator retrofit-loop artifacts (baseline + per-iter eval JSON + report)
 .asm-improver/
 
+# Run folders of the verify skill (evidence) and of skill-shortener (undo copy)
+.verify/
+.skill-shortener/
+
 # Local security runner reports (regenerated each run)
 security/security-report.json
 security/security-report.md

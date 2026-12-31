@@ -1,6 +1,12 @@
-import { lstat, realpath } from "fs/promises";
-import { getLockPath, loadConfig, resolveProviderPath } from "../config";
+import { lstat } from "fs/promises";
 import {
+  getLockPath,
+  legacyGlobalDir,
+  loadConfig,
+  resolveProviderPath,
+} from "../config";
+import {
+  isProjectAliasOfGlobal,
   LEGACY_PROVIDER_PATH_CATEGORY,
   probeDanglingLink,
   scanAllSkills,
@@ -22,7 +28,8 @@ import {
   removeLockEntryIf,
   setLockEntryProvider,
 } from "../utils/lock";
-import { basename, dirname, join, resolve } from "path";
+import { join, resolve } from "path";
+import { realEntryPath } from "../utils/path-overlap";
 import type { Scope } from "../utils/types";
 
 import { error, readLine } from "./shared";
@@ -80,17 +87,6 @@ function resolveLockEntryTarget(
   return join(resolveProviderPath(provider.global), name);
 }
 
-/**
- * Canonicalize an entry path by resolving symlinks on its parent directory
- * only (never following the leaf entry itself), so symlinked temp roots
- * (such as `/var` -> `/private/var` on macOS) match consistently.
- */
-async function canonicalEntryPath(p: string): Promise<string> {
-  const abs = resolve(p);
-  const parent = await realpath(dirname(abs)).catch(() => dirname(abs));
-  return join(parent, basename(abs));
-}
-
 async function isSurvivingLockInstall(
   lockTarget: string | null,
   lockScope: "global" | "project",
@@ -103,10 +99,8 @@ async function isSurvivingLockInstall(
   if (!lockTarget) {
     return lockScope === "project" && !removedAnyInLockScope;
   }
-  const state = await diskState(lockTarget);
-  if (state === "gone") return false;
-  if (state !== "present") return true;
-  return (await probeDanglingLink(lockTarget)) === null;
+  // Even a dangling link needs its lock if the tool is disabled and was not selected.
+  return (await diskState(lockTarget)) !== "gone";
 }
 
 /**
@@ -159,8 +153,23 @@ async function danglingLockTarget(
   if (options.scopeFilter && options.scopeFilter !== scope) return null;
   const target = resolveLockEntryTarget(name, entry, config);
   if (!target) return null;
-  const probed = await probeDanglingLink(target);
-  return probed ? { target, scope } : null;
+  // A project entry in the shared lock may belong to another working tree.
+  // Apply the scanner's scope rules even when the provider is disabled.
+  const provider = config.providers.find((p) => p.name === entry.provider);
+  if (!provider) return null;
+  const globals = [
+    resolveProviderPath(provider.global),
+    legacyGlobalDir(provider),
+  ].filter((dir): dir is string => dir !== null);
+  const project = resolveProviderPath(provider.project);
+  if (scope === "project" && (await isProjectAliasOfGlobal(project, globals)))
+    return null;
+  const roots = scope === "project" ? [project] : globals;
+  const expected = await Promise.all(
+    roots.map((dir) => realEntryPath(join(dir, name))),
+  );
+  if (!expected.includes(await realEntryPath(target))) return null;
+  return (await probeDanglingLink(target)) ? { target, scope } : null;
 }
 
 /**
@@ -327,8 +336,9 @@ export async function cmdUninstall(args: ParsedArgs) {
     );
   }
 
-  // A real folder reached through a link is not asm's to delete: refuse the
-  // whole uninstall before anything is shown, asked or removed (#1021).
+  // A real folder reached through a link is not asm's to delete (#1021), nor
+  // is one another tool reaches through a link (#1104): refuse the whole
+  // uninstall before anything is shown, asked or removed.
   const refusals = await findRemovalRefusals(plan);
   if (refusals.length > 0) {
     for (const r of refusals) console.error(`  ${ansi.red("•")} ${r.reason}`);
@@ -351,7 +361,11 @@ export async function cmdUninstall(args: ParsedArgs) {
   console.error(`  ${ansi.dim("Scope:")} ${options.scopeFilter || "both"}`);
   if (targetProvider) {
     console.error(`  ${ansi.dim("Tool:")} ${targetProvider}`);
-    if (relocationInfo?.needed) {
+    if (relocationInfo?.repointOnly) {
+      console.error(
+        `  ${ansi.yellow("⚠ Links will be repointed to the kept copy:")} ${relocationInfo.toPath} (${relocationInfo.toProvider})`,
+      );
+    } else if (relocationInfo?.needed) {
       console.error(
         `  ${ansi.yellow("⚠ Real folder relocation:")} ${relocationInfo.fromPath} → ${relocationInfo.toPath} (${relocationInfo.toProvider})`,
       );
@@ -397,7 +411,7 @@ export async function cmdUninstall(args: ParsedArgs) {
   const plannedCanonical = new Map<string, string>(
     await Promise.all(
       plan.directories.map(
-        async (d) => [d.path, await canonicalEntryPath(d.path)] as const,
+        async (d) => [d.path, await realEntryPath(d.path)] as const,
       ),
     ),
   );
@@ -491,7 +505,7 @@ export async function cmdUninstall(args: ParsedArgs) {
       const lockScope = lockEntry.scope ?? "global";
       const lockTarget = resolveLockEntryTarget(skillName, lockEntry, config);
       const lockTargetCanonical = lockTarget
-        ? await canonicalEntryPath(lockTarget)
+        ? await realEntryPath(lockTarget)
         : null;
 
       let relocationHandledLock = false;
@@ -506,7 +520,7 @@ export async function cmdUninstall(args: ParsedArgs) {
         const relocatedFromCanonical =
           (relocatedFromDir
             ? plannedCanonical.get(relocatedFromDir.path)
-            : undefined) ?? (await canonicalEntryPath(relocationInfo.fromPath));
+            : undefined) ?? (await realEntryPath(relocationInfo.fromPath));
         const lockTracksRelocated =
           lockEntry.provider === relocationInfo.fromProvider &&
           (!relocatedFromScope || lockScope === relocatedFromScope) &&
@@ -569,7 +583,7 @@ export async function cmdUninstall(args: ParsedArgs) {
           // the removal scope/plan (for example, `-s project` removing a
           // project dangling link while a global install remains live).
         } else if (targetProvider && survivingInstances.length > 0) {
-          if (!relocationCompleted && lockTargetRemoved) {
+          if (lockTargetRemoved) {
             const lockProviderSurvives = survivingInstances.some(
               (s) => s.provider === lockEntry.provider && s.scope === lockScope,
             );

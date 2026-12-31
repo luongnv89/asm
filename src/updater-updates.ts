@@ -7,13 +7,22 @@ import { promisify } from "util";
 import { getConfigDir, loadConfig } from "./config";
 import { resolveProviderPath } from "./config";
 import { copySkillTree } from "./utils/fs";
+import { errorMessage } from "./utils/errors";
+import { replaceFolder } from "./utils/replace-folder";
 import {
   carryLicense,
   blockingTargetOverlap,
   describeTargetSourceOverlap,
   linkedTargetRefusal,
   readSourceLicense,
+  BothTransportsError,
+  formatBothTransportsError,
 } from "./installer-core";
+import {
+  bothTransportsNote,
+  GitTransport,
+  sourceToRemoteUrls,
+} from "./git-transport";
 import { writeLockEntry } from "./utils/lock";
 import { untrustedRepoGitEnv } from "./utils/spawn";
 import type {
@@ -28,7 +37,6 @@ import {
   resolveSourceType,
   shortHash,
   extractOwnerRepo,
-  sourceToCloneUrl,
   createPinnedGitEnv,
   getUpdateSourceDir,
   resolvedLatestCommits,
@@ -54,7 +62,7 @@ import type {
   UpdateSummary,
 } from "./updater-core";
 import { isAbsolute, join, relative, sep } from "path";
-import { mkdir, rm, rename, access, lstat, readdir } from "fs/promises";
+import { mkdir, rm, access, lstat, readdir } from "fs/promises";
 import { debug } from "./logger";
 import { ansi } from "./formatter";
 import { formatDeprecation, readDeprecation } from "./utils/frontmatter";
@@ -282,10 +290,11 @@ export async function updateSkill(
   skipConfirm: boolean,
   _overrides?: _UpdateTestOverrides,
   knownLatestCommit?: string,
-  options: { rollback?: boolean } = {},
+  options: { rollback?: boolean; transport?: GitTransport } = {},
 ): Promise<UpdateResult> {
   const sourceType = resolveSourceType(entry);
   const rollback = options.rollback === true;
+  const transport = options.transport ?? new GitTransport();
 
   // Cannot update local skills
   if (sourceType === "local") {
@@ -304,8 +313,8 @@ export async function updateSkill(
   }
 
   // Need a clone URL
-  const cloneUrl = sourceToCloneUrl(entry.source);
-  if (!cloneUrl) {
+  const urls = sourceToRemoteUrls(entry.source);
+  if (!urls) {
     return { name, status: "failed", reason: "Cannot determine remote URL" };
   }
 
@@ -328,21 +337,23 @@ export async function updateSkill(
           timeout: 10_000,
           env: gitEnv,
         });
-        await execFileAsync(
-          "git",
-          ["fetch", "--depth", "1", cloneUrl, pinnedCommit],
-          { cwd: tempDir, timeout: 60_000, env: gitEnv },
+        await transport.run(urls, (url) =>
+          execFileAsync(
+            "git",
+            ["fetch", "--depth", "1", "--", url, pinnedCommit],
+            { cwd: tempDir, timeout: 60_000, env: gitEnv },
+          ),
         );
         await execFileAsync("git", ["checkout", "--detach", pinnedCommit], {
           cwd: tempDir,
           timeout: 10_000,
           env: gitEnv,
         });
-      } catch {
+      } catch (err: unknown) {
         return {
           name,
           status: "failed",
-          reason: "Resolved commit is unavailable in the shallow fetch",
+          reason: `Resolved commit is unavailable in the shallow fetch${bothTransportsNote(err)}`,
         };
       }
     } else {
@@ -350,14 +361,22 @@ export async function updateSkill(
       if (entry.ref && entry.ref !== "HEAD") {
         cloneArgs.push("--branch", entry.ref);
       }
-      cloneArgs.push(cloneUrl, tempDir);
 
       try {
-        await execFileAsync("git", cloneArgs, {
-          timeout: 60_000,
-          env: untrustedRepoGitEnv(),
-        });
+        await transport.run(urls, (url) =>
+          execFileAsync("git", [...cloneArgs, "--", url, tempDir], {
+            timeout: 60_000,
+            env: untrustedRepoGitEnv(),
+          }),
+        );
       } catch (cloneErr: unknown) {
+        if (cloneErr instanceof BothTransportsError) {
+          return {
+            name,
+            status: "failed",
+            reason: formatBothTransportsError(cloneErr),
+          };
+        }
         const execErr = cloneErr as { stderr?: string; message?: string };
         return {
           name,
@@ -545,6 +564,8 @@ export async function updateSkill(
     let licenseCarried: CarriedLicense | undefined;
     // Links out of the skill, left out of the copy (#1019).
     let linksDropped: DroppedLink[] = [];
+    // The old copy left beside the install, when it could not be removed.
+    let warning: string | undefined;
 
     let targetExists = true;
     try {
@@ -574,13 +595,7 @@ export async function updateSkill(
       previousCommitHash: entry.commitHash,
       installedAt: new Date().toISOString(),
     };
-    // The result of both install paths below: a lock write that failed after
-    // its rollback worked, and the update done.
-    const lockFailed = (lockErr: unknown): UpdateResult => ({
-      name,
-      status: "failed",
-      reason: `Lock file update failed: ${lockErr instanceof Error ? lockErr.message : String(lockErr)}`,
-    });
+    // The result of both install paths below, once done.
     const updated = (): UpdateResult => ({
       name,
       status: "updated",
@@ -591,6 +606,7 @@ export async function updateSkill(
       ...(licenseCarried ? { licenseCarried } : {}),
       ...(licenseNotCarried ? { licenseNotCarried } : {}),
       ...(linksDropped.length > 0 ? { linksDropped } : {}),
+      ...(warning ? { warning } : {}),
     });
 
     if (!targetExists) {
@@ -612,9 +628,6 @@ export async function updateSkill(
       try {
         await writeLockFn(name, updatedEntry);
       } catch (lockErr: unknown) {
-        // The three "also failed" returns (here, and twice in the swap below)
-        // stay inline: each has its own rollback and wording, and the swap
-        // one cannot be reached from a test.
         try {
           await rm(targetDir, { recursive: true, force: true });
         } catch (rollbackErr: unknown) {
@@ -630,79 +643,32 @@ export async function updateSkill(
             reason: `Lock file update failed: ${lockMsg}. Removal of the new installation also failed: ${rbMsg}`,
           };
         }
-        return lockFailed(lockErr);
+        return {
+          name,
+          status: "failed",
+          reason: `Lock file update failed: ${errorMessage(lockErr)}`,
+        };
       }
 
       return updated();
     }
 
-    // Keep the old installation until the corresponding lock entry is durable.
-    const backupDir = `${targetDir}.bak-${Date.now()}`;
-    let backupCreated = false;
+    // Keep the old installation until the corresponding lock entry is durable:
+    // any failure up to there puts it back (#1082).
+    let failing = "Atomic swap failed";
     try {
-      await rename(targetDir, backupDir);
-      backupCreated = true;
-      linksDropped = await copySkillTree(updateSourceDir, targetDir);
-      licenseCarried = await carryLicense(targetDir, license);
-    } catch (swapErr: unknown) {
-      if (backupCreated) {
-        try {
-          await rm(targetDir, { recursive: true, force: true });
-          await rename(backupDir, targetDir);
-          backupCreated = false;
-        } catch (rollbackErr: unknown) {
-          const swapMsg =
-            swapErr instanceof Error ? swapErr.message : String(swapErr);
-          const rbMsg =
-            rollbackErr instanceof Error
-              ? rollbackErr.message
-              : String(rollbackErr);
-          return {
-            name,
-            status: "failed",
-            reason: `Atomic swap failed: ${swapMsg}. Restore also failed; backup preserved at ${backupDir}: ${rbMsg}`,
-          };
-        }
-      }
+      warning = await replaceFolder(targetDir, "bak", async () => {
+        linksDropped = await copySkillTree(updateSourceDir, targetDir);
+        licenseCarried = await carryLicense(targetDir, license);
+        failing = "Lock file update failed";
+        await writeLockFn(name, updatedEntry);
+      });
+    } catch (err: unknown) {
       return {
         name,
         status: "failed",
-        reason: `Atomic swap failed: ${swapErr instanceof Error ? swapErr.message : String(swapErr)}`,
+        reason: `${failing}: ${errorMessage(err)}`,
       };
-    }
-
-    // Step 5: Update the lock before discarding the previous installation.
-    try {
-      await writeLockFn(name, updatedEntry);
-    } catch (lockErr: unknown) {
-      try {
-        await rm(targetDir, { recursive: true, force: true });
-        await rename(backupDir, targetDir);
-        backupCreated = false;
-      } catch (rollbackErr: unknown) {
-        const lockMsg =
-          lockErr instanceof Error ? lockErr.message : String(lockErr);
-        const rbMsg =
-          rollbackErr instanceof Error
-            ? rollbackErr.message
-            : String(rollbackErr);
-        return {
-          name,
-          status: "failed",
-          reason: `Lock file update failed: ${lockMsg}. Restore also failed; backup preserved at ${backupDir}: ${rbMsg}`,
-        };
-      }
-      return lockFailed(lockErr);
-    }
-
-    // The target and lock now agree. Backup cleanup is best effort and must not
-    // roll back a successfully persisted update.
-    if (backupCreated) {
-      try {
-        await rm(backupDir, { recursive: true, force: true });
-      } catch (cleanupErr) {
-        debug(`updater: failed to remove backup ${backupDir}: ${cleanupErr}`);
-      }
     }
 
     return updated();
@@ -716,6 +682,10 @@ export async function updateSkill(
   }
 }
 
+/** The reason a rollback gives for a name the lock file does not hold. */
+export const ROLLBACK_NOT_FOUND =
+  "Not found in the lock file: nothing to roll back";
+
 /**
  * Reinstall the commit recorded in the lock as `previousCommitHash` (#906).
  * It runs through updateSkill pinned to that commit, so a rollback gets the
@@ -728,6 +698,7 @@ export async function rollbackSkill(
   name: string,
   skipConfirm: boolean,
   _overrides?: _RollbackTestOverrides,
+  transport?: GitTransport,
 ): Promise<UpdateResult> {
   const lock = await (_overrides?.readLockFn ?? readLock)();
   const key =
@@ -740,7 +711,7 @@ export async function rollbackSkill(
     return {
       name,
       status: "failed",
-      reason: "Not found in the lock file: nothing to roll back",
+      reason: ROLLBACK_NOT_FOUND,
     };
   }
   const entry = lock.skills[key];
@@ -770,6 +741,7 @@ export async function rollbackSkill(
   }
   return updateSkill(key, entry, skipConfirm, _overrides, previous, {
     rollback: true,
+    transport,
   });
 }
 
@@ -792,6 +764,7 @@ export async function updateSkills(
   names: string[] | null,
   skipConfirm: boolean,
   _overrides?: _UpdateSkillsTestOverrides,
+  transport: GitTransport = new GitTransport(),
 ): Promise<UpdateSummary> {
   const readLockFn = _overrides?.readLockFn ?? readLock;
   const checkOutdatedFn = _overrides?.checkOutdatedFn ?? checkOutdated;
@@ -799,7 +772,7 @@ export async function updateSkills(
 
   // Read lock once and share with checkOutdated to avoid redundant reads
   const lock = await readLockFn();
-  const outdated = await checkOutdatedFn({ lock });
+  const outdated = await checkOutdatedFn({ lock, transport });
 
   // Outdated skills, plus those removed upstream: updateSkill checks the
   // incoming folder itself and reports why it keeps the installed copy (#814).
@@ -903,6 +876,7 @@ export async function updateSkills(
           skipConfirm,
           { writeLockEntryFn: serializedWriteLockEntry },
           entry.knownLatestCommit,
+          { transport },
         );
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
@@ -946,6 +920,7 @@ function formatVersionCell(entry: OutdatedEntry): string {
 export function formatOutdatedTable(
   summary: OutdatedSummary,
   useColor: boolean,
+  library = false,
 ): string {
   if (summary.entries.length === 0) {
     return "No skills installed.";
@@ -1020,7 +995,7 @@ export function formatOutdatedTable(
     }
 
     lines.push(
-      `${nameCol}${installedCol}${latestCol}${versionCol}${sourceCol}`,
+      `${nameCol}${installedCol}${latestCol}${versionCol}${library ? "library " : ""}${sourceCol}`,
     );
   }
 
@@ -1052,35 +1027,80 @@ export function formatOutdatedTable(
   return lines.join("\n");
 }
 
+/**
+ * The library part of `asm outdated`'s table output (#1117): its own table,
+ * each row marked `library`, and the command that updates those skills, which
+ * `asm update` does not. Empty when the library holds no skill.
+ */
+export function formatLibraryOutdated(
+  library: OutdatedSummary,
+  useColor: boolean,
+): string {
+  if (library.entries.length === 0) return "";
+  const lines = [
+    "Library skills (not covered by asm update)",
+    formatOutdatedTable(library, useColor, true),
+    "",
+    "Update library skills with: asm library update <name>, or asm library update --all",
+  ];
+  const pinned = library.entries.filter(
+    (e) => e.pinned && e.status !== "up-to-date",
+  );
+  if (pinned.length > 0) {
+    lines.push(
+      `Pinned to a commit, which asm library update keeps: ${pinned.map((e) => stripControlBytesLine(e.name)).join(", ")}. To move one, reinstall it: asm install <name> --library --force for a registry skill, or asm install github:<owner>/<repo> --path <skill folder> --library --force`,
+    );
+  }
+  return lines.join("\n");
+}
+
 export function formatOutdatedJSON(summary: OutdatedSummary): string {
+  // formatOutdatedMachine repeats the first five keys; kept apart: a
+  // shared row would save one line and the key order is the output.
+  const part = (summary: OutdatedSummary) => ({
+    skills: summary.entries.map((e) => ({
+      name: e.name,
+      installed: e.installedCommit,
+      latest: e.latestCommit,
+      source: e.sourceType,
+      status: e.status,
+      ...(e.sourceType === "github"
+        ? {
+            installedVersion: e.installedVersion ?? null,
+            latestVersion: e.latestVersion ?? null,
+          }
+        : {}),
+      ...(e.error ? { error: e.error } : {}),
+      ...(e.inspectionError ? { inspectionError: e.inspectionError } : {}),
+      // Only on a deprecated skill (#907), so other rows are unchanged.
+      ...readDeprecation(e),
+      ...(e.pinned ? { pinned: true } : {}),
+    })),
+    summary: {
+      outdated: summary.outdatedCount,
+      removedUpstream: summary.removedUpstreamCount ?? 0,
+      upToDate: summary.upToDateCount,
+      untracked: summary.untrackedCount,
+      errors: summary.errorCount,
+    },
+  });
+  const library = part(
+    summary.library ?? {
+      entries: [],
+      outdatedCount: 0,
+      upToDateCount: 0,
+      untrackedCount: 0,
+      errorCount: 0,
+    },
+  );
   return stringifyForOutput(
     {
-      // formatOutdatedMachine repeats the first five keys; kept apart: a
-      // shared row would save one line and the key order is the output.
-      skills: summary.entries.map((e) => ({
-        name: e.name,
-        installed: e.installedCommit,
-        latest: e.latestCommit,
-        source: e.sourceType,
-        status: e.status,
-        ...(e.sourceType === "github"
-          ? {
-              installedVersion: e.installedVersion ?? null,
-              latestVersion: e.latestVersion ?? null,
-            }
-          : {}),
-        ...(e.error ? { error: e.error } : {}),
-        ...(e.inspectionError ? { inspectionError: e.inspectionError } : {}),
-        // Only on a deprecated skill (#907), so other rows are unchanged.
-        ...readDeprecation(e),
-      })),
-      summary: {
-        outdated: summary.outdatedCount,
-        removedUpstream: summary.removedUpstreamCount ?? 0,
-        upToDate: summary.upToDateCount,
-        untracked: summary.untrackedCount,
-        errors: summary.errorCount,
-      },
+      ...part(summary),
+      // Always present, so a reader can tell "no library skills" from an asm
+      // that does not check them (#1117).
+      librarySkills: library.skills,
+      librarySummary: library.summary,
+      ...(summary.libraryError ? { libraryError: summary.libraryError } : {}),
     },
     null,
     2,
@@ -1110,7 +1130,11 @@ export function formatOutdatedMachine(summary: OutdatedSummary): string {
   });
 }
 
-export function formatUpdateJSON(summary: UpdateSummary): string {
+/** `extra`: keys added after `summary`, for what the update did not cover. */
+export function formatUpdateJSON(
+  summary: UpdateSummary,
+  extra: Record<string, unknown> = {},
+): string {
   return stringifyForOutput(
     {
       results: summary.results.map((r) => ({
@@ -1126,12 +1150,14 @@ export function formatUpdateJSON(summary: UpdateSummary): string {
           ? { licenseNotCarried: r.licenseNotCarried }
           : {}),
         ...(r.linksDropped ? { linksDropped: r.linksDropped } : {}),
+        ...(r.warning ? { warning: r.warning } : {}),
       })),
       summary: {
         updated: summary.updatedCount,
         skipped: summary.skippedCount,
         failed: summary.failedCount,
       },
+      ...extra,
     },
     null,
     2,

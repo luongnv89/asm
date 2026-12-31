@@ -1,5 +1,6 @@
 import { ansi } from "../formatter";
 import { listLibrarySkills, updateLibrarySkills } from "../library";
+import { GitTransport } from "../git-transport";
 
 import { error } from "./shared";
 import type { ParsedArgs } from "../cli";
@@ -7,6 +8,7 @@ import {
   stringifyForOutput,
   stripControlBytes,
   stripControlBytesDeep,
+  stripControlBytesIndented,
   stripControlBytesLine,
 } from "../utils/control-chars";
 
@@ -21,13 +23,18 @@ ${ansi.bold("Subcommands:")}
   update --all         Update all local library skills
 
 ${ansi.bold("Options:")}
+  -t, --transport <mode>  (update) https, ssh, or auto (default: auto):
+                          HTTPS, then SSH when HTTPS has no credentials
   --json            Output as JSON
   -V, --verbose     Show debug output
 
 ${ansi.bold("Examples:")}
   asm library list                  ${ansi.dim("List local library skills")}
   asm library update brainstorming  ${ansi.dim("Update one local library skill")}
-  asm library update --all --json   ${ansi.dim("Update all and output as JSON")}`);
+  asm library update --all --json   ${ansi.dim("Update all and output as JSON")}
+  asm library update --all -t ssh   ${ansi.dim("Update all over SSH")}
+
+"asm outdated" shows which library skills have a newer version.`);
 }
 
 export async function cmdLibrary(args: ParsedArgs) {
@@ -124,9 +131,13 @@ function printLibraryUpdateHuman(
         `${ansi.yellow("-")} ${name}: ${stripControlBytes(result.reason ?? "skipped")}`,
       );
     } else {
-      console.log(
-        `${ansi.red("x")} ${name}: ${stripControlBytes(result.reason ?? "failed")}`,
-      );
+      // A git error keeps its line breaks (#1118); any other reason is one
+      // line and may quote a name from the lock.
+      const reason = result.reason ?? "failed";
+      const strip = /^(?:Clone|Checkout) failed/.test(reason)
+        ? stripControlBytesIndented
+        : stripControlBytes;
+      console.log(`${ansi.red("x")} ${name}: ${strip(reason)}`);
     }
   }
 
@@ -151,7 +162,12 @@ export async function cmdLibraryUpdate(args: ParsedArgs) {
     process.exit(2);
   }
 
-  const summary = await updateLibrarySkills(args.flags.all ? null : names);
+  const summary = await updateLibrarySkills(
+    args.flags.all ? null : names,
+    {},
+    undefined,
+    new GitTransport(args.flags.transport),
+  );
 
   if (args.flags.json) {
     console.log(stringifyForOutput(summary, null, 2));

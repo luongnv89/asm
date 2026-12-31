@@ -48,7 +48,7 @@ done
 [ -n "$PY" ] || { echo "Error: no Python 3 interpreter with PyYAML ('yaml') found. Install PyYAML, then re-run." >&2; exit 1; }
 ```
 
-Use `"$PY" "$QV" "$SKILL_PATH"` everywhere this loop invokes `quick_validate.py`. If either `$QV` or `$PY` fails to resolve, stop as a failed prerequisite and print the Run stats block.
+Use `PYTHONDONTWRITEBYTECODE=1 "$PY" "$QV" "$SKILL_PATH"` everywhere this loop invokes `quick_validate.py`. The prefix keeps `__pycache__` out of skill-creator's own folder. If either `$QV` or `$PY` fails to resolve, stop as a failed prerequisite and print the Run stats block.
 
 ## Repo Sync Before Edits (mandatory)
 
@@ -78,7 +78,7 @@ if SKILL_PATH="$(cd "$SKILL_PATH" && pwd -P)" &&   # resolve `.` and `./`
   ART="${ASM_IMPROVER_ART:-$DOCS/.asm-improver}"; unset ASM_IMPROVER_ART   # one-shot caller preset
   mkdir -p "$ART" && echo "ART=$ART"
   asm eval "$SKILL_PATH" --json > "$ART"/baseline.json
-  "$PY" "$QV" "$SKILL_PATH" > "$ART"/baseline-quickvalidate.txt 2>&1 || true
+  PYTHONDONTWRITEBYTECODE=1 "$PY" "$QV" "$SKILL_PATH" > "$ART"/baseline-quickvalidate.txt 2>&1 || true
 else
   echo "STOP: cannot resolve the skill folder or its docs folder" >&2
 fi
@@ -88,9 +88,11 @@ Run the Frontmatter Audit (`frontmatter-rules.md` → _Frontmatter Audit on Revi
 
 Read the JSON and note `overallScore`, `grade`, every `categories[].score`, and `topSuggestions`. Each category's `findings` carry the measured numbers behind its score — body word count among them. Use those; never approximate by hand.
 
-Inspect the target with `human-review-audit.md` and save the five checks to `.asm-improver/baseline-human-review.md`. Walk the rest of Gate 1 (`skill-standard.md`). **Early exit:** if both full gates pass, run Phase 2b without edits, copy the human-review baseline as the latest state, write the report, and stop. Otherwise continue to Phase 1, even if the numeric scores pass.
+Inspect the target with `human-review-audit.md` and save the five checks to `.asm-improver/baseline-human-review.md`. Walk the rest of Gate 1 (`skill-standard.md`). **Early exit:** if both full gates pass, run Phase 2b without edits, copy the human-review baseline as the latest state, write the report, and stop. No instruction changed, so Subpath B1 needs no behaviour run, unless the user asked whether the skill is still worth having: then run the ablation in `behaviour-evidence.md` before the report; on Path A and Subpath B2 the verdict follows the evals already run, and a regression there cancels this exit (`behaviour-evidence.md`). Otherwise continue to Phase 1, even if the numeric scores pass.
 
 ### Phase 1 — Apply deterministic fixes, then normalize frontmatter
+
+**Snapshot first (Subpath B1).** Phase 6b compares the edited skill with a copy taken before any edit. Take the `old_skill` snapshot now, with the command in `behaviour-evidence.md` → _The snapshot_ (it writes `skill-snapshot/` in the workspace). Do not take one on Path A, which has no old version, or after a Subpath B2 revision, which took its own. Skip it when `skill-install-improved` or `skill-upstream-pr` runs this loop.
 
 Run the evaluator's auto-fixer for free wins:
 
@@ -105,7 +107,7 @@ It handles trailing whitespace, CRLF normalization, and a missing `effort`. A dr
 
 ```bash
 asm eval "$SKILL_PATH" --json > "$ART"/iter-1.json
-"$PY" "$QV" "$SKILL_PATH"
+PYTHONDONTWRITEBYTECODE=1 "$PY" "$QV" "$SKILL_PATH"
 ```
 
 Many skills jump 5–15 points here without touching the body.
@@ -114,7 +116,7 @@ Many skills jump 5–15 points here without touching the body.
 
 `quick_validate.py` and the Frontmatter Audit come first because they gate publish. Walk the Gate 1 table in `skill-standard.md` top to bottom and repair each failing item from the reference that owns its rule. Look deliberately for the one check no validator catches: **Skill invokes another skill without dependency metadata and a first-use lease lifecycle** (`skill-standard.md` → _Dependency preflight_).
 
-Re-run `"$PY" "$QV" "$SKILL_PATH"` after every Gate 1 edit. Do not enter Phase 2b until Gate 1 is clean.
+Re-run `PYTHONDONTWRITEBYTECODE=1 "$PY" "$QV" "$SKILL_PATH"` after every Gate 1 edit. Do not enter Phase 2b until Gate 1 is clean.
 
 Fix each failed writing and human-review check using `human-review-audit.md`, and save the re-check to `.asm-improver/human-review-audit.md`. Fixes belong in the target skill, not just the report.
 
@@ -132,7 +134,7 @@ For each category below 8:
 
 1. Read `category-playbook.md` for that category's fix patterns
 2. Apply them with `Edit`, or `Write` when restructuring a whole section
-3. Re-run `asm eval "$SKILL_PATH" --json` and `"$PY" "$QV" "$SKILL_PATH"`, checking **every** category's delta, not just the one you edited
+3. Re-run `asm eval "$SKILL_PATH" --json` and `PYTHONDONTWRITEBYTECODE=1 "$PY" "$QV" "$SKILL_PATH"`, checking **every** category's delta, not just the one you edited
 
 **Never batch-edit categories blindly.** Fixes interact: expanding the body for `testability` can tank `context-efficiency` or breach the 500-line cap. One at a time; keep what helps, revert what regresses either gate.
 
@@ -146,7 +148,7 @@ This runs as the **last action inside each Phase 6 iteration**, not as a one-tim
 
 - **Patch** (`x.y.Z`): typo fixes, frontmatter-only normalization, wording tweaks
 - **Minor** (`x.Y.0`): new sections, new references, expanded triggers, added subagents
-- **Major** (`X.0.0`): restructured workflow, breaking output-format changes
+- **Major** (`X.0.0`): restructured workflow, breaking output-format changes. A major bump also calls for the ablation in Phase 6b
 
 A target with no `metadata.version` gets one, starting at `1.0.0`.
 
@@ -156,7 +158,7 @@ Re-check both full gates after every iteration, including the five human-review 
 
 | Stop condition                                               | Outcome                  |
 | ------------------------------------------------------------ | ------------------------ |
-| Gate 1 passes AND `overallScore > 85` AND `min(scores) >= 8` | PASS — proceed to report |
+| Gate 1 passes AND `overallScore > 85` AND `min(scores) >= 8` | Go to Phase 6b           |
 | 8 eval iterations completed                                  | BLOCKER — write report   |
 | 3 consecutive iterations with no movement on either gate     | BLOCKER — write report   |
 | 2 consecutive iterations with regression on either gate      | BLOCKER — revert, report |
@@ -164,6 +166,12 @@ Re-check both full gates after every iteration, including the five human-review 
 **Mid-iteration Gate 1 regressions are not regressions.** When a Phase 3 edit breaks a Gate 1 check (see Phase 4), drop back into Phase 2, fix it inside the same iteration, then re-run both checks. Count the iteration as a regression only if both gates are still worse afterwards — otherwise ordinary churn trips the 2-regression stop.
 
 Save every iteration to `.asm-improver/iter-N.json`, with a one-line gate summary in `.asm-improver/iter-N-gates.txt`, so the report can diff them.
+
+### Phase 6b — Behaviour run (before PASS)
+
+Follow `behaviour-evidence.md`: which runs this change needs, the eval floor, the verdict each result gives, and the ablation on a major bump. The baseline is the snapshot as `old_skill` on Path B, and `without_skill` on Path A. An instruction edit made in this loop came after any earlier runs, so those runs no longer count; after frontmatter-only edits their verdict stands. Record `Behaviour: not needed (no instruction change)` only when the whole change since the baseline is frontmatter or typo fixes, never for a new skill or a Subpath B2 revision of the instructions.
+
+If an eval regressed beyond noise, repair the instruction behind it as a new Phase 6 iteration, under the same caps, then run this phase again. If the runs are declined or cannot run, the verdict is `PASS (static only — behaviour not tested)`.
 
 ### Phase 7 — Write the final report
 
@@ -183,10 +191,11 @@ After each phase, emit a compact status block so pass/fail is scannable:
   asm overall:         86 → 91
   Min category:        7 → 8
   Target version:      1.2.0 → 1.3.0
+  Behaviour:           improved vs old_skill (Phase 6b; else "static only — not tested")
   Result:              PASS | FAIL | PARTIAL
 ```
 
-`√` is pass, `×` is fail, `—` is context. Emit one after each of Phase 0, 1, 2, 2b, 3, 5, 6, and 7. Phase 2b's block reports the findings count plus "advisory" — that phase never gates.
+`√` is pass, `×` is fail, `—` is context. Emit one after each of Phase 0, 1, 2, 2b, 3, 5, 6, 6b, and 7. Phase 2b's block reports the findings count plus "advisory" — that phase never gates.
 
 ## Acceptance criteria
 
@@ -206,18 +215,19 @@ Walk this before writing the Phase 7 report.
 - Each Gate 1 check addressed at least once **before** any Gate 2 work; each category below 8 addressed at least once
 - A target that invokes another skill declares it in frontmatter and carries caller-owned first-use acquire, direct-path use, and idempotent release; a target that invokes none gains no empty dependency list or preflight
 - Both gates re-evaluated after every iteration; `metadata.version` bumped exactly once per iteration that produced edits
+- On Path B the snapshot was taken before the first edit. Phase 6b ran on the final state, or the verdict says `static only`
 - The loop stopped on one of the 4 conditions in Phase 6, or both full gates passed at baseline
 - All applicable human-review requirements repaired in the target's instructions, templates, references, and evaluation guidance; understanding stays unconfirmed without responsive human feedback
 
 **Outcome**
 
-- On **PASS**: every Gate 1 requirement passes, including the five human-review checks, AND the final eval JSON shows `overallScore > 85` AND `min(categories[*].score) >= 8`
-- On **BLOCKER**: the report adds an `## Unresolved blockers` section naming every Gate 1 check still failing and every category still below 8, each with a one-line reason. Open predictability findings alone never constitute a blocker
+- On **PASS**: every Gate 1 requirement passes, including the five human-review checks, AND the final eval JSON shows `overallScore > 85` AND `min(categories[*].score) >= 8`, AND no eval regressed beyond noise
+- On **BLOCKER**: the report adds an `## Unresolved blockers` section naming every Gate 1 check still failing, every category still below 8, and every eval that regressed beyond noise, each with a one-line reason. Open predictability findings alone never constitute a blocker
 - Either way, the summary closes with the Run stats block
 
 ## Edge cases
 
-- **Skill already passes both gates**: do not edit it. Run Phase 2b read-only, report any advisory findings, then stop. A gate-passing skill with heavy non-delegable steps is a **Subpath B3** candidate: offer the conversion, never edit it under Subpath B1.
+- **Skill already passes both gates**: do not edit it. Run Phase 2b read-only, run the ablation if the user asked whether the skill is still worth having, report any advisory findings, then stop. A gate-passing skill with heavy non-delegable steps is a **Subpath B3** candidate: offer the conversion, never edit it under Subpath B1.
 - **SKILL.md has no frontmatter**: `asm eval --fix` cannot add it. Ask the user whether to scaffold one (`scripts/init_skill.py` template) or abort.
 - **Iterating regresses either gate**: revert the last edit (`cp SKILL.md.bak SKILL.md` if available, or undo via git) and try a different pattern from `category-playbook.md`.
 - **`asm eval --fix` writes a key `quick_validate.py` rejects**: expected — Phase 1's normalization handles it. Do not skip it.
@@ -226,4 +236,4 @@ Walk this before writing the Phase 7 report.
 - **Body over 500 lines or 3000 words**: split into `references/` until it clears both with margin. Over 3000 words the body fails Gate 1; `context-efficiency` then falls below Gate 2's floor of 8, even with every other point earned, from 3376 words, and caps at 6 from 4126; the evaluator's count is in `baseline.json` under the Context efficiency findings.
 - **The target's content is pinned by a test**: grep the repo for the skill name before editing. Keep pinned phrasing verbatim or update the test in the same commit.
 - **Loop caps out at 8 iterations**: the skill has structural issues the loop cannot solve. Write the blocker report and hand back to the user.
-- **Destructive action**: never `rm -rf` the skill directory. `asm eval --fix` creates `SKILL.md.bak` — leave it until the user explicitly cleans up.
+- **Destructive action**: never `rm -rf` the skill directory. `asm eval --fix` creates `SKILL.md.bak` — leave it until the user explicitly cleans up, and name it on the report's `Kept` line.

@@ -8,7 +8,7 @@ effort: high
 dependencies:
   - skill-creator
 metadata:
-  version: 1.2.2
+  version: 1.3.0
   author: luongnv89
 ---
 
@@ -64,9 +64,9 @@ Before Phase 0 — the fork is the first public action, and a miss found after i
 asm deps acquire skill-creator --session <caller-session-id> --json
 ```
 
-`<caller-session-id>` is a unique id the main agent picks once per run, e.g. `skill-upstream-pr-<epoch-seconds>`; reuse it for the release. Set `SKILL_CREATOR_DIR` to the directory holding the returned `skillMdPath`. If the acquire fails, stop before Phase 0 and report its error.
+`<caller-session-id>` is `skill-upstream-pr-<epoch-seconds>-<random>`, set once per run (the random part keeps two runs started together apart); reuse it for the release. Keep the prefix: _Cleanup_ finds stale leases by it. Set `SKILL_CREATOR_DIR` to the directory holding the returned `skillMdPath`. If the acquire fails, stop before Phase 0 and report its error.
 
-The main agent releases the lease from its own `finally`/shutdown handling — after Phase 6, or at any earlier stop:
+The main agent releases the lease from its own `finally`/shutdown handling, as part of _Cleanup_ — after Phase 6, or at any earlier stop:
 
 ```bash
 asm deps release --session <caller-session-id> --json
@@ -84,14 +84,18 @@ Normalize to `owner`, `repo`, optional `ref`, optional `path`. If `path` is not 
 
 ## Workflow
 
-Execute phases in order. Do not skip or reorder.
+Execute phases in order. Do not skip or reorder. From Phase 0 on, every stop, decline or failure still runs _Cleanup_ before the final report.
 
 ### Phase 0 — Fork and clone
 
+List leftovers from earlier runs (`references/cleanup.md` → _Leftovers_). Then create this run's folder, and note the literal path it prints as `<run folder>`; Cleanup and the final report need it:
+
 ```bash
-cd "$(mktemp -d)"
-gh repo fork "$OWNER/$REPO" --clone --remote
-cd "$REPO"
+d="$(mktemp -d "${TMPDIR:-/tmp}/skill-upstream-pr.XXXXXX")" && (cd "$d" && pwd -P)
+```
+
+```bash
+cd "<run folder>" && gh repo fork "$OWNER/$REPO" --clone --remote && cd "$REPO" || exit 1
 # If a ref was provided:
 git checkout "$REF"
 ```
@@ -126,7 +130,7 @@ This skill does not reimplement the improvement loop, and it reads that loop onl
 4. Phases 5–6: version bump and the loop cap (8 iterations / 3 no-move / 2 regressions)
 5. Phase 7: `.asm-improver/report.md`
 
-If the baseline already passes both gates, stop and tell the user — no PR needed for a skill that already meets the floor. Offer to find a different skill or a different target.
+If the baseline already passes both gates, stop and tell the user — no PR needed for a skill that already meets the floor. Offer to find a different skill or a different target. _Cleanup_ deletes the clone here, because nothing in it changed.
 
 ### Phase 3 — Harvest metrics for the PR
 
@@ -141,7 +145,7 @@ Extract for both:
 - Every `categories[]` entry's `name` and `score`
 - `topSuggestions` summary (for context, not quoted verbatim)
 
-Compute deltas. If the overall score did not improve by at least 3 points **and** no category moved from below 8 to at least 8, stop and tell the user — the change isn't meaningful enough to justify a PR. Offer the retrofit report as feedback they can share informally instead.
+Compute deltas. If the overall score did not improve by at least 3 points **and** no category moved from below 8 to at least 8, stop and tell the user — the change isn't meaningful enough to justify a PR. Offer the retrofit report as feedback they can share informally instead. _Cleanup_ keeps the clone here, because the report is in it.
 
 ### Phase 4 — Build the PR body
 
@@ -174,7 +178,7 @@ Opening a PR on someone else's repo is public and hard to reverse. Before pushin
 
 4. The commands you are about to run
 
-Ask the user to confirm. If they want edits, apply them and re-preview. Do not push until the user says "go" or equivalent.
+Ask the user to confirm. If they want edits, apply them and re-preview. Do not push until the user says "go" or equivalent. If they decline, stop; _Cleanup_ keeps the clone, which holds the only copy of the work.
 
 ### Phase 6 — Push and open the PR
 
@@ -199,9 +203,13 @@ gh pr create \
   --body-file .asm-improver/pr-body.md
 ```
 
-Never push to `upstream`. Never use `--no-verify` or other hook-skip flags. If `gh pr create` fails, stop and report — do not retry in a loop.
+Never push to `upstream`. Never use `--no-verify` or other hook-skip flags. If the push or `gh pr create` fails, stop and report — do not retry in a loop. _Cleanup_ keeps the clone for a later retry.
 
 Print the PR URL returned by `gh pr create` so the user can open it.
+
+## Cleanup
+
+Read `references/cleanup.md` and follow it at **every** end of the run after Phase 0 created the run folder, before the final report. It deletes the clone only when nothing in it can be lost: every commit is on the fork, or the run changed nothing. Otherwise it keeps the clone and you report the path, size and reason. It also releases the lease, names an unused fork (never deletes it), and covers leftovers from earlier runs, which are removed only with the user's own yes.
 
 ## Step Completion Reports (mandatory)
 
@@ -220,13 +228,14 @@ Emit a compact status block after each phase:
 
 Checks per phase:
 
-- **Phase 0** — `skill-creator acquired`, `Fork created`, `Clone succeeded`, `Branch created`, `Remotes correct`
+- **Phase 0** — `skill-creator acquired`, `Leftovers listed`, `Run folder noted`, `Fork created`, `Clone succeeded`, `Branch created`, `Remotes correct`
 - **Phase 1** — `SKILL.md located`, `Path unambiguous`
 - **Phase 2** — `Baseline captured`, `Retrofit loop ran`, `Final score > 85`, `All categories >= 8`
 - **Phase 3** — `Before/after delta >= 3 points OR category promoted`
 - **Phase 4** — `PR body rendered`, `Tone checks passed`
 - **Phase 5** — `User approved`
-- **Phase 6** — `Push succeeded`, `PR opened`, `URL printed`, `Lease released`
+- **Phase 6** — `Push succeeded`, `PR opened`, `URL printed`
+- **Cleanup** — `Clone deleted or kept with reason`, `Lease released`
 
 ## Final output
 
@@ -236,6 +245,7 @@ End every run with a short report the user can read without scrolling back:
 2. **Evidence** — before → after `overallScore` and minimum category from `baseline.json` and the last `iter-N.json`, the files changed, and the fork branch.
 3. **Uncertainty** — `asm eval` scores structure, not behavior: the improved skill was not run, and the maintainer has not reviewed it.
 4. **Decision** — once the PR is open, no approval is needed; the Phase 5 confirmation covered the push. Name any action left for the user, such as answering maintainer comments.
+5. **Cleanup** — clone deleted, or kept at a path with its size and reason; the fork's URL if no PR was opened; any leftovers found.
 
 ## Acceptance Criteria
 
@@ -248,6 +258,7 @@ End every run with a short report the user can read without scrolling back:
 - `git push` targets `origin` (the fork), never `upstream`
 - `gh pr create --repo $OWNER/$REPO` used — the PR targets the upstream repo
 - PR URL printed to the user at the end
+- The clone was deleted only with all work on the fork (or nothing changed); a kept clone is reported with path, size and reason
 
 When reviewing a run's output (by eval or by a human), also check that a reader can:
 
@@ -262,7 +273,7 @@ An agent's own review cannot confirm human understanding. A reviewer who receive
 
 - A new branch on the user's fork of `$OWNER/$REPO`
 - A public PR on `$OWNER/$REPO` with a before/after metrics table and friendly tone
-- A local `.asm-improver/` directory with baseline, iterations, report, and `pr-body.md`
+- `.asm-improver/` (baseline, iterations, report, `pr-body.md`) on the fork's branch, unless the target repo ignores that folder; no local clone is left after a successful push, except one that _Cleanup_ keeps and reports
 
 ## Edge Cases
 
@@ -295,5 +306,6 @@ Optional and propose-only. After the run's result is delivered, run this check:
 
 - `references/pr-template.md` — PR title + body template with before/after table
 - `references/tone-guide.md` — wording patterns for friendly, suggestion-style contributions
+- `references/cleanup.md` — when the clone is deleted or kept, the lease, leftovers from earlier runs
 - `$SKILL_CREATOR_DIR/references/retrofit-loop.md` — the improvement loop this skill delegates to (acquired at run time)
 - `asm eval --help` — flag reference for the evaluator

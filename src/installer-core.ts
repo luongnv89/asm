@@ -2,7 +2,7 @@
  * Install pipeline core: source parsing, cloning, validation, and execution.
  * Split from installer.ts (issue #455).
  */
-import { execFile } from "child_process";
+import { execFile, type ChildProcess } from "child_process";
 import { promisify } from "util";
 import {
   mkdtemp,
@@ -13,6 +13,7 @@ import {
   lstat,
   mkdir,
   realpath,
+  rename,
   writeFile,
 } from "fs/promises";
 
@@ -67,6 +68,11 @@ import {
   type LineRule,
 } from "./security-auditor-scan";
 import { clipText } from "./utils/control-chars";
+import {
+  copyFolderAsIs,
+  removeFolder,
+  replaceFolder,
+} from "./utils/replace-folder";
 import {
   readSkillMd,
   skillMdOutside,
@@ -457,10 +463,65 @@ export function isAuthError(err: ExecError): boolean {
   );
 }
 
+/** `auto` tried HTTPS, which failed on authentication, then SSH, which failed. */
+export class BothTransportsError extends Error {
+  constructor(
+    readonly httpsError: ExecError,
+    readonly sshError: ExecError,
+  ) {
+    super("Failed with both transports", { cause: sshError });
+    this.name = "BothTransportsError";
+  }
+}
+
+/**
+ * The `-t/--transport` rule: `https` and `ssh` use that URL only; `auto` tries
+ * HTTPS and goes on to SSH only when HTTPS failed on authentication. `run`
+ * does the git work with the URL it is given. `known` carries what an earlier
+ * step learned about the repository: with an `authError`, HTTPS is not tried
+ * again (#1118).
+ */
+export async function withTransport<T>(
+  urls: { https: string; ssh: string },
+  mode: TransportMode,
+  run: (url: string) => Promise<T>,
+  known: {
+    authError?: ExecError;
+    onAuthError?: (err: ExecError) => void;
+  } = {},
+): Promise<T> {
+  if (mode !== "auto") return run(urls[mode]);
+  let httpsError = known.authError;
+  if (!httpsError) {
+    try {
+      return await run(urls.https);
+    } catch (err: unknown) {
+      if (!isAuthError(err as ExecError)) throw err;
+      httpsError = err as ExecError;
+      known.onAuthError?.(httpsError);
+      debug("git: HTTPS failed with auth error, retrying with SSH...");
+    }
+  }
+  try {
+    return await run(urls.ssh);
+  } catch (err: unknown) {
+    throw new BothTransportsError(httpsError, err as ExecError);
+  }
+}
+
 function formatCloneError(err: ExecError): string {
   return err.killed
     ? "Clone timed out after 60 seconds"
     : `Clone failed: ${err.stderr || err.message}`;
+}
+
+/** Why both clones failed, one transport per line. */
+export function formatBothTransportsError(err: BothTransportsError): string {
+  return (
+    `Clone failed with both transports:\n` +
+    `  HTTPS: ${formatCloneError(err.httpsError)}\n` +
+    `  SSH:   ${formatCloneError(err.sshError)}`
+  );
 }
 
 async function cloneWithUrl(
@@ -507,45 +568,29 @@ export async function cloneToTemp(
     `install: cloning ${source.owner}/${source.repo}${source.ref ? ` (ref: ${source.ref})` : ""} (transport: ${transport})`,
   );
 
-  const tempDir = await mkdtemp(join(tmpdir(), "asm-install-"));
-
-  if (transport === "ssh" || transport === "https") {
-    const url = transport === "ssh" ? source.sshCloneUrl : source.cloneUrl;
-    try {
-      return await cloneWithUrl(url, source.ref, tempDir);
-    } catch (err: unknown) {
-      await cleanupTemp(tempDir);
-      const execErr = err as ExecError;
-      throw new Error(formatCloneError(execErr), { cause: err });
-    }
-  }
-
-  // Auto mode: try HTTPS first, fallback to SSH on auth errors
+  // One fresh folder per attempt: a failed clone's folder is removed.
+  let nextDir: string | null = await mkdtemp(join(tmpdir(), "asm-install-"));
   try {
-    return await cloneWithUrl(source.cloneUrl, source.ref, tempDir);
-  } catch (httpsErr: unknown) {
-    if (!isAuthError(httpsErr as ExecError)) {
-      await cleanupTemp(tempDir);
-      throw new Error(formatCloneError(httpsErr as ExecError), {
-        cause: httpsErr,
-      });
+    return await withTransport(
+      { https: source.cloneUrl, ssh: source.sshCloneUrl },
+      transport,
+      async (url) => {
+        const tempDir =
+          nextDir ?? (await mkdtemp(join(tmpdir(), "asm-install-")));
+        nextDir = null;
+        try {
+          return await cloneWithUrl(url, source.ref, tempDir);
+        } catch (err: unknown) {
+          await cleanupTemp(tempDir);
+          throw err;
+        }
+      },
+    );
+  } catch (err: unknown) {
+    if (err instanceof BothTransportsError) {
+      throw new Error(formatBothTransportsError(err), { cause: err });
     }
-
-    debug("install: HTTPS clone failed with auth error, retrying with SSH...");
-    await cleanupTemp(tempDir);
-
-    const sshTempDir = await mkdtemp(join(tmpdir(), "asm-install-"));
-    try {
-      return await cloneWithUrl(source.sshCloneUrl, source.ref, sshTempDir);
-    } catch (sshErr: unknown) {
-      await cleanupTemp(sshTempDir);
-      throw new Error(
-        `Clone failed with both transports:\n` +
-          `  HTTPS: ${formatCloneError(httpsErr as ExecError)}\n` +
-          `  SSH:   ${formatCloneError(sshErr as ExecError)}`,
-        { cause: sshErr },
-      );
-    }
+    throw new Error(formatCloneError(err as ExecError), { cause: err });
   }
 }
 
@@ -647,6 +692,30 @@ export async function validateSkill(tempDir: string): Promise<{
   };
 }
 
+/** The fields of a discovered skill that come from its SKILL.md. */
+function discoveredSkillFields(
+  content: string,
+  fallbackName: string,
+): Omit<DiscoveredSkill, "relPath"> {
+  const fm = parseFrontmatter(content);
+  return {
+    name: fm.name || fallbackName,
+    version: resolveVersion(fm),
+    description: (fm.description || "").replace(/\s*\n\s*/g, " ").trim(),
+    effort: fm.effort || fm["metadata.effort"] || undefined,
+    ...resolveDeprecation(fm),
+    license: (fm.license || "").trim(),
+    creator: resolveCreator(fm),
+    compatibility: resolveCompatibility(fm),
+    allowedTools: resolveAllowedTools(fm),
+    tags: resolveTags(fm),
+    dependencies: resolveSkillDependencies(fm),
+    modelInvocable: resolveModelInvocable(fm),
+    userInvocable: resolveUserInvocable(fm),
+    tokenCount: estimateTokenCount(content),
+  };
+}
+
 /**
  * Discover the skills in `tempDir`: its own SKILL.md, then nested skill
  * folders. A SKILL.md that links out of its folder is skipped unread and not
@@ -675,24 +744,9 @@ export async function discoverSkills(
   }
   if (rootContent !== null) {
     try {
-      const content = rootContent;
-      const fm = parseFrontmatter(content);
       skills.push({
         relPath: "",
-        name: fm.name || basename(tempDir),
-        version: resolveVersion(fm),
-        description: (fm.description || "").replace(/\s*\n\s*/g, " ").trim(),
-        effort: fm.effort || fm["metadata.effort"] || undefined,
-        ...resolveDeprecation(fm),
-        license: (fm.license || "").trim(),
-        creator: resolveCreator(fm),
-        compatibility: resolveCompatibility(fm),
-        allowedTools: resolveAllowedTools(fm),
-        tags: resolveTags(fm),
-        dependencies: resolveSkillDependencies(fm),
-        modelInvocable: resolveModelInvocable(fm),
-        userInvocable: resolveUserInvocable(fm),
-        tokenCount: estimateTokenCount(content),
+        ...discoveredSkillFields(rootContent, basename(tempDir)),
       });
     } catch {
       // No root skill; subdirectory discovery still runs below.
@@ -732,23 +786,9 @@ export async function discoverSkills(
       }
       try {
         if (content === null) throw new Error("no SKILL.md");
-        const fm = parseFrontmatter(content);
         skills.push({
           relPath,
-          name: fm.name || entry,
-          version: resolveVersion(fm),
-          description: (fm.description || "").replace(/\s*\n\s*/g, " ").trim(),
-          effort: fm.effort || fm["metadata.effort"] || undefined,
-          ...resolveDeprecation(fm),
-          license: (fm.license || "").trim(),
-          creator: resolveCreator(fm),
-          compatibility: resolveCompatibility(fm),
-          allowedTools: resolveAllowedTools(fm),
-          tags: resolveTags(fm),
-          dependencies: resolveSkillDependencies(fm),
-          modelInvocable: resolveModelInvocable(fm),
-          userInvocable: resolveUserInvocable(fm),
-          tokenCount: estimateTokenCount(content),
+          ...discoveredSkillFields(content, entry),
         });
         // Don't recurse into directories that have SKILL.md
       } catch {
@@ -773,6 +813,7 @@ export async function discoverSkills(
 export async function installScriptDependencies(
   skillDir: string,
   runner: typeof execFileAsync = execFileAsync,
+  outcome = "Installed skill, but",
 ): Promise<void> {
   const scriptsDir = join(skillDir, "scripts");
   const packageJson = join(scriptsDir, "package.json");
@@ -801,7 +842,8 @@ export async function installScriptDependencies(
     // --global=false --location=user: a skill's .npmrc (global=true or
     // location=global) could otherwise turn this into a global install that
     // links its bins, e.g. a fake `git`, into the user's prefix on PATH.
-    await runner(
+    stopIfInterrupted();
+    const running = runner(
       "npm",
       [
         "install",
@@ -825,6 +867,8 @@ export async function installScriptDependencies(
         }),
       },
     );
+    npmInstall = running.child;
+    await running;
   } catch (err: unknown) {
     const execErr = err as ExecError;
     const detail = execErr.stderr || execErr.message;
@@ -832,9 +876,11 @@ export async function installScriptDependencies(
       ? " (git dependencies in scripts/package.json are not allowed)"
       : "";
     throw new Error(
-      `Installed skill, but failed to install dependencies in scripts/${hint}: ${detail}`,
+      `${outcome} failed to install dependencies in scripts/${hint}: ${detail}`,
       { cause: err },
     );
+  } finally {
+    npmInstall = undefined;
   }
 }
 
@@ -1470,6 +1516,50 @@ async function isDanglingLink(path: string): Promise<boolean> {
 export async function executeInstall(
   plan: InstallPlan,
 ): Promise<InstallResult> {
+  return installAndLink(plan, async () => {});
+}
+
+// The install under way, so a signal can stop it cleanly (#1082).
+let interrupted = false;
+let npmInstall: ChildProcess | undefined;
+let installing: Promise<unknown> = Promise.resolve();
+
+/**
+ * For a command's SIGINT/SIGTERM/SIGHUP handler: stop the install under way and
+ * wait until it has removed its unfinished copy. A swap already begun is
+ * finished or undone, and no later install starts. The process must exit after
+ * this.
+ */
+export async function interruptInstall(): Promise<void> {
+  interrupted = true;
+  npmInstall?.kill("SIGKILL");
+  await installing.catch(() => {});
+}
+
+function stopIfInterrupted(): void {
+  if (interrupted) throw new Error("Interrupted");
+}
+
+/**
+ * Install `plan`, then run `link` (the `-p all` links). What is at the target
+ * stays in place until the new copy is complete beside it, and comes back if
+ * the swap or `link` fails (#1082). A fresh install is written straight to
+ * the target.
+ */
+function installAndLink(
+  plan: InstallPlan,
+  link: () => Promise<void>,
+): Promise<InstallResult> {
+  const run = stageAndSwap(plan, link);
+  installing = run;
+  return run;
+}
+
+async function stageAndSwap(
+  plan: InstallPlan,
+  link: () => Promise<void>,
+): Promise<InstallResult> {
+  stopIfInterrupted();
   // Refuse a SKILL.md that links out of the source folder before anything
   // is removed or copied (#869).
   const outside = await skillMdOutside(join(plan.sourceDir, SKILL_MD));
@@ -1482,21 +1572,56 @@ export async function executeInstall(
   if (linked) throw new Error(linked);
   // A link there that leads nowhere is unlinked, never followed, -f or not,
   // as a live one is. Taken for a missing target, it met the copy (#1027).
-  if (await isDanglingLink(plan.targetDir)) await rm(plan.targetDir);
+  const existing = await lstat(plan.targetDir).catch(() => null);
+  // Without force, a folder there is not known to be this skill (its SKILL.md
+  // has another name, or there is none): the new files go over its own.
+  const merging = !plan.force && existing?.isDirectory() === true;
+  const replacing =
+    merging ||
+    (existing !== null &&
+      (plan.force || (await isDanglingLink(plan.targetDir))));
+  if (!replacing) {
+    const result = await writeInstall(plan, plan.targetDir, false);
+    await link();
+    return result;
+  }
 
+  // In the same folder, so the swap below is two renames.
+  const stagedDir = `${plan.targetDir}.installing-${Date.now()}`;
+  try {
+    if (merging) await copyFolderAsIs(plan.targetDir, stagedDir);
+    const result = await writeInstall(plan, stagedDir, true);
+    stopIfInterrupted();
+    const warning = await replaceFolder(
+      plan.targetDir,
+      "install-backup",
+      async () => {
+        await rename(stagedDir, plan.targetDir);
+        await link();
+      },
+    );
+    return warning ? { ...result, warning } : result;
+  } catch (err) {
+    // Gone already when the swap was made and undone.
+    await removeFolder(stagedDir).catch((cleanupErr: unknown) => {
+      debug(`install: could not remove ${stagedDir}: ${cleanupErr}`);
+    });
+    throw err;
+  }
+}
+
+/**
+ * Write the complete copy of `plan` to `dir`: the target itself, or a folder
+ * beside it when the copy there is being replaced (`replacing`).
+ */
+async function writeInstall(
+  plan: InstallPlan,
+  dir: string,
+  replacing: boolean,
+): Promise<InstallResult> {
   const sourceStr = plan.source.isLocal
     ? `local:${plan.source.localPath}`
     : `github:${plan.source.owner}/${plan.source.repo}${plan.source.ref ? `#${plan.source.ref}` : ""}${plan.source.subpath ? `:${plan.source.subpath}` : ""}`;
-
-  // Handle force removal of existing
-  if (plan.force) {
-    try {
-      await access(plan.targetDir);
-      await rm(plan.targetDir, { recursive: true, force: true });
-    } catch {
-      // doesn't exist, fine
-    }
-  }
 
   // Use sourceDir (may be a subdirectory of tempDir for multi-skill repos)
   const installSource = plan.sourceDir;
@@ -1505,7 +1630,7 @@ export async function executeInstall(
   // Links out of the skill are left out and named (#1019).
   let linksDropped: DroppedLink[];
   try {
-    linksDropped = await copySkillTree(installSource, plan.targetDir);
+    linksDropped = await copySkillTree(installSource, dir);
   } catch (cpErr: unknown) {
     const msg = cpErr instanceof Error ? cpErr.message : String(cpErr);
     throw new Error(`Failed to install: ${msg}`, { cause: cpErr });
@@ -1514,28 +1639,28 @@ export async function executeInstall(
   // Remove .git from the installed copy (a repo-root skill). A target that is
   // a link (a linked skill folder is copied as that link) is the source
   // folder: nothing is removed through it (#1019).
-  const targetIsLink = await lstat(plan.targetDir).then(
+  const targetIsLink = await lstat(dir).then(
     (info) => info.isSymbolicLink(),
     () => true,
   );
   if (!targetIsLink) {
     try {
-      await rm(join(plan.targetDir, ".git"), { recursive: true, force: true });
+      await rm(join(dir, ".git"), { recursive: true, force: true });
     } catch {
       // .git might not exist, that's fine
     }
   }
 
-  debug(`install: copied files to ${plan.targetDir}`);
+  debug(`install: copied files to ${dir}`);
 
   // Verify SKILL.md at target, read bound to the copy: a source swapped for
   // an outside link after the check above copies as that link, and is
   // refused here and removed before anything runs in it (#869).
   let content: string | null;
   try {
-    content = await readSourceSkillMd(join(plan.targetDir, SKILL_MD));
+    content = await readSourceSkillMd(join(dir, SKILL_MD));
   } catch (err) {
-    await rm(plan.targetDir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true });
     throw err;
   }
   if (content === null) {
@@ -1553,9 +1678,13 @@ export async function executeInstall(
       plan.sourceDir,
       plan.source.isLocal ? undefined : plan.tempDir,
     ));
-  const licenseCarried = await carryLicense(plan.targetDir, lookup.license);
+  const licenseCarried = await carryLicense(dir, lookup.license);
 
-  await installScriptDependencies(plan.targetDir);
+  await installScriptDependencies(
+    dir,
+    undefined,
+    replacing ? "Kept the installed copy:" : undefined,
+  );
   const fm = parseFrontmatter(content);
 
   return {
@@ -1571,18 +1700,14 @@ export async function executeInstall(
   };
 }
 
-export async function executeInstallAllProviders(
+/**
+ * Link the installed copy of `plan` into every other provider of a `-p all`
+ * install. Returns the providers left alone because they hold the source.
+ */
+async function linkOtherProviders(
   plan: InstallPlan,
   allProviders: ProviderConfig[],
-): Promise<InstallResult> {
-  // Checked before the primary install removes or copies anything (#1019).
-  const blocker = await findInstallBlocker(plan, allProviders);
-  if (blocker) throw new TargetIsSourceError(blocker);
-
-  // Step 1: Install to the "agents" provider as primary (the canonical location)
-  const primaryResult = await executeInstall(plan);
-
-  // Step 2: Create symlinks in all other enabled providers
+): Promise<SkippedProvider[]> {
   const providersSkipped: SkippedProvider[] = [];
   for (const {
     provider,
@@ -1636,6 +1761,23 @@ export async function executeInstallAllProviders(
     await createDirSymlink(relTarget, linkAt);
     debug(`install: symlinked ${targetPath} -> ${relTarget}`);
   }
+  return providersSkipped;
+}
+
+export async function executeInstallAllProviders(
+  plan: InstallPlan,
+  allProviders: ProviderConfig[],
+): Promise<InstallResult> {
+  // Checked before the primary install removes or copies anything (#1019).
+  const blocker = await findInstallBlocker(plan, allProviders);
+  if (blocker) throw new TargetIsSourceError(blocker);
+
+  // Install to the "agents" provider as primary (the canonical location),
+  // then create symlinks in all other enabled providers.
+  let providersSkipped: SkippedProvider[] = [];
+  const primaryResult = await installAndLink(plan, async () => {
+    providersSkipped = await linkOtherProviders(plan, allProviders);
+  });
   if (providersSkipped.length > 0)
     primaryResult.providersSkipped = providersSkipped;
 

@@ -103,6 +103,8 @@ export interface DanglingSkillLink {
   provider: string;
   providerLabel: string;
   symlinkTarget: string | null;
+  loop?: boolean;
+  warning?: SkillWarning;
 }
 
 /**
@@ -532,10 +534,19 @@ export interface InstalledOverlapReport {
   highConfidenceCount: number;
 }
 
+/** A folder one tool reads skills from. */
+export interface SkillsFolder {
+  dir: string;
+  scope: "global" | "project";
+  toolLabel: string;
+}
+
 export interface RemovalPlan {
   /**
    * `scope` is the install scope of the skill the folder belongs to; absent
-   * is judged as global, the stricter case (#1021).
+   * is judged as global, the stricter case (#1021). `otherFolders` are the
+   * skills folders of every other tool, in both scopes, whatever the scan was
+   * limited to: one may be a link to the folder this entry is in (#1104).
    */
   directories: Array<{
     path: string;
@@ -546,6 +557,7 @@ export interface RemovalPlan {
      * fall back to recursive `rm` (used for dangling links, #1025).
      */
     linkOnly?: boolean;
+    otherFolders?: SkillsFolder[];
   }>;
   ruleFiles: string[];
   agentsBlocks: Array<{ file: string; skillName: string }>;
@@ -775,6 +787,8 @@ export interface InstallResult {
   licenseNotCarried?: LicenseNotCarried;
   /** Set when links out of the skill were left out of the copy (#1019). */
   linksDropped?: DroppedLink[];
+  /** The replaced copy could not be removed and was left beside it (#1082). */
+  warning?: string;
   /** `-p all` providers left alone: their folder is the source (#1019). */
   providersSkipped?: SkippedProvider[];
 }

@@ -96,6 +96,7 @@ function danglingLinkToSkillInfo(link: DanglingSkillLink): SkillInfo {
     isSymlink: true,
     symlinkTarget: link.symlinkTarget,
     realPath: link.path,
+    ...(link.warning ? { warnings: [link.warning] } : {}),
     dangling: true,
   };
 }

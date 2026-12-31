@@ -2,6 +2,8 @@
 
 Each row names a condition, the step that owns it, and the required response. When two rows touch the same guardrail (never stage `website/catalog.json`; `yes`-only gate), honor it at every point of action — the cost of forgetting mid-run is a bad push.
 
+Every stop from Step 2 on, the declined gate included, still runs SKILL.md → _Cleanup_ before the final report.
+
 | Condition                                                               | Response                                                                                                                                                                                                                                   |
 | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | **No enabled repos** (`enabled[]` empty)                                | Stop in Step 1 — nothing to refresh.                                                                                                                                                                                                       |

@@ -484,6 +484,19 @@ describe("readLibraryLockFile", () => {
     );
   });
 
+  it("tells the caller's onCorrupt instead of printing (#1117)", async () => {
+    await writeFile(lockPath, "{ not json", "utf-8");
+    const print = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const onCorrupt = vi.fn();
+      await readLibraryLockFile(lockPath, onCorrupt);
+      expect(onCorrupt).toHaveBeenCalledWith(lockPath + ".bak");
+      expect(print).not.toHaveBeenCalled();
+    } finally {
+      print.mockRestore();
+    }
+  });
+
   it("rejects an unsupported lock version", async () => {
     const raw = JSON.stringify({ version: 2, skills: {} });
     await writeFile(lockPath, raw, "utf-8");

@@ -61,7 +61,8 @@ def find_runs(workspace: Path) -> list[dict]:
     """Recursively find directories that contain an outputs/ subdirectory."""
     runs: list[dict] = []
     _find_runs_recursive(workspace, workspace, runs)
-    runs.sort(key=lambda r: (r.get("eval_id", float("inf")), r["id"]))
+    # A run without eval_metadata.json has eval_id None; list it last.
+    runs.sort(key=lambda r: (float("inf") if r["eval_id"] is None else r["eval_id"], r["id"]))
     return runs
 
 
@@ -87,8 +88,10 @@ def build_run(root: Path, run_dir: Path) -> dict | None:
     prompt = ""
     eval_id = None
 
-    # Try eval_metadata.json
-    for candidate in [run_dir / "eval_metadata.json", run_dir.parent / "eval_metadata.json"]:
+    # Try eval_metadata.json: beside the run, or in eval-<ID>/ above
+    # <configuration>/ and <configuration>/run-<k>/
+    for parent in [run_dir, run_dir.parent, run_dir.parent.parent]:
+        candidate = parent / "eval_metadata.json"
         if candidate.exists():
             try:
                 metadata = json.loads(candidate.read_text())

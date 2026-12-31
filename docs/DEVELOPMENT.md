@@ -90,3 +90,5 @@ Since this is a TUI application, standard `console.log` will interfere with the 
 ## Project Layout
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the full component breakdown and data flow diagrams.
+
+The bundled skills live in `skills/`. [skill-cleanup.md](skill-cleanup.md) records the files each one writes, removes and keeps; update its row when a skill starts writing something new.

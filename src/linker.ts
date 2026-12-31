@@ -1,4 +1,4 @@
-import { lstat, mkdir, readdir, readFile, rm, stat, unlink } from "fs/promises";
+import { lstat, mkdir, readdir, readFile, stat } from "fs/promises";
 import { join } from "path";
 import { stripControlBytes } from "./utils/control-chars";
 import { parseFrontmatter, resolveVersion } from "./utils/frontmatter";
@@ -8,6 +8,7 @@ import {
   linkedRemovalRefusal,
   resolvesThrough,
 } from "./utils/path-overlap";
+import { findRemovalBlocker, replaceFolder } from "./utils/replace-folder";
 
 export interface LinkableSkill {
   /** Absolute path to the skill directory */
@@ -97,16 +98,26 @@ export async function findLinkRefusal(
   return linked ? `${linked} Nothing was removed or linked.` : null;
 }
 
+/**
+ * Link `name` in `targetDir` to `sourcePath`. With `force`, what is there
+ * (never followed when it is a link) is moved aside and removed only once
+ * the link is made, and put back when it cannot be made (#1103). An old folder
+ * that can be seen not to be removable is refused before anything is moved;
+ * `replaceFolder`'s warning is returned when it still could not be removed.
+ */
 export async function createLink(
   sourcePath: string,
   targetDir: string,
   name: string,
   force: boolean,
-): Promise<void> {
+): Promise<string | undefined> {
   const targetPath = join(targetDir, name);
 
   const refusal = await findLinkRefusal(sourcePath, targetPath);
   if (refusal) throw new Error(refusal);
+
+  // Create symlink (a junction on Windows — see createDirSymlink)
+  const link = () => createDirSymlink(sourcePath, targetPath);
 
   // An entry there, a dangling link included: lstat, never follow it.
   const existing = await lstat(targetPath).catch(() => null);
@@ -116,16 +127,22 @@ export async function createLink(
         `Target already exists: ${targetPath}. Use --force to overwrite.`,
       );
     }
-    // Unlink a link; only a real folder is removed with its contents.
-    if (existing.isSymbolicLink()) await unlink(targetPath);
-    else await rm(targetPath, { recursive: true, force: true });
+    const tag = "link-backup";
+    const blocker = existing.isDirectory()
+      ? await findRemovalBlocker(targetPath, tag)
+      : null;
+    if (blocker) {
+      throw new Error(
+        `Cannot replace ${targetPath}, nothing was changed: asm could not remove ${blocker}.`,
+      );
+    }
+    return replaceFolder(targetPath, tag, link);
   }
 
   // Ensure the parent directory exists before creating the symlink
   await mkdir(targetDir, { recursive: true });
-
-  // Create symlink (a junction on Windows — see createDirSymlink)
-  await createDirSymlink(sourcePath, targetPath);
+  await link();
+  return undefined;
 }
 
 /**
