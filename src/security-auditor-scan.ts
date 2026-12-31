@@ -28,6 +28,8 @@ interface ScanPattern {
   call?: CallName;
   /** Only in these files (`"other"`: neither Python nor JS/TS). */
   languages?: FileLanguage[];
+  /** Only in files whose path matches this pattern. */
+  filePattern?: RegExp;
   /** A line this also matches is left to the rule that owns it. */
   unless?: RegExp;
   /** A file-level check a matched line must also pass (`LineRule`). */
@@ -83,6 +85,8 @@ export type FileLanguage = CallLanguage | "other";
 const PYTHON_FILE = /\.py$/i;
 /** JavaScript and TypeScript source. */
 const JS_FILE = /\.(?:[mc]?js|tsx?|[mc]ts)$/i;
+/** JS/TS/JSX extensions scoped to the dynamic `import()` rule (#1000). */
+const DYNAMIC_IMPORT_FILE = /\.(?:[mc]?js|jsx|tsx?|[mc]ts)$/i;
 
 function callLanguage(relPath: string): CallLanguage | null {
   if (PYTHON_FILE.test(relPath)) return "python";
@@ -326,6 +330,7 @@ export interface LineRule {
   pattern: RegExp;
   call?: CallName;
   languages?: FileLanguage[];
+  filePattern?: RegExp;
   unless?: RegExp;
   /** A line `pattern` matches must also pass this file-level check. */
   requires?: (line: string, context: FileScanContext) => boolean;
@@ -344,6 +349,7 @@ export function matchLineRule(
 ): "real" | "method" | null {
   if (rule.languages && !rule.languages.includes(context.language ?? "other"))
     return null;
+  if (rule.filePattern && !rule.filePattern.test(context.relPath)) return null;
   if (rule.call !== undefined) {
     if (!isCallCandidate(rule.call, line, context.relPath)) return null;
     return isRealCall(rule.call, line, context.relPath, context)
@@ -929,7 +935,8 @@ const SCAN_PATTERNS: ScanPattern[] = [
     category: "Dynamic code execution",
     description:
       "Patterns that execute dynamically constructed code at runtime",
-    pattern: /\bimport\s*\(\s*[^'"]/,
+    pattern: /(?<!@)\bimport\s*\(\s*[^'"]/,
+    filePattern: DYNAMIC_IMPORT_FILE,
     severity: "warning",
     permissionType: "code-execution",
   },
