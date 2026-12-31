@@ -264,6 +264,26 @@ describe("content digests (asm export --digest, #919)", () => {
     },
   );
 
+  it.skipIf(process.platform === "win32")(
+    "a folder nested past the walk depth bound: no digest, and the copy is refused (#961)",
+    async () => {
+      const deepRel = `${Array.from({ length: fsUtils.DEFAULT_MAX_DEPTH + 2 }, () => "a").join("/")}/f.md`;
+      const dir = await tree("too-deep", {
+        "SKILL.md": "x",
+        [deepRel]: "f",
+      });
+      const { unread } = await walkSkillTree(dir);
+      expect(unread.some((u) => u.kind === "depth")).toBe(true);
+      expect(await skillTreeDigest(dir)).toBeNull();
+      expect(await copyRefusal(dir)).toMatch(/maximum depth/);
+      const manifest = await addContentDigests(
+        buildManifest([makeSkill({ path: dir })]),
+      );
+      expect(manifest.skills[0].digest).toBeNull();
+      expect(manifest.skills[0].modified).toBeNull();
+    },
+  );
+
   it("names the scheme v2", () => {
     expect(DIGEST_SCHEME).toBe("sha256-tree-v2");
   });

@@ -11,7 +11,13 @@ import {
 } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
-import { importSkills, validateManifest } from "./importer";
+import * as exporter from "./exporter";
+import {
+  buildImportConflict,
+  importSkills,
+  renderConflictDiff,
+  validateManifest,
+} from "./importer";
 import { snapshotTree } from "./utils/test-tree-snapshot";
 import type {
   AppConfig,
@@ -19,6 +25,14 @@ import type {
   ExportedSkill,
   SkillInfo,
 } from "./utils/types";
+
+vi.mock("./exporter", async (importOriginal) => {
+  const orig = await importOriginal<typeof import("./exporter")>();
+  return {
+    ...orig,
+    walkSkillTree: vi.fn(orig.walkSkillTree),
+  };
+});
 
 function makeExportedSkill(
   overrides: Partial<ExportedSkill> = {},
@@ -180,6 +194,49 @@ describe("validateManifest", () => {
     const result = validateManifest(data);
     expect(result.valid).toBe(false);
     expect(result.errors.some((e) => e.includes("dirName"))).toBe(true);
+  });
+});
+
+describe("incomplete walk conflict reporting (#961)", () => {
+  it("marks newer as unknown when a side has unread entries and prints the depth label in diff", async () => {
+    const base = await mkdtemp(join(tmpdir(), "asm-importer-depth-"));
+    const localDir = join(base, "local");
+    const importedDir = join(base, "imported");
+    await mkdir(localDir, { recursive: true });
+    await mkdir(importedDir, { recursive: true });
+    await writeFile(join(localDir, "SKILL.md"), "# local\n");
+    await writeFile(join(importedDir, "SKILL.md"), "# imported\n");
+
+    const spy = vi.mocked(exporter.walkSkillTree);
+    const orig = spy.getMockImplementation()!;
+    spy.mockImplementation(async (dir) => {
+      const res = await orig(dir);
+      if (dir === localDir) {
+        return {
+          files: res.files,
+          unread: [...res.unread, { path: "references/sub", kind: "depth" }],
+        };
+      }
+      return res;
+    });
+    try {
+      const conflict = await buildImportConflict(
+        makeExportedSkill(),
+        importedDir,
+        localDir,
+      );
+      expect(conflict.newer).toBe("unknown");
+      expect(conflict.localModified).toBe("unknown");
+      expect(conflict.importedModified).not.toBe("unknown");
+
+      const diff = await renderConflictDiff(conflict);
+      expect(diff).toContain(
+        "not read in local (folder nested past the maximum depth): references/sub",
+      );
+    } finally {
+      spy.mockImplementation(orig);
+      await rm(base, { recursive: true, force: true });
+    }
   });
 });
 

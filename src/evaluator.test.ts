@@ -2093,9 +2093,115 @@ describe("report-only eval cases and warnings (#900, #903)", () => {
   it("buildEvalMachineData carries the warnings, [] when there are none", () => {
     const report = virtual();
     expect(buildEvalMachineData(report).warnings).toEqual([]);
+    expect(buildEvalMachineData(report)).not.toHaveProperty("depth_limited");
     const warning = { code: "ships-mcp-config", message: "m" };
     expect(
       buildEvalMachineData({ ...report, warnings: [warning] }).warnings,
     ).toEqual([warning]);
   });
+
+  it("marks PII and script scans incomplete when walk depth is truncated (#961)", async () => {
+    const { mkdir } = await import("fs/promises");
+    const dir = skillDir("depth-limited");
+    await writeSkillMd(dir, HIGH_QUALITY_SKILL);
+    const deepDir = Array.from({ length: 33 }, (_, i) => `d${i + 1}`).join("/");
+    await mkdir(join(dir, deepDir), { recursive: true });
+    await writeFile(join(dir, deepDir, "secret.txt"), "SSN: 123-45-6789\n");
+    await writeFile(
+      join(dir, deepDir, "run.sh"),
+      "#!/bin/sh\necho $UNQUOTED\n",
+    );
+
+    const report = await evaluateSkill(dir);
+    expect(report.depthLimited).toEqual([deepDir]);
+    expect(report.warnings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: "incomplete-scan",
+          file: deepDir,
+        }),
+      ]),
+    );
+
+    const pii = report.categories.find((c) => c.id === "pii")!;
+    expect(pii.score).toBe(10);
+    expect(pii.findings).not.toContain("No PII detected in skill files.");
+    expect(pii.findings.join(" ")).toContain("scan incomplete");
+    expect(pii.findings.join(" ")).toContain(deepDir);
+
+    const scriptLint = report.categories.find((c) => c.id === "script-lint")!;
+    expect(scriptLint.score).toBe(10);
+    expect(scriptLint.findings).not.toContain(
+      "No bundled scripts found to lint.",
+    );
+    expect(scriptLint.findings.join(" ")).toContain("scan incomplete");
+    expect(scriptLint.findings.join(" ")).toContain(deepDir);
+
+    const machine = buildEvalMachineData(report);
+    expect(machine.depth_limited).toEqual([deepDir]);
+    expect(machine.warnings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ code: "incomplete-scan", file: deepDir }),
+      ]),
+    );
+  });
+
+  it("does not flag evals.json routes beneath a depth-limited folder as missing (#961)", async () => {
+    const { mkdir } = await import("fs/promises");
+    const dir = skillDir("depth-limited-evals");
+    await writeSkillMd(dir, HIGH_QUALITY_SKILL);
+    const deepDir = Array.from({ length: 33 }, (_, i) => `d${i + 1}`).join("/");
+    await mkdir(join(dir, deepDir), { recursive: true });
+    await writeFile(join(dir, deepDir, "guide.md"), "# deep guide\n");
+    await mkdir(join(dir, "evals"), { recursive: true });
+    await writeFile(
+      join(dir, "evals", "evals.json"),
+      JSON.stringify({
+        evals: [
+          {
+            id: 1,
+            expected_loads: { files: [`${deepDir}/guide.md`] },
+          },
+        ],
+      }),
+    );
+
+    const report = await evaluateSkill(dir);
+    expect(
+      (report.warnings ?? []).filter((w) => w.code === "missing-expected-load"),
+    ).toEqual([]);
+    expect(report.warnings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: "incomplete-scan",
+          file: "evals/evals.json",
+        }),
+      ]),
+    );
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "preserves original control bytes in report.depthLimited while sanitizing warning messages (#961)",
+    async () => {
+      const { mkdir } = await import("fs/promises");
+      const dir = skillDir("depth-limited-ctrl");
+      await writeSkillMd(dir, HIGH_QUALITY_SKILL);
+      const prefix = Array.from({ length: 32 }, (_, i) => `d${i + 1}`).join(
+        "/",
+      );
+      const rawDeepDir = `${prefix}/bad\nname`;
+      await mkdir(join(dir, rawDeepDir), { recursive: true });
+      await writeFile(join(dir, rawDeepDir, "note.txt"), "hello\n");
+
+      const report = await evaluateSkill(dir);
+      expect(report.depthLimited).toEqual([rawDeepDir]);
+      expect(buildEvalMachineData(report).depth_limited).toEqual([rawDeepDir]);
+      const depthWarning = (report.warnings ?? []).find(
+        (w) => w.code === "incomplete-scan",
+      );
+      expect(depthWarning?.file).toBe(rawDeepDir);
+      expect(depthWarning?.message).toContain(`${prefix}/bad?name:`);
+      expect(depthWarning?.message).not.toContain("\n");
+    },
+  );
 });

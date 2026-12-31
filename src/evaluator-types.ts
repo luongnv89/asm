@@ -42,6 +42,11 @@ export interface EvaluationReport {
    */
   externalSymlinks?: ExternalSymlink[];
   /**
+   * Folders inside the skill directory not walked because `maxDepth` was
+   * reached (#961). Present only when non-empty.
+   */
+  depthLimited?: string[];
+  /**
    * Eval cases in the skill's `evals.json` (#900, #980): in the skill
    * folder, its `<name>-docs/` folder or `meta/<name>/`. Set whenever the
    * folder was walked; they earn no score.
