@@ -618,6 +618,8 @@ export async function executeRemoval(
     }
   }
 
+  const kept = symlinkTo ? await realEntryPath(symlinkTo) : null;
+
   // Remove directories/symlinks. When a relocation just moved fromPath
   // away, skip removing it here — rename already consumed the entry. In
   // repoint-only mode no rename happened, so the source still needs to
@@ -632,7 +634,10 @@ export async function executeRemoval(
         continue;
       }
 
-      if (symlinkTo && resolve(dir.path) === resolve(symlinkTo)) {
+      // Resolve the parents, leaving the entries themselves intact. A provider
+      // folder can be a link into a dotfiles tree at another depth.
+      const linkAt = kept ? await realEntryPath(dir.path) : dir.path;
+      if (kept && linkAt === kept) {
         log.push(`Skipped same-path removal: ${dir.path}`);
         continue;
       }
@@ -649,14 +654,9 @@ export async function executeRemoval(
 
       // Replace with symlink to kept instance (for duplicate removal).
       // Not used in the relocation flow — relocation already handled it.
-      if (
-        !relocation?.needed &&
-        symlinkTo &&
-        resolve(dir.path) !== resolve(symlinkTo)
-      ) {
-        const parentDir = dirname(dir.path);
-        const relTarget = relative(parentDir, symlinkTo);
-        await createDirSymlink(relTarget, dir.path);
+      if (!relocation?.needed && kept) {
+        const relTarget = relative(dirname(linkAt), kept);
+        await createDirSymlink(relTarget, linkAt);
         log.push(`Created symlink: ${dir.path} -> ${relTarget}`);
       }
     } catch (err: unknown) {

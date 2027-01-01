@@ -373,6 +373,63 @@ describe("executeRemoval with symlinkTo", () => {
     }
   });
 
+  it("links a duplicate from the provider's real folder", async () => {
+    const base = await mkdtemp(join(tmpdir(), "asm-test-"));
+    try {
+      const provider = join(base, ".claude");
+      const actual = join(base, "a", "b", "dot", "claude");
+      const kept = join(base, ".agents", "skills", "x");
+      const source = join(base, "src", "x");
+      const duplicate = join(provider, "skills", "x");
+      await mkdir(join(actual, "skills"), { recursive: true });
+      await mkdir(kept, { recursive: true });
+      await mkdir(source, { recursive: true });
+      await createDirSymlink(actual, provider);
+      await createDirSymlink(source, duplicate);
+
+      await executeRemoval(
+        {
+          directories: [{ path: duplicate, isSymlink: true }],
+          ruleFiles: [],
+          agentsBlocks: [],
+        },
+        kept,
+      );
+
+      expect(await realpath(duplicate)).toBe(await realpath(kept));
+      expect((await lstat(source)).isDirectory()).toBe(true);
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps the same link reached through a different parent path", async () => {
+    const base = await mkdtemp(join(tmpdir(), "asm-test-"));
+    try {
+      const folder = join(base, "real");
+      const alias = join(base, "alias");
+      const source = join(base, "source");
+      await mkdir(folder);
+      await mkdir(source);
+      await createDirSymlink(folder, alias);
+      const link = join(folder, "x");
+      await createDirSymlink(source, link);
+
+      await executeRemoval(
+        {
+          directories: [{ path: link, isSymlink: true }],
+          ruleFiles: [],
+          agentsBlocks: [],
+        },
+        join(alias, "x"),
+      );
+
+      expect(await realpath(link)).toBe(await realpath(source));
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
+  });
+
   it("re-points existing symlink to kept instance", async () => {
     const base = await mkdtemp(join(tmpdir(), "asm-test-"));
     try {
