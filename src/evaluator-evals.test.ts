@@ -49,6 +49,22 @@ const evals = (cases: unknown[]) =>
   JSON.stringify({ skill_name: "s", evals: cases });
 
 describe("countEvalCases (#900)", () => {
+  it.each([
+    ["a report", true],
+    ["  ", false],
+    [42, false],
+  ])(
+    "checks the expected_output text in a parsed case (%j)",
+    async (value, expected) => {
+      await put(
+        "evals/evals.json",
+        evals([{ id: 1 }, { id: 2, expected_output: value }]),
+      );
+      const result = await evalCasesReport(await listSkillFiles(skill));
+      expect(result.hasExpectedOutput).toBe(expected);
+    },
+  );
+
   it("is 0/0 when the folder has no evals/evals.json", async () => {
     expect(await count()).toEqual({
       count: 0,

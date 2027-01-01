@@ -189,12 +189,22 @@ written (use LicenseRef-… …) — SPDX licence rule applied: …`.
 | JSON       | `--json`    | Ad-hoc scripting                     |
 | Machine v1 | `--machine` | CI pipelines; stable envelope schema |
 
+### Testability (`quality` provider)
+
+Testability awards up to 5 points for verification cues (1 for one, 3 for two or three, 5 for four or more), 2 for edge cases or limitations, and 3 for describing the expected result. An output example counts as a cue even if it uses different wording. The 3 points are awarded once for any of these:
+
+- `Expected output`, `Expected result` or `Expected response`, or a sample following a label such as `Expected:`, `Expected for a 30 s video:`, `Example output:` or an `Output` heading. A standalone `Example output` or `Output` label can also introduce a sample on the following lines.
+- An `## Acceptance criteria` section with a filename or measurement, for example `clip.mp4` under 5 MB.
+- A non-blank `expected_output` string in a case in the selected `evals.json` below, including a docs folder. This applies when evaluating a folder or file. A content-only evaluation has no access to those cases.
+
+The finding identifies the evidence. No case is executed.
+
 ### Report-only fields (`quality` provider)
 
 These change no score, grade or gate:
 
 - **Static rubric label.** Every human report prints `static rubric — not a behavioural test` under `Overall score:`.
-- **Eval cases** (`evalCases` in `--json`). `asm eval` counts the cases in the skill's `evals.json` (the [skill-creator schema](../skills/skill-creator/references/schemas.md)), looked for in this order, the first that exists winning:
+- **Eval case counts** (`evalCases` in `--json`). `asm eval` counts the cases in the skill's `evals.json` (the [skill-creator schema](../skills/skill-creator/references/schemas.md)), looked for in this order, the first that exists winning:
 
   1. `<skill>/evals/evals.json`, inside the skill folder (`location: "skill"`);
   2. `evals/evals.json` in the skill's docs folder, chosen as skill-creator's `scripts/docs_folder.py` chooses it:

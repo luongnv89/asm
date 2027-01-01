@@ -147,9 +147,6 @@ export async function evaluateSkillContent(args: {
     scorePromptEngineering(fm, body),
     scoreContextEfficiency(fm, body, onDemandLoadCost(files.files)),
     scoreSafety(fm, body),
-    scoreTestability(fm, body),
-    scoreLicense(fm, body, licenseEntries, licenseInherited),
-    scoreNaming(fm, body),
   ];
 
   const [piiResult, scriptLintResult] = await Promise.all([
@@ -166,10 +163,9 @@ export async function evaluateSkillContent(args: {
     structure.suggestions.push(UNREAD_LINK_SUGGESTION);
   }
 
-  // Report only (#900, #903, #952): the eval cases, their routing coverage
-  // and the MCP servers the skill ships move no score. A walk root that is
-  // not a folder says nothing about either; a direct SKILL.md target walks
-  // its folder (#925).
+  // Only expected_output text contributes to testability. Counts, routing
+  // coverage and MCP warnings remain advisory. A direct SKILL.md target
+  // walks its folder (#925).
   const isFolder = (await stat(skillDir).catch(() => null))?.isDirectory();
   const [cases, mcpWarnings] = isFolder
     ? await Promise.all([
@@ -184,14 +180,14 @@ export async function evaluateSkillContent(args: {
     : [undefined, []];
   const evalCases = cases?.evalCases;
   const warnings = [...mcpWarnings, ...(cases?.warnings ?? [])];
-  if (evalCases) {
-    syncCategories
-      .find((c) => c.id === "testability")!
-      .findings.push(evalCasesFinding(evalCases));
-  }
+  const testability = scoreTestability(fm, body, cases?.hasExpectedOutput);
+  if (evalCases) testability.findings.push(evalCasesFinding(evalCases));
 
   const categories: CategoryResult[] = [
     ...syncCategories,
+    testability,
+    scoreLicense(fm, body, licenseEntries, licenseInherited),
+    scoreNaming(fm, body),
     piiResult,
     scriptLintResult,
   ];

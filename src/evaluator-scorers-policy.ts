@@ -83,15 +83,89 @@ export function scoreSafety(
   };
 }
 
+function isOutputSample(text: string): boolean {
+  const value = text.replace(/^[-*+]\s+/, "");
+  return (
+    !/^(?:[-*_.`\s]+|…)$/.test(value) &&
+    !/^[-*+]\s+\[\s*\]$/.test(text) &&
+    !/^(?:example )?input\s*:/i.test(value) &&
+    !/^[[<]?(?:todo|tbd|tba)[\]>]?(?::.*|\.)?$/i.test(value) &&
+    !/^(?:coming soon|(?:to|will) be (?:added|provided)(?: later)?|no (?:example|sample) yet)\.?$/i.test(
+      value,
+    )
+  );
+}
+
+function expectedOutputFinding(body: string, hasExpectedOutput: boolean) {
+  if (/expected\s+(output|result|response)/i.test(body)) {
+    return "Describes expected output/result.";
+  }
+  if (hasExpectedOutput) return "An eval case describes expected_output.";
+
+  let inCriteria = false;
+  let awaitingSample = false;
+  let fence = "";
+  const visible = body.replace(/<!--[\s\S]*?(?:-->|$)/g, "");
+  for (const raw of visible.split("\n")) {
+    const line = raw.trim().replace(/\*\*/g, "");
+    if (!line) continue;
+    // A heading inside a fenced sample is data. An empty fence ends the sample.
+    if (fence) {
+      if (!line.startsWith(fence)) return "Includes an output sample.";
+      fence = "";
+      continue;
+    }
+
+    const heading = /^#{1,6}\s+(.+)/.exec(line);
+    const text = heading?.[1] ?? line;
+    const label =
+      /^(?:[-*+]\s+)?(?:expected(?: for [^:]+)?|(?:example )?output)\s*:\s*(.*)$/i.exec(
+        text,
+      );
+    const outputLabel = /^(?:example )?output$/i.test(text);
+    if (heading || outputLabel || label) {
+      if (heading) inCriteria = /^acceptance criteria\b/i.test(text);
+      awaitingSample = outputLabel || !!label;
+      if (!label?.[1]) continue;
+    }
+    if (awaitingSample) {
+      awaitingSample = false;
+      const sample = label?.[1] ?? line;
+      fence = /^(`{3,}|~{3,})/.exec(sample)?.[1] ?? "";
+      if (!fence && isOutputSample(sample)) return "Includes an output sample.";
+      continue;
+    }
+    if (
+      inCriteria &&
+      /(?:^|[\s`/])(?!e\.g\.|i\.e\.)[\w-]+\.[a-z]\w*\b|\b\d+(?:\.\d+)?\s*(?:[kmgt]i?b|bytes|fps|pixels)\b/i.test(
+        line,
+      )
+    ) {
+      return "Acceptance criteria specify an artifact or measurement.";
+    }
+  }
+  return undefined;
+}
+
 export function scoreTestability(
   _fm: Record<string, string>,
   body: string,
+  hasExpectedOutput = false,
 ): CategoryResult {
   const findings: string[] = [];
   const suggestions: string[] = [];
   let score = 0;
 
+  const output = expectedOutputFinding(body, hasExpectedOutput);
   const hits = containsAny(body, TESTABILITY_KEYWORDS);
+  if (
+    output &&
+    !hits.some((hit) =>
+      ["expected output", "expected result", "example output"].includes(hit),
+    )
+  ) {
+    hits.push("output example");
+  }
   if (hits.length >= 4) {
     score += 5;
     findings.push(
@@ -106,7 +180,9 @@ export function scoreTestability(
   } else if (hits.length === 1) {
     score += 1;
     suggestions.push(
-      'Add concrete "expected output" examples so the agent can self-check.',
+      output
+        ? "Add a checklist of verifiable results so the agent can self-check."
+        : 'Add concrete "expected output" examples so the agent can self-check.',
     );
   } else {
     suggestions.push(
@@ -115,9 +191,9 @@ export function scoreTestability(
   }
 
   // Explicit examples of expected output (3 pts)
-  if (/expected\s+(output|result|response)/i.test(body)) {
+  if (output) {
     score += 3;
-    findings.push("Describes expected output/result.");
+    findings.push(output);
   } else {
     suggestions.push(
       'Include an "Expected output" example so reviewers and the agent can verify correctness.',

@@ -51,6 +51,58 @@ describe("scoreSafety", () => {
 });
 
 describe("scoreTestability", () => {
+  it("gives the same credit when an expected example is reworded (#1040)", () => {
+    const body = "## Acceptance criteria\n- Verify the video.\n## Edge cases\n";
+    const sample = " for a 30 s video: clip.mp4, 4 MB.";
+    const original = scoreTestability({}, body + "Expected output" + sample);
+    expect(original.score).toBe(10);
+    expect(scoreTestability({}, body + "Expected" + sample).score).toBe(
+      original.score,
+    );
+  });
+
+  it.each([
+    "Expected: a CSV with one row per input",
+    "Example output: report.pdf",
+    "Example output\nreport.csv",
+    "Output: 0",
+    "Output: []",
+    "Output: TODO.csv",
+    "Output: success",
+    "## Output\n```markdown\n# Report\n```",
+    "## Acceptance criteria\n- e.g. `report.csv`",
+    "Output\n\n```json\n{}\n```",
+    "## Output\n\n```json\n{}\n```",
+    "## Acceptance criteria\n- `clip.mp4` under 5 MB",
+  ])("credits an observable result in %s", (body) => {
+    expect(scoreTestability({}, body).score).toBeGreaterThanOrEqual(4);
+  });
+
+  it.each([
+    "Output:",
+    "Output:\n```\n```",
+    "## Output\n\n## Usage\nrun the command",
+    "## Acceptance criteria\n- Works well\n## Input\n- source.csv",
+    "An unexpected turn of events: retry.",
+  ])("does not infer a sample from %s", (body) => {
+    expect(scoreTestability({}, body).score).toBeLessThan(3);
+  });
+
+  it.each([
+    "Expected: TODO",
+    "Example output: TBD",
+    "## Output\n<!-- add a sample here -->",
+    "Output:\n```json\n```\nCheck the result.",
+    "Output:\nInput: source.json",
+    "## Output\nComing soon.",
+    "## Acceptance criteria\n- e.g. verify correctness.",
+    "## Acceptance criteria\n- i.e. check the format.",
+    "## Acceptance criteria\n<!-- report.csv -->",
+  ])("does not award example points for %s", (text) => {
+    const body = "Verify the tests.\n## Edge cases\n" + text;
+    expect(scoreTestability({}, body).score).toBe(7);
+  });
+
   it("awards the full 10 points for acceptance criteria, expected output and edge cases", () => {
     const result = scoreTestability({}, TESTABLE_BODY);
     expect(result.id).toBe("testability");
