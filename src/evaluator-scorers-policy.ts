@@ -83,9 +83,11 @@ export function scoreSafety(
   };
 }
 
+const LIST_MARKER = /^[-*+]\s+/;
+
 function isOutputSample(text: string): boolean {
   const value = text
-    .replace(/^[-*+]\s+/, "")
+    .replace(LIST_MARKER, "")
     .replace(/^(`{1,2})([^`]+)\1\.?$/, "$2")
     .replace(/^(?:\/\/|#|\/\*)\s*/, "")
     .replace(/\*\/$/, "")
@@ -109,6 +111,16 @@ function hasArtifact(line: string): boolean {
   );
 }
 
+const CRITERIA_FINDING =
+  "Acceptance criteria specify an artifact or measurement.";
+
+function hasCriteriaEvidence(line: string): boolean {
+  return (
+    hasArtifact(line) ||
+    /\b\d+(?:\.\d+)?\s*(?:[kmgt]i?b|bytes|fps|pixels)\b/i.test(line)
+  );
+}
+
 function expectedOutputFinding(body: string, hasExpectedOutput: boolean) {
   if (/expected\s+(output|result|response)/i.test(body)) {
     return "Describes expected output/result.";
@@ -122,13 +134,14 @@ function expectedOutputFinding(body: string, hasExpectedOutput: boolean) {
   for (const raw of visible.split("\n")) {
     const line = raw.trim().replace(/\*\*/g, "");
     if (!line) continue;
-    // Only a fence after a label is a sample. Elsewhere even "# Output" is code.
+    // Fenced text can supply evidence, but cannot start a heading or label.
     if (fence) {
       if (line.startsWith(fence)) {
         fence = "";
         awaiting = undefined;
-      } else if (awaiting && isOutputSample(line)) {
-        return "Includes an output sample.";
+      } else if ((awaiting || criteriaDepth) && isOutputSample(line)) {
+        if (awaiting) return "Includes an output sample.";
+        if (hasCriteriaEvidence(line)) return CRITERIA_FINDING;
       }
       continue;
     }
@@ -163,19 +176,13 @@ function expectedOutputFinding(body: string, hasExpectedOutput: boolean) {
         awaiting === "label" ||
         hasArtifact(sample) ||
         /^(?:`[^`]+`|"[^"]*"|\[.*\]|\{.*\}|true|false|null|-?\d+(?:\.\d+)?)$/.test(
-          sample,
+          sample.replace(LIST_MARKER, ""),
         );
       awaiting = undefined;
       if (explicit && isOutputSample(sample))
         return "Includes an output sample.";
     }
-    if (
-      criteriaDepth &&
-      (hasArtifact(line) ||
-        /\b\d+(?:\.\d+)?\s*(?:[kmgt]i?b|bytes|fps|pixels)\b/i.test(line))
-    ) {
-      return "Acceptance criteria specify an artifact or measurement.";
-    }
+    if (criteriaDepth && hasCriteriaEvidence(line)) return CRITERIA_FINDING;
   }
   return undefined;
 }
