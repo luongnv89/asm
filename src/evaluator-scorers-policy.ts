@@ -84,8 +84,14 @@ export function scoreSafety(
 }
 
 function isOutputSample(text: string): boolean {
-  const value = text.replace(/^[-*+]\s+/, "");
+  const value = text
+    .replace(/^[-*+]\s+/, "")
+    .replace(/^(`{1,2})([^`]+)\1\.?$/, "$2")
+    .replace(/^(?:\/\/|#|\/\*)\s*/, "")
+    .replace(/\*\/$/, "")
+    .trim();
   return (
+    !!value &&
     !/^(?:[-*_.`\s]+|…)$/.test(value) &&
     !/^[-*+]\s+\[\s*\]$/.test(text) &&
     !/^(?:example )?input\s*:/i.test(value) &&
@@ -96,50 +102,77 @@ function isOutputSample(text: string): boolean {
   );
 }
 
+function hasArtifact(line: string): boolean {
+  // A .js file can be an artifact, but framework and runtime names aren't evidence.
+  return /(?:^|[\s`/])(?!e\.g\.|i\.e\.|(?:node|vue|react|next|nuxt|express|angular)\.js\b)[\w-]+\.[a-z]\w*\b/i.test(
+    line,
+  );
+}
+
 function expectedOutputFinding(body: string, hasExpectedOutput: boolean) {
   if (/expected\s+(output|result|response)/i.test(body)) {
     return "Describes expected output/result.";
   }
   if (hasExpectedOutput) return "An eval case describes expected_output.";
 
-  let inCriteria = false;
-  let awaitingSample = false;
+  let criteriaDepth = 0;
+  let awaiting: "label" | "heading" | undefined;
   let fence = "";
   const visible = body.replace(/<!--[\s\S]*?(?:-->|$)/g, "");
   for (const raw of visible.split("\n")) {
     const line = raw.trim().replace(/\*\*/g, "");
     if (!line) continue;
-    // A heading inside a fenced sample is data. An empty fence ends the sample.
+    // Only a fence after a label is a sample. Elsewhere even "# Output" is code.
     if (fence) {
-      if (!line.startsWith(fence)) return "Includes an output sample.";
-      fence = "";
+      if (line.startsWith(fence)) {
+        fence = "";
+        awaiting = undefined;
+      } else if (awaiting && isOutputSample(line)) {
+        return "Includes an output sample.";
+      }
       continue;
     }
 
-    const heading = /^#{1,6}\s+(.+)/.exec(line);
-    const text = heading?.[1] ?? line;
+    const heading = /^(#{1,6})\s+(.+)/.exec(line);
+    const text = heading?.[2] ?? line;
+    if (heading) {
+      const depth = heading[1].length;
+      if (depth <= criteriaDepth) criteriaDepth = 0;
+      if (!criteriaDepth && /^acceptance criteria\b/i.test(text))
+        criteriaDepth = depth;
+      awaiting = undefined;
+    }
     const label =
       /^(?:[-*+]\s+)?(?:expected(?: for [^:]+)?|(?:example )?output)\s*:\s*(.*)$/i.exec(
         text,
       );
-    const outputLabel = /^(?:example )?output$/i.test(text);
-    if (heading || outputLabel || label) {
-      if (heading) inCriteria = /^acceptance criteria\b/i.test(text);
-      awaitingSample = outputLabel || !!label;
-      if (!label?.[1]) continue;
-    }
-    if (awaitingSample) {
-      awaitingSample = false;
-      const sample = label?.[1] ?? line;
-      fence = /^(`{3,}|~{3,})/.exec(sample)?.[1] ?? "";
-      if (!fence && isOutputSample(sample)) return "Includes an output sample.";
+    if (label) {
+      awaiting = "label";
+      if (!label[1]) continue;
+    } else if (/^(?:example )?output$/i.test(text)) {
+      awaiting = "heading";
       continue;
+    } else if (heading) continue;
+
+    const sample = label?.[1] ?? line;
+    fence = /^(`{3,}|~{3,})/.exec(sample)?.[1] ?? "";
+    if (fence) continue;
+    if (awaiting) {
+      // A heading alone can introduce instructions rather than an example.
+      const explicit =
+        awaiting === "label" ||
+        hasArtifact(sample) ||
+        /^(?:`[^`]+`|"[^"]*"|\[.*\]|\{.*\}|true|false|null|-?\d+(?:\.\d+)?)$/.test(
+          sample,
+        );
+      awaiting = undefined;
+      if (explicit && isOutputSample(sample))
+        return "Includes an output sample.";
     }
     if (
-      inCriteria &&
-      /(?:^|[\s`/])(?!e\.g\.|i\.e\.)[\w-]+\.[a-z]\w*\b|\b\d+(?:\.\d+)?\s*(?:[kmgt]i?b|bytes|fps|pixels)\b/i.test(
-        line,
-      )
+      criteriaDepth &&
+      (hasArtifact(line) ||
+        /\b\d+(?:\.\d+)?\s*(?:[kmgt]i?b|bytes|fps|pixels)\b/i.test(line))
     ) {
       return "Acceptance criteria specify an artifact or measurement.";
     }

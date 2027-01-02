@@ -193,8 +193,8 @@ written (use LicenseRef-… …) — SPDX licence rule applied: …`.
 
 Testability awards up to 5 points for verification cues (1 for one, 3 for two or three, 5 for four or more), 2 for edge cases or limitations, and 3 for describing the expected result. An output example counts as a cue even if it uses different wording. The 3 points are awarded once for any of these:
 
-- `Expected output`, `Expected result` or `Expected response`, or a sample following a label such as `Expected:`, `Expected for a 30 s video:`, `Example output:` or an `Output` heading. A standalone `Example output` or `Output` label can also introduce a sample on the following lines.
-- An `## Acceptance criteria` section with a filename or measurement, for example `clip.mp4` under 5 MB.
+- `Expected output`, `Expected result` or `Expected response`, or a sample following a label such as `Expected:`, `Expected for a 30 s video:`, `Example output:` or an `Output` heading. After a heading or standalone label, show a filename, literal value or fenced example. Plain instructions and placeholders such as `TODO` do not qualify as samples. Labels inside unrelated code fences do not start examples.
+- An `## Acceptance criteria` section or subsection with a filename or measurement, for example `clip.mp4` under 5 MB.
 - A non-blank `expected_output` string in a case in the selected `evals.json` below, including a docs folder. This applies when evaluating a folder or file. A content-only evaluation has no access to those cases.
 
 The finding identifies the evidence. No case is executed.
