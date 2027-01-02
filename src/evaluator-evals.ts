@@ -59,6 +59,8 @@ const UNREADABLE: EvalCases = { ...NONE, unreadable: true };
 
 /** Eval cases and the warnings their `expected_loads` paths raise. */
 export interface EvalCasesReport {
+  /** Static evidence from the selected file, never its contents. */
+  hasExpectedOutput?: boolean;
   evalCases: EvalCases;
   warnings: EvalWarning[];
 }
@@ -579,6 +581,10 @@ export async function evalCasesReport(
     };
   }
   const { cases, loads } = parsed;
+  const hasExpectedOutput = cases.some(
+    (c) =>
+      typeof c.expected_output === "string" && c.expected_output.trim() !== "",
+  );
   const evalCases: EvalCases = {
     ...where,
     count: cases.length,
@@ -589,7 +595,7 @@ export async function evalCasesReport(
     filesCovered: 0,
     filesTotal: 0,
   };
-  if (loads.length === 0) return { evalCases, warnings: [] };
+  if (loads.length === 0) return { evalCases, warnings: [], hasExpectedOutput };
 
   // Every file and every folder that holds one, as walk-relative paths.
   const present = new Set<string>();
@@ -649,7 +655,7 @@ export async function evalCasesReport(
       file: found.file,
     });
   }
-  return { evalCases, warnings };
+  return { evalCases, warnings, hasExpectedOutput };
 }
 
 /** One eval case, as `asm eval trace --case` grades a run against it (#953). */

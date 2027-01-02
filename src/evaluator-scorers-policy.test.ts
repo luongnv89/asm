@@ -51,6 +51,92 @@ describe("scoreSafety", () => {
 });
 
 describe("scoreTestability", () => {
+  it("gives the same credit when an expected example is reworded (#1040)", () => {
+    const body = "## Acceptance criteria\n- Verify the video.\n## Edge cases\n";
+    const sample = " for a 30 s video: clip.mp4, 4 MB.";
+    const original = scoreTestability({}, body + "Expected output" + sample);
+    expect(original.score).toBe(10);
+    expect(scoreTestability({}, body + "Expected" + sample).score).toBe(
+      original.score,
+    );
+  });
+
+  it.each([
+    "Expected: a CSV with one row per input",
+    "Example output: report.pdf",
+    "Example output\nreport.csv",
+    "Output: 0",
+    "Output: []",
+    "Output: TODO.csv",
+    "Output: success",
+    "## Acceptance criteria\n- report.js",
+    "## Acceptance criteria\n~~~text\nreport.csv\n~~~",
+    "## Acceptance criteria\n### Limits\n```\n5 MiB\n```",
+    "## Acceptance criteria\n### Table\n#### Artifacts\n- clip.mp4",
+    "## Output\n`TBD.csv`",
+    "## Output\n```txt\n// TODO\nreport.csv\n```",
+    "Output: `TODO.csv`",
+    "## Output\nreport.csv",
+    "## Output\n- `success`",
+    "Output\n* false",
+    '## Output\n+ "saved"',
+    "Output\nfalse",
+    "## Output\n```txt\nreport.csv\n```",
+    "## Acceptance criteria\n### Report\n- report.csv",
+    "## Output\n```markdown\n# Report\n```",
+    "## Acceptance criteria\n- e.g. `report.csv`",
+    "Output\n\n```json\n{}\n```",
+    "## Output\n\n```json\n{}\n```",
+    "## Acceptance criteria\n- `clip.mp4` under 5 MB",
+  ])("credits an observable result in %s", (body) => {
+    expect(scoreTestability({}, body).score).toBeGreaterThanOrEqual(4);
+  });
+
+  it.each([
+    "Output:",
+    "Output:\n```\n```",
+    "## Output\n\n## Usage\nrun the command",
+    "## Acceptance criteria\n- Works well\n## Input\n- source.csv",
+    "An unexpected turn of events: retry.",
+  ])("does not infer a sample from %s", (body) => {
+    expect(scoreTestability({}, body).score).toBeLessThan(3);
+  });
+
+  it.each([
+    "Expected: TODO",
+    "## Acceptance criteria\n- Uses `Node.js`",
+    "## Acceptance criteria\n- Built on Next.js",
+    "## Output\n```txt\n# TODO\n```",
+    "Output:\n~~~\n/* TODO */\n~~~",
+    "```text\n## Acceptance criteria\n- report.csv\n```",
+    "Output: `TODO`",
+    "```bash\n# Output\n```\nRun the tool.",
+    "~~~text\nOutput: report.csv\n~~~",
+    "Output:\n```\nTODO\n```",
+    "## Output\n```js\n// TODO\n```",
+    "## Output\nTell the user when you are done.",
+    "## Output\n- [ ]",
+    "## Output\n- `TODO`",
+    "Output\n+ Run the command.",
+    "Output\nRun the command.",
+    "## Acceptance criteria\n- Works with Node.js",
+    "## Acceptance criteria\n- Follows Vue.js style",
+    "## Acceptance criteria\n### Report\n## Setup\n- input.csv",
+    "## Acceptance criteria\n## Setup\n~~~\ninput.csv\n~~~",
+    "## Acceptance criteria\n```\n// TODO: report.csv\n```",
+    "Example output: TBD",
+    "## Output\n<!-- add a sample here -->",
+    "Output:\n```json\n```\nCheck the result.",
+    "Output:\nInput: source.json",
+    "## Output\nComing soon.",
+    "## Acceptance criteria\n- e.g. verify correctness.",
+    "## Acceptance criteria\n- i.e. check the format.",
+    "## Acceptance criteria\n<!-- report.csv -->",
+  ])("does not award example points for %s", (text) => {
+    const body = "Verify the tests.\n## Edge cases\n" + text;
+    expect(scoreTestability({}, body).score).toBe(7);
+  });
+
   it("awards the full 10 points for acceptance criteria, expected output and edge cases", () => {
     const result = scoreTestability({}, TESTABLE_BODY);
     expect(result.id).toBe("testability");

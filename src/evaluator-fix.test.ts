@@ -280,6 +280,30 @@ function mkProvider(
 describe("evaluateSkillContent — grade boundaries and promotions", () => {
   const LICENSE_AT_ROOT = ["SKILL.md", "LICENSE"];
 
+  it("credits a concrete expectation in the selected docs file only once (#1040)", async () => {
+    const dir = join(tempDir, "video");
+    const docs = join(tempDir, "video-docs", "evals");
+    const content = MID_SKILL + "\nVerify the tests.\n## Edge cases\n";
+    await writeSkillMd(dir, content);
+    await mkdir(docs, { recursive: true });
+    await writeFile(
+      join(docs, "evals.json"),
+      JSON.stringify({
+        evals: [{ expected_output: "clip.mp4 under 5 MB" }],
+      }),
+    );
+    const evaluate = async () =>
+      (await evaluateSkill(dir)).categories.find(
+        (c) => c.id === "testability",
+      )!;
+    const result = await evaluate();
+    expect(result.score).toBe(10);
+    expect(result.findings.join(" ")).toContain("expected_output");
+    await mkdir(join(dir, "evals"));
+    await writeFile(join(dir, "evals", "evals.json"), '{"evals":[{}]}');
+    expect((await evaluate()).score).toBe(7);
+  });
+
   it("grades a near-perfect skill A (async path)", async () => {
     const report = await evaluateSkillContent({
       content: HIGH_SKILL,

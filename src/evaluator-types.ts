@@ -44,7 +44,7 @@ export interface EvaluationReport {
   /**
    * Eval cases in the skill's `evals.json` (#900, #980): in the skill
    * folder, its `<name>-docs/` folder or `meta/<name>/`. Set whenever the
-   * folder was walked; they earn no score.
+   * folder was walked. Counts alone earn no score.
    */
   evalCases?: EvalCases;
   /**

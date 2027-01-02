@@ -83,15 +83,129 @@ export function scoreSafety(
   };
 }
 
+const LIST_MARKER = /^[-*+]\s+/;
+
+function isOutputSample(text: string): boolean {
+  const value = text
+    .replace(LIST_MARKER, "")
+    .replace(/^(`{1,2})([^`]+)\1\.?$/, "$2")
+    .replace(/^(?:\/\/|#|\/\*)\s*/, "")
+    .replace(/\*\/$/, "")
+    .trim();
+  return (
+    !!value &&
+    !/^(?:[-*_.`\s]+|…)$/.test(value) &&
+    !/^[-*+]\s+\[\s*\]$/.test(text) &&
+    !/^(?:example )?input\s*:/i.test(value) &&
+    !/^[[<]?(?:todo|tbd|tba)[\]>]?(?::.*|\.)?$/i.test(value) &&
+    !/^(?:coming soon|(?:to|will) be (?:added|provided)(?: later)?|no (?:example|sample) yet)\.?$/i.test(
+      value,
+    )
+  );
+}
+
+function hasArtifact(line: string): boolean {
+  // A .js file can be an artifact, but framework and runtime names aren't evidence.
+  return /(?:^|[\s`/])(?!e\.g\.|i\.e\.|(?:node|vue|react|next|nuxt|express|angular)\.js\b)[\w-]+\.[a-z]\w*\b/i.test(
+    line,
+  );
+}
+
+const CRITERIA_FINDING =
+  "Acceptance criteria specify an artifact or measurement.";
+
+function hasCriteriaEvidence(line: string): boolean {
+  return (
+    hasArtifact(line) ||
+    /\b\d+(?:\.\d+)?\s*(?:[kmgt]i?b|bytes|fps|pixels)\b/i.test(line)
+  );
+}
+
+function expectedOutputFinding(body: string, hasExpectedOutput: boolean) {
+  if (/expected\s+(output|result|response)/i.test(body)) {
+    return "Describes expected output/result.";
+  }
+  if (hasExpectedOutput) return "An eval case describes expected_output.";
+
+  let criteriaDepth = 0;
+  let awaiting: "label" | "heading" | undefined;
+  let fence = "";
+  const visible = body.replace(/<!--[\s\S]*?(?:-->|$)/g, "");
+  for (const raw of visible.split("\n")) {
+    const line = raw.trim().replace(/\*\*/g, "");
+    if (!line) continue;
+    // Fenced text can supply evidence, but cannot start a heading or label.
+    if (fence) {
+      if (line.startsWith(fence)) {
+        fence = "";
+        awaiting = undefined;
+      } else if ((awaiting || criteriaDepth) && isOutputSample(line)) {
+        if (awaiting) return "Includes an output sample.";
+        if (hasCriteriaEvidence(line)) return CRITERIA_FINDING;
+      }
+      continue;
+    }
+
+    const heading = /^(#{1,6})\s+(.+)/.exec(line);
+    const text = heading?.[2] ?? line;
+    if (heading) {
+      const depth = heading[1].length;
+      if (depth <= criteriaDepth) criteriaDepth = 0;
+      if (!criteriaDepth && /^acceptance criteria\b/i.test(text))
+        criteriaDepth = depth;
+      awaiting = undefined;
+    }
+    const label =
+      /^(?:[-*+]\s+)?(?:expected(?: for [^:]+)?|(?:example )?output)\s*:\s*(.*)$/i.exec(
+        text,
+      );
+    if (label) {
+      awaiting = "label";
+      if (!label[1]) continue;
+    } else if (/^(?:example )?output$/i.test(text)) {
+      awaiting = "heading";
+      continue;
+    } else if (heading) continue;
+
+    const sample = label?.[1] ?? line;
+    fence = /^(`{3,}|~{3,})/.exec(sample)?.[1] ?? "";
+    if (fence) continue;
+    if (awaiting) {
+      // A heading alone can introduce instructions rather than an example.
+      const explicit =
+        awaiting === "label" ||
+        hasArtifact(sample) ||
+        /^(?:`[^`]+`|"[^"]*"|\[.*\]|\{.*\}|true|false|null|-?\d+(?:\.\d+)?)$/.test(
+          sample.replace(LIST_MARKER, ""),
+        );
+      awaiting = undefined;
+      if (explicit && isOutputSample(sample))
+        return "Includes an output sample.";
+    }
+    if (criteriaDepth && hasCriteriaEvidence(line)) return CRITERIA_FINDING;
+  }
+  return undefined;
+}
+
 export function scoreTestability(
   _fm: Record<string, string>,
   body: string,
+  hasExpectedOutput = false,
 ): CategoryResult {
   const findings: string[] = [];
   const suggestions: string[] = [];
   let score = 0;
 
+  const output = expectedOutputFinding(body, hasExpectedOutput);
   const hits = containsAny(body, TESTABILITY_KEYWORDS);
+  if (
+    output &&
+    !hits.some((hit) =>
+      ["expected output", "expected result", "example output"].includes(hit),
+    )
+  ) {
+    hits.push("output example");
+  }
   if (hits.length >= 4) {
     score += 5;
     findings.push(
@@ -106,7 +220,9 @@ export function scoreTestability(
   } else if (hits.length === 1) {
     score += 1;
     suggestions.push(
-      'Add concrete "expected output" examples so the agent can self-check.',
+      output
+        ? "Add a checklist of verifiable results so the agent can self-check."
+        : 'Add concrete "expected output" examples so the agent can self-check.',
     );
   } else {
     suggestions.push(
@@ -115,9 +231,9 @@ export function scoreTestability(
   }
 
   // Explicit examples of expected output (3 pts)
-  if (/expected\s+(output|result|response)/i.test(body)) {
+  if (output) {
     score += 3;
-    findings.push("Describes expected output/result.");
+    findings.push(output);
   } else {
     suggestions.push(
       'Include an "Expected output" example so reviewers and the agent can verify correctness.',
